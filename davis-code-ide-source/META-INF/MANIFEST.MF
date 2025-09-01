@@ -1,0 +1,24 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: DAVIS Code
+Bundle-SymbolicName: com.skax.davis.eclipse.ui;singleton:=true
+Bundle-Vendor: SKAX
+Bundle-Version: 1.0.0.qualifier
+Import-Package: jakarta.inject;version="[2.0.0,3.0.0)"
+Require-Bundle: org.eclipse.swt,
+ org.eclipse.jface,
+ org.eclipse.core.runtime,
+ org.eclipse.ui,
+ org.eclipse.jdt.annotation,
+ org.eclipse.core.resources,
+ org.eclipse.jface.text,
+ org.eclipse.e4.core.services,
+ org.osgi.service.event,
+ org.apache.commons.lang3,
+ org.eclipse.ui.editors,
+ org.eclipse.compare,
+ org.eclipse.ui.ide
+Automatic-Module-Name: com.skax.daviscode.eclipse.ui
+Bundle-ActivationPolicy: lazy
+Bundle-Activator: com.skax.davis.eclipse.ui.DavisCodeUI
+Bundle-RequiredExecutionEnvironment: JavaSE-17
