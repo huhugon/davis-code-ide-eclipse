@@ -4,14 +4,14 @@
    <extension
          point="org.eclipse.ui.views">
       <category
-            id="com.skax.davis.eclipse.chat"
-            name="DAVIS Code">
+            id="com.skax.davis.chat"
+            name="DAVIS">
       </category>
       <view
-            category="com.skax.davis.eclipse.chat"
-            class="com.skax.davis.eclipse.ui.chat.ChatView"
+            category="com.skax.davis.chat"
+            class="com.skax.davis.ui.view.chat.ChatView"
             icon="icons/chat/icon_logo_daviscode.png"
-            id="com.skax.davis.eclipse.ui.chat.ChatView"
+            id="com.skax.davis.ui.view.chat.ChatView"
             inject="true"
             name="DAVIS Code">
       </view>
@@ -21,7 +21,7 @@
       <perspectiveExtension
             targetID="org.eclipse.jdt.ui.JavaPerspective">
          <view
-               id="com.skax.daviscode.eclipse.ui.chat.ChatView"
+               id="com.skax.daviscode.ui.chat.ChatView"
                minimized="false"
                relationship="stack"
                relative="org.eclipse.ui.views.ContentOutline">
@@ -31,7 +31,7 @@
    <extension
          point="org.eclipse.ui.startup">
       <startup
-            class="com.skax.davis.eclipse.ui.StartUp">
+            class="com.skax.davis.ui.StartUp">
       </startup>
    </extension>
    <extension
@@ -39,12 +39,12 @@
       <menuContribution
             locationURI="menu:org.eclipse.ui.main.menu?endof=additions">
          <menu
-               id="com.skax.davis.eclipse.ui.menuBar"
+               id="com.skax.davis.ui.menuBar"
                label="DAVIS"
                mnemonic="C">
             <dynamic
-                  class="com.skax.davis.eclipse.ui.handler.MenuBarMenuHandler"
-                  id="com.skax.davis.eclipse.ui.dynamicMenu">
+                  class="com.skax.davis.ui.handler.MenuBarMenuHandler"
+                  id="com.skax.davis.ui.dynamicMenu">
             </dynamic>
          </menu>
       </menuContribution>
@@ -52,39 +52,52 @@
    <extension
          point="org.eclipse.ui.handlers">
       <handler
-            class="com.skax.davis.eclipse.ui.handler.TestHandler"
-            commandId="com.skax.davis.eclipse.ui.commands.Loading">
+            class="com.skax.davis.ui.handler.TestHandler"
+            commandId="com.skax.davis.ui.commands.Loading">
       </handler>
       <handler
-            class="com.skax.davis.eclipse.ui.handler.TestHandler"
-            commandId="com.skax.davis.eclipse.ui.commands.OK">
+            class="com.skax.davis.ui.handler.TestHandler"
+            commandId="com.skax.davis.ui.commands.OK">
       </handler>
       <handler
-            class="com.skax.davis.eclipse.ui.handler.TestHandler"
-            commandId="com.skax.davis.eclipse.ui.commands.NotSignedIn">
+            class="com.skax.davis.ui.handler.TestHandler"
+            commandId="com.skax.davis.ui.commands.NotSignedIn">
       </handler>
    </extension>
    <extension
          point="org.eclipse.ui.commands">
       <category
-            id="com.skax.davis.eclipse.ui.command"
+            id="com.skax.davis.ui.command"
             name="DAVIS">
       </category>
       <command
-            category="com.skax.davis.eclipse.ui.command"
-            id="com.skax.davis.eclipse.ui.commands.OK"
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.OK"
             name="OK">
       </command>
       <command
-            category="com.skax.davis.eclipse.ui.command"
-            id="com.skax.davis.eclipse.ui.commands.Loading"
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.Loading"
             name="Loading">
       </command>
       <command
-            category="com.skax.davis.eclipse.ui.command"
-            id="com.skax.davis.eclipse.ui.commands.NotSignedIn"
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.NotSignedIn"
             name="NotSignedIn">
       </command>
+   </extension>
+   <extension
+         point="org.eclipse.e4.ui.css.swt.theme">
+      <stylesheet
+            uri="css/light.css">
+         <themeid
+               refid="org.eclipse.e4.ui.css.theme.e4_preview"></themeid>
+         <themeid
+               refid="org.eclipse.e4.ui.css.theme.e4_classic"></themeid>
+         <themeid
+               refid="org.eclipse.e4.ui.css.theme.e4_default">
+         </themeid>
+      </stylesheet>
    </extension>
 
 </plugin>
