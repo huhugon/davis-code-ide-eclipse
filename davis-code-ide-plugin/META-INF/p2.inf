@@ -1,0 +1,4 @@
+instructions.configure = \
+  org.eclipse.equinox.p2.touchpoint.eclipse.addJvmArg(jvmArg:-Declipse.p2.unsignedPolicy=allow);
+instructions.unconfigure = \
+  org.eclipse.equinox.p2.touchpoint.eclipse.removeJvmArg(jvmArg:-Declipse.p2.unsignedPolicy=allow);

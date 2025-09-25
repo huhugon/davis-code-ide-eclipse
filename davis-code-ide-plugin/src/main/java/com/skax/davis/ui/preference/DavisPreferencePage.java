@@ -1,0 +1,45 @@
+package com.skax.davis.ui.preference;
+
+import org.eclipse.jface.preference.FieldEditorPreferencePage;
+import org.eclipse.jface.preference.StringFieldEditor;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.ui.IWorkbench;
+import org.eclipse.ui.IWorkbenchPreferencePage;
+
+import com.skax.davis.ui.DavisCodeUI;
+
+public class DavisPreferencePage extends FieldEditorPreferencePage implements IWorkbenchPreferencePage {
+
+	private StringFieldEditor apiKeyEditor;
+
+	public DavisPreferencePage() {
+		super(GRID);
+		setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
+		setDescription("Davis Code IDE AI 서비스 설정");
+	}
+
+	@Override
+	public void createFieldEditors() {
+		// 서버 URL 필드
+		addField(new StringFieldEditor(DavisPreferenceConstants.DAVIS_SERVER_URL, "서버 URL:",
+				getFieldEditorParent()));
+
+		// API 키 필드 (비밀번호 형태로 표시)
+		apiKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_API_KEY, "API 키:", -1,
+				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent()) {
+
+			@Override
+			protected void doFillIntoGrid(Composite parent, int numColumns) {
+				super.doFillIntoGrid(parent, numColumns);
+				// API 키를 별표로 마스킹
+				getTextControl().setEchoChar('*');
+			}
+		};
+		addField(apiKeyEditor);
+	}
+
+	@Override
+	public void init(IWorkbench workbench) {
+		// 초기화 로직이 필요한 경우 여기에 구현
+	}
+}

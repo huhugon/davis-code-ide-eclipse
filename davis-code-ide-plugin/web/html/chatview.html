@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="UTF-8">
+	<style>
+		${css}
+	</style>
+</head>
+<body>
+	<div id="header">
+		<div id="header-left">
+			<div id="title">Chat</div>
+			<div id="subtitle"><!--안녕하세요 인사하기--></div>
+		</div>
+		<div id="header-actions">
+			<button id="new-chat-btn" title="새 채팅">+</button>
+			<button id="new-chat-keep-session-btn" title="기존 세션으로 새 채팅">↻</button>
+			<!--<button id="settings-btn" title="설정">⚙</button>--><!-- TODO: linkact: 주석 해제 -->
+		</div>
+	</div>
+
+	<div id="content">
+		<div id="welcome" class="status-message">
+			<h2>안녕하세요!</h2>
+			<p>코딩 작업을 도와드릴 준비가 되었습니다. 어떤 작업을 도와드릴까요?</p>
+			<ul>
+				<li>🆕 새로운 프로젝트 시작</li>
+				<li>🔧 기존 코드 수정이나 개선</li>
+				<li>🐛 버그 수정</li>
+				<li>🧑‍💻 특정 기능 구현</li>
+				<li>💡 코드 리뷰나 최적화</li>
+			</ul>
+			<p>무엇을 도와드릴지 말씀해 주세요!</p>
+		</div>
+	</div>
+
+	<div id="status-area">
+		<span id="connection-status">● 연결 확인 중...</span>
+		<button id="cancel-btn" title="스트림 취소" style="display: none;">취소</button>
+		<div id="button-group">
+			<!--<span id="selected-resource" class="selected-resource"></span>--><!-- TODO: linkact2: 주석 해제 -->
+			<!--<button id="file-btn" title="리소스">📁</button>--><!-- TODO: linkact2: 주석 해제 -->
+			<button id="send-btn" title="메시지 전송">전송</button>
+		</div>
+	</div>
+
+	<!-- 리소스 관리 bubble 팝업 -->
+	<div id="resourceOverlay" class="resource-overlay">
+		<div class="resource-popup">
+			<div class="popup-header">
+				<h3 class="popup-title">리소스</h3>
+				<div class="header-actions">
+					<button class="clear-all-btn" id="clearAllBtn" onclick="clearAllResources()" title="전체 삭제">🗑️</button>
+					<button class="close-btn" onclick="closeResourcePopup()" title="닫기">&times;</button>
+				</div>
+			</div>
+			<div class="popup-body">
+				<div class="resource-list" id="resourceList">
+					<!-- 리소스 아이템들이 여기에 동적으로 추가됩니다 -->
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- 상세정보 팝업 -->
+	<div id="detailOverlay" class="detail-overlay">
+		<div class="detail-popup">
+			<div class="popup-header">
+				<h3 class="popup-title">상세정보</h3>
+				<button class="close-btn" onclick="closeDetailPopup()">&times;</button>
+			</div>
+			<div class="detail-content" id="detailContent">
+				<!-- 상세정보가 여기에 표시됩니다 -->
+			</div>
+		</div>
+	</div>
+
+	<script>
+		${js}
+	</script>
+</body>
+</html>
