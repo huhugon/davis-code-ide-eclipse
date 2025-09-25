@@ -77,7 +77,10 @@ public class MessageFactory {
             case "system/error":
                 response = convertError(message);
                 break;
-
+            case "workspace/workspace_state":
+            case "workspace/ack":
+            	// do-nothing...
+            	break;
             default:
                 // Handle system and workspace messages as info messages
                 if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {
