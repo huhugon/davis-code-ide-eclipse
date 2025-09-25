@@ -277,9 +277,11 @@ public class ChatWebSocketManager {
                 response = gson.fromJson(message, ChatResponse.class);
             }
 
-            // Notify all listeners
-            for (ChatEventListener listener : listeners) {
-                listener.onMessageReceived(response);
+            if(response != null) {
+                // Notify all listeners
+                for (ChatEventListener listener : listeners) {
+                    listener.onMessageReceived(response);
+                }
             }
 
         } catch(Exception ex) {
