@@ -5,11 +5,15 @@ import org.eclipse.jface.action.IAction;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.IWorkbenchWindowActionDelegate;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * 프로젝트 변경 모니터링 사용 예제
  */
 public class ProjectChangeExample implements IWorkbenchWindowActionDelegate {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectChangeExample.class);
 
     private ProjectChangeMonitor monitor;
 
@@ -23,10 +27,10 @@ public class ProjectChangeExample implements IWorkbenchWindowActionDelegate {
         // 모니터링 시작/중지 토글
         if (monitor.isMonitoring()) {
             monitor.stopMonitoring();
-            System.out.println("Project monitoring stopped");
+            logger.debug("Project monitoring stopped");
         } else {
             monitor.startMonitoring();
-            System.out.println("Project monitoring started");
+            logger.debug("Project monitoring started");
         }
     }
 
@@ -49,7 +53,7 @@ public class ProjectChangeExample implements IWorkbenchWindowActionDelegate {
     public static void initializeProjectMonitoring() {
         ProjectChangeMonitor monitor = ProjectChangeMonitor.getInstance();
         monitor.startMonitoring();
-        System.out.println("Project monitoring initialized");
+        logger.debug("Project monitoring initialized");
     }
 
     /**
@@ -60,13 +64,13 @@ public class ProjectChangeExample implements IWorkbenchWindowActionDelegate {
         listener.startListening(new ProjectChangeListener.ProjectChangeCallback() {
             @Override
             public void onProjectOpened(IProject project) {
-                System.out.println("Project opened: " + project.getName());
+                logger.debug("Project opened: " + project.getName());
                 // 필요한 처리 수행
             }
 
             @Override
             public void onProjectClosed(IProject project) {
-                System.out.println("Project closed: " + project.getName());
+                logger.debug("Project closed: " + project.getName());
                 // 필요한 처리 수행
             }
 

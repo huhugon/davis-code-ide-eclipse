@@ -8,8 +8,12 @@ import com.vladsch.flexmark.html.HtmlRenderer;
 import com.vladsch.flexmark.parser.Parser;
 import com.vladsch.flexmark.util.ast.Document;
 import com.vladsch.flexmark.util.data.MutableDataSet;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 public class FlexmarkParser {
+
+    private static final Logger logger = LoggerFactory.getLogger(FlexmarkParser.class);
 
     private final Parser parser;
     private final HtmlRenderer renderer;
@@ -22,6 +26,12 @@ public class FlexmarkParser {
                 TablesExtension.create(),
                 StrikethroughExtension.create()
         ));
+
+        // Table configuration
+        options.set(TablesExtension.COLUMN_SPANS, false);
+        options.set(TablesExtension.APPEND_MISSING_COLUMNS, true);
+        options.set(TablesExtension.DISCARD_EXTRA_COLUMNS, true);
+        options.set(TablesExtension.HEADER_SEPARATOR_COLUMN_MATCH, true);
 
         // Enable GitHub Flavored Markdown features
         options.set(HtmlRenderer.SOFT_BREAK, "<br />\n");
@@ -52,7 +62,7 @@ public class FlexmarkParser {
             return html;
         } catch (Exception e) {
             // Fallback to escaped plain text if parsing fails
-            System.err.println("FlexmarkParser error: " + e.getMessage());
+            logger.warn("FlexmarkParser error: " + e.getMessage());
             e.printStackTrace();
             return "<p>" + escapeHtml(markdownText) + "</p>";
         }

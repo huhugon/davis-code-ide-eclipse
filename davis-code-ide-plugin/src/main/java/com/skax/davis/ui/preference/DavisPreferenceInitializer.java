@@ -13,7 +13,7 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 	@Override
 	public void initializeDefaultPreferences() {
 		IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-		store.setDefault(DavisPreferenceConstants.DAVIS_SERVER_URL, "https://api.example.com/v1");
 		store.setDefault(DavisPreferenceConstants.DAVIS_API_KEY, "**********");
+		store.setDefault(DavisPreferenceConstants.DEBUG_LOG_ENABLED, false);
 	}
 }

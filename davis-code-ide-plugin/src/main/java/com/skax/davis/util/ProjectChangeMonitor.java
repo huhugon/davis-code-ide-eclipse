@@ -6,11 +6,15 @@ import org.eclipse.jdt.core.IElementChangedListener;
 import org.eclipse.jdt.core.IJavaElementDelta;
 import org.eclipse.jdt.core.JavaCore;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * 프로젝트 변경사항 모니터링 사용 예제
  */
 public class ProjectChangeMonitor {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectChangeMonitor.class);
 
     private ProjectChangeListener listener;
     private boolean isMonitoring = false;
@@ -38,7 +42,7 @@ public class ProjectChangeMonitor {
             JavaCore.addElementChangedListener(classpathListener);
 
             isMonitoring = true;
-            System.out.println("Project monitoring started (including classpath changes)");
+            logger.debug("Project monitoring started (including classpath changes)");
         }
     }
 
@@ -53,7 +57,7 @@ public class ProjectChangeMonitor {
             JavaCore.removeElementChangedListener(classpathListener);
 
             isMonitoring = false;
-            System.out.println("Project monitoring stopped (including classpath changes)");
+            logger.debug("Project monitoring stopped (including classpath changes)");
         }
     }
 
@@ -64,7 +68,7 @@ public class ProjectChangeMonitor {
 
         @Override
         public void onProjectOpened(IProject project) {
-            System.out.println("✅ PROJECT OPENED: " + project.getName());
+            logger.debug("✅ PROJECT OPENED: " + project.getName());
 
             // 프로젝트가 열렸을 때 수행할 작업
             printProjectInfo(project);
@@ -78,7 +82,7 @@ public class ProjectChangeMonitor {
 
         @Override
         public void onProjectClosed(IProject project) {
-            System.out.println("❌ PROJECT CLOSED: " + project.getName());
+            logger.debug("❌ PROJECT CLOSED: " + project.getName());
 
             // 프로젝트가 닫혔을 때 수행할 작업
             // 예: 리소스 정리, 캐시 클리어 등
@@ -90,12 +94,12 @@ public class ProjectChangeMonitor {
 
         @Override
         public void onProjectAdded(IProject project) {
-            System.out.println("➕ PROJECT ADDED: " + project.getName());
+            logger.debug("➕ PROJECT ADDED: " + project.getName());
 
             // 중복 이벤트 방지
             String projectKey = "added:" + project.getName();
             if (isRecentlyProcessed(projectKey)) {
-                System.out.println("⚠️ Skipping duplicate project added event: " + project.getName());
+                logger.debug("⚠️ Skipping duplicate project added event: " + project.getName());
                 return;
             }
 
@@ -110,12 +114,12 @@ public class ProjectChangeMonitor {
 
         @Override
         public void onProjectRemoved(IProject project) {
-            System.out.println("🗑️ PROJECT REMOVED: " + project.getName());
+            logger.debug("🗑️ PROJECT REMOVED: " + project.getName());
 
             // 중복 이벤트 방지: 최근 500ms 내에 같은 프로젝트가 처리되었으면 skip
             String projectKey = "removed:" + project.getName();
             if (isRecentlyProcessed(projectKey)) {
-                System.out.println("⚠️ Skipping duplicate project removed event: " + project.getName());
+                logger.debug("⚠️ Skipping duplicate project removed event: " + project.getName());
                 return;
             }
 
@@ -128,7 +132,7 @@ public class ProjectChangeMonitor {
 
         @Override
         public void onProjectRenamed(IProject oldProject, IProject newProject) {
-            System.out.println("📝 PROJECT RENAMED: " +
+            logger.debug("📝 PROJECT RENAMED: " +
                 oldProject.getName() + " → " + newProject.getName());
 
             // 프로젝트 이름이 변경되었을 때
@@ -138,12 +142,12 @@ public class ProjectChangeMonitor {
 
         @Override
         public void onProjectDescriptionChanged(IProject project) {
-            System.out.println("⚙️ PROJECT DESCRIPTION CHANGED: " + project.getName());
+            logger.debug("⚙️ PROJECT DESCRIPTION CHANGED: " + project.getName());
 
             // 중복 이벤트 방지
             String projectKey = "updated:" + project.getName();
             if (isRecentlyProcessed(projectKey)) {
-                System.out.println("⚠️ Skipping duplicate project updated event: " + project.getName());
+                logger.debug("⚠️ Skipping duplicate project updated event: " + project.getName());
                 return;
             }
 
@@ -168,15 +172,15 @@ public class ProjectChangeMonitor {
         private void printProjectInfo(IProject project) {
             try {
                 if (project.isOpen()) {
-                    System.out.println("  - Project Type: " +
+                    logger.debug("  - Project Type: " +
                         (project.hasNature("org.eclipse.jdt.core.javanature") ? "Java" : "General"));
-                    System.out.println("  - Plugin Project: " +
+                    logger.debug("  - Plugin Project: " +
                         project.hasNature("org.eclipse.pde.PluginNature"));
                 } else {
-                    System.out.println("  - Project is closed");
+                    logger.debug("  - Project is closed");
                 }
             } catch (Exception e) {
-                System.out.println("  - Error reading project info: " + e.getMessage());
+                logger.debug("  - Error reading project info: " + e.getMessage());
             }
         }
     }
@@ -189,28 +193,28 @@ public class ProjectChangeMonitor {
             @Override
             public void onProjectOpened(IProject project) {
                 if (project.getName().equals(projectName)) {
-                    System.out.println("Target project opened: " + projectName);
+                    logger.debug("Target project opened: " + projectName);
                 }
             }
 
             @Override
             public void onProjectClosed(IProject project) {
                 if (project.getName().equals(projectName)) {
-                    System.out.println("Target project closed: " + projectName);
+                    logger.debug("Target project closed: " + projectName);
                 }
             }
 
             @Override
             public void onProjectAdded(IProject project) {
                 if (project.getName().equals(projectName)) {
-                    System.out.println("Target project added: " + projectName);
+                    logger.debug("Target project added: " + projectName);
                 }
             }
 
             @Override
             public void onProjectRemoved(IProject project) {
                 if (project.getName().equals(projectName)) {
-                    System.out.println("Target project removed: " + projectName);
+                    logger.debug("Target project removed: " + projectName);
                 }
             }
 
@@ -218,14 +222,14 @@ public class ProjectChangeMonitor {
             public void onProjectRenamed(IProject oldProject, IProject newProject) {
                 if (oldProject.getName().equals(projectName) ||
                     newProject.getName().equals(projectName)) {
-                    System.out.println("Target project renamed");
+                    logger.debug("Target project renamed");
                 }
             }
 
             @Override
             public void onProjectDescriptionChanged(IProject project) {
                 if (project.getName().equals(projectName)) {
-                    System.out.println("Target project description changed: " + projectName);
+                    logger.debug("Target project description changed: " + projectName);
                 }
             }
 
@@ -260,12 +264,12 @@ public class ProjectChangeMonitor {
             if ((delta.getFlags() & IJavaElementDelta.F_CLASSPATH_CHANGED) != 0) {
                 try {
                     IProject project = delta.getElement().getJavaProject().getProject();
-                    System.out.println("📁 CLASSPATH CHANGED: " + project.getName());
+                    logger.debug("📁 CLASSPATH CHANGED: " + project.getName());
 
                     // 중복 이벤트 방지
                     String projectKey = "classpath:" + project.getName();
                     if (isRecentlyProcessed(projectKey)) {
-                        System.out.println("⚠️ Skipping duplicate classpath changed event: " + project.getName());
+                        logger.debug("⚠️ Skipping duplicate classpath changed event: " + project.getName());
                         return;
                     }
 
@@ -274,7 +278,7 @@ public class ProjectChangeMonitor {
                     markAsProcessed(projectKey);
 
                 } catch (Exception e) {
-                    System.err.println("❌ Failed to process classpath change: " + e.getMessage());
+                    logger.debug("❌ Failed to process classpath change: " + e.getMessage());
                 }
             }
 
@@ -314,12 +318,12 @@ public class ProjectChangeMonitor {
         if (webSocketManager != null && webSocketManager.isConnected()) {
             try {
                 String reqId = webSocketManager.sendProjectAdded(project);
-                System.out.println("📤 Project added message sent, reqId: " + reqId);
+                logger.debug("📤 Project added message sent, reqId: " + reqId);
             } catch (Exception e) {
-                System.err.println("❌ Failed to send project added message: " + e.getMessage());
+                logger.debug("❌ Failed to send project added message: " + e.getMessage());
             }
         } else {
-            System.out.println("⚠️ WebSocket not connected, skipping project added message");
+            logger.debug("⚠️ WebSocket not connected, skipping project added message");
         }
     }
 
@@ -330,12 +334,12 @@ public class ProjectChangeMonitor {
         if (webSocketManager != null && webSocketManager.isConnected()) {
             try {
                 String reqId = webSocketManager.sendProjectUpdated(project);
-                System.out.println("📤 Project updated message sent, reqId: " + reqId);
+                logger.debug("📤 Project updated message sent, reqId: " + reqId);
             } catch (Exception e) {
-                System.err.println("❌ Failed to send project updated message: " + e.getMessage());
+                logger.debug("❌ Failed to send project updated message: " + e.getMessage());
             }
         } else {
-            System.out.println("⚠️ WebSocket not connected, skipping project updated message");
+            logger.debug("⚠️ WebSocket not connected, skipping project updated message");
         }
     }
 
@@ -346,12 +350,12 @@ public class ProjectChangeMonitor {
         if (webSocketManager != null && webSocketManager.isConnected()) {
             try {
                 String reqId = webSocketManager.sendProjectRemoved(project);
-                System.out.println("📤 Project removed message sent, reqId: " + reqId);
+                logger.debug("📤 Project removed message sent, reqId: " + reqId);
             } catch (Exception e) {
-                System.err.println("❌ Failed to send project removed message: " + e.getMessage());
+                logger.debug("❌ Failed to send project removed message: " + e.getMessage());
             }
         } else {
-            System.out.println("⚠️ WebSocket not connected, skipping project removed message");
+            logger.debug("⚠️ WebSocket not connected, skipping project removed message");
         }
     }
 

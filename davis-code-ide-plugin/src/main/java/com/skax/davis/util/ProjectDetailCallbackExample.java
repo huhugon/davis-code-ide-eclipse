@@ -5,6 +5,8 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jdt.core.IClasspathEntry;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * ProjectDetailChangeCallback 구현 예시들
@@ -16,69 +18,71 @@ public class ProjectDetailCallbackExample {
      */
     public static class SimpleLoggingCallback implements ProjectDetailChangeListener.ProjectDetailChangeCallback {
 
+        private static final Logger logger = LoggerFactory.getLogger(SimpleLoggingCallback.class);
+
         @Override
         public void onSourceFolderAdded(IProject project, String sourcePath) {
-            System.out.println("[SOURCE] Added: " + sourcePath + " in " + project.getName());
+            logger.debug("[SOURCE] Added: " + sourcePath + " in " + project.getName());
         }
 
         @Override
         public void onSourceFolderRemoved(IProject project, String sourcePath) {
-            System.out.println("[SOURCE] Removed: " + sourcePath + " from " + project.getName());
+            logger.debug("[SOURCE] Removed: " + sourcePath + " from " + project.getName());
         }
 
         @Override
         public void onSourceFolderChanged(IProject project, String oldPath, String newPath) {
-            System.out.println("[SOURCE] Changed: " + oldPath + " → " + newPath + " in " + project.getName());
+            logger.debug("[SOURCE] Changed: " + oldPath + " → " + newPath + " in " + project.getName());
         }
 
         @Override
         public void onOutputFolderChanged(IProject project, String oldPath, String newPath) {
-            System.out.println("[OUTPUT] Changed: " + oldPath + " → " + newPath + " in " + project.getName());
+            logger.debug("[OUTPUT] Changed: " + oldPath + " → " + newPath + " in " + project.getName());
         }
 
         @Override
         public void onLibraryAdded(IProject project, String libraryPath) {
-            System.out.println("[LIB] Added: " + libraryPath + " to " + project.getName());
+            logger.debug("[LIB] Added: " + libraryPath + " to " + project.getName());
         }
 
         @Override
         public void onLibraryRemoved(IProject project, String libraryPath) {
-            System.out.println("[LIB] Removed: " + libraryPath + " from " + project.getName());
+            logger.debug("[LIB] Removed: " + libraryPath + " from " + project.getName());
         }
 
         @Override
         public void onClasspathChanged(IProject project, IClasspathEntry[] oldEntries, IClasspathEntry[] newEntries) {
-            System.out.println("[CLASSPATH] Changed in " + project.getName());
+            logger.debug("[CLASSPATH] Changed in " + project.getName());
         }
 
         @Override
         public void onBuildPathChanged(IProject project) {
-            System.out.println("[BUILD PATH] Changed in " + project.getName());
+            logger.debug("[BUILD PATH] Changed in " + project.getName());
         }
 
         @Override
         public void onNatureAdded(IProject project, String natureId) {
-            System.out.println("[NATURE] Added: " + natureId + " to " + project.getName());
+            logger.debug("[NATURE] Added: " + natureId + " to " + project.getName());
         }
 
         @Override
         public void onNatureRemoved(IProject project, String natureId) {
-            System.out.println("[NATURE] Removed: " + natureId + " from " + project.getName());
+            logger.debug("[NATURE] Removed: " + natureId + " from " + project.getName());
         }
 
         @Override
         public void onProjectFileChanged(IProject project, String fileName) {
-            System.out.println("[FILE] Changed: " + fileName + " in " + project.getName());
+            logger.debug("[FILE] Changed: " + fileName + " in " + project.getName());
         }
 
         @Override
         public void onFolderCreated(IProject project, String folderPath) {
-            System.out.println("[FOLDER] Created: " + folderPath + " in " + project.getName());
+            logger.debug("[FOLDER] Created: " + folderPath + " in " + project.getName());
         }
 
         @Override
         public void onFolderDeleted(IProject project, String folderPath) {
-            System.out.println("[FOLDER] Deleted: " + folderPath + " from " + project.getName());
+            logger.debug("[FOLDER] Deleted: " + folderPath + " from " + project.getName());
         }
     }
 
@@ -87,17 +91,19 @@ public class ProjectDetailCallbackExample {
      */
     public static class SelectiveCallback implements ProjectDetailChangeListener.ProjectDetailChangeCallback {
 
+        private static final Logger logger = LoggerFactory.getLogger(SelectiveCallback.class);
+
         // 관심있는 이벤트만 구현
         @Override
         public void onSourceFolderAdded(IProject project, String sourcePath) {
-            System.out.println("✨ New source folder detected: " + sourcePath);
+            logger.debug("✨ New source folder detected: " + sourcePath);
             // 새 소스 폴더에 대한 특별한 처리
             createPackageStructure(project, sourcePath);
         }
 
         @Override
         public void onLibraryAdded(IProject project, String libraryPath) {
-            System.out.println("📚 New library detected: " + libraryPath);
+            logger.debug("📚 New library detected: " + libraryPath);
             // 라이브러리 검증
             validateLibrary(project, libraryPath);
         }
@@ -128,12 +134,12 @@ public class ProjectDetailCallbackExample {
 
         private void createPackageStructure(IProject project, String sourcePath) {
             // 실제 구현: 기본 패키지 구조 생성
-            System.out.println("  Creating default package structure in " + sourcePath);
+            logger.debug("  Creating default package structure in " + sourcePath);
         }
 
         private void validateLibrary(IProject project, String libraryPath) {
             // 실제 구현: 라이브러리 유효성 검증
-            System.out.println("  Validating library: " + libraryPath);
+            logger.debug("  Validating library: " + libraryPath);
         }
     }
 
@@ -142,6 +148,7 @@ public class ProjectDetailCallbackExample {
      */
     public static class StatefulCallback implements ProjectDetailChangeListener.ProjectDetailChangeCallback {
 
+        private static final Logger logger = LoggerFactory.getLogger(StatefulCallback.class);
         private Map<IProject, ProjectState> projectStates = new HashMap<>();
 
         private static class ProjectState {
@@ -161,7 +168,7 @@ public class ProjectDetailCallbackExample {
             state.sourceCount++;
             state.lastModified = System.currentTimeMillis();
 
-            System.out.println("📁 Project " + project.getName() + " now has " +
+            logger.debug("📁 Project " + project.getName() + " now has " +
                              state.sourceCount + " source folders");
         }
 
@@ -171,7 +178,7 @@ public class ProjectDetailCallbackExample {
             state.sourceCount--;
             state.lastModified = System.currentTimeMillis();
 
-            System.out.println("📁 Project " + project.getName() + " now has " +
+            logger.debug("📁 Project " + project.getName() + " now has " +
                              state.sourceCount + " source folders");
         }
 
@@ -181,7 +188,7 @@ public class ProjectDetailCallbackExample {
             state.libraryCount++;
             state.lastModified = System.currentTimeMillis();
 
-            System.out.println("📚 Project " + project.getName() + " now has " +
+            logger.debug("📚 Project " + project.getName() + " now has " +
                              state.libraryCount + " libraries");
         }
 
@@ -191,7 +198,7 @@ public class ProjectDetailCallbackExample {
             state.libraryCount--;
             state.lastModified = System.currentTimeMillis();
 
-            System.out.println("📚 Project " + project.getName() + " now has " +
+            logger.debug("📚 Project " + project.getName() + " now has " +
                              state.libraryCount + " libraries");
         }
 
@@ -200,7 +207,7 @@ public class ProjectDetailCallbackExample {
             ProjectState state = getOrCreateState(project);
             if ("org.eclipse.jdt.core.javanature".equals(natureId)) {
                 state.hasJavaNature = true;
-                System.out.println("☕ Project " + project.getName() + " is now a Java project");
+                logger.debug("☕ Project " + project.getName() + " is now a Java project");
             }
         }
 
@@ -209,7 +216,7 @@ public class ProjectDetailCallbackExample {
             ProjectState state = getOrCreateState(project);
             if ("org.eclipse.jdt.core.javanature".equals(natureId)) {
                 state.hasJavaNature = false;
-                System.out.println("❌ Project " + project.getName() + " is no longer a Java project");
+                logger.debug("❌ Project " + project.getName() + " is no longer a Java project");
             }
         }
 
@@ -217,7 +224,7 @@ public class ProjectDetailCallbackExample {
         public void onSourceFolderChanged(IProject project, String oldPath, String newPath) {
             ProjectState state = getOrCreateState(project);
             state.lastModified = System.currentTimeMillis();
-            System.out.println("📝 Source folder renamed: " + oldPath + " → " + newPath +
+            logger.debug("📝 Source folder renamed: " + oldPath + " → " + newPath +
                              " in " + project.getName());
         }
 
@@ -225,7 +232,7 @@ public class ProjectDetailCallbackExample {
         public void onOutputFolderChanged(IProject project, String oldPath, String newPath) {
             ProjectState state = getOrCreateState(project);
             state.lastModified = System.currentTimeMillis();
-            System.out.println("📂 Output folder changed: " + oldPath + " → " + newPath +
+            logger.debug("📂 Output folder changed: " + oldPath + " → " + newPath +
                              " in " + project.getName());
         }
 
@@ -253,7 +260,7 @@ public class ProjectDetailCallbackExample {
                 state.sourceCount = sourceCount;
                 state.libraryCount = libCount;
 
-                System.out.println("🔄 Classpath updated for " + project.getName() +
+                logger.debug("🔄 Classpath updated for " + project.getName() +
                                  ": " + sourceCount + " sources, " + libCount + " libraries");
             }
         }
@@ -262,7 +269,7 @@ public class ProjectDetailCallbackExample {
         public void onBuildPathChanged(IProject project) {
             ProjectState state = getOrCreateState(project);
             state.lastModified = System.currentTimeMillis();
-            System.out.println("🔨 Build path changed for " + project.getName());
+            logger.debug("🔨 Build path changed for " + project.getName());
         }
 
         @Override
@@ -270,18 +277,18 @@ public class ProjectDetailCallbackExample {
             ProjectState state = getOrCreateState(project);
             state.lastModified = System.currentTimeMillis();
 
-            System.out.println("📄 " + fileName + " changed in " + project.getName());
+            logger.debug("📄 " + fileName + " changed in " + project.getName());
 
             // 특정 파일 변경에 대한 특별한 처리
             switch (fileName) {
                 case ".classpath":
-                    System.out.println("  → Classpath configuration updated");
+                    logger.debug("  → Classpath configuration updated");
                     break;
                 case ".project":
-                    System.out.println("  → Project nature or build commands may have changed");
+                    logger.debug("  → Project nature or build commands may have changed");
                     break;
                 case "build.properties":
-                    System.out.println("  → Build configuration updated");
+                    logger.debug("  → Build configuration updated");
                     break;
             }
         }
@@ -291,11 +298,11 @@ public class ProjectDetailCallbackExample {
             ProjectState state = getOrCreateState(project);
             state.lastModified = System.currentTimeMillis();
 
-            System.out.println("📁➕ Folder created: " + folderPath + " in " + project.getName());
+            logger.debug("📁➕ Folder created: " + folderPath + " in " + project.getName());
 
             // src 관련 폴더인지 체크
             if (folderPath.contains("src") || folderPath.contains("source")) {
-                System.out.println("  → Potential source folder detected");
+                logger.debug("  → Potential source folder detected");
             }
         }
 
@@ -304,24 +311,24 @@ public class ProjectDetailCallbackExample {
             ProjectState state = getOrCreateState(project);
             state.lastModified = System.currentTimeMillis();
 
-            System.out.println("📁➖ Folder deleted: " + folderPath + " from " + project.getName());
+            logger.debug("📁➖ Folder deleted: " + folderPath + " from " + project.getName());
 
             // src 관련 폴더 삭제 체크
             if (folderPath.contains("src") || folderPath.contains("source")) {
-                System.out.println("  → Source folder may have been removed");
+                logger.debug("  → Source folder may have been removed");
             }
         }
 
         public void printStatistics() {
-            System.out.println("\n=== Project Statistics ===");
+            logger.debug("\n=== Project Statistics ===");
             for (Map.Entry<IProject, ProjectState> entry : projectStates.entrySet()) {
                 IProject project = entry.getKey();
                 ProjectState state = entry.getValue();
-                System.out.println("Project: " + project.getName());
-                System.out.println("  Source folders: " + state.sourceCount);
-                System.out.println("  Libraries: " + state.libraryCount);
-                System.out.println("  Java project: " + state.hasJavaNature);
-                System.out.println("  Last modified: " + new java.util.Date(state.lastModified));
+                logger.debug("Project: " + project.getName());
+                logger.debug("  Source folders: " + state.sourceCount);
+                logger.debug("  Libraries: " + state.libraryCount);
+                logger.debug("  Java project: " + state.hasJavaNature);
+                logger.debug("  Last modified: " + new java.util.Date(state.lastModified));
             }
         }
     }
@@ -331,6 +338,7 @@ public class ProjectDetailCallbackExample {
      */
     public static class FilteredCallback implements ProjectDetailChangeListener.ProjectDetailChangeCallback {
 
+        private static final Logger logger = LoggerFactory.getLogger(FilteredCallback.class);
         private String targetProjectName;
         private boolean onlyJavaProjects = true;
 
@@ -359,7 +367,7 @@ public class ProjectDetailCallbackExample {
         @Override
         public void onSourceFolderAdded(IProject project, String sourcePath) {
             if (shouldProcess(project)) {
-                System.out.println("✅ Processing source folder addition for " + project.getName());
+                logger.debug("✅ Processing source folder addition for " + project.getName());
                 // 실제 처리 로직
             }
         }
@@ -369,7 +377,7 @@ public class ProjectDetailCallbackExample {
             if (shouldProcess(project)) {
                 // Maven 라이브러리만 처리
                 if (libraryPath.contains(".m2/repository")) {
-                    System.out.println("📦 Maven library added: " + libraryPath);
+                    logger.debug("📦 Maven library added: " + libraryPath);
                 }
             }
         }

@@ -43,12 +43,16 @@ import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.mcp.IChatService;
 import com.skax.davis.mcp.IMcpServer;
 import com.skax.davis.mcp.ITool;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * MCP Server Management PreferencePage
  * Provides UI for configuring and managing MCP servers in JSON format.
  */
 public class McpPreferencePage extends PreferencePage implements IWorkbenchPreferencePage {
+
+	private static final Logger logger = LoggerFactory.getLogger(McpPreferencePage.class);
 
 	private StyledText jsonText;
 	private TableViewer tableViewer;
@@ -80,9 +84,9 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 			IChatService chatService = createChatService();
 
 			// Retrieve MCP server list
-			System.out.println("[MCP-PREF-PAGE] Starting MCP server list retrieval...");
+			logger.debug("[MCP-PREF-PAGE] Starting MCP server list retrieval...");
 			List<IMcpServer> mcpServerList = chatService.getMcpServers();
-			System.out.println("[MCP-PREF-PAGE] Retrieved MCP server count: " +
+			logger.debug("[MCP-PREF-PAGE] Retrieved MCP server count: " +
 							  (mcpServerList != null ? mcpServerList.size() : 0));
 
 			if (mcpServerList != null && !mcpServerList.isEmpty()) {
@@ -90,7 +94,7 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 				for (int serverIndex = 0; serverIndex < mcpServerList.size(); serverIndex++) {
 					IMcpServer server = mcpServerList.get(serverIndex);
 
-					System.out.println("\n[MCP-PREF-PAGE] ===== MCP Server [" + (serverIndex + 1) + "/" +
+					logger.debug("\n[MCP-PREF-PAGE] ===== MCP Server [" + (serverIndex + 1) + "/" +
 									  mcpServerList.size() + "] Details =====");
 
 					// Print basic server information
@@ -100,10 +104,10 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 					printServerToolsInfo(server);
 				}
 			} else {
-				System.out.println("[MCP-PREF-PAGE] No registered MCP servers found.");
+				logger.debug("[MCP-PREF-PAGE] No registered MCP servers found.");
 			}
 		} catch (Exception e) {
-			System.err.println("[MCP-PREF-PAGE] Error retrieving MCP server information: " + e.getMessage());
+			logger.warn("[MCP-PREF-PAGE] Error retrieving MCP server information: " + e.getMessage());
 			e.printStackTrace();
 		}
 	}
@@ -114,16 +118,16 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 	 * @param server MCP server object to print
 	 */
 	private void printServerBasicInfo(IMcpServer server) {
-		System.out.println("[MCP-PREF-PAGE] Server ID: " +
+		logger.debug("[MCP-PREF-PAGE] Server ID: " +
 						  (server.getServerId() != null ? server.getServerId() : "null"));
-		System.out.println("[MCP-PREF-PAGE] Server Name: " +
+		logger.debug("[MCP-PREF-PAGE] Server Name: " +
 						  (server.getServerName() != null ? server.getServerName() : "null"));
-		System.out.println("[MCP-PREF-PAGE] Server Description: " +
+		logger.debug("[MCP-PREF-PAGE] Server Description: " +
 						  (server.getDescription() != null ? server.getDescription() : "null"));
-		System.out.println("[MCP-PREF-PAGE] Server URL: " +
+		logger.debug("[MCP-PREF-PAGE] Server URL: " +
 						  (server.getServerUrl() != null ? server.getServerUrl() : "null"));
-		System.out.println("[MCP-PREF-PAGE] Server Enabled: " + server.isEnabled());
-		System.out.println("[MCP-PREF-PAGE] Server Connected: " + server.isConnected());
+		logger.debug("[MCP-PREF-PAGE] Server Enabled: " + server.isEnabled());
+		logger.debug("[MCP-PREF-PAGE] Server Connected: " + server.isConnected());
 	}
 
 	/**
@@ -132,9 +136,9 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 	 * @param server MCP server object containing tools
 	 */
 	private void printServerToolsInfo(IMcpServer server) {
-		System.out.println("[MCP-PREF-PAGE] Starting server tools retrieval...");
+		logger.debug("[MCP-PREF-PAGE] Starting server tools retrieval...");
 		List<ITool> tools = server.getTools();
-		System.out.println("[MCP-PREF-PAGE] Server '" + server.getServerName() + "' tool count: " +
+		logger.debug("[MCP-PREF-PAGE] Server '" + server.getServerName() + "' tool count: " +
 						  (tools != null ? tools.size() : 0));
 
 		if (tools != null && !tools.isEmpty()) {
@@ -144,7 +148,7 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 				printToolDetailInfo(tool, toolIndex + 1, tools.size());
 			}
 		} else {
-			System.out.println("[MCP-PREF-PAGE] Server '" + server.getServerName() + "' has no registered tools.");
+			logger.debug("[MCP-PREF-PAGE] Server '" + server.getServerName() + "' has no registered tools.");
 		}
 	}
 
@@ -156,18 +160,18 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 	 * @param totalSize Total number of tools
 	 */
 	private void printToolDetailInfo(ITool tool, int toolIndex, int totalSize) {
-		System.out.println("\n[MCP-PREF-PAGE] ----- Tool [" + toolIndex + "/" +
+		logger.debug("\n[MCP-PREF-PAGE] ----- Tool [" + toolIndex + "/" +
 						  totalSize + "] Details -----");
-		System.out.println("[MCP-PREF-PAGE]   Tool Name: " +
+		logger.debug("[MCP-PREF-PAGE]   Tool Name: " +
 						  (tool.getName() != null ? tool.getName() : "null"));
-		System.out.println("[MCP-PREF-PAGE]   Tool Description: " +
+		logger.debug("[MCP-PREF-PAGE]   Tool Description: " +
 						  (tool.getDescription() != null ? tool.getDescription() : "null"));
-		System.out.println("[MCP-PREF-PAGE]   Tool Version: " +
+		logger.debug("[MCP-PREF-PAGE]   Tool Version: " +
 						  (tool.getVersion() != null ? tool.getVersion() : "null"));
-		System.out.println("[MCP-PREF-PAGE]   Tool Category: " +
+		logger.debug("[MCP-PREF-PAGE]   Tool Category: " +
 						  (tool.getCategory() != null ? tool.getCategory() : "null"));
-		System.out.println("[MCP-PREF-PAGE]   Tool Enabled: " + tool.isEnabled());
-		System.out.println("[MCP-PREF-PAGE]   Tool Safe: " + tool.isSafe());
+		logger.debug("[MCP-PREF-PAGE]   Tool Enabled: " + tool.isEnabled());
+		logger.debug("[MCP-PREF-PAGE]   Tool Safe: " + tool.isSafe());
 
 		// Print tool permissions
 		printToolPermissions(tool);
@@ -187,10 +191,10 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 	private void printToolPermissions(ITool tool) {
 		try {
 			List<String> permissions = tool.getPermissions();
-			System.out.println("[MCP-PREF-PAGE]   Tool Permissions: " +
+			logger.debug("[MCP-PREF-PAGE]   Tool Permissions: " +
 							  (permissions != null ? permissions.toString() : "null"));
 		} catch (Exception e) {
-			System.err.println("[MCP-PREF-PAGE]   Error retrieving permissions: " + e.getMessage());
+			logger.warn("[MCP-PREF-PAGE]   Error retrieving permissions: " + e.getMessage());
 		}
 	}
 
@@ -203,19 +207,19 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 		try {
 			Map<String, Object> schema = tool.getInputSchema();
 			if (schema != null) {
-				System.out.println("[MCP-PREF-PAGE]   Input Schema Type: " +
+				logger.debug("[MCP-PREF-PAGE]   Input Schema Type: " +
 								  schema.get("type"));
 
 				Object properties = schema.get("properties");
 				if (properties instanceof Map) {
 					int paramCount = ((Map<?, ?>) properties).size();
-					System.out.println("[MCP-PREF-PAGE]   Parameter Count: " + paramCount);
+					logger.debug("[MCP-PREF-PAGE]   Parameter Count: " + paramCount);
 				}
 			} else {
-				System.out.println("[MCP-PREF-PAGE]   Input Schema: null");
+				logger.debug("[MCP-PREF-PAGE]   Input Schema: null");
 			}
 		} catch (Exception e) {
-			System.err.println("[MCP-PREF-PAGE]   Error retrieving schema: " + e.getMessage());
+			logger.warn("[MCP-PREF-PAGE]   Error retrieving schema: " + e.getMessage());
 		}
 	}
 
@@ -228,13 +232,13 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 		try {
 			Map<String, Object> metadata = tool.getMetadata();
 			if (metadata != null && !metadata.isEmpty()) {
-				System.out.println("[MCP-PREF-PAGE]   Metadata Key Count: " + metadata.size());
-				System.out.println("[MCP-PREF-PAGE]   Metadata Keys: " + metadata.keySet());
+				logger.debug("[MCP-PREF-PAGE]   Metadata Key Count: " + metadata.size());
+				logger.debug("[MCP-PREF-PAGE]   Metadata Keys: " + metadata.keySet());
 			} else {
-				System.out.println("[MCP-PREF-PAGE]   Metadata: Empty");
+				logger.debug("[MCP-PREF-PAGE]   Metadata: Empty");
 			}
 		} catch (Exception e) {
-			System.err.println("[MCP-PREF-PAGE]   Error retrieving metadata: " + e.getMessage());
+			logger.warn("[MCP-PREF-PAGE]   Error retrieving metadata: " + e.getMessage());
 		}
 	}
 
@@ -438,15 +442,15 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 	            MessageDialog.openInformation(getShell(), "Delete Complete",
 	                "Server '" + serverName + "' has been successfully deleted.");
 
-	            System.out.println("[MCP-PREF-PAGE] MCP server deleted: " + serverName + " (ID: " + serverId + ")");
+	            logger.debug("[MCP-PREF-PAGE] MCP server deleted: " + serverName + " (ID: " + serverId + ")");
 	        } else {
 	            MessageDialog.openError(getShell(), "Delete Failed",
 	                "Failed to delete server '" + serverName + "'.");
-	            System.err.println("[MCP-PREF-PAGE] MCP server deletion failed: " + serverName + " (ID: " + serverId + ")");
+	            logger.warn("[MCP-PREF-PAGE] MCP server deletion failed: " + serverName + " (ID: " + serverId + ")");
 	        }
 
 	    } catch (Exception e) {
-	        System.err.println("[MCP-PREF-PAGE] Error during MCP server deletion: " + e.getMessage());
+	        logger.warn("[MCP-PREF-PAGE] Error during MCP server deletion: " + e.getMessage());
 	        e.printStackTrace();
 	        MessageDialog.openError(getShell(), "Delete Error",
 	            "An error occurred during deletion: " + e.getMessage());
@@ -505,7 +509,7 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 				"MCP servers have been successfully registered.");
 
 		} catch (Exception e) {
-			System.err.println("[MCP-PREF-PAGE] Error during MCP server registration: " + e.getMessage());
+			logger.warn("[MCP-PREF-PAGE] Error during MCP server registration: " + e.getMessage());
 			e.printStackTrace();
 			MessageDialog.openError(getShell(), "Registration Failed",
 				"An error occurred during MCP server registration: " + e.getMessage());
@@ -548,7 +552,7 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 			tableViewer.refresh();
 
 		} catch (Exception e) {
-			System.err.println("[MCP-PREF-PAGE] Error refreshing server list: " + e.getMessage());
+			logger.warn("[MCP-PREF-PAGE] Error refreshing server list: " + e.getMessage());
 		}
 	}
 
@@ -711,7 +715,7 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 			IChatService chatService = createChatService();
 			refreshRegisteredServerList(chatService);
 		} catch (Exception e) {
-			System.err.println("[MCP-PREF-PAGE] Error loading registered servers: " + e.getMessage());
+			logger.warn("[MCP-PREF-PAGE] Error loading registered servers: " + e.getMessage());
 		}
 	}
 
@@ -870,13 +874,13 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 		@Override
 		public void registerMcpServersByJsonText(String jsonText) {
 			// TODO: Implement actual registration logic
-			System.out.println("[DUMMY] Registering MCP servers from JSON");
+			logger.debug("[DUMMY] Registering MCP servers from JSON");
 		}
 
 		@Override
 		public boolean unregisterMcpServer(String serverId) {
 			// TODO: Implement actual unregistration logic
-			System.out.println("[DUMMY] Unregistering MCP server: " + serverId);
+			logger.debug("[DUMMY] Unregistering MCP server: " + serverId);
 			return true;
 		}
 	}

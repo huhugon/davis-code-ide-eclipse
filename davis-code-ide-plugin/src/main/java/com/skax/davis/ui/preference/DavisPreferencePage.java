@@ -1,5 +1,6 @@
 package com.skax.davis.ui.preference;
 
+import org.eclipse.jface.preference.BooleanFieldEditor;
 import org.eclipse.jface.preference.FieldEditorPreferencePage;
 import org.eclipse.jface.preference.StringFieldEditor;
 import org.eclipse.swt.widgets.Composite;
@@ -15,11 +16,20 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	public DavisPreferencePage() {
 		super(GRID);
 		setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
-		setDescription("Davis Code IDE AI 서비스 설정");
+		setDescription("Davis Code IDE 설정");
 	}
 
 	@Override
 	public void createFieldEditors() {
+
+		// Debug 로그 활성화 체크박스
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.DEBUG_LOG_ENABLED,
+				"Debug 레벨 로그 기록",
+				getFieldEditorParent()));
+
+		/*
+
 		// 서버 URL 필드
 		addField(new StringFieldEditor(DavisPreferenceConstants.DAVIS_SERVER_URL, "서버 URL:",
 				getFieldEditorParent()));
@@ -36,6 +46,8 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			}
 		};
 		addField(apiKeyEditor);
+
+		*/
 	}
 
 	@Override

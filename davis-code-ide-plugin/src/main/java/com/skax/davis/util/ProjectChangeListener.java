@@ -8,11 +8,15 @@ import org.eclipse.core.resources.IResourceDelta;
 import org.eclipse.core.resources.IResourceDeltaVisitor;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * 프로젝트 변경사항을 실시간으로 감지하는 리스너
  */
 public class ProjectChangeListener implements IResourceChangeListener {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectChangeListener.class);
 
     private static ProjectChangeListener instance;
     private boolean isListening = false;
@@ -51,7 +55,7 @@ public class ProjectChangeListener implements IResourceChangeListener {
                 IResourceChangeEvent.POST_BUILD
             );
             isListening = true;
-            System.out.println("ProjectChangeListener started");
+            logger.debug("ProjectChangeListener started");
         }
     }
 
@@ -63,7 +67,7 @@ public class ProjectChangeListener implements IResourceChangeListener {
             ResourcesPlugin.getWorkspace().removeResourceChangeListener(this);
             this.callback = null;
             isListening = false;
-            System.out.println("ProjectChangeListener stopped");
+            logger.debug("ProjectChangeListener stopped");
         }
     }
 
@@ -101,7 +105,7 @@ public class ProjectChangeListener implements IResourceChangeListener {
         IResource resource = event.getResource();
         if (resource instanceof IProject) {
             IProject project = (IProject) resource;
-            System.out.println("Project will be deleted: " + project.getName());
+            logger.debug("Project will be deleted: " + project.getName());
             if (callback != null) {
                 callback.onProjectRemoved(project);
             }
@@ -145,14 +149,14 @@ public class ProjectChangeListener implements IResourceChangeListener {
 
             switch (kind) {
                 case IResourceDelta.ADDED:
-                    System.out.println("Project added: " + project.getName());
+                    logger.debug("Project added: " + project.getName());
                     if (callback != null) {
                         callback.onProjectAdded(project);
                     }
                     break;
 
                 case IResourceDelta.REMOVED:
-                    System.out.println("Project removed: " + project.getName());
+                    logger.debug("Project removed: " + project.getName());
                     if (callback != null) {
                         callback.onProjectRemoved(project);
                     }
@@ -167,12 +171,12 @@ public class ProjectChangeListener implements IResourceChangeListener {
         private void handleProjectChanged(IProject project, int flags) {
             if ((flags & IResourceDelta.OPEN) != 0) {
                 if (project.isOpen()) {
-                    System.out.println("Project opened: " + project.getName());
+                    logger.debug("Project opened: " + project.getName());
                     if (callback != null) {
                         callback.onProjectOpened(project);
                     }
                 } else {
-                    System.out.println("Project closed: " + project.getName());
+                    logger.debug("Project closed: " + project.getName());
                     if (callback != null) {
                         callback.onProjectClosed(project);
                     }
@@ -180,14 +184,14 @@ public class ProjectChangeListener implements IResourceChangeListener {
             }
 
             if ((flags & IResourceDelta.DESCRIPTION) != 0) {
-                System.out.println("Project description changed: " + project.getName());
+                logger.debug("Project description changed: " + project.getName());
                 if (callback != null) {
                     callback.onProjectDescriptionChanged(project);
                 }
             }
 
             if ((flags & IResourceDelta.MOVED_FROM) != 0) {
-                System.out.println("Project moved/renamed from: " + project.getName());
+                logger.debug("Project moved/renamed from: " + project.getName());
                 // 이전 이름 정보는 delta.getMovedFromPath()로 가져올 수 있음
                 if (callback != null) {
                     // callback.onProjectRenamed(oldProject, project); // 구현 필요
@@ -195,12 +199,12 @@ public class ProjectChangeListener implements IResourceChangeListener {
             }
 
             if ((flags & IResourceDelta.MOVED_TO) != 0) {
-                System.out.println("Project moved/renamed to: " + project.getName());
+                logger.debug("Project moved/renamed to: " + project.getName());
             }
 
             // 기타 변경사항
             if ((flags & IResourceDelta.CONTENT) != 0) {
-                System.out.println("Project content changed: " + project.getName());
+                logger.debug("Project content changed: " + project.getName());
                 if (callback != null) {
                     callback.onProjectContentChanged(project);
                 }

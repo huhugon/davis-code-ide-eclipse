@@ -32,7 +32,7 @@ DAVIS Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하는
 ```
 davis-code-ide-plugin/
 ├── src/main/java/com/skax/davis/
-│   ├── preference/              # MCP 환경설정
+│   ├── preference/              # 환경설정
 │   ├── ui/
 │   │   ├── chat/               # 채팅 관련 기능
 │   │   │   ├── message/        # 메시지 모델

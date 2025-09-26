@@ -12,8 +12,8 @@ import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IFileEditorInput;
 import org.eclipse.ui.handlers.HandlerUtil;
 import org.eclipse.ui.texteditor.ITextEditor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem.ResourceType;
@@ -72,7 +72,7 @@ public class AddToChatResourceFromEditorHandler extends AbstractHandler {
                 String selectionInfo = (selectionStart != null && selectionEnd != null)
                     ? String.format(" (selection: %d-%d)", selectionStart, selectionEnd)
                     : "";
-                logger.info("Added editor resource to chat: {}{}", item.getDisplayName(), selectionInfo);
+                logger.debug("Added editor resource to chat: {}{}", item.getDisplayName(), selectionInfo);
             }
         } catch (Exception e) {
             logger.error("Error adding editor resource to chat", e);

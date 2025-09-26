@@ -14,11 +14,15 @@ import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.texteditor.ITextEditor;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * 현재 에디터 상태 정보를 추출하는 유틸리티
  */
 public class EditorInfoExtractor {
+
+    private static final Logger logger = LoggerFactory.getLogger(EditorInfoExtractor.class);
 
     public static class Selection {
         public int start_offset;
@@ -142,7 +146,7 @@ public class EditorInfoExtractor {
                     }
                 } catch (Exception e) {
                     // 개별 에디터 처리 실패 시 건너뛰기
-                    System.err.println("Failed to process editor reference: " + e.getMessage());
+                    logger.debug("Failed to process editor reference: " + e.getMessage());
                 }
             }
 
@@ -150,7 +154,7 @@ public class EditorInfoExtractor {
             //extractOpenProjects(info);	// TODO spec제외. 막아둠. open의 의미가 명확해지면...
 
         } catch (Exception e) {
-            System.err.println("Failed to extract editor info: " + e.getMessage());
+            logger.debug("Failed to extract editor info: " + e.getMessage());
         }
 
         return info;
@@ -169,7 +173,7 @@ public class EditorInfoExtractor {
             }
 
         } catch (Exception e) {
-            System.err.println("Failed to extract project info from currentSelectedResource: " + e.getMessage());
+            logger.debug("Failed to extract project info from currentSelectedResource: " + e.getMessage());
         }
 
         return info;
@@ -189,7 +193,7 @@ public class EditorInfoExtractor {
                 }
             }
         } catch (Exception e) {
-            System.err.println("Failed to extract open projects: " + e.getMessage());
+            logger.debug("Failed to extract open projects: " + e.getMessage());
         }
     }
 
@@ -198,17 +202,17 @@ public class EditorInfoExtractor {
      */
     public static void printCurrentEditorInfo() {
         EditorInfo info = extractEditorInfo();
-        System.out.println("=== Current Editor Info ===");
-        System.out.println("Active Editor: " + info.activeEditor);
-        System.out.println("Open Editors (" + info.openEditors.size() + "):");
+        logger.debug("=== Current Editor Info ===");
+        logger.debug("Active Editor: " + info.activeEditor);
+        logger.debug("Open Editors (" + info.openEditors.size() + "):");
         for (int i = 0; i < info.openEditors.size(); i++) {
-            System.out.println("  " + (i + 1) + ". " + info.openEditors.get(i));
+            logger.debug("  " + (i + 1) + ". " + info.openEditors.get(i));
         }
-        System.out.println("Active Project: " + info.activeProject);
-        System.out.println("Open Projects (" + info.openProjects.size() + "):");
+        logger.debug("Active Project: " + info.activeProject);
+        logger.debug("Open Projects (" + info.openProjects.size() + "):");
         for (int i = 0; i < info.openProjects.size(); i++) {
-            System.out.println("  " + (i + 1) + ". " + info.openProjects.get(i));
+            logger.debug("  " + (i + 1) + ". " + info.openProjects.get(i));
         }
-        System.out.println("===========================");
+        logger.debug("===========================");
     }
 }

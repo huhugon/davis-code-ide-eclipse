@@ -45,7 +45,7 @@
     console.error = function() { sendToEclipse('ERROR', arguments); };
     console.debug = function() { sendToEclipse('DEBUG', arguments); };
 
-    console.log('Console redirection to Eclipse initialized');
+    console.info('Console redirection to Eclipse initialized');
 })();
 
 // Performance optimization variables
@@ -225,7 +225,7 @@ function updateMessageContent(messageId, htmlContent) {
         // Replace tool markers with actual tool containers
         replaceToolMarkers(messageElement, toolContainers);
 
-        console.log('✅ Message content updated with', toolContainers.size, 'tool containers positioned by markers');
+        console.debug('✅ Message content updated with', toolContainers.size, 'tool containers positioned by markers');
 
         lastProcessedMessageElement = messageElement;
         debouncedRenderCode();
@@ -632,7 +632,7 @@ function toggleCodeDiffAccordion(messageId) {
 
 // Handle code diff actions
 function openCodeDiff(messageId) {
-    console.log('Opening code diff for message:', messageId);
+    console.info('Opening code diff for message:', messageId);
 
     if (!messageStore.codeDiff) {
         console.error('Code diff message store not found');
@@ -658,7 +658,7 @@ function openCodeDiff(messageId) {
 }
 
 function openCodeDiffExt(messageId) {
-    console.log('Opening code diff-ext for message:', messageId);
+    console.info('Opening code diff-ext for message:', messageId);
 
     if (!messageStore.codeDiff) {
         console.error('Code diff message store not found');
@@ -914,7 +914,7 @@ function showResourcePopup() {
 }
 
 function closeResourcePopup() {
-    console.log('=== closeResourcePopup function called ===');
+    console.debug('=== closeResourcePopup function called ===');
     document.getElementById('resourceOverlay').style.display = 'none';
 }
 
@@ -991,25 +991,25 @@ function updateFileButtonState() {
 
 // 백엔드에서 호출되는 실시간 업데이트 함수들
 function updateFileButtonStateFromBackend() {
-    console.log('updateFileButtonStateFromBackend called');
+    console.debug('updateFileButtonStateFromBackend called');
     try {
         const resourcesJson = getResourceList();
         currentResources = JSON.parse(resourcesJson) || [];
         updateFileButtonState();
-        console.log('File button state updated from backend, resources count:', currentResources.length);
+        console.debug('File button state updated from backend, resources count:', currentResources.length);
     } catch (error) {
         console.error('Failed to update file button state from backend:', error);
     }
 }
 
 function refreshResourcePopupIfOpen() {
-    console.log('refreshResourcePopupIfOpen called');
+    console.debug('refreshResourcePopupIfOpen called');
     const resourceOverlay = document.getElementById('resourceOverlay');
     if (resourceOverlay && resourceOverlay.style.display === 'block') {
-        console.log('Resource popup is open, refreshing...');
+        console.debug('Resource popup is open, refreshing...');
         loadResources();
     } else {
-        console.log('Resource popup is not open, skipping refresh');
+        console.debug('Resource popup is not open, skipping refresh');
     }
 }
 
@@ -1029,9 +1029,9 @@ function showResourceDetail(index) {
             <div class="detail-value">${resource.selectionStart}~${resource.selectionEnd} (${selectionLength})</div>
         </div>
         `;
-        console.log('Resource has selection:', resource.name, 'start:', resource.selectionStart, 'end:', resource.selectionEnd);
+        console.debug('Resource has selection:', resource.name, 'start:', resource.selectionStart, 'end:', resource.selectionEnd);
     } else {
-        console.log('Resource has no selection:', resource.name);
+        console.debug('Resource has no selection:', resource.name);
     }
 
     detailContent.innerHTML = `
@@ -1074,7 +1074,7 @@ function deleteResource(index) {
                 // 즉시 UI 업데이트
                 currentResources.splice(index, 1);
                 renderResourceList();
-                console.log('Resource deleted successfully and UI updated');
+                console.debug('Resource deleted successfully and UI updated');
             } else {
                 alert('리소스 삭제에 실패했습니다.');
             }
@@ -1087,41 +1087,41 @@ function deleteResource(index) {
 
 // 전체 삭제
 function clearAllResources() {
-    console.log('=== clearAllResources function called ===');
-    console.log('currentResources.length:', currentResources.length);
+    console.debug('=== clearAllResources function called ===');
+    console.debug('currentResources.length:', currentResources.length);
 
     if (currentResources.length === 0) {
-        console.log('No resources to clear');
+        console.debug('No resources to clear');
         alert('삭제할 리소스가 없습니다.');
         return;
     }
 
     if (confirm(`모든 리소스 ${currentResources.length}개를 삭제하시겠습니까?`)) {
         try {
-            console.log('User confirmed deletion, calling clearAllResourceList...');
+            console.debug('User confirmed deletion, calling clearAllResourceList...');
 
             // 먼저 UI를 즉시 업데이트해보자
             currentResources = [];
             renderResourceList();
-            console.log('UI updated first');
+            console.debug('UI updated first');
 
             // 그 다음 백엔드 호출
             const success = clearAllResourceList();
-            console.log('clearAllResourceList result:', success);
+            console.debug('clearAllResourceList result:', success);
 
             if (!success) {
                 console.error('clearAllResourceList returned false');
                 // 실패시 UI 복원은 일단 생략
                 alert('전체 삭제에 실패했습니다.');
             } else {
-                console.log('Resources cleared successfully');
+                console.debug('Resources cleared successfully');
             }
         } catch (error) {
             console.error('Failed to clear all resources:', error);
             alert('전체 삭제에 실패했습니다: ' + error.message);
         }
     } else {
-        console.log('User cancelled deletion');
+        console.debug('User cancelled deletion');
     }
 }
 
@@ -1204,7 +1204,7 @@ function updateSelectedResource(resourceName, resourcePath) {
             addSelectedResourceToList(resourcePath);
         };
 
-        console.log('Updated selected resource display:', resourceName);
+        console.debug('Updated selected resource display:', resourceName);
     }
 }
 
@@ -1215,7 +1215,7 @@ function clearSelectedResource() {
         selectedResourceElement.title = '';
         selectedResourceElement.classList.remove('visible');
         selectedResourceElement.onclick = null;
-        console.log('Cleared selected resource display');
+        console.debug('Cleared selected resource display');
     }
 }
 
@@ -1223,7 +1223,7 @@ function openResourceInEditor(resourcePath) {
     // Call Java function to open resource in editor
     if (typeof openFileInEditor === 'function') {
         openFileInEditor(resourcePath);
-        console.log('Opening resource in editor:', resourcePath);
+        console.info('Opening resource in editor:', resourcePath);
 
         // Show brief feedback
         const selectedResourceElement = document.getElementById('selected-resource');
@@ -1250,7 +1250,7 @@ function addSelectedResourceToList(resourcePath) {
     // Call Java function to add resource to list
     if (typeof addResourceByPath === 'function') {
         addResourceByPath(resourcePath);
-        console.log('Adding resource to list:', resourcePath);
+        console.debug('Adding resource to list:', resourcePath);
 
         // Show brief feedback
         const selectedResourceElement = document.getElementById('selected-resource');
@@ -1275,7 +1275,7 @@ function addSelectedResourceToList(resourcePath) {
 
 // Inline tool functions for new WebSocket protocol
 function addInlineToolStart(messageId, toolCallId, toolName, query) {
-    console.log('🔧 addInlineToolStart called:', {
+    console.debug('🔧 addInlineToolStart called:', {
         messageId: messageId,
         toolCallId: toolCallId,
         toolName: toolName,
@@ -1290,12 +1290,12 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
 
     if (!messageElement) {
         console.error('❌ Message element not found:', messageId);
-        console.log('Tried IDs:', ['message-' + messageId, messageId]);
-        console.log('Available elements with IDs:', Array.from(document.querySelectorAll('[id]')).map(el => el.id));
+        console.debug('Tried IDs:', ['message-' + messageId, messageId]);
+        console.debug('Available elements with IDs:', Array.from(document.querySelectorAll('[id]')).map(el => el.id));
         return;
     }
 
-    console.log('✅ Message element found:', messageElement);
+    console.debug('✅ Message element found:', messageElement);
 
     // Create tool container
     const toolContainer = document.createElement('div');
@@ -1326,13 +1326,13 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     // Look for the marker in the message and replace it, or append at the end
     const marker = findAndReplaceToolMarker(messageElement, toolCallId, toolContainer);
     if (!marker) {
-        console.log('📍 No marker found, appending tool at end of message');
+        console.debug('📍 No marker found, appending tool at end of message');
         messageElement.appendChild(toolContainer);
     } else {
-        console.log('📍 Tool positioned at marker location');
+        console.debug('📍 Tool positioned at marker location');
     }
 
-    console.log('✅ Tool element added successfully');
+    console.debug('✅ Tool element added successfully');
 }
 
 // Toggle tool accordion
@@ -1352,13 +1352,13 @@ function toggleToolAccordion(toolCallId) {
         toolContent.classList.remove('collapsed');
         accordionIcon.classList.add('expanded');
         accordionIcon.textContent = '▼';
-        console.log('🔽 Tool expanded:', toolCallId);
+        console.debug('🔽 Tool expanded:', toolCallId);
     } else {
         // Collapse
         toolContent.classList.add('collapsed');
         accordionIcon.classList.remove('expanded');
         accordionIcon.textContent = '▶';
-        console.log('🔼 Tool collapsed:', toolCallId);
+        console.debug('🔼 Tool collapsed:', toolCallId);
     }
 }
 
@@ -1383,7 +1383,7 @@ function findAndReplaceToolMarker(messageElement, toolCallId, toolContainer) {
 }
 
 function updateInlineToolResult(messageId, toolCallId, result, success) {
-    console.log('🔄 updateInlineToolResult called:', {
+    console.debug('🔄 updateInlineToolResult called:', {
         messageId: messageId,
         toolCallId: toolCallId,
         result: result,
@@ -1417,21 +1417,21 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
         return;
     }
 
-    console.log('✅ Tool element found/created:', toolElement);
+    console.debug('✅ Tool element found/created:', toolElement);
 
     // Update status
     const statusElement = toolElement.querySelector('.tool-status');
     if (statusElement) {
         statusElement.textContent = success ? '완료' : '실패';
         statusElement.className = success ? 'tool-status success' : 'tool-status error';
-        console.log('✅ Status updated:', statusElement.textContent);
+        console.debug('✅ Status updated:', statusElement.textContent);
     }
 
     // Update result
     const resultElement = toolElement.querySelector('.tool-result');
     if (resultElement) {
         resultElement.textContent = result || (success ? '작업이 완료되었습니다.' : '작업이 실패했습니다.');
-        console.log('✅ Result updated:', resultElement.textContent);
+        console.debug('✅ Result updated:', resultElement.textContent);
     }
 }
 
@@ -1440,7 +1440,7 @@ function showCancelButton() {
     const cancelBtn = document.getElementById('cancel-btn');
     if (cancelBtn) {
         cancelBtn.style.display = 'inline-block';
-        console.log('Cancel button shown');
+        console.debug('Cancel button shown');
     }
 }
 
@@ -1448,7 +1448,7 @@ function hideCancelButton() {
     const cancelBtn = document.getElementById('cancel-btn');
     if (cancelBtn) {
         cancelBtn.style.display = 'none';
-        console.log('Cancel button hidden');
+        console.debug('Cancel button hidden');
     }
 }
 
@@ -1457,7 +1457,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const cancelBtn = document.getElementById('cancel-btn');
     if (cancelBtn) {
         cancelBtn.addEventListener('click', function() {
-            console.log('Cancel button clicked');
+            console.debug('Cancel button clicked');
             if (typeof davisCancelStream === 'function') {
                 davisCancelStream();
             } else {

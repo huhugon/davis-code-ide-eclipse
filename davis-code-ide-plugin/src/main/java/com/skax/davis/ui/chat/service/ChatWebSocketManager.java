@@ -11,8 +11,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import org.eclipse.core.resources.IProject;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.google.gson.Gson;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
@@ -202,7 +202,7 @@ public class ChatWebSocketManager {
 
     private void sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
-            logger.info("메시지 전송: {}", rawMessage);
+            //logger.info("메시지 전송: {}", rawMessage);
             if(TRACE_DATA) logger.debug("[rawSendMessage] {}", rawMessage);
             client.send(rawMessage);
         }

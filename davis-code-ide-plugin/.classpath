@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<classpath>
+	<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-21">
+		<attributes>
+			<attribute name="module" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="con" path="org.eclipse.pde.core.requiredPlugins"/>
+	<classpathentry kind="src" path="src/main/resources"/>
+	<classpathentry kind="src" path="src/main/java"/>
+	<classpathentry kind="lib" path="lib/Java-WebSocket-1.5.3.jar"/>
+	<classpathentry kind="lib" path="lib/logback-classic-1.5.18.jar"/>
+	<classpathentry kind="lib" path="lib/logback-core-1.5.18.jar"/>
+	<classpathentry kind="lib" path="lib/slf4j-api-2.0.17.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/annotations-24.0.1.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-ext-emoji-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-ext-gfm-strikethrough-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-ext-ins-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-ext-superscript-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-ext-tables-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-ext-wikilink-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-html2md-converter-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-jira-converter-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-ast-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-builder-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-collection-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-data-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-dependency-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-format-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-html-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-misc-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-options-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-sequence-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-visitor-0.64.8.jar"/>
+	<classpathentry kind="lib" path="lib/flexmark/jsoup-1.15.4.jar"/>
+	<classpathentry kind="output" path="bin"/>
+</classpath>

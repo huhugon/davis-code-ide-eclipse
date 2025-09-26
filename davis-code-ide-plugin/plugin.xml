@@ -152,11 +152,11 @@
    <!-- Preference Pages -->
    <extension
          point="org.eclipse.ui.preferencePages">
-      <!--<page
+      <page
             class="com.skax.davis.ui.preference.DavisPreferencePage"
             id="com.skax.davis.ui.preference.DavisPreferencePage"
             name="DAVIS Code">
-      </page>-->
+      </page>
       <!--<page
             category="com.skax.davis.ui.preference.DavisPreferencePage"
             class="com.skax.davis.preference.McpPreferencePage"
@@ -168,9 +168,9 @@
    <!-- Preference Initializer -->
    <extension
          point="org.eclipse.core.runtime.preferences">
-      <!--<initializer
+      <initializer
             class="com.skax.davis.ui.preference.DavisPreferenceInitializer">
-      </initializer>-->
+      </initializer>
      <!-- <initializer
             class="com.skax.davis.preference.McpPreferenceInitializer">
       </initializer>-->

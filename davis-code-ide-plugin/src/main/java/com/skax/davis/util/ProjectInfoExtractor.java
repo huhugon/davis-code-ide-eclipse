@@ -13,8 +13,12 @@ import org.eclipse.jdt.core.IClasspathEntry;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.jdt.core.JavaModelException;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 public class ProjectInfoExtractor {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectInfoExtractor.class);
 
     public static class ProjectInfo {
         public String name;
@@ -179,10 +183,10 @@ public class ProjectInfoExtractor {
     public static void printAllProjectsInfo() {
         List<ProjectInfo> projects = getAllProjectsInfo();
 
-        System.out.println("=== Workspace Projects Info ===");
+        logger.debug("=== Workspace Projects Info ===");
         for (ProjectInfo project : projects) {
-            System.out.println(project.toString());
-            System.out.println("---");
+            logger.debug(project.toString());
+            logger.debug("---");
         }
     }
 
@@ -193,10 +197,10 @@ public class ProjectInfoExtractor {
         ProjectInfo info = getProjectInfo(projectName);
 
         if (info != null) {
-            System.out.println("=== Project Info: " + projectName + " ===");
-            System.out.println(info.toString());
+            logger.debug("=== Project Info: " + projectName + " ===");
+            logger.debug(info.toString());
         } else {
-            System.out.println("Project not found: " + projectName);
+            logger.debug("Project not found: " + projectName);
         }
     }
 }

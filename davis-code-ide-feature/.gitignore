@@ -1,6 +1,6 @@
 # Eclipse-specific
-.project
-.classpath
+#.project
+#.classpath
 .settings/
 bin/
 target/

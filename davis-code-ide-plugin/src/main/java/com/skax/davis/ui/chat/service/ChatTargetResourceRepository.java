@@ -4,8 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 
@@ -55,7 +55,7 @@ public class ChatTargetResourceRepository {
             String selectionInfo = (resource.getSelectionStart() != null && resource.getSelectionEnd() != null)
                 ? String.format(" (selection updated: %d-%d)", resource.getSelectionStart(), resource.getSelectionEnd())
                 : " (selection cleared)";
-            logger.info("Updated resource: {}{}", existingResource.getDisplayName(), selectionInfo);
+            logger.debug("Updated resource: {}{}", existingResource.getDisplayName(), selectionInfo);
             notifyResourceAdded(existingResource); // 업데이트도 추가 이벤트로 처리
         } else {
             // Add new resource
@@ -63,7 +63,7 @@ public class ChatTargetResourceRepository {
             String selectionInfo = (resource.getSelectionStart() != null && resource.getSelectionEnd() != null)
                 ? String.format(" (selection: %d-%d)", resource.getSelectionStart(), resource.getSelectionEnd())
                 : "";
-            logger.info("Added new resource: {}{}", resource.getDisplayName(), selectionInfo);
+            logger.debug("Added new resource: {}{}", resource.getDisplayName(), selectionInfo);
             notifyResourceAdded(resource);
         }
     }
@@ -78,7 +78,7 @@ public class ChatTargetResourceRepository {
 
         boolean removed = resources.remove(resource);
         if (removed) {
-            logger.info("Removed resource: {}", resource.getDisplayName());
+            logger.debug("Removed resource: {}", resource.getDisplayName());
             notifyResourceRemoved(resource);
         }
         return removed;
@@ -126,7 +126,7 @@ public class ChatTargetResourceRepository {
     public void clearAllResources() {
         int count = resources.size();
         resources.clear();
-        logger.info("Cleared {} resources", count);
+        logger.debug("Cleared {} resources", count);
         notifyResourcesCleared();
     }
 

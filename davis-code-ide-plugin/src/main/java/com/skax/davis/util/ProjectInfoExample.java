@@ -9,11 +9,15 @@ import org.eclipse.jface.action.IAction;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.IWorkbenchWindowActionDelegate;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * 프로젝트 정보 추출 사용 예제
  */
 public class ProjectInfoExample implements IWorkbenchWindowActionDelegate {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectInfoExample.class);
 
     @Override
     public void run(IAction action) {
@@ -31,13 +35,13 @@ public class ProjectInfoExample implements IWorkbenchWindowActionDelegate {
      * 모든 프로젝트 정보 출력
      */
     private void printAllProjects() {
-        System.out.println("=== All Projects in Workspace ===");
+        logger.debug("=== All Projects in Workspace ===");
 
         List<ProjectInfoExtractor.ProjectInfo> projects = ProjectInfoExtractor.getAllProjectsInfo();
 
         for (ProjectInfoExtractor.ProjectInfo project : projects) {
-            System.out.println(project.toString());
-            System.out.println("----------------------------------------");
+            logger.debug(project.toString());
+            logger.debug("----------------------------------------");
         }
     }
 
@@ -45,14 +49,14 @@ public class ProjectInfoExample implements IWorkbenchWindowActionDelegate {
      * 특정 프로젝트 정보 출력
      */
     private void printSpecificProject(String projectName) {
-        System.out.println("=== Specific Project: " + projectName + " ===");
+        logger.debug("=== Specific Project: " + projectName + " ===");
 
         ProjectInfoExtractor.ProjectInfo info = ProjectInfoExtractor.getProjectInfo(projectName);
 
         if (info != null) {
-            System.out.println(info.toString());
+            logger.debug(info.toString());
         } else {
-            System.out.println("Project not found: " + projectName);
+            logger.debug("Project not found: " + projectName);
         }
     }
 
@@ -60,36 +64,36 @@ public class ProjectInfoExample implements IWorkbenchWindowActionDelegate {
      * JSON 형태로 프로젝트 정보 출력
      */
     private void exportToJson() {
-        System.out.println("=== Projects Info in JSON Format ===");
+        logger.debug("=== Projects Info in JSON Format ===");
 
         List<ProjectInfoExtractor.ProjectInfo> projects = ProjectInfoExtractor.getAllProjectsInfo();
 
-        System.out.println("{");
-        System.out.println("  \"projects\": [");
+        logger.debug("{");
+        logger.debug("  \"projects\": [");
 
         for (int i = 0; i < projects.size(); i++) {
             ProjectInfoExtractor.ProjectInfo project = projects.get(i);
 
-            System.out.println("    {");
-            System.out.println("      \"name\": \"" + project.name + "\",");
-            System.out.println("      \"isOpen\": " + project.isOpen + ",");
-            System.out.println("      \"isJavaProject\": " + project.isJavaProject + ",");
-            System.out.println("      \"natures\": [" + arrayToJsonArray(project.natures) + "],");
-            System.out.println("      \"buildCommands\": [" + arrayToJsonArray(project.buildCommands) + "],");
-            System.out.println("      \"sourcePaths\": [" + listToJsonArray(project.sourcePaths) + "],");
-            System.out.println("      \"libraryPaths\": [" + listToJsonArray(project.libraryPaths) + "],");
-            System.out.println("      \"outputPath\": \"" + (project.outputPath != null ? project.outputPath : "") + "\"");
+            logger.debug("    {");
+            logger.debug("      \"name\": \"" + project.name + "\",");
+            logger.debug("      \"isOpen\": " + project.isOpen + ",");
+            logger.debug("      \"isJavaProject\": " + project.isJavaProject + ",");
+            logger.debug("      \"natures\": [" + arrayToJsonArray(project.natures) + "],");
+            logger.debug("      \"buildCommands\": [" + arrayToJsonArray(project.buildCommands) + "],");
+            logger.debug("      \"sourcePaths\": [" + listToJsonArray(project.sourcePaths) + "],");
+            logger.debug("      \"libraryPaths\": [" + listToJsonArray(project.libraryPaths) + "],");
+            logger.debug("      \"outputPath\": \"" + (project.outputPath != null ? project.outputPath : "") + "\"");
             System.out.print("    }");
 
             if (i < projects.size() - 1) {
-                System.out.println(",");
+                logger.debug(",");
             } else {
-                System.out.println();
+                logger.debug("");
             }
         }
 
-        System.out.println("  ]");
-        System.out.println("}");
+        logger.debug("  ]");
+        logger.debug("}");
     }
 
     /**
@@ -121,11 +125,11 @@ public class ProjectInfoExample implements IWorkbenchWindowActionDelegate {
             }
         }
 
-        System.out.println("=== Workspace Statistics ===");
-        System.out.println("Total Projects: " + totalProjects);
-        System.out.println("Open Projects: " + openProjects);
-        System.out.println("Java Projects: " + javaProjects);
-        System.out.println("Plugin Projects: " + pluginProjects);
+        logger.debug("=== Workspace Statistics ===");
+        logger.debug("Total Projects: " + totalProjects);
+        logger.debug("Open Projects: " + openProjects);
+        logger.debug("Java Projects: " + javaProjects);
+        logger.debug("Plugin Projects: " + pluginProjects);
     }
 
     private String arrayToJsonArray(String[] array) {

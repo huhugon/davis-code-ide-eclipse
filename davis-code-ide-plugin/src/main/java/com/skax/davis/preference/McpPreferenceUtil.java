@@ -11,9 +11,12 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import com.skax.davis.preference.McpPreferencePage.McpServerInfo;
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 public class McpPreferenceUtil {
 
+	private static final Logger logger = LoggerFactory.getLogger(McpPreferenceUtil.class);
 	private static IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
 
 	/**
@@ -63,9 +66,9 @@ public class McpPreferenceUtil {
 			}
 
 		} catch (JsonSyntaxException e) {
-			System.err.println("MCP JSON Syntax Exception: " + e.getMessage());
+			logger.warn("MCP JSON Syntax Exception: " + e.getMessage());
 		} catch (Exception e) {
-			System.err.println("MCP Exception: " + e.getMessage());
+			logger.warn("MCP Exception: " + e.getMessage());
 		}
 
 		return mcpServers;

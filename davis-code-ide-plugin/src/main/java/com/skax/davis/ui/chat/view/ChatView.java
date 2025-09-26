@@ -28,6 +28,8 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.ITextSelection;
+import org.eclipse.swt.widgets.Menu;
+import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.jface.text.TextSelection;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
@@ -57,8 +59,8 @@ import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.part.FileEditorInput;
 import org.eclipse.ui.part.ViewPart;
 import org.eclipse.ui.texteditor.ITextEditor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.message.NotifyMessage;
@@ -107,6 +109,10 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	private long streamStartTime = 0;
 	private static final long STREAM_TIMEOUT = 30000; // 30초 타임아웃
 	private static final long CANCEL_BUTTON_DELAY = 20000; // 20초 후 취소 버튼 표시
+
+	// Message input history
+	private static final int MAX_HISTORY_SIZE = 5;
+	private java.util.List<String> messageHistory = new java.util.ArrayList<>();
 
 	// Tool message tracking
 	private java.util.Map<String, String> toolMessageIds = new java.util.HashMap<>();
@@ -436,6 +442,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		this.inputArea.setMessage("메시지를 입력하세요...");
 		this.inputArea.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
 
+		// Add message history context menu
+		createMessageHistoryMenu(this.inputArea);
+
 		// Add key listener for Enter to send
 		this.inputArea.addTraverseListener(new TraverseListener() {
 			@Override
@@ -450,6 +459,63 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		});
 
 		// Send button is now in the status area (HTML), no longer needed here
+	}
+
+	/**
+	 * Create message history context menu for input area
+	 */
+	private void createMessageHistoryMenu(Text inputText) {
+		Menu contextMenu = new Menu(inputText);
+		inputText.setMenu(contextMenu);
+
+		// Add menu items when the menu is about to show
+		contextMenu.addMenuListener(new org.eclipse.swt.events.MenuListener() {
+			@Override
+			public void menuShown(org.eclipse.swt.events.MenuEvent e) {
+				// Clear existing items
+				for (MenuItem item : contextMenu.getItems()) {
+					item.dispose();
+				}
+
+				// Add message history items
+				if (messageHistory.isEmpty()) {
+					MenuItem noHistoryItem = new MenuItem(contextMenu, SWT.NONE);
+					noHistoryItem.setText("히스토리 없음");
+					noHistoryItem.setEnabled(false);
+				} else {
+					// Add header
+					MenuItem headerItem = new MenuItem(contextMenu, SWT.NONE);
+					headerItem.setText("최근 메시지");
+					headerItem.setEnabled(false);
+
+					new MenuItem(contextMenu, SWT.SEPARATOR);
+
+					// Add history items
+					for (String message : messageHistory) {
+						MenuItem historyItem = new MenuItem(contextMenu, SWT.NONE);
+						String displayText = message.length() > 50 ?
+							message.substring(0, 47) + "..." : message;
+						historyItem.setText(displayText);
+						historyItem.setToolTipText(message);
+
+						historyItem.addSelectionListener(new org.eclipse.swt.events.SelectionAdapter() {
+							@Override
+							public void widgetSelected(org.eclipse.swt.events.SelectionEvent e) {
+								// Set the message in input area
+								inputText.setText(message);
+								inputText.setFocus();
+								inputText.setSelection(message.length());
+							}
+						});
+					}
+				}
+			}
+
+			@Override
+			public void menuHidden(org.eclipse.swt.events.MenuEvent e) {
+				// No action needed
+			}
+		});
 	}
 
 	/*
@@ -506,6 +572,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 	private void handleSendMessage(String message) {
 		if (this.websocketManager != null) {
+			// Add message to history
+			addToMessageHistory(message);
+
 			String turnId = UUID.randomUUID().toString();
 			this.turnId = turnId;
 			this.isProcessingMessage = true;  // 메시지 처리 시작
@@ -527,6 +596,41 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				requestToTurnMapping.put(reqId, turnId);
 			}
 		}
+	}
+
+	/**
+	 * Add message to history (keep only recent 5 messages)
+	 */
+	private void addToMessageHistory(String message) {
+		if (message == null || message.trim().isEmpty()) {
+			return;
+		}
+
+		// Remove if already exists to avoid duplicates
+		messageHistory.remove(message);
+
+		// Add to the beginning
+		messageHistory.add(0, message);
+
+		// Keep only the most recent MAX_HISTORY_SIZE messages
+		if (messageHistory.size() > MAX_HISTORY_SIZE) {
+			messageHistory.remove(messageHistory.size() - 1);
+		}
+	}
+
+	/**
+	 * Get message history for JavaScript
+	 */
+	private String getMessageHistoryAsJson() {
+		StringBuilder json = new StringBuilder("[");
+		for (int i = 0; i < messageHistory.size(); i++) {
+			if (i > 0) {
+				json.append(",");
+			}
+			json.append("\"").append(escapeForJavaScript(messageHistory.get(i))).append("\"");
+		}
+		json.append("]");
+		return json.toString();
 	}
 
 	private void appendUserMessage(String messageId, String message) {
@@ -580,13 +684,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					script = "const sendBtn = document.getElementById('send-btn'); " +
 							"if (sendBtn) { " +
 							"sendBtn.disabled = false; " +
-							"console.log('Send button enabled'); " +
+							"console.debug('Send button enabled'); " +
 							"}";
 				} else {
 					script = "const sendBtn = document.getElementById('send-btn'); " +
 							"if (sendBtn) { " +
 							"sendBtn.disabled = true; " +
-							"console.log('Send button disabled'); " +
+							"console.debug('Send button disabled'); " +
 							"}";
 				}
 				this.browser.execute(script);
@@ -882,7 +986,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		this.websocketManager.testMessage(systemConnectedMsg);
 		this.websocketManager.testMessage(workspaceStateMsg);
 
-		logger.info("All NEW SPEC test messages sent successfully!");
+		logger.debug("All NEW SPEC test messages sent successfully!");
 		
 		/*********************************/
 	}
@@ -1055,22 +1159,22 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				// Always generate toolCallId if empty
 				if (toolCallId.isEmpty()) {
 					toolCallId = "tool_" + System.currentTimeMillis() + "_" + toolName.hashCode();
-					logger.info("📝 Generated toolCallId: {}", toolCallId);
+					logger.debug("📝 Generated toolCallId: {}", toolCallId);
 				}
 
-				logger.info("🔧 Processing TOOL_CALL: toolName={}, status={}, toolCallId={}, replyTo={}",
+				logger.debug("🔧 Processing TOOL_CALL: toolName={}, status={}, toolCallId={}, replyTo={}",
 					toolName, status, toolCallId, replyTo);
 
 				// Determine which message this tool belongs to based on replyTo
 				String targetTurnId = null;
 				if (replyTo != null) {
 					targetTurnId = requestToTurnMapping.get(replyTo);
-					logger.info("📍 Found targetTurnId from replyTo mapping: {} -> {}", replyTo, targetTurnId);
+					logger.debug("📍 Found targetTurnId from replyTo mapping: {} -> {}", replyTo, targetTurnId);
 				}
 				// Fallback to current turnId if replyTo mapping not found
 				if (targetTurnId == null) {
 					targetTurnId = this.turnId;
-					logger.info("📍 Using fallback turnId: {}", targetTurnId);
+					logger.debug("📍 Using fallback turnId: {}", targetTurnId);
 				}
 
 				if ("start".equalsIgnoreCase(status)) {
@@ -1078,7 +1182,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					String marker = "<!--TOOL:" + toolCallId + "-->";
 					if (this.currentAiMessage != null) {
 						this.currentAiMessage.append(marker);
-						logger.info("📌 Inserted tool marker: {}", marker);
+						logger.debug("📌 Inserted tool marker: {}", marker);
 					}
 
 					// Use the generated or existing toolCallId
@@ -1095,7 +1199,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							escapeForJavaScript(toolName),
 							escapeForJavaScript(query)
 						);
-						logger.info("🔧 Executing tool start script: {}", toolStartScript);
+						logger.debug("🔧 Executing tool start script: {}", toolStartScript);
 						this.browser.execute(toolStartScript);
 					}, this.browser);
 
@@ -1174,7 +1278,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 								escapeForJavaScript(finalResult),
 								finalSuccess
 							);
-							logger.info("🔄 Executing tool end script: {}", toolEndScript);
+							logger.debug("🔄 Executing tool end script: {}", toolEndScript);
 							this.browser.execute(toolEndScript);
 						}, this.browser);
 
@@ -1218,7 +1322,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 * Reset UI state when reconnection is successful
 	 */
 	private void resetUIStateForReconnection() {
-		logger.info("Resetting UI state for successful reconnection");
+		logger.debug("Resetting UI state for successful reconnection");
 
 		// Reset message processing state
 		this.isProcessingMessage = false;
@@ -1244,7 +1348,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		this.lastUpdateTime = 0;
 		this.streamStartTime = 0;
 
-		logger.info("UI state reset completed for reconnection");
+		logger.debug("UI state reset completed for reconnection");
 	}
 
 	@Override
@@ -1274,9 +1378,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			// Copy to clipboard
 			Display.getDefault().asyncExec(() -> {
 				try {
-					logger.info("asyncExec ::: executeFirstJobAfterConnected() execute...");
+					logger.debug("asyncExec ::: executeFirstJobAfterConnected() execute...");
 					executeFirstJobAfterConnected();
-					logger.info("asyncExec ::: executeFirstJobAfterConnected() executed...");
+					logger.debug("asyncExec ::: executeFirstJobAfterConnected() executed...");
 					
 				} catch (Exception e) {
 					logger.error("asyncExec ::: executeFirstJobAfterConnected()", e);
@@ -1437,7 +1541,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		public Object function(Object[] arguments) {
 			if (arguments.length > 0 && arguments[0] instanceof String) {
 				String codeBlock = (String) arguments[0];
-
+				logger.debug("codeBlock: {}", codeBlock);
 				// Copy to clipboard
 				Display.getDefault().asyncExec(() -> {
 					try {
@@ -1445,7 +1549,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						TextTransfer textTransfer = TextTransfer.getInstance();
 						clipboard.setContents(new Object[] { codeBlock }, new Transfer[] { textTransfer });
 						clipboard.dispose();
-						logger.info("Code copied to clipboard");
+						logger.debug("Code copied to clipboard");
 					} catch (Exception e) {
 						logger.error("Error copying code to clipboard", e);
 					}
@@ -1495,7 +1599,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 										// Move cursor to end of inserted text
 										selectionProvider.setSelection(new TextSelection(insertOffset, 0));
 
-										logger.info("Code inserted into editor");
+										logger.debug("Code inserted into editor");
 									} catch (BadLocationException e) {
 										logger.error("Error inserting code at location", e);
 									}
@@ -1662,7 +1766,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							isProcessingCompareQueue = false;
 							// Process next item in queue
 							if (!compareEditorQueue.isEmpty()) {
-								logger.info("Processing next item in queue (remaining: " + compareEditorQueue.size() + ")");
+								logger.debug("Processing next item in queue (remaining: " + compareEditorQueue.size() + ")");
 								processCompareEditorQueue();
 							}
 						});
@@ -1774,7 +1878,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 */
 	private FileInfo getFileInfoFromResourcePath(String resourcePath) {
 		try {
-			logger.info("Attempting to find resource from path: {}", resourcePath);
+			logger.debug("Attempting to find resource from path: {}", resourcePath);
 
 			// Convert Windows path to workspace resource
 			IFile file = findFileFromAbsolutePath(resourcePath);
@@ -1850,12 +1954,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						// Get the file within project
 						IFile file = project.getFile(relativePath);
 						if (file.exists()) {
-							logger.info("Found file in project {}: {}", project.getName(), relativePath);
+							logger.debug("Found file in project {}: {}", project.getName(), relativePath);
 							return file;
 						}
 					}
 				} catch (Exception e) {
-					logger.debug("Error checking project {}: {}", project.getName(), e.getMessage());
+					logger.warn("Error checking project {}: {}", project.getName(), e.getMessage());
 				}
 			}
 
@@ -1903,7 +2007,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							relativePath = relativePath.substring(1);
 						}
 
-						logger.info("Found matching project: {}, relative path: {}", project.getName(), relativePath);
+						logger.debug("Found matching project: {}, relative path: {}", project.getName(), relativePath);
 
 						// Get the file within project
 						file = project.getFile(relativePath);
@@ -1937,7 +2041,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 									projectRelativePath.append(segments[i]);
 								}
 								file = project.getFile(projectRelativePath.toString());
-								logger.info("Created file reference in project: {} with path: {}",
+								logger.debug("Created file reference in project: {} with path: {}",
 									project.getName(), projectRelativePath.toString());
 							}
 						}
@@ -1975,9 +2079,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				if (!file.exists()) {
 					// Create empty file - the AI code will be shown in diff as additions
 					file.create(new java.io.ByteArrayInputStream("".getBytes()), true, null);
-					logger.info("Created new empty file for diff: {}", file.getFullPath());
+					logger.debug("Created new empty file for diff: {}", file.getFullPath());
 				} else {
-					logger.info("File already exists, will use for diff: {}", file.getFullPath());
+					logger.debug("File already exists, will use for diff: {}", file.getFullPath());
 				}
 
 				return file;
@@ -2048,7 +2152,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 */
 	private IFile getVirtualFileReference(String resourcePath) {
 		try {
-			logger.info("Getting virtual file reference for: {}", resourcePath);
+			logger.debug("Getting virtual file reference for: {}", resourcePath);
 
 			// Normalize the path (handle different separators)
 			String normalizedPath = resourcePath.replace('\\', '/');
@@ -2137,7 +2241,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				createParentFolders((org.eclipse.core.resources.IFolder) parent);
 			}
 			folder.create(true, true, null);
-			logger.info("Created folder: {}", folder.getFullPath());
+			logger.debug("Created folder: {}", folder.getFullPath());
 		}
 	}
 
@@ -2263,7 +2367,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						}
 					} catch (BadLocationException e) {
 						// Log error but don't fail
-						System.err.println("Failed to update editor content: " + e.getMessage());
+						logger.warn("Failed to update editor content: " + e.getMessage());
 					}
 				});
 			}
@@ -2285,7 +2389,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				createParentFoldersStatic((IFolder) parent);
 			}
 			folder.create(true, true, null);
-			logger.info("Created folder: {}", folder.getFullPath());
+			logger.debug("Created folder: {}", folder.getFullPath());
 		}
 	}
 
@@ -2343,7 +2447,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 								createParentFoldersStatic((IFolder) parent);
 							}
 							file.create(inputStream, true, null);
-							logger.info("Created new file on save: {}", file.getFullPath());
+							logger.debug("Created new file on save: {}", file.getFullPath());
 						} else {
 							// 옵션 1 또는 파일이 이미 존재: Update existing file
 							file.setContents(inputStream, true, true, null);
@@ -2355,10 +2459,10 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							IDE.openEditor(page, file);
 						} catch (Exception e) {
 							// Don't fail if we can't open editor
-							System.err.println("Could not open editor for file: " + e.getMessage());
+							logger.warn("Could not open editor for file: " + e.getMessage());
 						}
 					} catch (Exception e) {
-						System.err.println("Failed to update file content: " + e.getMessage());
+						logger.warn("Failed to update file content: " + e.getMessage());
 					}
 				});
 			}
@@ -2401,7 +2505,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				config.setLeftEditable(this.left instanceof IEditableContent && ((IEditableContent) this.left).isEditable());
 				config.setRightEditable(this.right instanceof IEditableContent && ((IEditableContent) this.right).isEditable());
 
-				logger.info("CodeCompareEditorInput created successfully: {}", this.title);
+				logger.debug("CodeCompareEditorInput created successfully: {}", this.title);
 			} catch (Exception e) {
 				logger.error("Error creating CodeCompareEditorInput, using fallback empty items", e);
 				this.left = new CompareItem("Error", "Failed to load content on restart", false);
@@ -2632,7 +2736,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 					// Try to open the comparison dialog
 					CompareUI.openCompareDialog(newInput);
-					logger.info("Opened new comparison dialog with: {}", fileName);
+					logger.debug("Opened new comparison dialog with: {}", fileName);
 				} catch (Exception ex) {
 					logger.error("Error opening new comparison dialog", ex);
 
@@ -2651,7 +2755,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 			});
 
-			logger.info("Updated comparison left side to: {}", fileName);
+			logger.debug("Updated comparison left side to: {}", fileName);
 		}
 
 		private boolean isInEditorMode() {
@@ -2702,7 +2806,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						if (resource != null) {
 							// Skip projects
 							if (resource instanceof org.eclipse.core.resources.IProject) {
-								logger.info("Cannot add project to resource list: " + resourcePath);
+								logger.debug("Cannot add project to resource list: " + resourcePath);
 								return;
 							}
 
@@ -2722,7 +2826,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 								// Add to repository
 								ChatTargetResourceRepository.getInstance().addResource(resourceItem);
-								logger.info("Added file resource from path: " + resourcePath);
+								logger.debug("Added file resource from path: " + resourcePath);
 
 							} else if (resource instanceof org.eclipse.core.resources.IFolder) {
 								org.eclipse.core.resources.IFolder folder = (org.eclipse.core.resources.IFolder) resource;
@@ -2740,7 +2844,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 								// Add to repository
 								ChatTargetResourceRepository.getInstance().addResource(resourceItem);
-								logger.info("Added folder resource from path: " + resourcePath);
+								logger.debug("Added folder resource from path: " + resourcePath);
 							} else {
 								logger.warn("Resource type not supported: " + resourcePath);
 							}
@@ -2775,7 +2879,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						if (resource != null) {
 							// Skip projects
 							if (resource instanceof org.eclipse.core.resources.IProject) {
-								logger.info("Cannot open project in editor: " + resourcePath);
+								logger.debug("Cannot open project in editor: " + resourcePath);
 								return;
 							}
 
@@ -2786,9 +2890,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 								IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
 								IDE.openEditor(page, file);
 
-								logger.info("Opened file in editor: " + resourcePath);
+								logger.debug("Opened file in editor: " + resourcePath);
 							} else if (resource instanceof org.eclipse.core.resources.IFolder) {
-								logger.info("Cannot open folder in editor, skipping: " + resourcePath);
+								logger.debug("Cannot open folder in editor, skipping: " + resourcePath);
 							} else {
 								logger.warn("Resource type not supported for editing: " + resourcePath);
 							}
@@ -2871,7 +2975,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 						// Handle the message
 						handleSendMessage(message);
-						logger.info("Message sent from status area button: " + message);
+						logger.debug("Message sent from status area button: " + message);
 					}
 				} catch (Exception e) {
 					logger.error("Error sending message from status area button", e);
@@ -2897,7 +3001,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						null,
 						null
 					).open();
-					logger.info("Settings dialog opened");
+					logger.debug("Settings dialog opened");
 				} catch (Exception e) {
 					logger.error("Error opening settings dialog", e);
 				}
@@ -3016,7 +3120,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					for (ChatTargetResourceItem item : resources) {
 						if (item.getAbsolutePath().equals(absolutePath)) {
 							repository.removeResource(item);
-							logger.info("Removed resource: {}", absolutePath);
+							logger.debug("Removed resource: {}", absolutePath);
 							return true;
 						}
 					}
@@ -3038,7 +3142,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			try {
 				ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
 				repository.clearAllResources();
-				logger.info("Cleared all resources");
+				logger.debug("Cleared all resources");
 				return true;
 			} catch (Exception e) {
 				logger.error("Error clearing all resources", e);

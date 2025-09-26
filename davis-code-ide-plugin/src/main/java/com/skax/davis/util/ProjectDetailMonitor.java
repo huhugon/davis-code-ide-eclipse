@@ -2,11 +2,15 @@ package com.skax.davis.util;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jdt.core.IClasspathEntry;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * 프로젝트 세부 변경사항 모니터 사용 예제
  */
 public class ProjectDetailMonitor {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectDetailMonitor.class);
 
     private ProjectDetailChangeListener listener;
     private boolean isMonitoring = false;
@@ -22,7 +26,7 @@ public class ProjectDetailMonitor {
         if (!isMonitoring) {
             listener.startListening(new DetailChangeCallbackImpl());
             isMonitoring = true;
-            System.out.println("Project detail monitoring started");
+            logger.debug("Project detail monitoring started");
         }
     }
 
@@ -32,7 +36,7 @@ public class ProjectDetailMonitor {
     public void startMonitoringProject(IProject project) {
         listener.startListeningForProject(project, new DetailChangeCallbackImpl());
         isMonitoring = true;
-        System.out.println("Monitoring project: " + project.getName());
+        logger.debug("Monitoring project: " + project.getName());
     }
 
     /**
@@ -42,7 +46,7 @@ public class ProjectDetailMonitor {
         if (isMonitoring) {
             listener.stopListening();
             isMonitoring = false;
-            System.out.println("Project detail monitoring stopped");
+            logger.debug("Project detail monitoring stopped");
         }
     }
 
@@ -53,9 +57,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onSourceFolderAdded(IProject project, String sourcePath) {
-            System.out.println("✅ SOURCE FOLDER ADDED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Path: " + sourcePath);
+            logger.debug("✅ SOURCE FOLDER ADDED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Path: " + sourcePath);
 
             // 예: 새 소스 폴더에 대한 처리
             // - 자동으로 패키지 구조 생성
@@ -65,9 +69,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onSourceFolderRemoved(IProject project, String sourcePath) {
-            System.out.println("❌ SOURCE FOLDER REMOVED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Path: " + sourcePath);
+            logger.debug("❌ SOURCE FOLDER REMOVED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Path: " + sourcePath);
 
             // 예: 제거된 소스 폴더 처리
             // - 캐시 정리
@@ -76,9 +80,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onSourceFolderChanged(IProject project, String oldPath, String newPath) {
-            System.out.println("📝 SOURCE FOLDER CHANGED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Old: " + oldPath + " → New: " + newPath);
+            logger.debug("📝 SOURCE FOLDER CHANGED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Old: " + oldPath + " → New: " + newPath);
 
             // 예: 경로 변경 처리
             // - 참조 업데이트
@@ -87,9 +91,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onOutputFolderChanged(IProject project, String oldPath, String newPath) {
-            System.out.println("📁 OUTPUT FOLDER CHANGED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Old: " + oldPath + " → New: " + newPath);
+            logger.debug("📁 OUTPUT FOLDER CHANGED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Old: " + oldPath + " → New: " + newPath);
 
             // 예: 출력 폴더 변경 처리
             // - 빌드 설정 업데이트
@@ -98,9 +102,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onLibraryAdded(IProject project, String libraryPath) {
-            System.out.println("📚 LIBRARY ADDED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Library: " + libraryPath);
+            logger.debug("📚 LIBRARY ADDED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Library: " + libraryPath);
 
             // 예: 새 라이브러리 처리
             // - 의존성 체크
@@ -109,9 +113,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onLibraryRemoved(IProject project, String libraryPath) {
-            System.out.println("📚 LIBRARY REMOVED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Library: " + libraryPath);
+            logger.debug("📚 LIBRARY REMOVED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Library: " + libraryPath);
 
             // 예: 제거된 라이브러리 처리
             // - 의존성 경고
@@ -120,14 +124,14 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onClasspathChanged(IProject project, IClasspathEntry[] oldEntries, IClasspathEntry[] newEntries) {
-            System.out.println("🔄 CLASSPATH CHANGED");
-            System.out.println("  Project: " + project.getName());
+            logger.debug("🔄 CLASSPATH CHANGED");
+            logger.debug("  Project: " + project.getName());
 
             if (newEntries != null) {
-                System.out.println("  New classpath entries:");
+                logger.debug("  New classpath entries:");
                 for (IClasspathEntry entry : newEntries) {
                     String type = getEntryType(entry.getEntryKind());
-                    System.out.println("    - " + type + ": " + entry.getPath());
+                    logger.debug("    - " + type + ": " + entry.getPath());
                 }
             }
 
@@ -138,8 +142,8 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onBuildPathChanged(IProject project) {
-            System.out.println("🔨 BUILD PATH CHANGED");
-            System.out.println("  Project: " + project.getName());
+            logger.debug("🔨 BUILD PATH CHANGED");
+            logger.debug("  Project: " + project.getName());
 
             // 예: 빌드 경로 변경 처리
             // - 빌드 스크립트 업데이트
@@ -148,9 +152,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onNatureAdded(IProject project, String natureId) {
-            System.out.println("➕ NATURE ADDED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Nature: " + natureId);
+            logger.debug("➕ NATURE ADDED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Nature: " + natureId);
 
             // 예: Nature 추가 처리
             // - Java Nature 추가 시 → Java 관련 기능 활성화
@@ -159,9 +163,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onNatureRemoved(IProject project, String natureId) {
-            System.out.println("➖ NATURE REMOVED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Nature: " + natureId);
+            logger.debug("➖ NATURE REMOVED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Nature: " + natureId);
 
             // 예: Nature 제거 처리
             // - 관련 기능 비활성화
@@ -170,29 +174,29 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onProjectFileChanged(IProject project, String fileName) {
-            System.out.println("📄 PROJECT FILE CHANGED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  File: " + fileName);
+            logger.debug("📄 PROJECT FILE CHANGED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  File: " + fileName);
 
             // 예: 프로젝트 파일 변경 처리
             switch (fileName) {
                 case ".classpath":
-                    System.out.println("  → Classpath configuration updated");
+                    logger.debug("  → Classpath configuration updated");
                     break;
                 case ".project":
-                    System.out.println("  → Project configuration updated");
+                    logger.debug("  → Project configuration updated");
                     break;
                 case "build.properties":
-                    System.out.println("  → Build properties updated");
+                    logger.debug("  → Build properties updated");
                     break;
             }
         }
 
         @Override
         public void onFolderCreated(IProject project, String folderPath) {
-            System.out.println("📁 FOLDER CREATED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Path: " + folderPath);
+            logger.debug("📁 FOLDER CREATED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Path: " + folderPath);
 
             // 예: 폴더 생성 처리
             // - src 폴더인지 확인
@@ -201,9 +205,9 @@ public class ProjectDetailMonitor {
 
         @Override
         public void onFolderDeleted(IProject project, String folderPath) {
-            System.out.println("🗑️ FOLDER DELETED");
-            System.out.println("  Project: " + project.getName());
-            System.out.println("  Path: " + folderPath);
+            logger.debug("🗑️ FOLDER DELETED");
+            logger.debug("  Project: " + project.getName());
+            logger.debug("  Path: " + folderPath);
 
             // 예: 폴더 삭제 처리
             // - 관련 설정 정리

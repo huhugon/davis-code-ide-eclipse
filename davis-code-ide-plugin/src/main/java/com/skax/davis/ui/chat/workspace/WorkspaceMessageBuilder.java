@@ -9,8 +9,8 @@ import java.util.UUID;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.skax.davis.ui.chat.protocol.MessageKind;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;

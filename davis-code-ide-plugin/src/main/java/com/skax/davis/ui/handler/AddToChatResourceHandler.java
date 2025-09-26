@@ -11,8 +11,8 @@ import org.eclipse.core.runtime.IAdaptable;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.ui.handlers.HandlerUtil;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem.ResourceType;
@@ -61,7 +61,7 @@ public class AddToChatResourceHandler extends AbstractHandler {
 
         // Log summary
         if (addedCount > 0 || skippedCount > 0) {
-            logger.info("Resource addition summary - Added: {}, Skipped: {}", addedCount, skippedCount);
+        	logger.debug("Resource addition summary - Added: {}, Skipped: {}", addedCount, skippedCount);
         }
 
         return null;
@@ -96,7 +96,7 @@ public class AddToChatResourceHandler extends AbstractHandler {
 
         // Skip projects
         if (resource instanceof IProject) {
-            logger.info("Skipping project resource: {}", resource.getName());
+        	logger.debug("Skipping project resource: {}", resource.getName());
             return null;
         }
 

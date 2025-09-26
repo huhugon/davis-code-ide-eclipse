@@ -540,6 +540,34 @@ em {
     color: #e6edf3;
 }
 
+/* Table styles for markdown */
+table {
+    border-collapse: collapse;
+    margin: 16px 0;
+    width: 100%;
+}
+
+table th,
+table td {
+    border: 1px solid #58a6ff;
+    padding: 8px 12px;
+    text-align: left;
+}
+
+table th {
+    background-color: #21262d;
+    color: #58a6ff;
+    font-weight: 600;
+}
+
+table tr:nth-child(even) {
+    background-color: rgba(45, 51, 59, 0.3);
+}
+
+table tr:hover {
+    background-color: rgba(88, 166, 255, 0.1);
+}
+
 /* Notify message styles */
 .chat-bubble.notify {
     width: 100%;

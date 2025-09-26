@@ -27,8 +27,8 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
@@ -301,7 +301,7 @@ public class ResourceManagementDialog extends Dialog implements ChatTargetResour
             clipboard.setContents(new Object[]{sb.toString()}, new org.eclipse.swt.dnd.Transfer[]{textTransfer});
             clipboard.dispose();
 
-            logger.info("Copied {} resource paths to clipboard", selection.size());
+            logger.debug("Copied {} resource paths to clipboard", selection.size());
 
             // Show confirmation message
             MessageDialog.openInformation(getShell(), "클립보드 복사",
@@ -325,7 +325,7 @@ public class ResourceManagementDialog extends Dialog implements ChatTargetResour
                     repository.removeResource((ChatTargetResourceItem) obj);
                 }
             }
-            logger.info("Removed {} selected resources", count);
+            logger.debug("Removed {} selected resources", count);
         }
     }
 
@@ -340,7 +340,7 @@ public class ResourceManagementDialog extends Dialog implements ChatTargetResour
 
         if (confirm) {
             repository.clearAllResources();
-            logger.info("Cleared all {} resources", count);
+            logger.debug("Cleared all {} resources", count);
         }
     }
 

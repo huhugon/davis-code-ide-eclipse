@@ -22,11 +22,15 @@ import org.eclipse.jdt.core.IJavaElement;
 import org.eclipse.jdt.core.IJavaElementDelta;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.JavaCore;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * 프로젝트 세부 변경사항 (src 경로, classpath, build path 등) 감지
  */
 public class ProjectDetailChangeListener implements IResourceChangeListener, IElementChangedListener {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectDetailChangeListener.class);
 
     private static ProjectDetailChangeListener instance;
     private boolean isListening = false;
@@ -83,7 +87,7 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
             JavaCore.addElementChangedListener(this, ElementChangedEvent.POST_CHANGE);
 
             isListening = true;
-            System.out.println("ProjectDetailChangeListener started");
+            logger.debug("ProjectDetailChangeListener started");
         }
     }
 
@@ -107,7 +111,7 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
             this.callback = null;
             this.monitoredProjects.clear();
             isListening = false;
-            System.out.println("ProjectDetailChangeListener stopped");
+            logger.debug("ProjectDetailChangeListener stopped");
         }
     }
 
@@ -153,7 +157,7 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
 
             // Classpath 변경 감지 (Output location 변경도 포함)
             if ((delta.getFlags() & IJavaElementDelta.F_CLASSPATH_CHANGED) != 0) {
-                System.out.println("📚 CLASSPATH CHANGED: " + project.getName());
+                logger.debug("📚 CLASSPATH CHANGED: " + project.getName());
                 handleClasspathChange(javaProject);
 
                 // Classpath 변경은 output location 변경도 포함할 수 있음
@@ -165,7 +169,7 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
             // Source attachment 변경 감지
             if ((delta.getFlags() & IJavaElementDelta.F_SOURCEATTACHED) != 0 ||
                 (delta.getFlags() & IJavaElementDelta.F_SOURCEDETACHED) != 0) {
-                System.out.println("📎 SOURCE ATTACHMENT CHANGED: " + project.getName());
+                logger.debug("📎 SOURCE ATTACHMENT CHANGED: " + project.getName());
             }
 
             // Children 변경 감지 (build path 관련 변경 포함)
@@ -198,7 +202,7 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
 
             if (outputLocation != null) {
                 String outputPath = outputLocation.removeFirstSegments(1).toString();
-                System.out.println("📁 OUTPUT LOCATION: " + outputPath + " for " + project.getName());
+                logger.debug("📁 OUTPUT LOCATION: " + outputPath + " for " + project.getName());
 
                 // 실제 변경 여부는 이전 값과 비교해야 하지만,
                 // 여기서는 단순히 콜백을 호출
@@ -220,36 +224,36 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
 
             // 프로젝트가 이미 삭제되었는지 체크
             if (!project.exists() || !project.isOpen()) {
-                System.out.println("Project already deleted or closed: " + project.getName());
+                logger.debug("Project already deleted or closed: " + project.getName());
                 return;
             }
 
             IClasspathEntry[] entries = javaProject.getRawClasspath();
 
-            System.out.println("Classpath entries for " + project.getName() + ":");
+            logger.debug("Classpath entries for " + project.getName() + ":");
 
             for (IClasspathEntry entry : entries) {
                 switch (entry.getEntryKind()) {
                     case IClasspathEntry.CPE_SOURCE:
                         String sourcePath = entry.getPath().removeFirstSegments(1).toString();
-                        System.out.println("  - Source: " + sourcePath);
+                        logger.debug("  - Source: " + sourcePath);
                         break;
 
                     case IClasspathEntry.CPE_LIBRARY:
                         String libPath = entry.getPath().toString();
-                        System.out.println("  - Library: " + libPath);
+                        logger.debug("  - Library: " + libPath);
                         break;
 
                     case IClasspathEntry.CPE_PROJECT:
-                        System.out.println("  - Project ref: " + entry.getPath());
+                        logger.debug("  - Project ref: " + entry.getPath());
                         break;
 
                     case IClasspathEntry.CPE_VARIABLE:
-                        System.out.println("  - Variable: " + entry.getPath());
+                        logger.debug("  - Variable: " + entry.getPath());
                         break;
 
                     case IClasspathEntry.CPE_CONTAINER:
-                        System.out.println("  - Container: " + entry.getPath());
+                        logger.debug("  - Container: " + entry.getPath());
                         break;
                 }
             }
@@ -285,21 +289,21 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
 
             // .classpath 파일 변경 감지
             if (resource instanceof IFile && resource.getName().equals(".classpath")) {
-                System.out.println("⚙️ .CLASSPATH FILE CHANGED: " + project.getName());
+                logger.debug("⚙️ .CLASSPATH FILE CHANGED: " + project.getName());
                 handleClasspathFileChange(project);
                 return false;
             }
 
             // .project 파일 변경 감지 (Nature 변경 등)
             if (resource instanceof IFile && resource.getName().equals(".project")) {
-                System.out.println("⚙️ .PROJECT FILE CHANGED: " + project.getName());
+                logger.debug("⚙️ .PROJECT FILE CHANGED: " + project.getName());
                 handleProjectFileChange(project);
                 return false;
             }
 
             // build.properties 파일 변경 감지
             if (resource instanceof IFile && resource.getName().equals("build.properties")) {
-                System.out.println("🔧 BUILD.PROPERTIES CHANGED: " + project.getName());
+                logger.debug("🔧 BUILD.PROPERTIES CHANGED: " + project.getName());
                 if (callback != null) {
                     callback.onProjectFileChanged(project, "build.properties");
                 }
@@ -348,10 +352,10 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
                 }
             } catch (CoreException e) {
                 // Nature 체크 시 발생하는 예외 무시
-                System.out.println("Cannot access project nature: " + project.getName());
+                logger.debug("Cannot access project nature: " + project.getName());
             } catch (Exception e) {
                 // 기타 예외 처리
-                System.out.println("Error handling classpath change: " + e.getMessage());
+                logger.debug("Error handling classpath change: " + e.getMessage());
             }
         }
 
@@ -369,15 +373,15 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
 
                 // Nature 변경 확인
                 String[] natures = project.getDescription().getNatureIds();
-                System.out.println("Project natures: " + Arrays.toString(natures));
+                logger.debug("Project natures: " + Arrays.toString(natures));
 
                 if (callback != null) {
                     callback.onProjectFileChanged(project, ".project");
                 }
             } catch (CoreException e) {
-                System.out.println("Cannot access project description: " + project.getName());
+                logger.debug("Cannot access project description: " + project.getName());
             } catch (Exception e) {
-                System.out.println("Error handling project file change: " + e.getMessage());
+                logger.debug("Error handling project file change: " + e.getMessage());
             }
         }
 
@@ -394,7 +398,7 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
 
             switch (changeKind) {
                 case IResourceDelta.ADDED:
-                    System.out.println("📁➕ FOLDER CREATED: " + pathStr + " in " + project.getName());
+                    logger.debug("📁➕ FOLDER CREATED: " + pathStr + " in " + project.getName());
 
                     // src 폴더 관련 체크
                     if (pathStr.contains("src") || pathStr.contains("source")) {
@@ -407,7 +411,7 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
                     break;
 
                 case IResourceDelta.REMOVED:
-                    System.out.println("📁➖ FOLDER DELETED: " + pathStr + " in " + project.getName());
+                    logger.debug("📁➖ FOLDER DELETED: " + pathStr + " in " + project.getName());
                     if (callback != null) {
                         callback.onFolderDeleted(project, pathStr);
                     }
@@ -438,7 +442,7 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
                         if (entry.getEntryKind() == IClasspathEntry.CPE_SOURCE) {
                             IPath sourcePath = entry.getPath();
                             if (sourcePath.equals(folder.getFullPath())) {
-                                System.out.println("✅ New SOURCE FOLDER detected: " + folder.getName());
+                                logger.debug("✅ New SOURCE FOLDER detected: " + folder.getName());
                                 if (callback != null) {
                                     callback.onSourceFolderAdded(project, folder.getProjectRelativePath().toString());
                                 }
@@ -448,10 +452,10 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
                 }
             } catch (CoreException e) {
                 // hasNature 호출 시 프로젝트가 삭제된 경우
-                System.out.println("Cannot check source folder - project not accessible: " + project.getName());
+                logger.debug("Cannot check source folder - project not accessible: " + project.getName());
             } catch (Exception e) {
                 // 기타 예외
-                System.out.println("Error checking source folder: " + e.getMessage());
+                logger.debug("Error checking source folder: " + e.getMessage());
             }
         }
 
@@ -465,14 +469,14 @@ public class ProjectDetailChangeListener implements IResourceChangeListener, IEl
 
             // 프로젝트 설명 변경 (Nature, Build Spec 등)
             if ((flags & IResourceDelta.DESCRIPTION) != 0) {
-                System.out.println("🔄 PROJECT DESCRIPTION CHANGED: " + project.getName());
+                logger.debug("🔄 PROJECT DESCRIPTION CHANGED: " + project.getName());
                 try {
                     if (project.isOpen()) {
                         String[] natures = project.getDescription().getNatureIds();
-                        System.out.println("  Current natures: " + Arrays.toString(natures));
+                        logger.debug("  Current natures: " + Arrays.toString(natures));
                     }
                 } catch (CoreException e) {
-                    System.out.println("Cannot access project description: " + project.getName());
+                    logger.debug("Cannot access project description: " + project.getName());
                 }
             }
         }

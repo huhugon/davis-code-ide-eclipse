@@ -2,8 +2,8 @@ package com.skax.davis.ui;
 
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.skax.davis.ui.chat.service.ChatServiceManager;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
@@ -71,7 +71,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 				System.out.println("✅ Project change monitoring stopped");
 			}
 		} catch (Exception e) {
-			System.err.println("❌ Failed to stop project change monitoring: " + e.getMessage());
+			logger.warn("❌ Failed to stop project change monitoring: " + e.getMessage());
 		}
 
 		if(this.chatServiceManager != null) {
