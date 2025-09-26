@@ -353,7 +353,10 @@ function addCodeActionButtons(pre) {
     newFileBtn.textContent = 'New File';
     newFileBtn.title = '새 파일로 생성';
     newFileBtn.className = 'new-file-btn';
-    newFileBtn.onclick = () => davisCreateNewFile(pre.innerText);
+    newFileBtn.onclick = () => {
+        const language = extractLanguageFromCodeBlock(pre);
+        davisCreateNewFile(pre.innerText, language);
+    };
 
     buttonsDiv.appendChild(copyBtn);
     buttonsDiv.appendChild(insertBtn);
@@ -1460,14 +1463,71 @@ function hideCancelButton() {
     }
 }
 
+// Language to file extension mapping
+const languageToExtension = {
+    'java': '.java',
+    'python': '.py',
+    'py': '.py',
+    'javascript': '.js',
+    'js': '.js',
+    'typescript': '.ts',
+    'ts': '.ts',
+    'html': '.html',
+    'css': '.css',
+    'json': '.json',
+    'xml': '.xml',
+    'sql': '.sql',
+    'shell': '.sh',
+    'bash': '.sh',
+    'yaml': '.yml',
+    'yml': '.yml',
+    'c': '.c',
+    'cpp': '.cpp',
+    'go': '.go',
+    'rust': '.rs',
+    'php': '.php'
+};
+
+// Extract language information from code block
+function extractLanguageFromCodeBlock(pre) {
+    // Method 1: Check code element's class
+    const codeElement = pre.querySelector('code');
+    if (codeElement && codeElement.className) {
+        const match = codeElement.className.match(/language-(\w+)/);
+        if (match) {
+            console.debug('Language extracted from code element:', match[1]);
+            return match[1].toLowerCase();
+        }
+    }
+
+    // Method 2: Check pre element's class
+    if (pre.className) {
+        const match = pre.className.match(/language-(\w+)/);
+        if (match) {
+            console.debug('Language extracted from pre element:', match[1]);
+            return match[1].toLowerCase();
+        }
+    }
+
+    console.debug('No language information found, will use .source extension');
+    return null;
+}
+
+// Get file extension from language
+function getFileExtension(language) {
+    const extension = languageToExtension[language] || '.source';
+    console.debug(`Language: ${language} -> Extension: ${extension}`);
+    return extension;
+}
+
 // New File creation function
-function davisCreateNewFile(codeContent) {
-    console.debug('🆕 New File creation requested with content:', codeContent);
+function davisCreateNewFile(codeContent, language) {
+    console.debug('🆕 New File creation requested with content length:', codeContent.length, 'language:', language);
 
     try {
-        // Call Java method to show new file wizard
+        // Call Java BrowserFunction to show new file wizard with language info
         if (typeof showNewFileWizard === 'function') {
-            showNewFileWizard(codeContent);
+            showNewFileWizard(codeContent, language);
         } else {
             console.error('showNewFileWizard function not available');
         }

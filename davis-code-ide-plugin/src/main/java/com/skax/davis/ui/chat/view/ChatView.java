@@ -1392,7 +1392,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 				// 자동으로 DIFF_VIEW 실행.
 				FileInfo fileInfo = getFileInfoFromResourcePath(resourcePath);
-				codeDiffExecute("editor", codeBlock, fileInfo, true, resourcePath);
+				codeDiffExecute("editor", false, codeBlock, fileInfo, true, resourcePath);
 				
 				
 				// Add code diff bubble
@@ -1724,7 +1724,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		}
 	}
 
-	private void codeDiffExecute(String editType, String codeBlock, FileInfo fileInfo, boolean createNewFileIfNotExists, String resourcePath) {
+	private void codeDiffExecute(String editType, boolean needActiveEdit, String codeBlock, FileInfo fileInfo, boolean createNewFileIfNotExists, String resourcePath) {
 		if (fileInfo == null) {
 			
 			if(createNewFileIfNotExists && resourcePath != null && resourcePath.trim().length() > 0) {
@@ -1759,13 +1759,22 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 				
 			} else {
-				// Show message dialog when no file available
-				MessageDialog.openInformation(
-					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-					"파일 선택 필요",
-					//"비교할 파일을 에디터에 열거나 탐색기에서 파일을 선택해 주세요."
-					"Diff 대상 파일이 존재하지 않습니다."
-				);
+				
+				if(needActiveEdit) {
+					MessageDialog.openInformation(
+						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+						"파일 선택 필요",
+						"비교할 파일을 에디터에 오픈하여 주세요."
+					);
+				} else {
+					// Show message dialog when no file available
+					MessageDialog.openInformation(
+						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+						"파일 선택 필요",
+						//"비교할 파일을 에디터에 열거나 탐색기에서 파일을 선택해 주세요."
+						"비교할 파일이 존재하지 않습니다."
+					);
+				}
 				
 				return;
 			}
@@ -1896,16 +1905,17 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					try {
 
 						FileInfo fileInfo;
-
+						boolean needActiveEdit = false;
 						// If resourcePath is provided, use it to find the file
 						if (resourcePath != null && !resourcePath.trim().isEmpty()) {
 							fileInfo = getFileInfoFromResourcePath(resourcePath);
 						} else {
 							// Fallback to existing logic
 							fileInfo = getFileForDiff();
+							needActiveEdit = true;
 						}
 
-						codeDiffExecute(editType, codeBlock, fileInfo, true, resourcePath);
+						codeDiffExecute(editType, needActiveEdit, codeBlock, fileInfo, true, resourcePath);
 						
 					} catch (Exception e) {
 						logger.error("Error generating diff for code", e);
@@ -3504,15 +3514,24 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		public Object function(Object[] arguments) {
 			if (arguments.length > 0 && arguments[0] instanceof String) {
 				String codeContent = (String) arguments[0];
+				String language = null;
 
+				// Check if language parameter is provided
+				if (arguments.length > 1 && arguments[1] instanceof String) {
+					language = (String) arguments[1];
+				}
+				final String langType = language;
 				Display.getDefault().asyncExec(() -> {
 					try {
 						// Get charset from current file if available, otherwise project charset
 						IFile currentFile = getCurrentFile();
 						String charset = getCharsetForFile(currentFile);
 
+						// Determine file extension from language or use .source as fallback
+						String extension = getExtensionFromLanguage(langType);
+
 						// Create a custom new file wizard that can access the created file
-						CustomNewFileWizard customWizard = new CustomNewFileWizard(codeContent, charset);
+						CustomNewFileWizard customWizard = new CustomNewFileWizard(codeContent, charset, extension);
 						customWizard.init(PlatformUI.getWorkbench(), new StructuredSelection());
 
 						WizardDialog dialog = new WizardDialog(
@@ -3600,7 +3619,48 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 
 	/**
-	 * Infer file extension from code content
+	 * Get file extension from language tag (simple mapping + .source fallback)
+	 */
+	private String getExtensionFromLanguage(String langType) {
+		if (langType == null || langType.trim().isEmpty()) {
+			logger.debug("No langType provided, using .source extension");
+			return ".source";
+		}
+
+		String normalizedLanguage = langType.toLowerCase().trim();
+
+		// Simple language to extension mapping
+		switch (normalizedLanguage) {
+			case "java": return ".java";
+			case "python":
+			case "py": return ".py";
+			case "javascript":
+			case "js": return ".js";
+			case "typescript":
+			case "ts": return ".ts";
+			case "html": return ".html";
+			case "css": return ".css";
+			case "json": return ".json";
+			case "xml": return ".xml";
+			case "sql": return ".sql";
+			case "shell":
+			case "bash": return ".sh";
+			case "yaml":
+			case "yml": return ".yml";
+			case "c": return ".c";
+			case "cpp":
+			case "c++": return ".cpp";
+			case "go": return ".go";
+			case "rust": return ".rs";
+			case "php": return ".php";
+			default:
+				logger.debug("Unknown langType '{}', using .source extension", langType);
+				return ".source";
+		}
+	}
+
+	/**
+	 * Infer file extension from code content (deprecated - keeping for backward compatibility)
 	 */
 	private String inferFileExtension(String codeContent) {
 		if (codeContent == null || codeContent.trim().isEmpty()) {
@@ -3678,11 +3738,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	private class CustomNewFileWizard extends BasicNewFileResourceWizard {
 		private final String codeContent;
 		private final String charset;
+		private final String extension;
 		private IFile createdFile;
 
-		public CustomNewFileWizard(String codeContent, String charset) {
+		public CustomNewFileWizard(String codeContent, String charset, String extension) {
 			this.codeContent = codeContent;
 			this.charset = charset;
+			this.extension = extension;
 		}
 
 		@Override
@@ -3696,15 +3758,14 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				Object mainPage = mainPageField.get(this);
 
 				if (mainPage != null) {
-					// Determine file extension from code content
-					String extension = inferFileExtension(codeContent);
-					String defaultFileName = "NewFile" + extension;
+					// Use extension determined from language tag (or .source fallback)
+					String defaultFileName = "NewFile" + this.extension;
 
 					// Set the default filename
 					java.lang.reflect.Method setFileNameMethod = mainPage.getClass().getMethod("setFileName", String.class);
 					setFileNameMethod.invoke(mainPage, defaultFileName);
 
-					logger.debug("Set default filename: {}", defaultFileName);
+					logger.debug("Set default filename with extension from language: {}", defaultFileName);
 
 					// Schedule text selection after the page is shown
 					Display.getDefault().asyncExec(() -> {
