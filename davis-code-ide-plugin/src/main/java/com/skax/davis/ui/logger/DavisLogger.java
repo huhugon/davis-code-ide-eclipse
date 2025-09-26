@@ -170,16 +170,24 @@ public class DavisLogger implements Logger, IPropertyChangeListener {
      * SLF4J 스타일 {} placeholder를 실제 값으로 치환
      */
     private String format(String format, Object... args) {
-        if (args == null || args.length == 0) {
+    	if (args == null || args.length == 0) {
             return format;
         }
 
         String result = format;
-        for (Object arg : args) {
-            if (result.contains("{}")) {
-                result = result.replaceFirst("\\{\\}", String.valueOf(arg));
+        
+        try {
+        	for (Object arg : args) {
+                if (result.contains("{}")) {
+                    // Matcher.quoteReplacement로 특수 문자 이스케이프 처리
+                    result = result.replaceFirst("\\{\\}",
+                        java.util.regex.Matcher.quoteReplacement(String.valueOf(arg)));
+                }
             }
+        } catch(Exception ex) {
+        	ex.printStackTrace();
         }
+        
         return result;
     }
 

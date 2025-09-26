@@ -1316,7 +1316,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
         </div>
         <div class="tool-content collapsed" id="tool-content-${toolCallId}">
             ${query ? `<div class="tool-query">${escapeHtml(query)}</div>` : ''}
-            <div class="tool-result">처리 중...</div>
+            <div class="tool-result"></div>
         </div>
     `;
 

@@ -77,6 +77,8 @@ public class MessageFactory {
             case "system/error":
                 response = convertError(message);
                 break;
+            case "system/connected":
+            case "system/disconnected":
             case "workspace/workspace_state":
             case "workspace/ack":
             	// do-nothing...
