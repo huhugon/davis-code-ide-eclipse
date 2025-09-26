@@ -11,7 +11,9 @@ import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.ui.ISelectionListener;
 import org.eclipse.ui.ISelectionService;
+import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
+
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -99,11 +101,15 @@ public class ResourceSelectionManager {
         try {
             // Selection service에서 리스너 제거
             if (selectionListener != null) {
-                ISelectionService selectionService = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getSelectionService();
-                if (selectionService != null) {
-                    selectionService.removeSelectionListener(selectionListener);
-                }
-                selectionListener = null;
+            	
+            	IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+            	if(window != null) {
+            		ISelectionService selectionService = window.getSelectionService();
+                    if (selectionService != null) {
+                        selectionService.removeSelectionListener(selectionListener);
+                    }
+                    selectionListener = null;
+            	}
             }
 
             // 상태 초기화

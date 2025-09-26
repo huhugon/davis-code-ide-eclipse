@@ -68,7 +68,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			ProjectChangeMonitor monitor = ProjectChangeMonitor.getInstance();
 			if (monitor.isMonitoring()) {
 				monitor.stopMonitoring();
-				System.out.println("✅ Project change monitoring stopped");
+				logger.info("✅ Project change monitoring stopped");
 			}
 		} catch (Exception e) {
 			logger.warn("❌ Failed to stop project change monitoring: " + e.getMessage());

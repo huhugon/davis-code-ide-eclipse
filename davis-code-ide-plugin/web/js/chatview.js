@@ -1316,7 +1316,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
         </div>
         <div class="tool-content collapsed" id="tool-content-${toolCallId}">
             ${query ? `<div class="tool-query">${escapeHtml(query)}</div>` : ''}
-            <div class="tool-result"></div>
+            <div class="tool-result" style="display: none;"></div>
         </div>
     `;
 
@@ -1431,7 +1431,8 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     const resultElement = toolElement.querySelector('.tool-result');
     if (resultElement) {
         resultElement.textContent = result || (success ? '작업이 완료되었습니다.' : '작업이 실패했습니다.');
-        console.debug('✅ Result updated:', resultElement.textContent);
+        resultElement.style.display = 'block'; // 결과가 업데이트될 때만 보이게 함
+        console.debug('✅ Result updated and shown:', resultElement.textContent);
     }
 }
 
