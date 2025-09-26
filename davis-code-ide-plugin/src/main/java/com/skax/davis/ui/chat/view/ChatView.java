@@ -50,9 +50,12 @@ import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.IEditorReference;
+import org.eclipse.ui.IMemento;
 import org.eclipse.ui.IPartListener;
+import org.eclipse.ui.IViewSite;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchPart;
+import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.dialogs.PreferencesUtil;
 import org.eclipse.ui.ide.IDE;
@@ -127,6 +130,37 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatView.class);
 	
+	@Override
+	public void init(IViewSite site, IMemento memento) throws PartInitException {
+		super.init(site, memento);
+		logger.debug("ChatView init with memento..");
+
+		// Restore message history from memento
+		if (memento != null) {
+			for (int i = 0; i < MAX_HISTORY_SIZE; i++) {
+				String message = memento.getString("messageHistory_" + i);
+				if (message != null && !message.isEmpty()) {
+					messageHistory.add(message);
+				} else {
+					break; // No more history items
+				}
+			}
+			logger.debug("Restored {} message history items", messageHistory.size());
+		}
+	}
+
+	@Override
+	public void saveState(IMemento memento) {
+		super.saveState(memento);
+		logger.debug("ChatView saveState to memento..");
+
+		// Save message history to memento
+		for (int i = 0; i < messageHistory.size() && i < MAX_HISTORY_SIZE; i++) {
+			memento.putString("messageHistory_" + i, messageHistory.get(i));
+		}
+		logger.debug("Saved {} message history items", messageHistory.size());
+	}
+
 	@Override
 	public void createPartControl(Composite parent) {
 		logger.debug("ChatView createPartControl..");
