@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -28,8 +29,6 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.ITextSelection;
-import org.eclipse.swt.widgets.Menu;
-import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.jface.text.TextSelection;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
@@ -46,6 +45,8 @@ import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Menu;
+import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IEditorPart;
@@ -62,8 +63,6 @@ import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.part.FileEditorInput;
 import org.eclipse.ui.part.ViewPart;
 import org.eclipse.ui.texteditor.ITextEditor;
-import com.skax.davis.ui.logger.Logger;
-import com.skax.davis.ui.logger.LoggerFactory;
 
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.message.NotifyMessage;
@@ -76,6 +75,8 @@ import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetRes
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.util.FlexmarkParser;
 import com.skax.davis.ui.listener.ChatEventListener;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
 
@@ -1190,10 +1191,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				String toolCallId = chatResponse.getToolCallId() != null ? chatResponse.getToolCallId() : "";
 				String replyTo = chatResponse.getReplyTo();
 
-				// Always generate toolCallId if empty
+				// Generate temporary ID if toolCallId is empty (until server fix)
 				if (toolCallId.isEmpty()) {
-					toolCallId = "tool_" + System.currentTimeMillis() + "_" + toolName.hashCode();
-					logger.debug("📝 Generated toolCallId: {}", toolCallId);
+					logger.warn("⚠️ Received tool_call with empty toolCallId for tool: {}", toolName);
+					// Use temporary ID until server provides proper toolCallId
+					toolCallId = "temp_" + System.currentTimeMillis() + "_" + toolName.hashCode();
+					logger.debug("📝 Using temporary toolCallId: {}", toolCallId);
 				}
 
 				logger.debug("🔧 Processing TOOL_CALL: toolName={}, status={}, toolCallId={}, replyTo={}",
@@ -1241,7 +1244,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
 					toolMessageIds.put(trackingKey, displayToolId + ":" + targetTurnId);
 
-					// For tools without explicit toolCallId, auto-complete after delay
+					// Commented out auto-complete logic until server sends proper toolCallId
+					// TODO: Re-enable this after server fix
+					/*
 					if (toolCallId.isEmpty()) {
 						final String finalDisplayToolId = displayToolId;
 						final String finalTrackingKey = trackingKey;
@@ -1267,6 +1272,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							}
 						}).start();
 					}
+					*/
 
 				} else if ("end".equalsIgnoreCase(status)) {
 					// Update tool with result
@@ -1296,6 +1302,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
 					String storedValue = toolMessageIds.get(trackingKey);
 
+					logger.debug("🔍 Looking up tool result: trackingKey={}, storedValue={}, toolMessageIds={}",
+						trackingKey, storedValue, toolMessageIds);
+
 					if (storedValue != null) {
 						String[] parts = storedValue.split(":");
 						String displayToolId = parts[0];
@@ -1318,6 +1327,42 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 						// Remove from tracking map
 						toolMessageIds.remove(trackingKey);
+					} else {
+						logger.warn("⚠️ Tool result received but no matching tool call found: toolCallId={}, replyTo={}",
+							toolCallId, replyTo);
+
+						// Try to find by toolCallId only (without replyTo)
+						boolean found = false;
+						for (Map.Entry<String, String> entry : toolMessageIds.entrySet()) {
+							if (entry.getKey().endsWith(":" + toolCallId) || entry.getKey().equals(toolCallId)) {
+								logger.debug("🔎 Found tool by ID only: key={}, value={}", entry.getKey(), entry.getValue());
+
+								String[] parts = entry.getValue().split(":");
+								String displayToolId = parts[0];
+								String storedTurnId = parts.length > 1 ? parts[1] : targetTurnId;
+
+								final String finalResult = resultString;
+								final boolean finalSuccess = isSuccess;
+
+								SwtUtils.invokeOnDisplayThreadAsync(() -> {
+									String toolEndScript = String.format(
+										"updateInlineToolResult('%s', '%s', '%s', %b);",
+										storedTurnId + "_ai",
+										escapeForJavaScript(displayToolId),
+										escapeForJavaScript(finalResult),
+										finalSuccess
+									);
+									logger.debug("🔄 Executing tool end script (fallback): {}", toolEndScript);
+									this.browser.execute(toolEndScript);
+								}, this.browser);
+
+								// Remove from tracking map
+								toolMessageIds.remove(entry.getKey());
+								found = true;
+								break;
+							}
+						}
+
 					}
 				}
 			}
