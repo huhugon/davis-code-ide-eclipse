@@ -321,6 +321,17 @@ body {
     transform: translateY(1px);
 }
 
+.new-file-btn {
+    background-color: #238636 !important;
+    border-color: #2ea043 !important;
+    color: white !important;
+}
+
+.new-file-btn:hover {
+    background-color: #2ea043 !important;
+    border-color: #46954a !important;
+}
+
 pre {
     background-color: #161b22;
     border-radius: 5px;

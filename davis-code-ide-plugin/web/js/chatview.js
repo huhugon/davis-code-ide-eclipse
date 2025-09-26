@@ -349,10 +349,17 @@ function addCodeActionButtons(pre) {
     diffExtBtn.title = '비교ext';
     diffExtBtn.onclick = () => davisDiffCode("editor", pre.innerText);
 
+    const newFileBtn = document.createElement('button');
+    newFileBtn.textContent = 'New File';
+    newFileBtn.title = '새 파일로 생성';
+    newFileBtn.className = 'new-file-btn';
+    newFileBtn.onclick = () => davisCreateNewFile(pre.innerText);
+
     buttonsDiv.appendChild(copyBtn);
     buttonsDiv.appendChild(insertBtn);
     buttonsDiv.appendChild(diffBtn);
     buttonsDiv.appendChild(diffExtBtn);
+    buttonsDiv.appendChild(newFileBtn);
 
     const codeBlock = document.createElement('div');
     codeBlock.className = 'codeBlock';
@@ -1450,6 +1457,22 @@ function hideCancelButton() {
     if (cancelBtn) {
         cancelBtn.style.display = 'none';
         console.debug('Cancel button hidden');
+    }
+}
+
+// New File creation function
+function davisCreateNewFile(codeContent) {
+    console.debug('🆕 New File creation requested with content:', codeContent);
+
+    try {
+        // Call Java method to show new file wizard
+        if (typeof showNewFileWizard === 'function') {
+            showNewFileWizard(codeContent);
+        } else {
+            console.error('showNewFileWizard function not available');
+        }
+    } catch (error) {
+        console.error('Error creating new file:', error);
     }
 }
 

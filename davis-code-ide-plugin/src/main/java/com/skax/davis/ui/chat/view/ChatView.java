@@ -1,9 +1,11 @@
 package com.skax.davis.ui.chat.view;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +32,9 @@ import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.ITextSelection;
 import org.eclipse.jface.text.TextSelection;
+import org.eclipse.jface.viewers.StructuredSelection;
+import org.eclipse.jface.window.Window;
+import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
@@ -63,6 +68,7 @@ import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.part.FileEditorInput;
 import org.eclipse.ui.part.ViewPart;
 import org.eclipse.ui.texteditor.ITextEditor;
+import org.eclipse.ui.wizards.newresource.BasicNewFileResourceWizard;
 
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.message.NotifyMessage;
@@ -452,6 +458,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		new OpenSettingsFunction(this.browser, "davisOpenSettings");
 		new AddResourceByPathFunction(this.browser, "addResourceByPath");
 		new OpenFileInEditorFunction(this.browser, "openFileInEditor");
+		new ShowNewFileWizardFunction(this.browser, "showNewFileWizard");
 		new RetryConnectionFunction(this.browser, "davisRetryConnection");
 		new OpenResourceManagementFunction(this.browser, "davisOpenResourceManagement");
 		new GetResourceListFunction(this.browser, "getResourceList");
@@ -586,7 +593,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				logger.error("Resource file not found: " + filename);
 				return "";
 			}
-			return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+			// Use project charset if available, fallback to UTF-8
+			String charset = getProjectCharset();
+			return new String(is.readAllBytes(), Charset.forName(charset));
 		} catch (IOException e) {
 			logger.error("Error loading resource file: " + filename, e);
 			return "";
@@ -1598,7 +1607,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			try {
 				// Read file content
 				try (InputStream inputStream = lastSelectedFile.getContents()) {
-					String content = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+					// Use file's charset or project default
+					String charset = lastSelectedFile.getCharset();
+					String content = new String(inputStream.readAllBytes(), Charset.forName(charset));
 					return new FileInfo(lastSelectedFile, content, null);
 				}
 			} catch (Exception e) {
@@ -1773,7 +1784,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			currentFile = new FileBasedEditableCompareItem("Current: " + displayPath, fileInfo.content, fileInfo.file);
 		}
 
-		CompareItem newCode = new CompareItem("AI Code", codeBlock, false);
+		// Use the file's charset if available, otherwise fallback to project charset
+		String charset = getCharsetForFile(fileInfo.file);
+		CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
 
 		// Create and show compare dialog
 		CodeCompareEditorInput compareInput = new CodeCompareEditorInput(
@@ -2344,11 +2357,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		private String content;
 		private String name;
 		private boolean editable;
+		private String charset;
 
-		public CompareItem(String name, String content, boolean editable) {
+		public CompareItem(String name, String content, boolean editable, String charset) {
 			this.name = name != null ? name : "Unknown";
 			this.content = content != null ? content : "";
 			this.editable = editable;
+			this.charset = charset != null ? charset : StandardCharsets.UTF_8.name();
 		}
 
 		@Override
@@ -2356,10 +2371,10 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			try {
 				// Defensive code for null or missing content
 				String safeContent = content != null ? content : "";
-				return new java.io.ByteArrayInputStream(safeContent.getBytes(StandardCharsets.UTF_8));
+				return new java.io.ByteArrayInputStream(safeContent.getBytes(Charset.forName(charset)));
 			} catch (Exception e) {
 				// Fallback to empty content if anything goes wrong
-				return new java.io.ByteArrayInputStream("Content unavailable".getBytes(StandardCharsets.UTF_8));
+				return new java.io.ByteArrayInputStream("Content unavailable".getBytes(Charset.forName(charset)));
 			}
 		}
 
@@ -2516,7 +2531,15 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			if (file != null) {
 				Display.getDefault().asyncExec(() -> {
 					try {
-						java.io.ByteArrayInputStream inputStream = new java.io.ByteArrayInputStream(this.content.getBytes(StandardCharsets.UTF_8));
+						// Use file's charset or fallback to UTF-8
+						String charset = StandardCharsets.UTF_8.name();
+						try {
+							charset = file.getCharset();
+						} catch (CoreException e) {
+							// Use UTF-8 as fallback
+							charset = StandardCharsets.UTF_8.name();
+						}
+						java.io.ByteArrayInputStream inputStream = new java.io.ByteArrayInputStream(this.content.getBytes(Charset.forName(charset)));
 
 						if (DIFF_MODE == DIFF_MODE_CREATE_ON_SAVE && !file.exists()) {
 							// 옵션 2: Create parent folders and file on first save
@@ -2527,6 +2550,14 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							}
 							file.create(inputStream, true, null);
 							logger.debug("Created new file on save: {}", file.getFullPath());
+
+							// Set the file's charset to match what we used for encoding
+							try {
+								file.setCharset(charset, null);
+								logger.debug("Set charset {} for newly created file: {}", charset, file.getFullPath());
+							} catch (CoreException e2) {
+								logger.debug("Could not set charset for file, will use project default: {}", e2.getMessage());
+							}
 						} else {
 							// 옵션 1 또는 파일이 이미 존재: Update existing file
 							file.setContents(inputStream, true, true, null);
@@ -2572,8 +2603,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 			// Defensive code for Eclipse restart scenario
 			try {
-				this.left = left != null ? left : new CompareItem("Empty", "", false);
-				this.right = right != null ? right : new CompareItem("Empty", "", false);
+				String defaultCharset = StandardCharsets.UTF_8.name();
+				this.left = left != null ? left : new CompareItem("Empty", "", false, defaultCharset);
+				this.right = right != null ? right : new CompareItem("Empty", "", false, defaultCharset);
 
 				// Configure the comparison
 				CompareConfiguration config = getCompareConfiguration();
@@ -2587,8 +2619,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				logger.debug("CodeCompareEditorInput created successfully: {}", this.title);
 			} catch (Exception e) {
 				logger.error("Error creating CodeCompareEditorInput, using fallback empty items", e);
-				this.left = new CompareItem("Error", "Failed to load content on restart", false);
-				this.right = new CompareItem("Error", "Failed to load content on restart", false);
+				String defaultCharset = StandardCharsets.UTF_8.name();
+				this.left = new CompareItem("Error", "Failed to load content on restart", false, defaultCharset);
+				this.right = new CompareItem("Error", "Failed to load content on restart", false, defaultCharset);
 			}
 		}
 
@@ -2598,8 +2631,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				// Defensive check for null elements
 				if (left == null || right == null) {
 					logger.warn("Null elements detected in prepareInput, creating fallback content");
-					ITypedElement safeLeft = left != null ? left : new CompareItem("Empty", "", false);
-					ITypedElement safeRight = right != null ? right : new CompareItem("Empty", "", false);
+					String defaultCharset = StandardCharsets.UTF_8.name();
+					ITypedElement safeLeft = left != null ? left : new CompareItem("Empty", "", false, defaultCharset);
+					ITypedElement safeRight = right != null ? right : new CompareItem("Empty", "", false, defaultCharset);
 					return new DiffNode(Differencer.CHANGE, null, safeLeft, safeRight);
 				}
 
@@ -2607,8 +2641,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			} catch (Exception e) {
 				logger.error("Error in prepareInput, returning empty diff", e);
 				// Return a safe fallback diff node
-				ITypedElement fallbackLeft = new CompareItem("Error", "Content unavailable after restart", false);
-				ITypedElement fallbackRight = new CompareItem("Error", "Content unavailable after restart", false);
+				String defaultCharset = StandardCharsets.UTF_8.name();
+				ITypedElement fallbackLeft = new CompareItem("Error", "Content unavailable after restart", false, defaultCharset);
+				ITypedElement fallbackRight = new CompareItem("Error", "Content unavailable after restart", false, defaultCharset);
 				return new DiffNode(Differencer.CHANGE, null, fallbackLeft, fallbackRight);
 			}
 		}
@@ -2795,7 +2830,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 		public void updateLeftContent(String fileName, String content) {
 			// Update the left side content
-			left = new CompareItem(fileName, content, true);
+			String defaultCharset = StandardCharsets.UTF_8.name();
+			left = new CompareItem(fileName, content, true, defaultCharset);
 
 			// Update compare configuration labels
 			CompareConfiguration config = getCompareConfiguration();
@@ -3454,6 +3490,454 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			});
 			return null;
 		}
+	}
+
+	/**
+	 * Browser function to handle New File creation wizard
+	 */
+	private class ShowNewFileWizardFunction extends BrowserFunction {
+		public ShowNewFileWizardFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			if (arguments.length > 0 && arguments[0] instanceof String) {
+				String codeContent = (String) arguments[0];
+
+				Display.getDefault().asyncExec(() -> {
+					try {
+						// Get charset from current file if available, otherwise project charset
+						IFile currentFile = getCurrentFile();
+						String charset = getCharsetForFile(currentFile);
+
+						// Create a custom new file wizard that can access the created file
+						CustomNewFileWizard customWizard = new CustomNewFileWizard(codeContent, charset);
+						customWizard.init(PlatformUI.getWorkbench(), new StructuredSelection());
+
+						WizardDialog dialog = new WizardDialog(
+							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+							customWizard
+						);
+
+						// Open the wizard dialog
+						if (dialog.open() == Window.OK) {
+							// Wait a moment for file creation to complete
+							try {
+								Thread.sleep(100);  // Short delay to ensure file creation
+							} catch (InterruptedException e) {
+								Thread.currentThread().interrupt();
+							}
+
+							IFile createdFile = customWizard.getCreatedFile();
+							logger.debug("Created file from wizard: {}", createdFile != null ? createdFile.getFullPath() : "null");
+
+							if (createdFile != null) {
+								// Refresh the file to ensure it exists
+								try {
+									createdFile.refreshLocal(IResource.DEPTH_ZERO, null);
+								} catch (CoreException e) {
+									logger.debug("Could not refresh file: {}", e.getMessage());
+								}
+
+								if (createdFile.exists()) {
+									// File was created and content was written successfully
+									logger.info("Successfully created new file with content: {}", createdFile.getFullPath());
+
+									// Open the file in editor (no success dialog, just open the file)
+									try {
+										IDE.openEditor(
+											PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage(),
+											createdFile
+										);
+									} catch (Exception e) {
+										logger.warn("Could not open created file in editor: {}", e.getMessage());
+									}
+								} else {
+									logger.warn("File was created by wizard but does not exist: {}", createdFile.getFullPath());
+									showFallbackDialog(codeContent);
+								}
+							} else {
+								logger.warn("CustomNewFileWizard did not return a created file");
+								showFallbackDialog(codeContent);
+							}
+						}
+					} catch (Exception e) {
+						logger.error("Error showing new file wizard", e);
+						MessageDialog.openError(
+							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+							"New File Wizard Error",
+							"Failed to open new file wizard: " + e.getMessage()
+						);
+					}
+				});
+			}
+			return null;
+		}
+	}
+
+	/**
+	 * Show fallback dialog when automatic file content writing fails
+	 */
+	private void showFallbackDialog(String codeContent) {
+		// Fallback: copy to clipboard
+		Display display = Display.getCurrent();
+		if (display == null) display = Display.getDefault();
+
+		Clipboard clipboard = new Clipboard(display);
+		clipboard.setContents(
+			new Object[] { codeContent },
+			new Transfer[] { TextTransfer.getInstance() }
+		);
+		clipboard.dispose();
+
+		MessageDialog.openInformation(
+			PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+			"새 파일 생성",
+			"새 파일이 생성되었으나. 내용이 자동으로 저장되지 못했습니다.\n" +
+			"클립보드로 자동 복사해 두었으니, 붙여넣기(Ctrl+V)로 새파일에 내용을 저장하세요."
+		);
+	}
+
+	/**
+	 * Infer file extension from code content
+	 */
+	private String inferFileExtension(String codeContent) {
+		if (codeContent == null || codeContent.trim().isEmpty()) {
+			return ".txt";
+		}
+
+		String content = codeContent.trim().toLowerCase();
+
+		// Java
+		if (content.contains("public class ") || content.contains("package ") ||
+			content.contains("import java.") || content.contains("@override")) {
+			return ".java";
+		}
+
+		// Python
+		if (content.contains("def ") || content.contains("import ") ||
+			content.contains("from ") || content.contains("__init__")) {
+			return ".py";
+		}
+
+		// JavaScript/TypeScript
+		if (content.contains("function ") || content.contains("const ") ||
+			content.contains("let ") || content.contains("var ") ||
+			content.contains("=>") || content.contains("console.log")) {
+			if (content.contains("interface ") || content.contains("type ") ||
+				content.contains(": string") || content.contains(": number")) {
+				return ".ts";
+			}
+			return ".js";
+		}
+
+		// HTML
+		if (content.contains("<html") || content.contains("<!doctype") ||
+			content.contains("<div") || content.contains("<head")) {
+			return ".html";
+		}
+
+		// CSS
+		if (content.contains("{") && content.contains("}") &&
+			(content.contains("color:") || content.contains("margin:") ||
+			 content.contains("padding:") || content.contains("#") || content.contains("."))) {
+			return ".css";
+		}
+
+		// JSON
+		if (content.startsWith("{") && content.endsWith("}") ||
+			content.startsWith("[") && content.endsWith("]")) {
+			return ".json";
+		}
+
+		// XML
+		if (content.contains("<?xml") || (content.contains("<") && content.contains("/>"))) {
+			return ".xml";
+		}
+
+		// SQL
+		if (content.contains("select ") || content.contains("insert ") ||
+			content.contains("update ") || content.contains("create table")) {
+			return ".sql";
+		}
+
+		// Shell script
+		if (content.startsWith("#!/bin/bash") || content.startsWith("#!/bin/sh") ||
+			content.contains("echo ") || content.contains("grep ")) {
+			return ".sh";
+		}
+
+		// Default to .txt if no pattern matches
+		return ".txt";
+	}
+
+	/**
+	 * Custom New File Wizard that automatically writes content to the created file
+	 */
+	private class CustomNewFileWizard extends BasicNewFileResourceWizard {
+		private final String codeContent;
+		private final String charset;
+		private IFile createdFile;
+
+		public CustomNewFileWizard(String codeContent, String charset) {
+			this.codeContent = codeContent;
+			this.charset = charset;
+		}
+
+		@Override
+		public void addPages() {
+			super.addPages();
+
+			// Set default filename with appropriate extension based on code content
+			try {
+				java.lang.reflect.Field mainPageField = BasicNewFileResourceWizard.class.getDeclaredField("mainPage");
+				mainPageField.setAccessible(true);
+				Object mainPage = mainPageField.get(this);
+
+				if (mainPage != null) {
+					// Determine file extension from code content
+					String extension = inferFileExtension(codeContent);
+					String defaultFileName = "NewFile" + extension;
+
+					// Set the default filename
+					java.lang.reflect.Method setFileNameMethod = mainPage.getClass().getMethod("setFileName", String.class);
+					setFileNameMethod.invoke(mainPage, defaultFileName);
+
+					logger.debug("Set default filename: {}", defaultFileName);
+
+					// Schedule text selection after the page is shown
+					Display.getDefault().asyncExec(() -> {
+						try {
+							selectFileNameText(mainPage, "NewFile");
+						} catch (Exception e) {
+							logger.debug("Could not select filename text: {}", e.getMessage());
+						}
+					});
+				}
+			} catch (Exception e) {
+				logger.debug("Could not set default filename: {}", e.getMessage());
+			}
+		}
+
+		/**
+		 * Select the filename part (without extension) in the text field
+		 */
+		private void selectFileNameText(Object mainPage, String baseFileName) throws Exception {
+			// Access the filename text widget
+			java.lang.reflect.Field resourceGroupField = mainPage.getClass().getDeclaredField("resourceGroup");
+			resourceGroupField.setAccessible(true);
+			Object resourceGroup = resourceGroupField.get(mainPage);
+
+			if (resourceGroup != null) {
+				// Get the text widget from resource group
+				java.lang.reflect.Method getTextMethod = resourceGroup.getClass().getMethod("getText");
+				Object textWidget = getTextMethod.invoke(resourceGroup);
+
+				if (textWidget instanceof org.eclipse.swt.widgets.Text) {
+					org.eclipse.swt.widgets.Text text = (org.eclipse.swt.widgets.Text) textWidget;
+
+					// Select only the filename part (excluding extension)
+					text.setSelection(0, baseFileName.length());
+					text.setFocus();
+
+					logger.debug("Selected filename text: {}", baseFileName);
+				}
+			}
+		}
+
+		@Override
+		public boolean performFinish() {
+			boolean result = super.performFinish();
+			if (result) {
+				// Try to get the created file and write content to it
+				try {
+					// Access the main page to get the created file
+					java.lang.reflect.Field mainPageField = BasicNewFileResourceWizard.class.getDeclaredField("mainPage");
+					mainPageField.setAccessible(true);
+					Object mainPage = mainPageField.get(this);
+
+					if (mainPage != null && mainPage instanceof org.eclipse.ui.dialogs.WizardNewFileCreationPage) {
+						org.eclipse.ui.dialogs.WizardNewFileCreationPage page = (org.eclipse.ui.dialogs.WizardNewFileCreationPage) mainPage;
+
+						// Try multiple methods to get the created file
+						createdFile = tryGetCreatedFile(page);
+
+						if (createdFile != null) {
+							// Write content to the file
+							if (codeContent != null && !codeContent.trim().isEmpty()) {
+								ByteArrayInputStream inputStream = new ByteArrayInputStream(
+									codeContent.getBytes(Charset.forName(charset))
+								);
+
+								if (createdFile.exists()) {
+									createdFile.setContents(inputStream, true, true, null);
+								} else {
+									createdFile.create(inputStream, true, null);
+								}
+
+								// Set the file's charset to match what we used for encoding
+								try {
+									createdFile.setCharset(charset, null);
+									logger.debug("Set charset {} for newly created file: {}", charset, createdFile.getFullPath());
+								} catch (CoreException e) {
+									logger.debug("Could not set charset for file, will use project default: {}", e.getMessage());
+								}
+							}
+						}
+					}
+				} catch (Exception e) {
+					// If reflection fails, try alternative method or just continue
+					Logger logger = LoggerFactory.getLogger(CustomNewFileWizard.class);
+					logger.debug("Could not write content to file via reflection: {}", e.getMessage());
+				}
+			}
+			return result;
+		}
+
+		/**
+		 * Try multiple methods to get the created file from WizardNewFileCreationPage
+		 */
+		private IFile tryGetCreatedFile(org.eclipse.ui.dialogs.WizardNewFileCreationPage page) {
+			// Method 1: Try to construct file path manually (most reliable)
+			try {
+				// Get container path and filename from the page
+				org.eclipse.core.runtime.IPath containerPath = page.getContainerFullPath();
+				String fileName = page.getFileName();
+
+				if (containerPath != null && fileName != null) {
+					org.eclipse.core.runtime.IPath filePath = containerPath.append(fileName);
+					IFile file = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getFile(filePath);
+
+					if (file != null) {
+						logger.debug("Constructed file path: {}", file.getFullPath());
+						return file;
+					}
+				}
+			} catch (Exception e) {
+				logger.debug("Could not construct file path: {}", e.getMessage());
+			}
+
+			// Method 2: Try to access internal file handle field
+			try {
+				java.lang.reflect.Field fileField = org.eclipse.ui.dialogs.WizardNewFileCreationPage.class.getDeclaredField("newFileHandle");
+				fileField.setAccessible(true);
+				Object fileHandle = fileField.get(page);
+
+				if (fileHandle instanceof IFile) {
+					logger.debug("Got file via newFileHandle field: {}", ((IFile) fileHandle).getFullPath());
+					return (IFile) fileHandle;
+				}
+			} catch (Exception e) {
+				logger.debug("Could not access newFileHandle field: {}", e.getMessage());
+			}
+
+			logger.warn("Could not get created file from WizardNewFileCreationPage using any method");
+			return null;
+		}
+
+		public IFile getCreatedFile() {
+			return createdFile;
+		}
+	}
+
+	/**
+	 * Get the best charset for a given file, with proper fallback hierarchy
+	 */
+	private String getCharsetForFile(IFile file) {
+		if (file != null) {
+			try {
+				// 1st priority: file's own charset
+				return file.getCharset();
+			} catch (CoreException e) {
+				logger.debug("Could not get file charset, trying project: {}", e.getMessage());
+
+				try {
+					// 2nd priority: file's project charset
+					return file.getProject().getDefaultCharset();
+				} catch (CoreException e2) {
+					logger.debug("Could not get project charset, using workspace: {}", e2.getMessage());
+				}
+			}
+		}
+
+		// 3rd priority: current project charset
+		return getProjectCharset();
+	}
+
+	/**
+	 * Get the charset of the current project or workspace default
+	 */
+	private String getProjectCharset() {
+		try {
+			// Try to get charset from current active editor's project
+			IWorkbenchPage activePage = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+			if (activePage != null) {
+				IEditorPart activeEditor = activePage.getActiveEditor();
+				if (activeEditor != null) {
+					IEditorInput editorInput = activeEditor.getEditorInput();
+					if (editorInput instanceof FileEditorInput) {
+						FileEditorInput fileInput = (FileEditorInput) editorInput;
+						IFile file = fileInput.getFile();
+						IProject project = file.getProject();
+						if (project != null && project.exists()) {
+							return project.getDefaultCharset();
+						}
+					}
+				}
+			}
+
+			// Fallback to workspace default charset
+			return ResourcesPlugin.getWorkspace().getRoot().getDefaultCharset();
+		} catch (CoreException e) {
+			logger.debug("Failed to get project charset, using UTF-8: {}", e.getMessage());
+			return StandardCharsets.UTF_8.name();
+		}
+	}
+
+	/**
+	 * Get the current file from active editor
+	 */
+	private IFile getCurrentFile() {
+		try {
+			IWorkbenchPage activePage = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+			if (activePage != null) {
+				IEditorPart activeEditor = activePage.getActiveEditor();
+				if (activeEditor != null) {
+					IEditorInput editorInput = activeEditor.getEditorInput();
+					if (editorInput instanceof FileEditorInput) {
+						FileEditorInput fileInput = (FileEditorInput) editorInput;
+						return fileInput.getFile();
+					}
+				}
+			}
+		} catch (Exception e) {
+			logger.debug("Failed to get current file: {}", e.getMessage());
+		}
+		return null;
+	}
+
+	/**
+	 * Get the current project from active editor
+	 */
+	private IProject getCurrentProject() {
+		try {
+			IWorkbenchPage activePage = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+			if (activePage != null) {
+				IEditorPart activeEditor = activePage.getActiveEditor();
+				if (activeEditor != null) {
+					IEditorInput editorInput = activeEditor.getEditorInput();
+					if (editorInput instanceof FileEditorInput) {
+						FileEditorInput fileInput = (FileEditorInput) editorInput;
+						IFile file = fileInput.getFile();
+						return file.getProject();
+					}
+				}
+			}
+		} catch (Exception e) {
+			logger.debug("Failed to get current project: {}", e.getMessage());
+		}
+		return null;
 	}
 
 	// ResourceSelectionListener 구현
