@@ -12,7 +12,6 @@
             class="com.skax.davis.ui.chat.view.ChatView"
             icon="icons/chat/icon_logo_daviscode.png"
             id="com.skax.davis.ui.chat.view.ChatView"
-            inject="true"
             name="DAVIS Code">
       </view>
    </extension>

@@ -4,7 +4,6 @@ Bundle-Name: DAVIS Code
 Bundle-SymbolicName: com.skax.davis.ui;singleton:=true
 Bundle-Vendor: SKAX
 Bundle-Version: 1.0.0.qualifier
-Import-Package: javax.inject;version="[1.0.0,2.0.0)"
 Require-Bundle: org.eclipse.swt,
  org.eclipse.jface,
  org.eclipse.core.runtime,
@@ -12,22 +11,9 @@ Require-Bundle: org.eclipse.swt,
  org.eclipse.jdt.annotation,
  org.eclipse.core.resources,
  org.eclipse.jface.text,
- org.eclipse.e4.core.services,
- org.osgi.service.event,
  org.eclipse.ui.editors,
  org.eclipse.compare,
  org.eclipse.ui.ide,
- org.eclipse.tm4e.core,
- org.eclipse.tm4e.registry,
- org.eclipse.tm4e.ui,
- org.eclipse.mylyn.wikitext,
- org.eclipse.mylyn.wikitext.markdown,
- org.eclipse.mylyn.wikitext.ui,
- org.eclipse.lsp4e,
- org.eclipse.e4.ui.services,
- org.eclipse.lsp4j,
- org.eclipse.e4.ui.css.core,
- org.eclipse.e4.ui.css.swt.theme,
  org.eclipse.jdt.core,
  com.google.gson
 Automatic-Module-Name: com.skax.daviscode.ui
@@ -55,4 +41,4 @@ Bundle-ClassPath: .,
  lib/flexmark/flexmark-util-visitor-0.64.8.jar,
  lib/flexmark/annotations-24.0.1.jar,
  lib/flexmark/jsoup-1.15.4.jar
-Bundle-RequiredExecutionEnvironment: JavaSE-11
+Bundle-RequiredExecutionEnvironment: JavaSE-21

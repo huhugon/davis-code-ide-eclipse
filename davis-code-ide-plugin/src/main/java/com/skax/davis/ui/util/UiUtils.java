@@ -117,10 +117,12 @@ public class UiUtils {
 		return buildImageDescriptorFromPngPath(path).createImage();
 	}
 	
+	/*
 	public static Color getThemeColor(String colorId) {
 		return PlatformUI.getWorkbench().getThemeManager().getCurrentTheme().getColorRegistry().get(colorId);
 	}
-
+	*/
+	
 	public static void useParentBackground(Control control) {
 		if (control.getParent() != null) {
 			control.setData("useParentBackground", true);
@@ -184,6 +186,7 @@ public class UiUtils {
 		return new Point(start, end);
 	}
 
+	/*
 	public static Button createIconButton(Composite parent, int style) {
 		final Button result = new Button(parent, style);
 		result.setBackground(parent.getBackground());
@@ -234,6 +237,7 @@ public class UiUtils {
 		});
 		return result;
 	}
+	*/
 	
 	public static List<IFile> getOpenedFiles() {
 		IWorkbenchPage page = getActivePage();

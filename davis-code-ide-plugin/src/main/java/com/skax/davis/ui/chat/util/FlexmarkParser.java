@@ -77,12 +77,14 @@ public class FlexmarkParser {
             return false;
         }
 
-        // Count the number of code fence markers (```)
-        long fenceCount = markdownText.chars()
-                .mapToObj(c -> String.valueOf((char) c))
-                .collect(StringBuilder::new, StringBuilder::append, StringBuilder::append)
-                .toString()
-                .split("```", -1).length - 1;
+        // Count the number of code fence markers (```) using efficient indexing
+        int fenceCount = 0;
+        int index = 0;
+
+        while ((index = markdownText.indexOf("```", index)) != -1) {
+            fenceCount++;
+            index += 3; // Skip past the current fence
+        }
 
         // If odd number of fences, there's an incomplete code block
         return fenceCount % 2 != 0;
