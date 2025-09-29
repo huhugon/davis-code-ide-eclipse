@@ -364,38 +364,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			@Override
 			public void completed(org.eclipse.swt.browser.ProgressEvent event) {
 				// Inject JavaScript to disable browser context menu and shortcuts
-				String disableScript = """
-					// Disable right-click context menu
-					document.addEventListener('contextmenu', function(e) {
-						e.preventDefault();
-						return false;
-					});
-
-					// Disable keyboard shortcuts
-					document.addEventListener('keydown', function(e) {
-						// Block F5, Ctrl+R, Ctrl+Shift+I, Ctrl+U, F12
-						if (e.key === 'F5' ||
-							(e.ctrlKey && e.key === 'r') ||
-							(e.ctrlKey && e.key === 'R') ||
-							(e.ctrlKey && e.shiftKey && e.key === 'I') ||
-							(e.ctrlKey && e.shiftKey && e.key === 'i') ||
-							(e.ctrlKey && e.key === 'u') ||
-							(e.ctrlKey && e.key === 'U') ||
-							e.key === 'F12') {
-
-							e.preventDefault();
-							e.stopPropagation();
-							return false;
-						}
-					});
-
-					// Disable text selection (optional)
-					//document.onselectstart = function() { return false; };
-					//document.onmousedown = function() { return false; };
-				""";
 
 				try {
-					browser.execute(disableScript);
+					browser.execute("if (typeof disableBrowserRestrictions === 'function') { disableBrowserRestrictions(); }");
 					logger.debug("Browser restrictions JavaScript injected successfully");
 				} catch (Exception ex) {
 					logger.warn("Failed to inject browser restrictions JavaScript", ex);
@@ -1593,7 +1564,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			ITextEditor textEditor = activeEditor.get();
 			if (textEditor.getEditorInput() instanceof FileEditorInput) {
 				FileEditorInput fileInput = (FileEditorInput) textEditor.getEditorInput();
-				var document = textEditor.getDocumentProvider().getDocument(textEditor.getEditorInput());
+				org.eclipse.jface.text.IDocument document = textEditor.getDocumentProvider().getDocument(textEditor.getEditorInput());
 				if (document != null) {
 					String content = document.get();
 					return new FileInfo(fileInput.getFile(), content, textEditor);
@@ -1667,12 +1638,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							.map(page -> page.getActiveEditor())
 							.flatMap(editor -> Optional.ofNullable(editor.getAdapter(ITextEditor.class)))
 							.ifPresent(textEditor -> {
-								var selectionProvider = textEditor.getSelectionProvider();
-								var document = textEditor.getDocumentProvider()
+								org.eclipse.jface.viewers.ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
+								org.eclipse.jface.text.IDocument document = textEditor.getDocumentProvider()
 										.getDocument(textEditor.getEditorInput());
 
 								if (selectionProvider != null && document != null) {
-									var selection = (ITextSelection) selectionProvider.getSelection();
+									ITextSelection selection = (ITextSelection) selectionProvider.getSelection();
 									try {
 										int insertOffset;
 										// Replace selection or insert at cursor position
@@ -2463,8 +2434,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			if (textEditor != null) {
 				Display.getDefault().asyncExec(() -> {
 					try {
-						var document = textEditor.getDocumentProvider()
-								.getDocument(textEditor.getEditorInput());
+						org.eclipse.jface.text.IDocument document = textEditor.getDocumentProvider()
+						.getDocument(textEditor.getEditorInput());
 						if (document != null) {
 							document.replace(0, document.getLength(), this.content);
 							textEditor.doSave(null);

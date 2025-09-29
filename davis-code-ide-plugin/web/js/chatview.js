@@ -1550,3 +1550,38 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 });
+
+// Browser restrictions function
+function disableBrowserRestrictions() {
+    console.debug('Applying browser restrictions...');
+
+    // Disable right-click context menu
+    document.addEventListener('contextmenu', function(e) {
+        e.preventDefault();
+        return false;
+    });
+
+    // Disable keyboard shortcuts
+    document.addEventListener('keydown', function(e) {
+        // Block F5, Ctrl+R, Ctrl+Shift+I, Ctrl+U, F12
+        if (e.key === 'F5' ||
+            (e.ctrlKey && e.key === 'r') ||
+            (e.ctrlKey && e.key === 'R') ||
+            (e.ctrlKey && e.shiftKey && e.key === 'I') ||
+            (e.ctrlKey && e.shiftKey && e.key === 'i') ||
+            (e.ctrlKey && e.key === 'u') ||
+            (e.ctrlKey && e.key === 'U') ||
+            e.key === 'F12') {
+
+            e.preventDefault();
+            e.stopPropagation();
+            return false;
+        }
+    });
+
+    // Disable text selection (optional - commented out by default)
+    // document.onselectstart = function() { return false; };
+    // document.onmousedown = function() { return false; };
+
+    console.info('Browser restrictions applied successfully');
+}
