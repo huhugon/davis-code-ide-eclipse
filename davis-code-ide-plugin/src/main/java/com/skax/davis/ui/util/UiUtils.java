@@ -88,7 +88,8 @@ public class UiUtils {
 
 	public static @Nullable IFile getFileFromTextEditor(ITextEditor editor) {
 		IEditorInput input = editor.getEditorInput();
-		if (input instanceof IFileEditorInput fileInput) {
+		if (input instanceof IFileEditorInput) {
+			IFileEditorInput fileInput = (IFileEditorInput)input;
 			return fileInput.getFile();
 		} else {
 			return ResourceUtil.getFile(input);
@@ -98,7 +99,8 @@ public class UiUtils {
 	public static @Nullable IFile getFileFromCompareEditor(CompareEditor editor) {
 		IEditorInput input = editor.getEditorInput();
 		Object compareResult = ((CompareEditorInput) input).getCompareResult();
-		if (compareResult instanceof ICompareInput compareInput) {
+		if (compareResult instanceof ICompareInput) {
+			ICompareInput compareInput = (ICompareInput)compareResult;
 			ITypedElement left = compareInput.getLeft();
 //			if (left instanceof FileToolBase.EditableFileCompareInput leftNode) {
 //				return leftNode.getFile();
@@ -158,7 +160,8 @@ public class UiUtils {
 	
 	public static int modelOffset2WidgetOffset(ITextViewer textViewer, int offset) {
 		int var10000;
-		if (textViewer instanceof ITextViewerExtension5 extension) {
+		if (textViewer instanceof ITextViewerExtension5) {
+			ITextViewerExtension5 extension = (ITextViewerExtension5)textViewer;
 			var10000 = extension.modelOffset2WidgetOffset(offset);
 		} else {
 			var10000 = offset;

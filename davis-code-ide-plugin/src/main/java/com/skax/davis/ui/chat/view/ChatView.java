@@ -805,7 +805,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		//handleSendMessage("버블소트 자바 코드 2개 만들어줘.");
 		
 		/*****************************************
-		
+
 		//code_diff type test
 		String newCodeDiffMessage1 = """
 		{
@@ -1009,7 +1009,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
 		switch (chatResponse.getType()) {
-			case ChatResponse.Type.STREAM_START -> {
+			case ChatResponse.Type.STREAM_START:
 				// Reset thinking state and hide thinking status
 				isThinking = false;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
@@ -1029,9 +1029,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					// Schedule cancel button to appear after 20 seconds
 					scheduleCancelButton();
 				}
+				break;
 
-			}
-			case ChatResponse.Type.CHAT_MESSAGE -> {
+			case ChatResponse.Type.CHAT_MESSAGE:
 				// Append new chunk to AI message with optimized processing
 				if (this.turnId != null && chatResponse.getMessage() != null) {
 					String newChunk = chatResponse.getMessage();
@@ -1092,8 +1092,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						lastUpdateTime = currentTime;
 					}
 				}
-			}
-			case ChatResponse.Type.STREAM_END -> {
+				break;
+
+			case ChatResponse.Type.STREAM_END:
 				// Reset thinking state and hide thinking status
 				isThinking = false;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
@@ -1122,8 +1123,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 				// Reset update time tracking
 				lastUpdateTime = 0;
-			}
-			case ChatResponse.Type.ERROR -> {
+				break;
+
+			case ChatResponse.Type.ERROR:
 				// Reset thinking state and hide thinking status
 				isThinking = false;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
@@ -1161,8 +1163,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 				// Reset update time tracking
 				lastUpdateTime = 0;
-			}
-			case ChatResponse.Type.TOOL_CALL -> {
+				break;
+
+			case ChatResponse.Type.TOOL_CALL:
 				// In new protocol, tool messages are embedded within stream_chunk
 				// They should be displayed as sub-bubbles within the main message
 				String toolName = chatResponse.getToolName() != null ? chatResponse.getToolName() : "Unknown Tool";
@@ -1345,8 +1348,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 					}
 				}
-			}
-			case ChatResponse.Type.CODE_DIFF -> {
+				break;
+
+			case ChatResponse.Type.CODE_DIFF:
 				// Reset thinking state and hide thinking status
 				isThinking = false;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
@@ -1364,15 +1368,15 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				// 자동으로 DIFF_VIEW 실행.
 				FileInfo fileInfo = getFileInfoFromResourcePath(resourcePath);
 				codeDiffExecute("editor", false, codeBlock, fileInfo, true, resourcePath);
-				
-				
+
+
 				// Add code diff bubble
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
 					String escapedContent = escapeForJavaScript(codeBlock);
 					String escapedResource = escapeForJavaScript(resourcePath);
 					this.browser.execute("appendCodeDiffBubble('" + escapedContent + "', '" + escapedResource + "');");
 				}, this.browser);
-			}
+				break;
 			
 		}
 	}

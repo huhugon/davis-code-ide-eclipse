@@ -23,18 +23,34 @@ public class ConsoleHandler extends Handler {
 		LogLevel lvl = (LogLevel) params[0];
 		Throwable ex = (params[1] instanceof Throwable) ? (Throwable) params[1] : null;
 		
-	    String prefix = switch (lvl) {
-	        case INFO -> "[Info]";
-	        case WARNING -> "[Warning]";
-	        case DEBUG -> "[Debug]";
-	        case ERROR -> "[Error]";
-	        default -> "[Log]";
-	    };
-	
-	    int severity = switch (lvl) {
-	        case ERROR -> IStatus.ERROR;
-	        default -> IStatus.INFO;
-	    };
+	    String prefix;
+	    switch (lvl) {
+	        case INFO:
+	            prefix = "[Info]";
+	            break;
+	        case WARNING:
+	            prefix = "[Warning]";
+	            break;
+	        case DEBUG:
+	            prefix = "[Debug]";
+	            break;
+	        case ERROR:
+	            prefix = "[Error]";
+	            break;
+	        default:
+	            prefix = "[Log]";
+	            break;
+	    }
+
+	    int severity;
+	    switch (lvl) {
+	        case ERROR:
+	            severity = IStatus.ERROR;
+	            break;
+	        default:
+	            severity = IStatus.INFO;
+	            break;
+	    }
 	
 	    this.logger.log(new Status(
 	        severity,

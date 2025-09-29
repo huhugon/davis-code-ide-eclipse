@@ -55,4 +55,4 @@ Bundle-ClassPath: .,
  lib/flexmark/flexmark-util-visitor-0.64.8.jar,
  lib/flexmark/annotations-24.0.1.jar,
  lib/flexmark/jsoup-1.15.4.jar
-Bundle-RequiredExecutionEnvironment: JavaSE-21
+Bundle-RequiredExecutionEnvironment: JavaSE-11
