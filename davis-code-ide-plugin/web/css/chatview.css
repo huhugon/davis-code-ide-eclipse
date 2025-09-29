@@ -322,14 +322,15 @@ body {
 }
 
 .new-file-btn {
-    background-color: #238636 !important;
-    border-color: #2ea043 !important;
-    color: white !important;
+    background-color: #444c56 !important;
+    border-color: #586069 !important;
+    color: #adbac7 !important;
 }
 
 .new-file-btn:hover {
-    background-color: #2ea043 !important;
-    border-color: #46954a !important;
+    background-color: #586069 !important;
+    border-color: #6a737d !important;
+    color: #ffffff !important;
 }
 
 pre {
@@ -1308,18 +1309,18 @@ table tr:hover {
 }
 
 .diff-ext-button {
-    background-color: #238636;
-    border-color: #238636;
+    background-color: #21262d;
+    border-color: #30363d;
 }
 
 .diff-ext-button:hover {
-    background-color: #2ea043;
-    border-color: #2ea043;
+    background-color: #30363d;
+    border-color: #58a6ff;
 }
 
 .diff-ext-button:active {
-    background-color: #1f6b2b;
-    border-color: #1f6b2b;
+    background-color: #0969da;
+    border-color: #0969da;
 }
 
 /* Inline Tool Styles for New WebSocket Protocol */

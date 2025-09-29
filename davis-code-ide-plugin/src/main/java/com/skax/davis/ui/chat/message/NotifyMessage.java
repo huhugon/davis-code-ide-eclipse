@@ -2,7 +2,9 @@ package com.skax.davis.ui.chat.message;
 
 import java.util.ArrayList;
 import java.util.List;
-import com.google.gson.Gson;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.annotation.JsonValue;
 
 /**
  * NotifyMessage class for system notifications in the chat UI
@@ -21,6 +23,7 @@ public class NotifyMessage {
             this.value = value;
         }
 
+        @JsonValue
         public String getValue() {
             return value;
         }
@@ -120,17 +123,13 @@ public class NotifyMessage {
 
     // Convert to JSON
     public String toJson() {
-        Gson gson = new Gson();
-        // Convert enum to string for JSON
-        NotifyMessageJson jsonMessage = new NotifyMessageJson();
-        jsonMessage.id = this.id;
-        jsonMessage.type = this.type.getValue();
-        jsonMessage.title = this.title;
-        jsonMessage.message = this.message;
-        jsonMessage.timestamp = this.timestamp;
-        jsonMessage.actions = this.actions;
-
-        return gson.toJson(jsonMessage);
+        ObjectMapper objectMapper = new ObjectMapper();
+        try {
+            return objectMapper.writeValueAsString(this);
+        } catch (JsonProcessingException e) {
+            e.printStackTrace(); // 디버깅을 위해 스택트레이스 출력
+            return "{}";
+        }
     }
 
     // Inner class for JSON serialization

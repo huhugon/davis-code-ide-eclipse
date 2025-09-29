@@ -5,10 +5,9 @@ import java.util.Map;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonSyntaxException;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.preference.McpPreferencePage.McpServerInfo;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.logger.Logger;
@@ -40,33 +39,32 @@ public class McpPreferenceUtil {
 		}
 
 		try {
-			JsonParser parser = new JsonParser();
-			JsonElement element = parser.parse(jsonConfig);
+			ObjectMapper objectMapper = new ObjectMapper();
+			JsonNode rootNode = objectMapper.readTree(jsonConfig);
 
-			if (!element.isJsonObject()) {
+			if (!rootNode.isObject()) {
 				return mcpServers;
 			}
 
-			JsonObject jsonObject = element.getAsJsonObject();
-			if (!jsonObject.has("mcpServers")) {
+			if (!rootNode.has("mcpServers")) {
 				return mcpServers;
 			}
 
-			JsonObject mcpServersObj = jsonObject.getAsJsonObject("mcpServers");
+			JsonNode mcpServersNode = rootNode.get("mcpServers");
 
-			for (Map.Entry<String, JsonElement> entry : mcpServersObj.entrySet()) {
+			mcpServersNode.fields().forEachRemaining(entry -> {
 				String serverName = entry.getKey();
-				JsonObject serverConfig = entry.getValue().getAsJsonObject();
+				JsonNode serverConfigNode = entry.getValue();
 
 				McpServerInfo serverInfo = new McpServerInfo();
 				serverInfo.setName(serverName);
-				serverInfo.setInfoBody(serverConfig);
+				serverInfo.setInfoBody(serverConfigNode);
 
 				mcpServers.put(serverName, serverInfo);
-			}
+			});
 
-		} catch (JsonSyntaxException e) {
-			logger.warn("MCP JSON Syntax Exception: " + e.getMessage());
+		} catch (JsonProcessingException e) {
+			logger.warn("MCP JSON Processing Exception: " + e.getMessage());
 		} catch (Exception e) {
 			logger.warn("MCP Exception: " + e.getMessage());
 		}

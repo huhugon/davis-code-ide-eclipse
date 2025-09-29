@@ -9,25 +9,26 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.swt.widgets.Display;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
-import com.skax.davis.ui.logger.Logger;
-import com.skax.davis.ui.logger.LoggerFactory;
 
-import com.google.gson.Gson;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.util.EditorInfoExtractor;
 import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.listener.ChatEventListener;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 public class ChatWebSocketManager {
 
 	private final boolean TRACE_DATA = true;	// flag 4 send/recv raw message logging
 	
     private static ChatWebSocketManager instance = null;
-	private static Gson gson = new Gson();
+	private static ObjectMapper objectMapper = new ObjectMapper();
     private static String serverUri = "ws://localhost:8000/ws?csid=";
 
     private LinkedHashSet<ChatEventListener> listeners = new LinkedHashSet<>();
@@ -96,7 +97,7 @@ public class ChatWebSocketManager {
                 public void onMessage(String message) {
 //                	logger.debug("receiveMessage: {}", message);
                     if(TRACE_DATA) logger.debug("[rawRecvMessage] {}", message);
-                    receiveMessageWithDualProtocol(message);
+                    receiveMessage(message);
                 }
 
                 @Override
@@ -257,24 +258,18 @@ public class ChatWebSocketManager {
      **************************************************************/
 
     /**
-     * Dual protocol message handler - supports both legacy and new protocol
+     * Message handler - processes new protocol messages only
      */
-    private void receiveMessageWithDualProtocol(String message) {
+    private void receiveMessage(String message) {
         ChatResponse response = null;
         try {
-            if (MessageFactory.isNewProtocol(message)) {
-                // New protocol: parse as WebSocketMessage and convert to legacy
-                WebSocketMessage wsMessage = MessageFactory.parse(message);
-                response = MessageFactory.toLegacyChatResponse(wsMessage);
+            // Parse as WebSocketMessage and convert to legacy ChatResponse for compatibility
+            WebSocketMessage wsMessage = MessageFactory.parse(message);
+            response = MessageFactory.toLegacyChatResponse(wsMessage);
 
-                // Track reqId for responses
-                if (wsMessage.getReplyTo() != null) {
-                    pendingRequests.remove(wsMessage.getReplyTo());
-                }
-
-            } else {
-                // Legacy protocol: parse directly as ChatResponse
-                response = gson.fromJson(message, ChatResponse.class);
+            // Track reqId for responses
+            if (wsMessage.getReplyTo() != null) {
+                pendingRequests.remove(wsMessage.getReplyTo());
             }
 
             if(response != null) {
@@ -294,20 +289,15 @@ public class ChatWebSocketManager {
         }
     }
 
-    /**
-     * Legacy method for backward compatibility
-     */
-    private void receiveMessage(String message) {
-        receiveMessageWithDualProtocol(message);
-    }
-
+    
     private void onConnectionEvent(boolean connected) {
         for (ChatEventListener listener : listeners) {
+        	if(connected) listener.onInitAfterConnected();
             listener.onConnectionStatusChanged(connected);
         }
     }
 
-    private void onConnectionError(Exception ex) {
+	private void onConnectionError(Exception ex) {
         for (ChatEventListener listener : listeners) {
             listener.onConnectionError(ex);
         }
@@ -453,7 +443,36 @@ public class ChatWebSocketManager {
     **************************************************************/
     
     public void testMessage(String message) {
-    	receiveMessage(message);
+    	Display.getDefault().asyncExec(() -> {
+        	// JSON 이스케이프 처리 - 멀티라인 JSON을 유효한 JSON으로 변환
+        	String escapedMessage = escapeJsonForTest(message);
+        	receiveMessage(escapedMessage);
+    		
+    	});
+    }
+
+    /**
+     * 테스트 메시지의 JSON 이스케이프 처리
+     * Jackson의 표준 API를 사용하여 JSON 정규화 및 이스케이프 처리
+     * - ObjectMapper.writeValueAsString()이 자동으로 모든 JSON 이스케이프 처리
+     * - 멀티라인 JSON을 표준 JSON 포맷으로 변환
+     */
+    private String escapeJsonForTest(String jsonMessage) {
+        // Jackson으로 파싱 후 compact JSON으로 재직렬화
+        try {
+            // JSON 파싱 후 공백 없이 compact 형태로 재직렬화 (기본 동작)
+            Object jsonObject = objectMapper.readValue(jsonMessage, Object.class);
+            return objectMapper.writeValueAsString(jsonObject);
+        } catch (Exception e) {
+            // 파싱 실패 시 수동 이스케이프 처리
+            logger.warn("JSON parsing failed, applying manual escape: " + e.getMessage());
+
+            // 실제 제어문자를 JSON 이스케이프 시퀀스로 변환
+            return jsonMessage
+                .replace("\n", "\\n")   // 실제 개행문자를 \n으로
+                .replace("\r", "\\r")   // 실제 캐리지리턴을 \r로
+                .replace("\t", "\\t");  // 실제 탭을 \t로
+        }
     }
     
     

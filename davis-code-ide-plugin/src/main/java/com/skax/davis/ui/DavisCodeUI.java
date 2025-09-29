@@ -2,11 +2,10 @@ package com.skax.davis.ui;
 
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
+
+import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
-
-import com.skax.davis.ui.chat.service.ChatServiceManager;
-import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.util.ProjectChangeMonitor;
 
@@ -16,7 +15,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 	private static DavisCodeUI DAVISCODE_UI_PLUGIN;
 	
-	private ChatServiceManager chatServiceManager;
+	//private ChatServiceManager chatServiceManager;
 	
 	private ChatWebSocketManager websocketManager;
 
@@ -40,13 +39,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	public void start(BundleContext context) throws Exception {
 		logger.info("Start DavisCode UI plugin...");
 
-		// ResourceSelectionManager 시작
+		// ResourceSelectionManager는 StartUp.earlyStartup()에서 자동으로 시작됨
 		this.resourceSelectionManager = ResourceSelectionManager.getInstance();
-		this.resourceSelectionManager.start();
-
 		this.websocketManager = ChatWebSocketManager.getInstance();
-		this.websocketManager.connect();
-		this.chatServiceManager = new ChatServiceManager();
 	}
 	
 	@Override
@@ -74,16 +69,8 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			logger.warn("❌ Failed to stop project change monitoring: " + e.getMessage());
 		}
 
-		if(this.chatServiceManager != null) {
-			this.chatServiceManager.dispose();
-			this.websocketManager.disconnect();
-		}
 	}
 	
-	public ChatServiceManager getChatServiceManager() {
-		return this.chatServiceManager;
-	}
-
 	public ChatWebSocketManager getWebsocketManager() {
 		return websocketManager;
 	}

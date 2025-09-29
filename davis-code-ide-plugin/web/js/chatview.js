@@ -410,21 +410,37 @@ function getNotifyIcon(type) {
 
 // Append notify message
 function appendNotifyMessage(notifyData) {
+    console.log('DEBUG: appendNotifyMessage called with:', notifyData);
+    console.log('DEBUG: typeof notifyData:', typeof notifyData);
+
     // Handle both simple string and complex object
     let data;
     if (typeof notifyData === 'string') {
-        data = {
-            id: generateMessageId('notify'),
-            type: 'info',
-            message: notifyData,
-            timestamp: new Date().toISOString()
-        };
+        // Try to parse as JSON first, fallback to simple string
+        try {
+            data = JSON.parse(notifyData);
+            console.log('DEBUG: Parsed JSON data:', data);
+            if (!data.id) {
+                data.id = generateMessageId('notify');
+            }
+        } catch (e) {
+            console.log('DEBUG: JSON parse error, treating as simple string:', e);
+            // Not JSON, treat as simple string
+            data = {
+                id: generateMessageId('notify'),
+                type: 'info',
+                message: notifyData,
+                timestamp: new Date().toISOString()
+            };
+        }
     } else {
         data = notifyData;
         if (!data.id) {
             data.id = generateMessageId('notify');
         }
     }
+
+    console.log('DEBUG: Final data object:', data);
 
     // Store in message store
     messageStore.notify.set(data.id, data);
@@ -495,8 +511,13 @@ function handleNotifyAction(notifyId, action) {
 
 // Append notify message with additional details (for error messages)
 function appendNotifyMessageWithDetails(notifyJsonString, additionalDetails) {
+    console.log('DEBUG: appendNotifyMessageWithDetails called');
+    console.log('DEBUG: notifyJsonString:', notifyJsonString);
+    console.log('DEBUG: additionalDetails:', additionalDetails);
+
     try {
         const data = JSON.parse(notifyJsonString);
+        console.log('DEBUG: Parsed notify data:', data);
 
         // Store in message store
         messageStore.notify.set(data.id, data);
@@ -506,6 +527,7 @@ function appendNotifyMessageWithDetails(notifyJsonString, additionalDetails) {
         smoothScrollToBottom();
     } catch (e) {
         console.error('Error parsing notify message JSON:', e);
+        console.error('Failed notifyJsonString:', notifyJsonString);
     }
 }
 

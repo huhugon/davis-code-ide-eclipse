@@ -75,7 +75,6 @@ import com.skax.davis.ui.chat.message.NotifyMessage;
 import com.skax.davis.ui.chat.message.ToolMessage;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
-import com.skax.davis.ui.chat.service.ChatServiceManager;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
@@ -91,6 +90,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 	public static final String ID = "com.skax.davis.ui.chat.view.ChatView";
 
+	private static final boolean AUTO_DIFF_AI_ASSISTED_CODE = false;
+	
 	// Diff mode options
 	private static final int DIFF_MODE_CREATE_FILE_FIRST = 1;  // 옵션 1: 파일 먼저 생성
 	private static final int DIFF_MODE_CREATE_ON_SAVE = 2;     // 옵션 2: 저장 시 생성
@@ -103,7 +104,6 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	private SashForm sashForm = null;
 
 	// Service components (keep existing)
-	private ChatServiceManager chatServiceManager = null;
 	private ChatWebSocketManager websocketManager = null;
 
 	// State management
@@ -173,7 +173,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		logger.debug("ChatView createPartControl..");
 		
 		// Initialize service managers
-		this.chatServiceManager = DavisCodeUI.getPlugin().getChatServiceManager();
+		//this.chatServiceManager = DavisCodeUI.getPlugin().getChatServiceManager();
 		this.websocketManager = DavisCodeUI.getPlugin().getWebsocketManager();
 		this.resourceSelectionManager = DavisCodeUI.getPlugin().getResourceSelectionManager();
 
@@ -191,6 +191,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 		// Disable right-click context menu and keyboard shortcuts
 		setupBrowserRestrictions();
+		setupBrowserInitJob();
 
 		// Initialize browser content and functions
 		initializeBrowser();
@@ -214,8 +215,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		showWelcomeMessage();
 
 		// Setup services if available
-		if (this.chatServiceManager != null) {
-			//this.chatServiceManager.getAuthService().addListener(this);
+		if (this.websocketManager != null) {
 			this.websocketManager.addListener(this);
 			this.websocketManager.connect();
 		}
@@ -224,29 +224,11 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		ChatTargetResourceRepository.getInstance().addListener(this);
 
 		// Setup resource selection listener
+		// ResourceSelectionManager는 StartUp.earlyStartup()에서 이미 시작됨
 		if (this.resourceSelectionManager != null) {
 			this.resourceSelectionManager.addListener(this);
 		}
 
-		// Check connection status after a delay to update UI if needed
-		Display.getDefault().timerExec(2000, () -> {
-			if (this.websocketManager != null) {
-				boolean isConnected = this.websocketManager.isConnected();
-				logger.debug("Connection status check after 2s: {}", isConnected);
-
-				// Update UI to reflect actual connection status
-				onConnectionStatusChanged(isConnected);
-
-				// If still not connected after 2 seconds, it likely failed silently
-				if (!isConnected) {
-					logger.info("Connection not established after 2 seconds, showing failure state");
-					// Show connection failed overlay
-					SwtUtils.invokeOnDisplayThreadAsync(() -> {
-						this.browser.execute("showConnectionFailedOverlay('Agent에 연결할 수 없습니다. Agent 상태를 확인해주세요.');");
-					}, this.browser);
-				}
-			}
-		});
 
 		// 기존 selection listener 로직은 ResourceSelectionManager가 담당
 
@@ -368,6 +350,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				try {
 					browser.execute("if (typeof disableBrowserRestrictions === 'function') { disableBrowserRestrictions(); }");
 					logger.debug("Browser restrictions JavaScript injected successfully");
+					
 				} catch (Exception ex) {
 					logger.warn("Failed to inject browser restrictions JavaScript", ex);
 				}
@@ -375,6 +358,26 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		});
 
 		logger.info("Browser restrictions setup completed - disabled right-click and keyboard shortcuts");
+	}
+	
+	
+	/**
+	 * Setup browser init job
+	 */
+	private void setupBrowserInitJob() {
+		
+		browser.addProgressListener(new org.eclipse.swt.browser.ProgressAdapter() {
+			@Override
+			public void completed(org.eclipse.swt.browser.ProgressEvent event) {
+				try {
+					initViewAfterBrowserLoaded();
+				} catch (Exception ex) {
+					logger.warn("Failed to register browser init job.", ex);
+				}
+			}
+		});
+
+		logger.info("Browser init job registered.");
 	}
 
 	private void updateLastSelectedFileFromEditor(IWorkbenchPart part) {
@@ -787,8 +790,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 * 
 	 ************************************************************************************/
 	
-	// onConnectionStatusChanged(true) 일 경우 자동 수행...
-	private void executeFirstJobAfterConnected() {
+	private void initCommAfterConnected() {
 		
 		/***************************************************
 		 * 초기 전송 정보 (NEW SPEC)
@@ -798,212 +800,69 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 		logger.info("Sent workspace sync with reqId: {}", workspaceSyncReqId);
 
+		
+	}
+	
+	
+	private void viewConnectionStatus() {
+		viewConnectionStatus(0); // 재시도 카운트 0부터 시작
+	}
+
+	private void viewConnectionStatus(int retryCount) {
+		if (this.websocketManager != null) {
+			boolean isConnected = this.websocketManager.isConnected();
+			logger.debug("Connection status check (attempt {}): {}", retryCount + 1, isConnected);
+
+			// Only update UI if not connected (to handle connection failure)
+			// If already connected, skip to avoid duplicate initialization
+			if (!isConnected) {
+				if (retryCount < 5) {
+					// 아직 재시도 횟수가 남아있으면 2초 후 다시 체크
+					logger.info("Connection not established (attempt {}), will retry in 2 seconds...", retryCount + 1);
+
+					// 연결 확인 중 메시지 표시
+					String message = String.format("Agent 연결 확인 중... (%d/5)", retryCount + 1);
+					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+						this.browser.execute(String.format("showConnectionCheckingMessage('%s');", message));
+					}, this.browser);
+
+					Display.getDefault().timerExec(2000, () -> {
+						viewConnectionStatus(retryCount + 1);
+					});
+				} else {
+					// 5번 시도 후에도 연결되지 않으면 실패 상태 표시
+					logger.info("Connection not established after 5 attempts, showing failure state");
+
+					// Update UI to reflect failed connection status
+					onConnectionStatusChanged(false);
+
+					// Show connection failed overlay
+					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+						this.browser.execute("showConnectionFailedOverlay('Agent에 연결할 수 없습니다. Agent 상태를 확인해주세요.');");
+					}, this.browser);
+				}
+			} else {
+				logger.info("Connection established successfully on attempt {}", retryCount + 1);
+
+				// 연결 성공 시 상태 업데이트
+				onConnectionStatusChanged(true);
+
+				// 연결 성공 시 확인 중 메시지 숨기기
+				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					this.browser.execute("hideConnectionCheckingMessage();");
+				}, this.browser);
+			}
+		}
+	}
+	
+	private void initViewAfterBrowserLoaded() {
+	
+		viewConnectionStatus();
+		
 		/***************************************************
 		 * 자동 전달 메시지 테스트 (NEW SPEC)
 		 ***************************************************/
-
-		//handleSendMessage("버블소트 자바 코드 2개 만들어줘.");
-		
-		/*****************************************
-
-		//code_diff type test
-		String newCodeDiffMessage1 = """
-		{
-		  "kind": "chat",
-		  "action": "code_diff",
-		  "replyTo": "test-req-001",
-		  "timestamp": "2025-01-27T12:00:00Z",
-		  "data": {
-		    "new_content": "11111 public class BubbleSort {\n  public void sort(int[] arr) {\n    // New bubble sort implementation\n  }\n}",
-		    "resource_absolute_path": "D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\test2\\\\Test2.java"
-		  }
-		}
-		""";
-		this.websocketManager.testMessage(newCodeDiffMessage1);
-
-
-		//code_diff type test (NEW FILE - resource_absolute_path가 NON_EXISTS인 경우)
-		String newCodeDiffMessage2 = """
-		{
-		  "kind": "chat",
-		  "action": "code_diff",
-		  "replyTo": "test-req-002",
-		  "timestamp": "2025-01-27T12:01:00Z",
-		  "data": {
-		    "new_content": "22222 .dark-theme { background: #1e1e1e; color: #ffffff; }",
-		    "resource_absolute_path": "D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css"
-		  }
-		}
-		""";
-		this.websocketManager.testMessage(newCodeDiffMessage2);
-	
-		try {
-			Thread.sleep(2000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-		
-		//error type test (NEW SPEC)
-		String newErrorMsg = """
-		{
-		  "kind": "chat",
-		  "action": "error",
-		  "replyTo": "test-req-003",
-		  "timestamp": "2025-01-27T12:02:00Z",
-		  "data": {
-		    "code": "SERVICE_ERROR",
-		    "message": "나나나.. 에러....",
-		    "details": {
-		      "errorType": "TEST_ERROR",
-		      "stackTrace": "Test error for demonstration"
-		    }
-		  }
-		}
-		""";
-		this.websocketManager.testMessage(newErrorMsg);
-
-		try {
-			Thread.sleep(3000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-
-		//tool type test (NEW SPEC)
-		String toolStartMsg = """
-		{
-		  "kind": "chat",
-		  "action": "stream_chunk",
-		  "streamId": "stream-123",
-		  "replyTo": "test-req-004",
-		  "timestamp": "2025-01-27T12:03:00Z",
-		  "data": {
-		    "messageType": "tool_call",
-		    "toolName": "Search Tool",
-		    "toolArgs": {
-		      "query": "파일 찾아줘",
-		      "maxResults": 10
-		    },
-		    "toolCallId": "call-001"
-		  }
-		}
-		""";
-		String toolEndMsg = """
-		{
-		  "kind": "chat",
-		  "action": "stream_chunk",
-		  "streamId": "stream-123",
-		  "replyTo": "test-req-004",
-		  "timestamp": "2025-01-27T12:03:10Z",
-		  "data": {
-		    "messageType": "tool_result",
-		    "toolName": "Search Tool",
-		    "result": {
-		      "files": ["Async.java", "AsyncTask.java"],
-		      "count": 2
-		    },
-		    "toolCallId": "call-001",
-		    "success": true
-		  }
-		}
-		""";
-		this.websocketManager.testMessage(toolStartMsg);
-		try {
-			Thread.sleep(10000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-		this.websocketManager.testMessage(toolEndMsg);
-
-		try {
-			Thread.sleep(3000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-
-		//streaming messages test (NEW SPEC)
-		String streamStartMsg = """
-		{
-		  "kind": "chat",
-		  "action": "stream_start",
-		  "streamId": "stream-456",
-		  "replyTo": "test-req-005",
-		  "timestamp": "2025-01-27T12:04:00Z",
-		  "data": {
-		    "message": "stream started"
-		  }
-		}
-		""";
-
-		String streamChunkMsg = """
-		{
-		  "kind": "chat",
-		  "action": "stream_chunk",
-		  "streamId": "stream-456",
-		  "replyTo": "test-req-005",
-		  "timestamp": "2025-01-27T12:04:01Z",
-		  "data": {
-		    "messageType": "text",
-		    "message": "<think>\n생각 중...\n</think>\n\n안녕하세요! 새로운 WebSocket 스펙으로 메시지를 전송합니다."
-		  }
-		}
-		""";
-
-		String streamEndMsg = """
-		{
-		  "kind": "chat",
-		  "action": "stream_end",
-		  "streamId": "stream-456",
-		  "replyTo": "test-req-005",
-		  "timestamp": "2025-01-27T12:04:05Z",
-		  "data": {
-		    "message": "done"
-		  }
-		}
-		""";
-
-		this.websocketManager.testMessage(streamStartMsg);
-		this.websocketManager.testMessage(streamChunkMsg);
-		this.websocketManager.testMessage(streamEndMsg);
-
-		try {
-			Thread.sleep(2000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-
-		//system and workspace messages test (NEW SPEC)
-		String systemConnectedMsg = """
-		{
-		  "kind": "system",
-		  "action": "connected",
-		  "timestamp": "2025-01-27T12:05:00Z",
-		  "data": {
-		    "sessionId": "session-789",
-		    "message": "System connected successfully"
-		  }
-		}
-		""";
-
-		String workspaceStateMsg = """
-		{
-		  "kind": "workspace",
-		  "action": "workspace_state",
-		  "replyTo": "test-req-006",
-		  "timestamp": "2025-01-27T12:05:01Z",
-		  "data": {
-		    "state": "ready",
-		    "message": "Workspace analysis complete",
-		    "workspacePath": "D:\\\\davis-c_target\\\\workspace"
-		  }
-		}
-		""";
-
-		this.websocketManager.testMessage(systemConnectedMsg);
-		this.websocketManager.testMessage(workspaceStateMsg);
-
-		logger.debug("All NEW SPEC test messages sent successfully!");
-		
-		/*********************************/
+		//testView();
 	}
 	
 	@Override
@@ -1154,7 +1013,14 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					SwtUtils.invokeOnDisplayThreadAsync(() -> {
 						String notifyJson = notifyMessage.toJson();
 						String additionalJson = escapeForJavaScript(additionalErrorMessage);
-						this.browser.execute("appendNotifyMessageWithDetails('" + escapeForJavaScript(notifyJson) + "', '" + additionalJson + "');");
+						String escapedNotifyJson = escapeForJavaScript(notifyJson);
+						String jsCall = "appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + additionalJson + "');";
+
+						System.out.println("DEBUG: JavaScript call (with details): " + jsCall);
+						System.out.println("DEBUG: Original notifyJson: " + notifyJson);
+						System.out.println("DEBUG: additionalErrorMessage: " + additionalErrorMessage);
+
+						this.browser.execute(jsCall);
 					}, this.browser);
 				} else {
 					// Simple error notification without additional details
@@ -1366,10 +1232,11 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				String resourcePath = chatResponse.getResource_absolute_path();
 
 				// 자동으로 DIFF_VIEW 실행.
-				FileInfo fileInfo = getFileInfoFromResourcePath(resourcePath);
-				codeDiffExecute("editor", false, codeBlock, fileInfo, true, resourcePath);
-
-
+				if(AUTO_DIFF_AI_ASSISTED_CODE) {
+					FileInfo fileInfo = getFileInfoFromResourcePath(resourcePath);
+					codeDiffExecute("editor", false, codeBlock, fileInfo, true, resourcePath);
+				}
+				
 				// Add code diff bubble
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
 					String escapedContent = escapeForJavaScript(codeBlock);
@@ -1413,9 +1280,26 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 		logger.debug("UI state reset completed for reconnection");
 	}
+	
+	
+	@Override
+	public void onInitAfterConnected() {
+		// SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		Display.getDefault().asyncExec(() -> {
+			try {
+				logger.debug("asyncExec ::: initCommAfterConnected() execute...");
+				initCommAfterConnected();
+				logger.debug("asyncExec ::: initCommAfterConnected() executed...");
 
+			} catch (Exception e) {
+				logger.error("asyncExec ::: initCommAfterConnected()", e);
+			}
+		});
+	}
+	
 	@Override
 	public void onConnectionStatusChanged(boolean isConnected) {
+		
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			String status = isConnected ? "● 연결됨" : "● 연결 끊김";
 			String color = isConnected ? "#3fb950" : "#f85149";
@@ -1431,26 +1315,6 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				resetUIStateForReconnection();
 			}
 		}, this.browser);
-
-		
-		// connection 후 자동 실행 로직 추가...
-		if (isConnected) {
-			
-			// init send()....
-			
-			// Copy to clipboard
-			Display.getDefault().asyncExec(() -> {
-				try {
-					logger.debug("asyncExec ::: executeFirstJobAfterConnected() execute...");
-					executeFirstJobAfterConnected();
-					logger.debug("asyncExec ::: executeFirstJobAfterConnected() executed...");
-					
-				} catch (Exception e) {
-					logger.error("asyncExec ::: executeFirstJobAfterConnected()", e);
-				}
-			});
-			
-		}
 		
 		// Enable/disable input based on connection status
 		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
@@ -1494,7 +1358,14 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	public void appendNotifyMessage(NotifyMessage notifyMessage) {
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			String json = notifyMessage.toJson();
-			this.browser.execute("appendNotifyMessage(" + json + ");");
+			String escapedJson = escapeForJavaScript(json);
+			String jsCall = "appendNotifyMessage('" + escapedJson + "');";
+
+			System.out.println("DEBUG: JavaScript call: " + jsCall);
+			System.out.println("DEBUG: Original JSON: " + json);
+			System.out.println("DEBUG: Escaped JSON: " + escapedJson);
+
+			this.browser.execute(jsCall);
 		}, this.browser);
 	}
 
@@ -3988,6 +3859,71 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		} else {
 			logger.debug("Resource selection cleared");
 		}
+	}
+	
+	private void testView() {
+		
+		/***************************************************
+		 * 자동 전달 메시지 테스트 (NEW SPEC)
+		 ***************************************************/
+
+		//handleSendMessage("버블소트 자바 코드 2개 만들어줘.");
+		
+
+		//code_diff type test
+		String newCodeDiffMessage1 = """
+		{
+		  "kind": "chat",
+		  "action": "code_diff",
+		  "replyTo": "test-req-001",
+		  "timestamp": "2025-01-27T12:00:00Z",
+		  "data": {
+		    "new_content": "11111 public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}",
+		    "resource_absolute_path": "D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\test2\\\\Test2.java"
+		  }
+		}
+		""";
+		this.websocketManager.testMessage(newCodeDiffMessage1);
+
+		//code_diff type test (NEW FILE - resource_absolute_path가 NON_EXISTS인 경우)
+		String newCodeDiffMessage2 = """
+		{
+		  "kind": "chat",
+		  "action": "code_diff",
+		  "replyTo": "test-req-002",
+		  "timestamp": "2025-01-27T12:01:00Z",
+		  "data": {
+		    "new_content": "22222 .dark-theme { background: #1e1e1e; color: #ffffff; }",
+		    "resource_absolute_path": "D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css"
+		  }
+		}
+		""";
+		this.websocketManager.testMessage(newCodeDiffMessage2);
+
+		try {
+			Thread.sleep(2000);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+
+		// error type test (NEW SPEC)
+		String errorMessage = """
+		{
+		  "kind": "chat",
+		  "action": "error",
+		  "data": {
+		    "code": "BAD_REQUEST",
+		    "message": "테스트 에러가 발생했습니다. 요청을 다시 확인해주세요.",
+		    "details": {
+		      "errorType": "TEST_ERROR",
+		      "stackTrace": "Test error for demonstration",
+		      "timestamp": "2025-09-22T09:58:41.913617+00:00"
+		    }
+		  }
+		}
+		""";
+		this.websocketManager.testMessage(errorMessage);
+
 	}
 
 }

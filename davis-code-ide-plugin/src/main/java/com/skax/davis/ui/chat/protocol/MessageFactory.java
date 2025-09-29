@@ -2,9 +2,8 @@ package com.skax.davis.ui.chat.protocol;
 
 import java.util.Map;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.util.EditorInfoExtractor;
 
 /**
@@ -12,14 +11,14 @@ import com.skax.davis.ui.chat.util.EditorInfoExtractor;
  */
 public class MessageFactory {
 
-    private static final Gson gson = new Gson();
+    private static final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
      * Parse JSON string to WebSocketMessage
      */
     public static WebSocketMessage parse(String jsonString) {
         try {
-            return gson.fromJson(jsonString, WebSocketMessage.class);
+            return objectMapper.readValue(jsonString, WebSocketMessage.class);
         } catch (Exception e) {
             throw new MessageParseException("Failed to parse WebSocket message: " + jsonString, e);
         }
@@ -30,23 +29,12 @@ public class MessageFactory {
      */
     public static String serialize(WebSocketMessage message) {
         try {
-            return gson.toJson(message);
+            return objectMapper.writeValueAsString(message);
         } catch (Exception e) {
             throw new MessageSerializeException("Failed to serialize WebSocket message: " + message, e);
         }
     }
 
-    /**
-     * Check if JSON string is new protocol format
-     */
-    public static boolean isNewProtocol(String jsonString) {
-        try {
-            JsonObject jsonObject = JsonParser.parseString(jsonString).getAsJsonObject();
-            return jsonObject.has("kind") && jsonObject.has("action");
-        } catch (Exception e) {
-            return false;
-        }
-    }
 
     /**
      * Convert new WebSocketMessage to legacy ChatResponse for backward compatibility
@@ -162,7 +150,11 @@ public class MessageFactory {
         if (obj instanceof String) {
             return (String) obj;
         }
-        return gson.toJson(obj);
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception e) {
+            return obj.toString();
+        }
     }
 
     /**

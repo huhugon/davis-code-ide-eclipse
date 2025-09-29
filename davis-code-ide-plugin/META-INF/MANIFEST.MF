@@ -14,8 +14,7 @@ Require-Bundle: org.eclipse.swt,
  org.eclipse.ui.editors,
  org.eclipse.compare,
  org.eclipse.ui.ide,
- org.eclipse.jdt.core,
- com.google.gson
+ org.eclipse.jdt.core
 Automatic-Module-Name: com.skax.daviscode.ui
 Bundle-ActivationPolicy: lazy
 Bundle-Activator: com.skax.davis.ui.DavisCodeUI
@@ -24,6 +23,9 @@ Bundle-ClassPath: .,
  lib/logback-classic-1.5.18.jar,
  lib/logback-core-1.5.18.jar,
  lib/slf4j-api-2.0.17.jar,
+ lib/jackson-core-2.17.2.jar,
+ lib/jackson-databind-2.17.2.jar,
+ lib/jackson-annotations-2.17.2.jar,
  lib/flexmark/flexmark-0.64.8.jar,
  lib/flexmark/flexmark-ext-tables-0.64.8.jar,
  lib/flexmark/flexmark-ext-gfm-strikethrough-0.64.8.jar,

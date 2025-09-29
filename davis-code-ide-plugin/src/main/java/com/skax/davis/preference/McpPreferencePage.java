@@ -35,10 +35,9 @@ import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonSyntaxException;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.mcp.IChatService;
 import com.skax.davis.mcp.IMcpServer;
@@ -647,43 +646,42 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 		}
 
 		try {
-			JsonParser parser = new JsonParser();
-			JsonElement element = parser.parse(jsonContent);
+			ObjectMapper objectMapper = new ObjectMapper();
+			JsonNode rootNode = objectMapper.readTree(jsonContent);
 
-			if (!element.isJsonObject()) {
+			if (!rootNode.isObject()) {
 				validationLabel.setText("Invalid JSON format.");
 				validationLabel.setVisible(true);
 				return;
 			}
 
-			JsonObject jsonObject = element.getAsJsonObject();
-			if (!jsonObject.has("mcpServers")) {
+			if (!rootNode.has("mcpServers")) {
 				validationLabel.setText("mcpServers root object required.");
 				validationLabel.setVisible(true);
 				return;
 			}
 
 			// Parse JSON successfully
-			JsonObject mcpServersObj = jsonObject.getAsJsonObject("mcpServers");
+			JsonNode mcpServersNode = rootNode.get("mcpServers");
 			mcpServers.clear();
 
-			for (Map.Entry<String, JsonElement> entry : mcpServersObj.entrySet()) {
+			mcpServersNode.fields().forEachRemaining(entry -> {
 				String serverName = entry.getKey();
-				JsonObject serverConfig = entry.getValue().getAsJsonObject();
+				JsonNode serverConfigNode = entry.getValue();
 
 				McpServerInfo serverInfo = new McpServerInfo();
 				serverInfo.setName(serverName);
-				serverInfo.setInfoBody(serverConfig);
+				serverInfo.setInfoBody(serverConfigNode);
 
 				mcpServers.put(serverName, serverInfo);
-			}
+			});
 
 			// Success message
 			validationLabel.setText("JSON validation successful");
 			validationLabel.setForeground(validationLabel.getParent().getDisplay().getSystemColor(SWT.COLOR_DARK_GREEN));
 			validationLabel.setVisible(true);
 
-		} catch (JsonSyntaxException e) {
+		} catch (JsonProcessingException e) {
 			validationLabel.setText("JSON syntax error: " + e.getMessage());
 			validationLabel.setForeground(validationLabel.getParent().getDisplay().getSystemColor(SWT.COLOR_RED));
 			validationLabel.setVisible(true);
@@ -771,7 +769,7 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 	 */
 	public static class McpServerInfo {
 		private String name;
-		private JsonObject infoBody;
+		private JsonNode infoBody;
 
 		public String getName() {
 			return name;
@@ -781,11 +779,11 @@ public class McpPreferencePage extends PreferencePage implements IWorkbenchPrefe
 			this.name = name;
 		}
 
-		public JsonObject getInfoBody() {
+		public JsonNode getInfoBody() {
 			return infoBody;
 		}
 
-		public void setInfoBody(JsonObject infoBody) {
+		public void setInfoBody(JsonNode infoBody) {
 			this.infoBody = infoBody;
 		}
 	}

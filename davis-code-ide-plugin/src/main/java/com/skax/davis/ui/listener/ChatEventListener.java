@@ -11,4 +11,7 @@ public interface ChatEventListener {
 	public void onConnectionError(Exception ex);
 
 	public void onReconnectFailed(int attemptCount);
+
+	public void onInitAfterConnected();
+
 }

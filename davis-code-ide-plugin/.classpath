@@ -35,5 +35,8 @@
 	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-sequence-0.64.8.jar"/>
 	<classpathentry kind="lib" path="lib/flexmark/flexmark-util-visitor-0.64.8.jar"/>
 	<classpathentry kind="lib" path="lib/flexmark/jsoup-1.15.4.jar"/>
+	<classpathentry kind="lib" path="lib/jackson-annotations-2.17.2.jar"/>
+	<classpathentry kind="lib" path="lib/jackson-core-2.17.2.jar"/>
+	<classpathentry kind="lib" path="lib/jackson-databind-2.17.2.jar"/>
 	<classpathentry kind="output" path="bin"/>
 </classpath>

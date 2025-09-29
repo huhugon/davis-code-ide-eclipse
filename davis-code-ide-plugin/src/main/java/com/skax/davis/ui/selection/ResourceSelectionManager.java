@@ -68,7 +68,13 @@ public class ResourceSelectionManager {
             };
 
             // Selection service에 리스너 등록
-            ISelectionService selectionService = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getSelectionService();
+            IWorkbenchWindow activeWindow = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+            if (activeWindow == null) {
+                logger.warn("No active workbench window available yet. ResourceSelectionManager start deferred.");
+                return;
+            }
+
+            ISelectionService selectionService = activeWindow.getSelectionService();
             if (selectionService != null) {
                 selectionService.addSelectionListener(selectionListener);
 

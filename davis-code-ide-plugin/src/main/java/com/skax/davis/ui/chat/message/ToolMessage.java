@@ -2,7 +2,8 @@ package com.skax.davis.ui.chat.message;
 
 import java.util.ArrayList;
 import java.util.List;
-import com.google.gson.Gson;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * ToolMessage class for tool execution results in the chat UI
@@ -183,7 +184,7 @@ public class ToolMessage {
 
     // Convert to JSON
     public String toJson() {
-        Gson gson = new Gson();
+        ObjectMapper objectMapper = new ObjectMapper();
         // Convert enums to strings for JSON
         ToolMessageJson jsonMessage = new ToolMessageJson();
         jsonMessage.id = this.id;
@@ -201,7 +202,11 @@ public class ToolMessage {
             jsonMessage.sections.add(sectionJson);
         }
 
-        return gson.toJson(jsonMessage);
+        try {
+            return objectMapper.writeValueAsString(jsonMessage);
+        } catch (JsonProcessingException e) {
+            return "{}";
+        }
     }
 
     // Inner classes for JSON serialization

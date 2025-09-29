@@ -1,21 +1,27 @@
 package com.skax.davis.ui.chat.protocol;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 public class ChatResponse {
 
     private String type;
     private String message;
 
     // Tool-related fields
+    @JsonProperty("tool_name")
     private String tool_name;
     private String status;
     private String query;
     private Object result;
+    @JsonProperty("tool_call_id")
     private String tool_call_id;
     private Object success;
     private Object error;
 
     // Message routing fields
+    @JsonProperty("reply_to")
     private String reply_to;
+    @JsonProperty("stream_id")
     private String stream_id;
     
     // error-related fields
@@ -23,8 +29,14 @@ public class ChatResponse {
     
     
     // code_diff-related fields
+    @JsonProperty("new_content")
     private String new_content;
+    @JsonProperty("resource_absolute_path")
 	private String resource_absolute_path;
+
+	// 기본 생성자 (Jackson 역직렬화용)
+	public ChatResponse() {
+	}
 
 	public ChatResponse(String type, String message) {
         this.type = type;

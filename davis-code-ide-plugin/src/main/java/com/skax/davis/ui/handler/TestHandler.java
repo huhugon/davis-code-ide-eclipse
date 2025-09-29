@@ -18,7 +18,7 @@ public class TestHandler extends AbstractHandler {
 		try {
 			String name = event.getCommand().getName();
 			AuthStatus status = AuthStatus.fromValue(name);
-			DavisCodeUI.getPlugin().getChatServiceManager().getAuthService().changeAuthStatus(status);
+			//DavisCodeUI.getPlugin().getChatServiceManager().getAuthService().changeAuthStatus(status);
 			
 		} catch (Exception e) {
 			logger.error("TestHandler error", e);
