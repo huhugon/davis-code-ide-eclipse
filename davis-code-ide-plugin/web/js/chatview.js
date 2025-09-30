@@ -3,7 +3,7 @@
 // Console 로그를 Eclipse로 리다이렉트
 (function() {
     // 원본 console 메서드들 백업
-    const originalConsole = {
+    var originalConsole = {
         log: console.log,
         info: console.info,
         warn: console.warn,
@@ -13,7 +13,8 @@
 
     // console.log를 Eclipse로 전달하는 함수
     function sendToEclipse(level, args) {
-        const message = Array.from(args).map(arg => {
+        var argsArray = Array.prototype.slice.call(args);
+        var message = argsArray.map(function(arg) {
             if (typeof arg === 'object') {
                 try {
                     return JSON.stringify(arg);
@@ -48,27 +49,72 @@
     console.info('Console redirection to Eclipse initialized');
 })();
 
+// Global error and unhandled promise rejection handler
+(function() {
+    // Global error event handler
+    window.addEventListener('error', function(event) {
+        var errorMsg = 'Uncaught Error: ' + event.message;
+        var errorDetails = 'File: ' + event.filename +
+                          ', Line: ' + event.lineno +
+                          ', Column: ' + event.colno;
+
+        if (event.error && event.error.stack) {
+            errorDetails += '\nStack: ' + event.error.stack;
+        }
+
+        console.error(errorMsg, errorDetails);
+
+        // Prevent default browser error handling
+        // event.preventDefault(); // 주석: 필요시 활성화
+
+        return false;
+    });
+
+    // Unhandled promise rejection handler
+    window.addEventListener('unhandledrejection', function(event) {
+        var reason = event.reason;
+        var errorMsg = 'Unhandled Promise Rejection: ';
+
+        if (reason && reason.message) {
+            errorMsg += reason.message;
+        } else {
+            errorMsg += String(reason);
+        }
+
+        if (reason && reason.stack) {
+            errorMsg += '\nStack: ' + reason.stack;
+        }
+
+        console.error(errorMsg);
+
+        // Prevent default unhandled rejection handling
+        // event.preventDefault(); // 주석: 필요시 활성화
+    });
+
+    console.info('Global error handlers initialized');
+})();
+
 // Performance optimization variables
-let renderCodeTimeout = null;
-let scrollTimeout = null;
-let lastProcessedMessageElement = null;
+var renderCodeTimeout = null;
+var scrollTimeout = null;
+var lastProcessedMessageElement = null;
 
 function showStatus(message) {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
     content.innerHTML = '<div class="status-message"><p>' + message + '</p></div>';
 }
 
 function showTemporaryStatus(message) {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
 
     // Remove any existing temporary status
-    const existingStatus = content.querySelector('.temporary-status');
+    var existingStatus = content.querySelector('.temporary-status');
     if (existingStatus) {
-        existingStatus.remove();
+        existingStatus.parentNode.removeChild(existingStatus);
     }
 
     // Create temporary status message
-    const statusDiv = document.createElement('div');
+    var statusDiv = document.createElement('div');
     statusDiv.className = 'temporary-status';
     statusDiv.innerHTML = '<div class="status-message"><p>' + message + '</p></div>';
 
@@ -80,39 +126,47 @@ function showTemporaryStatus(message) {
 }
 
 function hideTemporaryStatus() {
-    const content = document.getElementById('content');
-    const existingStatus = content.querySelector('.temporary-status');
+    var content = document.getElementById('content');
+    var existingStatus = content.querySelector('.temporary-status');
     if (existingStatus) {
-        existingStatus.remove();
+        existingStatus.parentNode.removeChild(existingStatus);
     }
 }
 
+function showConnectionCheckingMessage(message) {
+    console.debug('Showing connection checking message:', message);
+    showTemporaryStatus(message || '연결 확인 중...');
+}
+
+function hideConnectionCheckingMessage() {
+    console.debug('Hiding connection checking message');
+    hideTemporaryStatus();
+}
+
 function showConnectionFailedOverlay(message) {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
 
     // Remove any existing overlay
-    const existingOverlay = content.querySelector('.connection-failed-overlay');
+    var existingOverlay = content.querySelector('.connection-failed-overlay');
     if (existingOverlay) {
-        existingOverlay.remove();
+        existingOverlay.parentNode.removeChild(existingOverlay);
     }
 
     // Create full-screen overlay
-    const overlayDiv = document.createElement('div');
+    var overlayDiv = document.createElement('div');
     overlayDiv.className = 'connection-failed-overlay';
-    overlayDiv.innerHTML = `
-        <div class="overlay-content">
-            <div class="overlay-header">
-                <div class="error-icon">⚠️</div>
-                <button onclick="hideConnectionFailedOverlay();" class="close-btn">✕</button>
-            </div>
-            <div class="error-message">${message}</div>
-            <div class="overlay-actions">
-                <button onclick="handleRetryConnection();" class="retry-btn">재연결</button>
-                <button onclick="hideConnectionFailedOverlay(); davisClearChat();" class="new-chat-btn">새 채팅 시작</button>
-                <!--<button onclick="hideConnectionFailedOverlay(); davisOpenSettings();" class="settings-btn">설정</button>--><!-- TODO: linkact: 주석 해제 -->
-            </div>
-        </div>
-    `;
+    overlayDiv.innerHTML = '<div class="overlay-content">' +
+        '<div class="overlay-header">' +
+            '<div class="error-icon">⚠️</div>' +
+            '<button onclick="hideConnectionFailedOverlay();" class="close-btn">✕</button>' +
+        '</div>' +
+        '<div class="error-message">' + message + '</div>' +
+        '<div class="overlay-actions">' +
+            '<button onclick="handleRetryConnection();" class="retry-btn">재연결</button>' +
+            '<button onclick="hideConnectionFailedOverlay(); davisClearChat();" class="new-chat-btn">새 채팅 시작</button>' +
+            '<!--<button onclick="hideConnectionFailedOverlay(); davisOpenSettings();" class="settings-btn">설정</button>--><!-- TODO: linkact: 주석 해제 -->' +
+        '</div>' +
+    '</div>';
 
     // Add overlay to content
     content.appendChild(overlayDiv);
@@ -127,9 +181,9 @@ function handleRetryConnection() {
 }
 
 function updateOverlayMessage(message) {
-    const overlay = document.querySelector('.connection-failed-overlay');
+    var overlay = document.querySelector('.connection-failed-overlay');
     if (overlay) {
-        const messageElement = overlay.querySelector('.error-message');
+        var messageElement = overlay.querySelector('.error-message');
         if (messageElement) {
             messageElement.innerHTML = message;
         }
@@ -137,39 +191,39 @@ function updateOverlayMessage(message) {
 }
 
 function hideConnectionFailedOverlay() {
-    const content = document.getElementById('content');
-    const existingOverlay = content.querySelector('.connection-failed-overlay');
+    var content = document.getElementById('content');
+    var existingOverlay = content.querySelector('.connection-failed-overlay');
     if (existingOverlay) {
-        existingOverlay.remove();
+        existingOverlay.parentNode.removeChild(existingOverlay);
     }
 }
 
 function showWelcomeMessage() {
-    const welcomeDiv = document.getElementById('welcome');
+    var welcomeDiv = document.getElementById('welcome');
     if (welcomeDiv) {
         welcomeDiv.classList.remove('hidden');
     }
 }
 
 function hideWelcomeMessage() {
-    const welcomeDiv = document.getElementById('welcome');
+    var welcomeDiv = document.getElementById('welcome');
     if (welcomeDiv) {
         welcomeDiv.classList.add('hidden');
     }
 }
 
 function showChatInterface() {
-    const welcomeDiv = document.getElementById('welcome');
+    var welcomeDiv = document.getElementById('welcome');
     if (welcomeDiv) {
         welcomeDiv.classList.add('hidden');
     }
 }
 
 function appendMessage(messageId, role) {
-    const content = document.getElementById('content');
-    const cssClass = role === 'user' ? 'chat-bubble me' : 'chat-bubble you';
+    var content = document.getElementById('content');
+    var cssClass = role === 'user' ? 'chat-bubble me' : 'chat-bubble you';
 
-    const messageDiv = document.createElement('div');
+    var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + messageId;
     messageDiv.className = cssClass;
 
@@ -178,7 +232,7 @@ function appendMessage(messageId, role) {
 }
 
 function setMessageHtml(messageId, messageHtml) {
-    const messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + messageId);
     if (messageElement) {
         messageElement.innerHTML = messageHtml;
         lastProcessedMessageElement = messageElement;
@@ -188,11 +242,11 @@ function setMessageHtml(messageId, messageHtml) {
 }
 
 function appendMessageChunk(messageId, chunk) {
-    const messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + messageId);
     if (messageElement) {
         // Get current content and append new chunk
-        const currentContent = messageElement.textContent || '';
-        const newContent = currentContent + chunk;
+        var currentContent = messageElement.textContent || '';
+        var newContent = currentContent + chunk;
         messageElement.textContent = newContent;
 
         // Store reference for incremental processing
@@ -205,17 +259,17 @@ function appendMessageChunk(messageId, chunk) {
 }
 
 function updateMessageContent(messageId, htmlContent) {
-    const messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + messageId);
     if (messageElement) {
         // Extract tool containers with their marker positions
-        const toolContainers = new Map();
-        const existingToolContainers = Array.from(messageElement.querySelectorAll('.tool-container'));
+        var toolContainers = {};
+        var existingToolContainers = Array.prototype.slice.call(messageElement.querySelectorAll('.tool-container'));
 
-        existingToolContainers.forEach(container => {
-            const toolCallId = container.getAttribute('data-tool-call-id');
+        existingToolContainers.forEach(function(container) {
+            var toolCallId = container.getAttribute('data-tool-call-id');
             if (toolCallId) {
-                toolContainers.set(toolCallId, container);
-                container.remove();
+                mapSet(toolContainers, toolCallId, container);
+                container.parentNode.removeChild(container);
             }
         });
 
@@ -225,7 +279,7 @@ function updateMessageContent(messageId, htmlContent) {
         // Replace tool markers with actual tool containers
         replaceToolMarkers(messageElement, toolContainers);
 
-        console.debug('✅ Message content updated with', toolContainers.size, 'tool containers positioned by markers');
+        console.debug('✅ Message content updated with', mapSize(toolContainers), 'tool containers positioned by markers');
 
         lastProcessedMessageElement = messageElement;
         debouncedRenderCode();
@@ -235,21 +289,22 @@ function updateMessageContent(messageId, htmlContent) {
 
 // Replace tool markers (<!--TOOL:toolCallId-->) with actual tool containers
 function replaceToolMarkers(messageElement, toolContainers) {
-    const walker = document.createTreeWalker(
+    var walker = document.createTreeWalker(
         messageElement,
         NodeFilter.SHOW_COMMENT,
         null,
         false
     );
 
-    const markersToReplace = [];
-    let node;
+    var markersToReplace = [];
+    var node;
 
     while (node = walker.nextNode()) {
-        const content = node.textContent.trim();
-        if (content.startsWith('TOOL:')) {
-            const toolCallId = content.substring(5); // Remove 'TOOL:' prefix
-            const toolContainer = toolContainers.get(toolCallId);
+        var content = node.textContent.trim();
+        // IE11 compatible: use indexOf instead of startsWith
+        if (content.indexOf('TOOL:') === 0) {
+            var toolCallId = content.substring(5); // Remove 'TOOL:' prefix
+            var toolContainer = mapGet(toolContainers, toolCallId);
 
             if (toolContainer) {
                 markersToReplace.push({ marker: node, container: toolContainer });
@@ -258,8 +313,8 @@ function replaceToolMarkers(messageElement, toolContainers) {
     }
 
     // Replace markers with containers
-    markersToReplace.forEach(({ marker, container }) => {
-        marker.parentNode.replaceChild(container, marker);
+    markersToReplace.forEach(function(item) {
+        item.marker.parentNode.replaceChild(item.container, item.marker);
     });
 }
 
@@ -268,7 +323,7 @@ function debouncedRenderCode() {
     if (renderCodeTimeout) {
         clearTimeout(renderCodeTimeout);
     }
-    renderCodeTimeout = setTimeout(() => {
+    renderCodeTimeout = setTimeout(function() {
         renderCodeIncremental();
     }, 350);
 }
@@ -278,7 +333,7 @@ function debouncedScroll() {
     if (scrollTimeout) {
         clearTimeout(scrollTimeout);
     }
-    scrollTimeout = setTimeout(() => {
+    scrollTimeout = setTimeout(function() {
         smoothScrollToBottom();
     }, 100);
 }
@@ -287,19 +342,46 @@ function debouncedScroll() {
 function renderCodeIncremental() {
     if (lastProcessedMessageElement) {
         // Only highlight code within the last processed message
-        const codeElements = lastProcessedMessageElement.querySelectorAll('pre code');
-        if (codeElements.length > 0 && typeof Prism !== 'undefined') {
-            codeElements.forEach(element => {
-                if (!element.classList.contains('highlighted')) {
-                    Prism.highlightElement(element);
-                    element.classList.add('highlighted');
-                }
-            });
+        var codeElements = lastProcessedMessageElement.querySelectorAll('pre code');
+        if (codeElements.length > 0) {
+            // Highlight.js v9.18.5 (IE11 compatible - ES5 only)
+            if (typeof hljs !== 'undefined') {
+                Array.prototype.forEach.call(codeElements, function(element) {
+                    if (!element.classList.contains('highlighted')) {
+                        try {
+                            hljs.highlightBlock(element);
+                            element.classList.add('highlighted');
+                        } catch (e) {
+                            console.warn('Highlight.js highlighting failed:', e.message);
+                            element.classList.add('highlighted');
+                        }
+                    }
+                });
+            }
+
+            /* [DEPRECATED - IE11 비호환으로 Highlight.js v9.18.5로 교체]
+             * Prism.js: IE11 비호환 (최신 정규식 문법 사용)
+             * Highlight.js v10+: IE11 비호환 (ES6 문법: const, let, =>, class)
+             *
+            if (typeof Prism !== 'undefined') {
+                Array.prototype.forEach.call(codeElements, function(element) {
+                    if (!element.classList.contains('highlighted')) {
+                        try {
+                            Prism.highlightElement(element);
+                            element.classList.add('highlighted');
+                        } catch (e) {
+                            console.warn('Prism highlighting failed (possibly IE11 regex issue):', e.message);
+                            element.classList.add('highlighted');
+                        }
+                    }
+                });
+            }
+            */
         }
 
         // Add code action buttons only to new pre elements in this message
-        const preElements = lastProcessedMessageElement.querySelectorAll('pre');
-        preElements.forEach(pre => {
+        var preElements = lastProcessedMessageElement.querySelectorAll('pre');
+        Array.prototype.forEach.call(preElements, function(pre) {
             if (!pre.querySelector('.codeBlockButtons')) {
                 addCodeActionButtons(pre);
             }
@@ -311,13 +393,31 @@ function renderCodeIncremental() {
 
 // Full code rendering for initial page load or full refresh
 function renderCode() {
-    // Apply Prism.js syntax highlighting
-    if (typeof Prism !== 'undefined') {
-        Prism.highlightAll();
+    // Apply Highlight.js v9.18.5 syntax highlighting (IE11 compatible - ES5 only)
+    if (typeof hljs !== 'undefined') {
+        try {
+            hljs.initHighlighting();
+        } catch (e) {
+            console.warn('Highlight.js initHighlighting failed:', e.message);
+        }
     }
 
+    /* [DEPRECATED - IE11 비호환으로 Highlight.js v9.18.5로 교체]
+     * Prism.js: IE11 비호환 (최신 정규식 문법 사용)
+     * Highlight.js v10+: IE11 비호환 (ES6 문법: const, let, =>, class)
+     *
+    if (typeof Prism !== 'undefined') {
+        try {
+            Prism.highlightAll();
+        } catch (e) {
+            console.warn('Prism highlightAll failed (possibly IE11 regex issue):', e.message);
+        }
+    }
+    */
+
     // Add code action buttons to all code blocks
-    document.querySelectorAll('pre').forEach(pre => {
+    var allPres = document.querySelectorAll('pre');
+    Array.prototype.forEach.call(allPres, function(pre) {
         if (!pre.querySelector('.codeBlockButtons')) {
             addCodeActionButtons(pre);
         }
@@ -326,35 +426,35 @@ function renderCode() {
 
 // Extract button creation to reduce code duplication
 function addCodeActionButtons(pre) {
-    const buttonsDiv = document.createElement('div');
+    var buttonsDiv = document.createElement('div');
     buttonsDiv.className = 'codeBlockButtons';
 
-    const copyBtn = document.createElement('button');
+    var copyBtn = document.createElement('button');
     copyBtn.textContent = 'Copy';
     copyBtn.title = '코드 복사';
-    copyBtn.onclick = () => davisCopyCode(pre.innerText);
+    copyBtn.onclick = function() { davisCopyCode(pre.innerText); };
 
-    const insertBtn = document.createElement('button');
+    var insertBtn = document.createElement('button');
     insertBtn.textContent = 'Insert';
     insertBtn.title = '현재 에디터에 삽입';
-    insertBtn.onclick = () => davisInsertCode(pre.innerText);
+    insertBtn.onclick = function() { davisInsertCode(pre.innerText); };
 
-    const diffBtn = document.createElement('button');
+    var diffBtn = document.createElement('button');
     diffBtn.textContent = 'Diff';
     diffBtn.title = '비교';
-    diffBtn.onclick = () => davisDiffCode("dialog", pre.innerText);
+    diffBtn.onclick = function() { davisDiffCode("dialog", pre.innerText); };
 
-    const diffExtBtn = document.createElement('button');
+    var diffExtBtn = document.createElement('button');
     diffExtBtn.textContent = 'Diff-Ext';
     diffExtBtn.title = '비교ext';
-    diffExtBtn.onclick = () => davisDiffCode("editor", pre.innerText);
+    diffExtBtn.onclick = function() { davisDiffCode("editor", pre.innerText); };
 
-    const newFileBtn = document.createElement('button');
+    var newFileBtn = document.createElement('button');
     newFileBtn.textContent = 'New File';
     newFileBtn.title = '새 파일로 생성';
     newFileBtn.className = 'new-file-btn';
-    newFileBtn.onclick = () => {
-        const language = extractLanguageFromCodeBlock(pre);
+    newFileBtn.onclick = function() {
+        var language = extractLanguageFromCodeBlock(pre);
         davisCreateNewFile(pre.innerText, language);
     };
 
@@ -364,7 +464,7 @@ function addCodeActionButtons(pre) {
     buttonsDiv.appendChild(diffExtBtn);
     buttonsDiv.appendChild(newFileBtn);
 
-    const codeBlock = document.createElement('div');
+    var codeBlock = document.createElement('div');
     codeBlock.className = 'codeBlock';
     pre.parentNode.insertBefore(codeBlock, pre);
     codeBlock.appendChild(buttonsDiv);
@@ -373,24 +473,38 @@ function addCodeActionButtons(pre) {
 
 // Smooth scroll with RAF for better performance
 function smoothScrollToBottom() {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
     if (content) {
-        requestAnimationFrame(() => {
+        requestAnimationFrame(function() {
             content.scrollTop = content.scrollHeight;
         });
     }
 }
 
 function clearChat() {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
     content.innerHTML = '';
 }
 
 // Message storage for notify and tool messages
-const messageStore = {
-    notify: new Map(),
-    tool: new Map()
+// ES5 compatible Map replacement using plain objects
+var messageStore = {
+    notify: {},
+    tool: {}
 };
+
+// Helper functions for Map-like operations
+function mapSet(obj, key, value) {
+    obj[key] = value;
+}
+
+function mapGet(obj, key) {
+    return obj[key];
+}
+
+function mapSize(obj) {
+    return Object.keys(obj).length;
+}
 
 // Generate unique ID
 function generateMessageId(prefix) {
@@ -399,7 +513,7 @@ function generateMessageId(prefix) {
 
 // Get icon for notify type
 function getNotifyIcon(type) {
-    const icons = {
+    var icons = {
         info: 'ℹ️',
         warning: '⚠️',
         error: '❌',
@@ -414,7 +528,7 @@ function appendNotifyMessage(notifyData) {
     console.log('DEBUG: typeof notifyData:', typeof notifyData);
 
     // Handle both simple string and complex object
-    let data;
+    var data;
     if (typeof notifyData === 'string') {
         // Try to parse as JSON first, fallback to simple string
         try {
@@ -443,7 +557,7 @@ function appendNotifyMessage(notifyData) {
     console.log('DEBUG: Final data object:', data);
 
     // Store in message store
-    messageStore.notify.set(data.id, data);
+    mapSet(messageStore.notify, data.id, data);
 
     // Render the notify message
     renderNotifyMessage(data);
@@ -452,27 +566,25 @@ function appendNotifyMessage(notifyData) {
 
 // Render notify message
 function renderNotifyMessage(data) {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
 
-    const messageDiv = document.createElement('div');
+    var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + data.id;
     messageDiv.className = 'chat-bubble notify ' + (data.type || 'info');
 
-    let html = `
-        <div class="notify-icon">${getNotifyIcon(data.type)}</div>
-        <div class="notify-content">
-    `;
+    var html = '<div class="notify-icon">' + getNotifyIcon(data.type) + '</div>' +
+        '<div class="notify-content">';
 
     if (data.title) {
-        html += `<div class="notify-title">${data.title}</div>`;
+        html += '<div class="notify-title">' + data.title + '</div>';
     }
 
-    html += `<div class="notify-message">${data.message}</div>`;
+    html += '<div class="notify-message">' + data.message + '</div>';
 
     if (data.actions && data.actions.length > 0) {
         html += '<div class="notify-actions">';
-        data.actions.forEach(action => {
-            html += `<button onclick="handleNotifyAction('${data.id}', '${action.action}')">${action.label}</button>`;
+        data.actions.forEach(function(action) {
+            html += '<button onclick="handleNotifyAction(\'' + data.id + '\', \'' + action.action + '\')">' + action.label + '</button>';
         });
         html += '</div>';
     }
@@ -485,17 +597,17 @@ function renderNotifyMessage(data) {
 
 // Handle notify action button clicks
 function handleNotifyAction(notifyId, action) {
-    const data = messageStore.notify.get(notifyId);
+    var data = mapGet(messageStore.notify, notifyId);
     if (data) {
         if (action === 'toggle_details') {
             // Toggle additional details visibility
-            const detailsElement = document.getElementById('details-' + notifyId);
+            var detailsElement = document.getElementById('details-' + notifyId);
             if (detailsElement) {
-                const isVisible = detailsElement.style.display !== 'none';
+                var isVisible = detailsElement.style.display !== 'none';
                 detailsElement.style.display = isVisible ? 'none' : 'block';
 
                 // Update button text
-                const button = document.querySelector(`button[onclick="handleNotifyAction('${notifyId}', 'toggle_details')"]`);
+                var button = document.querySelector('button[onclick="handleNotifyAction(\'' + notifyId + '\', \'toggle_details\')"]');
                 if (button) {
                     button.textContent = isVisible ? '상세 보기' : '상세 숨기기';
                 }
@@ -516,11 +628,11 @@ function appendNotifyMessageWithDetails(notifyJsonString, additionalDetails) {
     console.log('DEBUG: additionalDetails:', additionalDetails);
 
     try {
-        const data = JSON.parse(notifyJsonString);
+        var data = JSON.parse(notifyJsonString);
         console.log('DEBUG: Parsed notify data:', data);
 
         // Store in message store
-        messageStore.notify.set(data.id, data);
+        mapSet(messageStore.notify, data.id, data);
 
         // Render the notify message with details section
         renderNotifyMessageWithDetails(data, additionalDetails);
@@ -533,38 +645,34 @@ function appendNotifyMessageWithDetails(notifyJsonString, additionalDetails) {
 
 // Render notify message with additional details
 function renderNotifyMessageWithDetails(data, additionalDetails) {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
 
-    const messageDiv = document.createElement('div');
+    var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + data.id;
     messageDiv.className = 'chat-bubble notify ' + (data.type || 'info');
 
-    let html = `
-        <div class="notify-icon">${getNotifyIcon(data.type)}</div>
-        <div class="notify-content">
-    `;
+    var html = '<div class="notify-icon">' + getNotifyIcon(data.type) + '</div>' +
+        '<div class="notify-content">';
 
     if (data.title) {
-        html += `<div class="notify-title">${data.title}</div>`;
+        html += '<div class="notify-title">' + data.title + '</div>';
     }
 
-    html += `<div class="notify-message">${data.message}</div>`;
+    html += '<div class="notify-message">' + data.message + '</div>';
 
     if (data.actions && data.actions.length > 0) {
         html += '<div class="notify-actions">';
-        data.actions.forEach(action => {
-            html += `<button onclick="handleNotifyAction('${data.id}', '${action.action}')">${action.label}</button>`;
+        data.actions.forEach(function(action) {
+            html += '<button onclick="handleNotifyAction(\'' + data.id + '\', \'' + action.action + '\')">' + action.label + '</button>';
         });
         html += '</div>';
     }
 
     // Add details section (initially hidden)
-    html += `
-        <div id="details-${data.id}" class="notify-details" style="display: none;">
-            <div class="details-label">상세 오류 정보:</div>
-            <pre class="details-content">${escapeHtml(additionalDetails)}</pre>
-        </div>
-    `;
+    html += '<div id="details-' + data.id + '" class="notify-details" style="display: none;">' +
+            '<div class="details-label">상세 오류 정보:</div>' +
+            '<pre class="details-content">' + escapeHtml(additionalDetails) + '</pre>' +
+        '</div>';
 
     html += '</div>';
     messageDiv.innerHTML = html;
@@ -575,10 +683,10 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 // Append code diff bubble
 function appendCodeDiffBubble(newContent, resourcePath) {
     try {
-        const messageId = generateMessageId('code-diff');
+        var messageId = generateMessageId('code-diff');
 
         // Create code diff data
-        const codeDiffData = {
+        var codeDiffData = {
             id: messageId,
             type: 'code_diff',
             title: 'AI 생성 소스 비교',
@@ -589,9 +697,9 @@ function appendCodeDiffBubble(newContent, resourcePath) {
 
         // Store in message store (you can add a code_diff category if needed)
         if (!messageStore.codeDiff) {
-            messageStore.codeDiff = new Map();
+            messageStore.codeDiff = {};
         }
-        messageStore.codeDiff.set(messageId, codeDiffData);
+        mapSet(messageStore.codeDiff, messageId, codeDiffData);
 
         // Render the code diff bubble
         renderCodeDiffBubble(codeDiffData);
@@ -604,41 +712,38 @@ function appendCodeDiffBubble(newContent, resourcePath) {
 
 // Render code diff bubble
 function renderCodeDiffBubble(data) {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
 
-    const messageDiv = document.createElement('div');
+    var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + data.id;
     messageDiv.className = 'chat-bubble code-diff';
 
-    let html = `
-        <div class="code-diff-header">
-            <div class="code-diff-left">
-                <div class="code-diff-icon">🔍</div>
-                <div class="code-diff-title">${data.title}</div>
-            </div>
-            <div class="code-diff-header-actions">
-                <button class="diff-button" onclick="openCodeDiff('${data.id}')">Diff</button>
-                <button class="diff-ext-button" onclick="openCodeDiffExt('${data.id}')">Diff-Ext</button>
-            </div>
-        </div>
-        <div class="code-diff-content">
-            <div class="code-diff-item">
-                <div class="item-label">Resource:</div>
-                <div class="item-value">${escapeHtml(data.resourcePath)}</div>
-            </div>
-
-            <!-- Accordion for AI Code Content -->
-            <div class="code-diff-accordion">
-                <div class="accordion-header" onclick="toggleCodeDiffAccordion('${data.id}')">
-                    <span class="accordion-icon" id="accordion-icon-${data.id}">▶</span>
-                    <span class="accordion-title">AI Generated Code</span>
-                </div>
-                <div class="accordion-content" id="accordion-content-${data.id}" style="display: none;">
-                    <pre class="code-content">${escapeHtml(data.newContent)}</pre>
-                </div>
-            </div>
-        </div>
-    `;
+    var html = '<div class="code-diff-header">' +
+            '<div class="code-diff-left">' +
+                '<div class="code-diff-icon">🔍</div>' +
+                '<div class="code-diff-title">' + data.title + '</div>' +
+            '</div>' +
+            '<div class="code-diff-header-actions">' +
+                '<button class="diff-button" onclick="openCodeDiff(\'' + data.id + '\')">Diff</button>' +
+                '<button class="diff-ext-button" onclick="openCodeDiffExt(\'' + data.id + '\')">Diff-Ext</button>' +
+            '</div>' +
+        '</div>' +
+        '<div class="code-diff-content">' +
+            '<div class="code-diff-item">' +
+                '<div class="item-label">Resource:</div>' +
+                '<div class="item-value">' + escapeHtml(data.resourcePath) + '</div>' +
+            '</div>' +
+            '<!-- Accordion for AI Code Content -->' +
+            '<div class="code-diff-accordion">' +
+                '<div class="accordion-header" onclick="toggleCodeDiffAccordion(\'' + data.id + '\')">' +
+                    '<span class="accordion-icon" id="accordion-icon-' + data.id + '">▶</span>' +
+                    '<span class="accordion-title">AI Generated Code</span>' +
+                '</div>' +
+                '<div class="accordion-content" id="accordion-content-' + data.id + '" style="display: none;">' +
+                    '<pre class="code-content">' + escapeHtml(data.newContent) + '</pre>' +
+                '</div>' +
+            '</div>' +
+        '</div>';
 
     messageDiv.innerHTML = html;
     content.appendChild(messageDiv);
@@ -646,11 +751,11 @@ function renderCodeDiffBubble(data) {
 
 // Toggle code diff accordion
 function toggleCodeDiffAccordion(messageId) {
-    const accordionContent = document.getElementById('accordion-content-' + messageId);
-    const accordionIcon = document.getElementById('accordion-icon-' + messageId);
+    var accordionContent = document.getElementById('accordion-content-' + messageId);
+    var accordionIcon = document.getElementById('accordion-icon-' + messageId);
 
     if (accordionContent && accordionIcon) {
-        const isHidden = accordionContent.style.display === 'none';
+        var isHidden = accordionContent.style.display === 'none';
 
         if (isHidden) {
             accordionContent.style.display = 'block';
@@ -671,7 +776,7 @@ function openCodeDiff(messageId) {
         return;
     }
 
-    const codeDiffData = messageStore.codeDiff.get(messageId);
+    var codeDiffData = mapGet(messageStore.codeDiff, messageId);
     if (!codeDiffData) {
         console.error('Code diff data not found for ID:', messageId);
         return;
@@ -697,7 +802,7 @@ function openCodeDiffExt(messageId) {
         return;
     }
 
-    const codeDiffData = messageStore.codeDiff.get(messageId);
+    var codeDiffData = mapGet(messageStore.codeDiff, messageId);
     if (!codeDiffData) {
         console.error('Code diff data not found for ID:', messageId);
         return;
@@ -731,7 +836,7 @@ function appendToolMessage(toolData) {
     }
 
     // Store in message store
-    messageStore.tool.set(toolData.id, toolData);
+    mapSet(messageStore.tool, toolData.id, toolData);
 
     // Render the tool message
     renderToolMessage(toolData);
@@ -740,23 +845,21 @@ function appendToolMessage(toolData) {
 
 // Render tool message
 function renderToolMessage(data) {
-    const content = document.getElementById('content');
+    var content = document.getElementById('content');
 
-    const messageDiv = document.createElement('div');
+    var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + data.id;
     messageDiv.className = 'chat-bubble tool';
 
-    let html = `
-        <div class="tool-header" onclick="toggleTool('${data.id}')">
-            <span class="tool-icon ${data.expanded ? 'expanded' : ''}">▶</span>
-            <span class="tool-name">[${data.toolName}]</span>
-            <span class="tool-status status-${data.status}">${data.status}</span>
-        </div>
-        <div class="tool-body ${data.expanded ? 'expanded' : ''}" id="tool-body-${data.id}">
-    `;
+    var html = '<div class="tool-header" onclick="toggleTool(\'' + data.id + '\')">' +
+            '<span class="tool-icon ' + (data.expanded ? 'expanded' : '') + '">▶</span>' +
+            '<span class="tool-name">[' + data.toolName + ']</span>' +
+            '<span class="tool-status status-' + data.status + '">' + data.status + '</span>' +
+        '</div>' +
+        '<div class="tool-body ' + (data.expanded ? 'expanded' : '') + '" id="tool-body-' + data.id + '">';
 
     if (data.sections && data.sections.length > 0) {
-        data.sections.forEach(section => {
+        data.sections.forEach(function(section) {
             html += renderToolSection(section);
         });
     }
@@ -769,7 +872,7 @@ function renderToolMessage(data) {
 
 // Render tool section
 function renderToolSection(section) {
-    let contentHtml = '';
+    var contentHtml = '';
 
     if (section.type === 'json') {
         contentHtml = JSON.stringify(section.content, null, 2);
@@ -779,25 +882,23 @@ function renderToolSection(section) {
         contentHtml = section.content;
     }
 
-    return `
-        <div class="tool-section">
-            <div class="tool-section-label">${section.label}</div>
-            <div class="tool-section-content type-${section.type || 'text'}">
-                ${contentHtml}
-            </div>
-        </div>
-    `;
+    return '<div class="tool-section">' +
+            '<div class="tool-section-label">' + section.label + '</div>' +
+            '<div class="tool-section-content type-' + (section.type || 'text') + '">' +
+                contentHtml +
+            '</div>' +
+        '</div>';
 }
 
 // Toggle tool expansion
 function toggleTool(toolId) {
-    const data = messageStore.tool.get(toolId);
+    var data = mapGet(messageStore.tool, toolId);
     if (data) {
         data.expanded = !data.expanded;
 
         // Update UI
-        const toolBody = document.getElementById('tool-body-' + toolId);
-        const toolIcon = document.querySelector('#message-' + toolId + ' .tool-icon');
+        var toolBody = document.getElementById('tool-body-' + toolId);
+        var toolIcon = document.querySelector('#message-' + toolId + ' .tool-icon');
 
         if (toolBody) {
             toolBody.classList.toggle('expanded');
@@ -810,12 +911,12 @@ function toggleTool(toolId) {
 
 // Update tool message status
 function updateToolStatus(toolId, status) {
-    const data = messageStore.tool.get(toolId);
+    var data = mapGet(messageStore.tool, toolId);
     if (data) {
         data.status = status;
 
         // Update UI
-        const statusElement = document.querySelector('#message-' + toolId + ' .tool-status');
+        var statusElement = document.querySelector('#message-' + toolId + ' .tool-status');
         if (statusElement) {
             statusElement.className = 'tool-status status-' + status;
             statusElement.textContent = status;
@@ -825,7 +926,7 @@ function updateToolStatus(toolId, status) {
 
 // Add tool section to existing tool message
 function addToolSection(toolId, section) {
-    const data = messageStore.tool.get(toolId);
+    var data = mapGet(messageStore.tool, toolId);
     if (data) {
         if (!data.sections) {
             data.sections = [];
@@ -833,9 +934,9 @@ function addToolSection(toolId, section) {
         data.sections.push(section);
 
         // Update UI
-        const toolBody = document.getElementById('tool-body-' + toolId);
+        var toolBody = document.getElementById('tool-body-' + toolId);
         if (toolBody) {
-            const sectionHtml = renderToolSection(section);
+            var sectionHtml = renderToolSection(section);
             toolBody.insertAdjacentHTML('beforeend', sectionHtml);
         }
     }
@@ -843,21 +944,21 @@ function addToolSection(toolId, section) {
 
 // Helper function to escape HTML
 function escapeHtml(text) {
-    const map = {
+    var map = {
         '&': '&amp;',
         '<': '&lt;',
         '>': '&gt;',
         '"': '&quot;',
         "'": '&#039;'
     };
-    return text.replace(/[&<>"']/g, m => map[m]);
+    return text.replace(/[&<>"']/g, function(m) { return map[m]; });
 }
 
 // Thinking status control functions
-let baseConnectionStatus = '';
+var baseConnectionStatus = '';
 
 function showThinkingStatus() {
-    const connectionStatus = document.getElementById('connection-status');
+    var connectionStatus = document.getElementById('connection-status');
     if (connectionStatus) {
         // Store base status if not already stored
         if (!baseConnectionStatus) {
@@ -869,7 +970,7 @@ function showThinkingStatus() {
 }
 
 function hideThinkingStatus() {
-    const connectionStatus = document.getElementById('connection-status');
+    var connectionStatus = document.getElementById('connection-status');
     if (connectionStatus && baseConnectionStatus) {
         // Restore base connection status
         connectionStatus.textContent = baseConnectionStatus;
@@ -881,7 +982,7 @@ document.addEventListener('DOMContentLoaded', function() {
     showWelcomeMessage();
 
     // Add event listener for send button in status area
-    const sendBtn = document.getElementById('send-btn');
+    var sendBtn = document.getElementById('send-btn');
     if (sendBtn) {
         sendBtn.onclick = function() {
             davisSendMessage();
@@ -889,7 +990,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Add event listener for new chat button
-    const newChatBtn = document.getElementById('new-chat-btn');
+    var newChatBtn = document.getElementById('new-chat-btn');
     if (newChatBtn) {
         newChatBtn.onclick = function() {
             clearChat();
@@ -899,7 +1000,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Add event listener for new chat with keep session button
-    const newChatKeepSessionBtn = document.getElementById('new-chat-keep-session-btn');
+    var newChatKeepSessionBtn = document.getElementById('new-chat-keep-session-btn');
     if (newChatKeepSessionBtn) {
         newChatKeepSessionBtn.onclick = function() {
             clearChat();
@@ -909,7 +1010,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Add event listener for settings button
-    const settingsBtn = document.getElementById('settings-btn');
+    var settingsBtn = document.getElementById('settings-btn');
     if (settingsBtn) {
         settingsBtn.onclick = function() {
             davisOpenSettings(); // Call Java method to open settings
@@ -917,7 +1018,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Add event listener for file button
-    const fileBtn = document.getElementById('file-btn');
+    var fileBtn = document.getElementById('file-btn');
     if (fileBtn) {
         fileBtn.onclick = function() {
             showResourcePopup(); // Show web-based resource management popup
@@ -926,8 +1027,12 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 초기 파일 버튼 상태 설정 (실제 리소스 데이터로)
     try {
-        const resourcesJson = getResourceList();
-        currentResources = JSON.parse(resourcesJson) || [];
+        var resourcesJson = getResourceList();
+        if (resourcesJson && resourcesJson !== 'undefined') {
+            currentResources = JSON.parse(resourcesJson) || [];
+        } else {
+            currentResources = [];
+        }
         updateFileButtonState();
     } catch (error) {
         console.error('Failed to load initial resources for button state:', error);
@@ -937,7 +1042,7 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // 리소스 관리 팝업 관련 전역 변수
-let currentResources = [];
+var currentResources = [];
 
 // 리소스 관리 팝업 함수들
 function showResourcePopup() {
@@ -957,8 +1062,12 @@ function closeDetailPopup() {
 // 리소스 로드
 function loadResources() {
     try {
-        const resourcesJson = getResourceList();
-        currentResources = JSON.parse(resourcesJson) || [];
+        var resourcesJson = getResourceList();
+        if (resourcesJson && resourcesJson !== 'undefined') {
+            currentResources = JSON.parse(resourcesJson) || [];
+        } else {
+            currentResources = [];
+        }
         renderResourceList();
     } catch (error) {
         console.error('Failed to load resources:', error);
@@ -969,8 +1078,8 @@ function loadResources() {
 
 // 리소스 목록 렌더링
 function renderResourceList() {
-    const listContainer = document.getElementById('resourceList');
-    const clearAllBtn = document.getElementById('clearAllBtn');
+    var listContainer = document.getElementById('resourceList');
+    var clearAllBtn = document.getElementById('clearAllBtn');
 
     clearAllBtn.disabled = currentResources.length === 0;
 
@@ -982,34 +1091,32 @@ function renderResourceList() {
         return;
     }
 
-    listContainer.innerHTML = currentResources.map((resource, index) => {
+    listContainer.innerHTML = currentResources.map(function(resource, index) {
         // 선택영역이 있는 경우 파일명에 추가 표시
-        let displayName = escapeHtml(resource.name);
-        let hasSelection = resource.selectionStart !== null && resource.selectionEnd !== null;
-        let nameClass = hasSelection ? 'resource-name has-selection' : 'resource-name';
+        var displayName = escapeHtml(resource.name);
+        var hasSelection = resource.selectionStart !== null && resource.selectionEnd !== null;
+        var nameClass = hasSelection ? 'resource-name has-selection' : 'resource-name';
 
         if (hasSelection) {
-            displayName += `:${resource.selectionStart}:${resource.selectionEnd}`;
+            displayName += ':' + resource.selectionStart + ':' + resource.selectionEnd;
         }
 
-        return `
-        <div class="resource-item" onclick="showResourceDetail(${index})">
-            <div class="resource-icon">${resource.type === 'FILE' ? '📄' : '📁'}</div>
-            <div class="resource-info">
-                <div class="${nameClass}" title="${escapeHtml(resource.name)}">${displayName}</div>
-            </div>
-            <div class="resource-actions">
-                <button class="action-btn detail-btn" onclick="event.stopPropagation(); showResourceDetail(${index})">상세</button>
-                <button class="action-btn delete-btn" onclick="event.stopPropagation(); deleteResource(${index})">✕</button>
-            </div>
-        </div>
-        `;
+        return '<div class="resource-item" onclick="showResourceDetail(' + index + ')">' +
+            '<div class="resource-icon">' + (resource.type === 'FILE' ? '📄' : '📁') + '</div>' +
+            '<div class="resource-info">' +
+                '<div class="' + nameClass + '" title="' + escapeHtml(resource.name) + '">' + displayName + '</div>' +
+            '</div>' +
+            '<div class="resource-actions">' +
+                '<button class="action-btn detail-btn" onclick="event.stopPropagation(); showResourceDetail(' + index + ')">상세</button>' +
+                '<button class="action-btn delete-btn" onclick="event.stopPropagation(); deleteResource(' + index + ')">✕</button>' +
+            '</div>' +
+        '</div>';
     }).join('');
 }
 
 // 파일 버튼 상태 업데이트
 function updateFileButtonState() {
-    const fileBtn = document.getElementById('file-btn');
+    var fileBtn = document.getElementById('file-btn');
     if (fileBtn) {
         if (currentResources.length > 0) {
             fileBtn.classList.add('has-resources');
@@ -1025,8 +1132,12 @@ function updateFileButtonState() {
 function updateFileButtonStateFromBackend() {
     console.debug('updateFileButtonStateFromBackend called');
     try {
-        const resourcesJson = getResourceList();
-        currentResources = JSON.parse(resourcesJson) || [];
+        var resourcesJson = getResourceList();
+        if (resourcesJson && resourcesJson !== 'undefined') {
+            currentResources = JSON.parse(resourcesJson) || [];
+        } else {
+            currentResources = [];
+        }
         updateFileButtonState();
         console.debug('File button state updated from backend, resources count:', currentResources.length);
     } catch (error) {
@@ -1036,7 +1147,7 @@ function updateFileButtonStateFromBackend() {
 
 function refreshResourcePopupIfOpen() {
     console.debug('refreshResourcePopupIfOpen called');
-    const resourceOverlay = document.getElementById('resourceOverlay');
+    var resourceOverlay = document.getElementById('resourceOverlay');
     if (resourceOverlay && resourceOverlay.style.display === 'block') {
         console.debug('Resource popup is open, refreshing...');
         loadResources();
@@ -1047,61 +1158,57 @@ function refreshResourcePopupIfOpen() {
 
 // 상세정보 표시
 function showResourceDetail(index) {
-    const resource = currentResources[index];
+    var resource = currentResources[index];
     if (!resource) return;
 
-    const detailContent = document.getElementById('detailContent');
+    var detailContent = document.getElementById('detailContent');
 
-    let selectionInfo = '';
+    var selectionInfo = '';
     if (resource.selectionStart !== null && resource.selectionEnd !== null) {
-        const selectionLength = resource.selectionEnd - resource.selectionStart;
-        selectionInfo = `
-        <div class="detail-row">
-            <div class="detail-label">선택영역:</div>
-            <div class="detail-value">${resource.selectionStart}~${resource.selectionEnd} (${selectionLength})</div>
-        </div>
-        `;
+        var selectionLength = resource.selectionEnd - resource.selectionStart;
+        selectionInfo = '<div class="detail-row">' +
+            '<div class="detail-label">선택영역:</div>' +
+            '<div class="detail-value">' + resource.selectionStart + '~' + resource.selectionEnd + ' (' + selectionLength + ')</div>' +
+        '</div>';
         console.debug('Resource has selection:', resource.name, 'start:', resource.selectionStart, 'end:', resource.selectionEnd);
     } else {
         console.debug('Resource has no selection:', resource.name);
     }
 
-    detailContent.innerHTML = `
-        <div class="detail-row">
-            <div class="detail-label">타입:</div>
-            <div class="detail-value">${resource.type === 'FILE' ? '파일' : '폴더'}</div>
-        </div>
-        <div class="detail-row">
-            <div class="detail-label">이름:</div>
-            <div class="detail-value">${escapeHtml(resource.name)}</div>
-        </div>
-        <div class="detail-row">
-            <div class="detail-label">프로젝트:</div>
-            <div class="detail-value">${escapeHtml(resource.projectName || 'N/A')}</div>
-        </div>
-        <div class="detail-row">
-            <div class="detail-label">상대 경로:</div>
-            <div class="detail-value">${escapeHtml(resource.relativePath)}</div>
-        </div>
-        <div class="detail-row">
-            <div class="detail-label">절대 경로:</div>
-            <div class="detail-value">${escapeHtml(resource.absolutePath)}</div>
-        </div>
-        ${selectionInfo}
-    `;
+    detailContent.innerHTML = '<div class="detail-row">' +
+            '<div class="detail-label">타입:</div>' +
+            '<div class="detail-value">' + (resource.type === 'FILE' ? '파일' : '폴더') + '</div>' +
+        '</div>' +
+        '<div class="detail-row">' +
+            '<div class="detail-label">이름:</div>' +
+            '<div class="detail-value">' + escapeHtml(resource.name) + '</div>' +
+        '</div>' +
+        '<div class="detail-row">' +
+            '<div class="detail-label">프로젝트:</div>' +
+            '<div class="detail-value">' + escapeHtml(resource.projectName || 'N/A') + '</div>' +
+        '</div>' +
+        '<div class="detail-row">' +
+            '<div class="detail-label">상대 경로:</div>' +
+            '<div class="detail-value">' + escapeHtml(resource.relativePath) + '</div>' +
+        '</div>' +
+        '<div class="detail-row">' +
+            '<div class="detail-label">절대 경로:</div>' +
+            '<div class="detail-value">' + escapeHtml(resource.absolutePath) + '</div>' +
+        '</div>' +
+        selectionInfo;
 
     document.getElementById('detailOverlay').style.display = 'block';
 }
 
 // 리소스 삭제
 function deleteResource(index) {
-    const resource = currentResources[index];
+    var resource = currentResources[index];
     if (!resource) return;
 
-    //if (confirm(`'${resource.name}' 리소스를 삭제하시겠습니까?`)) {
+    //if (confirm('\'' + resource.name + '\' 리소스를 삭제하시겠습니까?')) {
         try {
-            const resourceJson = JSON.stringify(resource);
-            const success = removeResource(resourceJson);
+            var resourceJson = JSON.stringify(resource);
+            var success = removeResource(resourceJson);
             if (success) {
                 // 즉시 UI 업데이트
                 currentResources.splice(index, 1);
@@ -1128,7 +1235,7 @@ function clearAllResources() {
         return;
     }
 
-    if (confirm(`모든 리소스 ${currentResources.length}개를 삭제하시겠습니까?`)) {
+    if (confirm('모든 리소스 ' + currentResources.length + '개를 삭제하시겠습니까?')) {
         try {
             console.debug('User confirmed deletion, calling clearAllResourceList...');
 
@@ -1138,7 +1245,7 @@ function clearAllResources() {
             console.debug('UI updated first');
 
             // 그 다음 백엔드 호출
-            const success = clearAllResourceList();
+            var success = clearAllResourceList();
             console.debug('clearAllResourceList result:', success);
 
             if (!success) {
@@ -1160,7 +1267,7 @@ function clearAllResources() {
 // HTML 이스케이핑 함수
 function escapeHtml(text) {
     if (!text) return '';
-    const div = document.createElement('div');
+    var div = document.createElement('div');
     div.textContent = text;
     return div.innerHTML;
 }
@@ -1168,7 +1275,7 @@ function escapeHtml(text) {
 // 오버레이 클릭시 팝업 닫기 이벤트 추가
 document.addEventListener('DOMContentLoaded', function() {
     // 리소스 오버레이 클릭 이벤트 (bubble 팝업이므로 아무 곳이나 클릭하면 닫기)
-    const resourceOverlay = document.getElementById('resourceOverlay');
+    var resourceOverlay = document.getElementById('resourceOverlay');
     if (resourceOverlay) {
         resourceOverlay.addEventListener('click', function(e) {
             // 팝업 내부가 아닌 곳을 클릭했을 때만 닫기
@@ -1179,7 +1286,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // 상세정보 오버레이 클릭 이벤트
-    const detailOverlay = document.getElementById('detailOverlay');
+    var detailOverlay = document.getElementById('detailOverlay');
     if (detailOverlay) {
         detailOverlay.addEventListener('click', function(e) {
             if (e.target === this) {
@@ -1202,17 +1309,17 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // Functions to handle selected resource display
 function updateSelectedResource(resourceName, resourcePath) {
-    const selectedResourceElement = document.getElementById('selected-resource');
+    var selectedResourceElement = document.getElementById('selected-resource');
     if (selectedResourceElement) {
         selectedResourceElement.textContent = resourceName;
-        selectedResourceElement.title = `클릭: 에디터에서 열기 | 더블클릭: 리소스 목록에 추가 - ${resourcePath}`;
+        selectedResourceElement.title = '클릭: 에디터에서 열기 | 더블클릭: 리소스 목록에 추가 - ' + resourcePath;
         selectedResourceElement.classList.add('visible');
 
         // Remove existing listeners if any
         selectedResourceElement.onclick = null;
         selectedResourceElement.ondblclick = null;
 
-        let clickTimer = null;
+        var clickTimer = null;
 
         // Single click handler - open in editor (with delay to distinguish from double click)
         selectedResourceElement.onclick = function() {
@@ -1221,7 +1328,7 @@ function updateSelectedResource(resourceName, resourcePath) {
                 return;
             }
 
-            clickTimer = setTimeout(() => {
+            clickTimer = setTimeout(function() {
                 openResourceInEditor(resourcePath);
                 clickTimer = null;
             }, 300); // 300ms delay to check for double click
@@ -1241,7 +1348,7 @@ function updateSelectedResource(resourceName, resourcePath) {
 }
 
 function clearSelectedResource() {
-    const selectedResourceElement = document.getElementById('selected-resource');
+    var selectedResourceElement = document.getElementById('selected-resource');
     if (selectedResourceElement) {
         selectedResourceElement.textContent = '';
         selectedResourceElement.title = '';
@@ -1258,16 +1365,16 @@ function openResourceInEditor(resourcePath) {
         console.info('Opening resource in editor:', resourcePath);
 
         // Show brief feedback
-        const selectedResourceElement = document.getElementById('selected-resource');
+        var selectedResourceElement = document.getElementById('selected-resource');
         if (selectedResourceElement) {
-            const originalText = selectedResourceElement.textContent;
-            const originalTitle = selectedResourceElement.title;
+            var originalText = selectedResourceElement.textContent;
+            var originalTitle = selectedResourceElement.title;
 
             // Show opened feedback
             selectedResourceElement.textContent = '📖 열림';
             selectedResourceElement.style.color = '#58a6ff';
 
-            setTimeout(() => {
+            setTimeout(function() {
                 selectedResourceElement.textContent = originalText;
                 selectedResourceElement.title = originalTitle;
                 selectedResourceElement.style.color = '';
@@ -1285,16 +1392,16 @@ function addSelectedResourceToList(resourcePath) {
         console.debug('Adding resource to list:', resourcePath);
 
         // Show brief feedback
-        const selectedResourceElement = document.getElementById('selected-resource');
+        var selectedResourceElement = document.getElementById('selected-resource');
         if (selectedResourceElement) {
-            const originalText = selectedResourceElement.textContent;
-            const originalTitle = selectedResourceElement.title;
+            var originalText = selectedResourceElement.textContent;
+            var originalTitle = selectedResourceElement.title;
 
             // Show added feedback
             selectedResourceElement.textContent = '✓ 추가됨';
             selectedResourceElement.style.color = '#10b981';
 
-            setTimeout(() => {
+            setTimeout(function() {
                 selectedResourceElement.textContent = originalText;
                 selectedResourceElement.title = originalTitle;
                 selectedResourceElement.style.color = '';
@@ -1315,7 +1422,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     });
 
     // Try with 'message-' prefix first, then without
-    let messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + messageId);
     if (!messageElement) {
         messageElement = document.getElementById(messageId);
     }
@@ -1323,40 +1430,39 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     if (!messageElement) {
         console.error('❌ Message element not found:', messageId);
         console.debug('Tried IDs:', ['message-' + messageId, messageId]);
-        console.debug('Available elements with IDs:', Array.from(document.querySelectorAll('[id]')).map(el => el.id));
+        var allElementsWithIds = Array.prototype.slice.call(document.querySelectorAll('[id]'));
+        console.debug('Available elements with IDs:', allElementsWithIds.map(function(el) { return el.id; }));
         return;
     }
 
     console.debug('✅ Message element found:', messageElement);
 
     // Create tool container
-    const toolContainer = document.createElement('div');
+    var toolContainer = document.createElement('div');
     toolContainer.className = 'tool-container';
     toolContainer.setAttribute('data-tool-call-id', toolCallId);
 
     // Create inline tool element
-    const toolElement = document.createElement('div');
+    var toolElement = document.createElement('div');
     toolElement.className = 'inline-tool';
     toolElement.id = 'inline-tool-' + toolCallId;
 
-    const toolHtml = `
-        <div class="tool-header" onclick="toggleToolAccordion('${toolCallId}')">
-            <span class="tool-accordion-icon">▶</span>
-            <span class="tool-icon">🔧</span>
-            <span class="tool-name">${escapeHtml(toolName)}</span>
-            <span class="tool-status running">실행 중...</span>
-        </div>
-        <div class="tool-content collapsed" id="tool-content-${toolCallId}">
-            ${query ? `<div class="tool-query">${escapeHtml(query)}</div>` : ''}
-            <div class="tool-result" style="display: none;"></div>
-        </div>
-    `;
+    var toolHtml = '<div class="tool-header" onclick="toggleToolAccordion(\'' + toolCallId + '\')">' +
+            '<span class="tool-accordion-icon">▶</span>' +
+            '<span class="tool-icon">🔧</span>' +
+            '<span class="tool-name">' + escapeHtml(toolName) + '</span>' +
+            '<span class="tool-status running">실행 중...</span>' +
+        '</div>' +
+        '<div class="tool-content collapsed" id="tool-content-' + toolCallId + '">' +
+            (query ? '<div class="tool-query">' + escapeHtml(query) + '</div>' : '') +
+            '<div class="tool-result" style="display: none;"></div>' +
+        '</div>';
 
     toolElement.innerHTML = toolHtml;
     toolContainer.appendChild(toolElement);
 
     // Look for the marker in the message and replace it, or append at the end
-    const marker = findAndReplaceToolMarker(messageElement, toolCallId, toolContainer);
+    var marker = findAndReplaceToolMarker(messageElement, toolCallId, toolContainer);
     if (!marker) {
         console.debug('📍 No marker found, appending tool at end of message');
         messageElement.appendChild(toolContainer);
@@ -1369,15 +1475,15 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
 
 // Toggle tool accordion
 function toggleToolAccordion(toolCallId) {
-    const toolContent = document.getElementById('tool-content-' + toolCallId);
-    const accordionIcon = document.querySelector('#inline-tool-' + toolCallId + ' .tool-accordion-icon');
+    var toolContent = document.getElementById('tool-content-' + toolCallId);
+    var accordionIcon = document.querySelector('#inline-tool-' + toolCallId + ' .tool-accordion-icon');
 
     if (!toolContent || !accordionIcon) {
         console.error('❌ Tool content or icon not found for:', toolCallId);
         return;
     }
 
-    const isCollapsed = toolContent.classList.contains('collapsed');
+    var isCollapsed = toolContent.classList.contains('collapsed');
 
     if (isCollapsed) {
         // Expand
@@ -1396,17 +1502,17 @@ function toggleToolAccordion(toolCallId) {
 
 // Find and replace tool marker with container
 function findAndReplaceToolMarker(messageElement, toolCallId, toolContainer) {
-    const walker = document.createTreeWalker(
+    var walker = document.createTreeWalker(
         messageElement,
         NodeFilter.SHOW_COMMENT,
         null,
         false
     );
 
-    let node;
+    var node;
     while (node = walker.nextNode()) {
-        const content = node.textContent.trim();
-        if (content === `TOOL:${toolCallId}`) {
+        var content = node.textContent.trim();
+        if (content === 'TOOL:' + toolCallId) {
             node.parentNode.replaceChild(toolContainer, node);
             return true;
         }
@@ -1422,14 +1528,14 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
         success: success
     });
 
-    let toolElement = document.getElementById('inline-tool-' + toolCallId);
+    var toolElement = document.getElementById('inline-tool-' + toolCallId);
 
     // Fallback: if tool element not found, create a new tool call bubble
     if (!toolElement) {
         console.warn('🔍 Tool element not found, creating fallback tool bubble');
 
         // Try to find message element
-        let messageElement = document.getElementById('message-' + messageId);
+        var messageElement = document.getElementById('message-' + messageId);
         if (!messageElement) {
             messageElement = document.getElementById(messageId);
         }
@@ -1452,7 +1558,7 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     console.debug('✅ Tool element found/created:', toolElement);
 
     // Update status
-    const statusElement = toolElement.querySelector('.tool-status');
+    var statusElement = toolElement.querySelector('.tool-status');
     if (statusElement) {
         statusElement.textContent = success ? '완료' : '실패';
         statusElement.className = success ? 'tool-status success' : 'tool-status error';
@@ -1460,7 +1566,7 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     }
 
     // Update result
-    const resultElement = toolElement.querySelector('.tool-result');
+    var resultElement = toolElement.querySelector('.tool-result');
     if (resultElement) {
         resultElement.textContent = result || (success ? '작업이 완료되었습니다.' : '작업이 실패했습니다.');
         resultElement.style.display = 'block'; // 결과가 업데이트될 때만 보이게 함
@@ -1470,7 +1576,7 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
 
 // Cancel button functions
 function showCancelButton() {
-    const cancelBtn = document.getElementById('cancel-btn');
+    var cancelBtn = document.getElementById('cancel-btn');
     if (cancelBtn) {
         cancelBtn.style.display = 'inline-block';
         console.debug('Cancel button shown');
@@ -1478,7 +1584,7 @@ function showCancelButton() {
 }
 
 function hideCancelButton() {
-    const cancelBtn = document.getElementById('cancel-btn');
+    var cancelBtn = document.getElementById('cancel-btn');
     if (cancelBtn) {
         cancelBtn.style.display = 'none';
         console.debug('Cancel button hidden');
@@ -1486,7 +1592,7 @@ function hideCancelButton() {
 }
 
 // Language to file extension mapping
-const languageToExtension = {
+var languageToExtension = {
     'java': '.java',
     'python': '.py',
     'py': '.py',
@@ -1513,9 +1619,9 @@ const languageToExtension = {
 // Extract language information from code block
 function extractLanguageFromCodeBlock(pre) {
     // Method 1: Check code element's class
-    const codeElement = pre.querySelector('code');
+    var codeElement = pre.querySelector('code');
     if (codeElement && codeElement.className) {
-        const match = codeElement.className.match(/language-(\w+)/);
+        var match = codeElement.className.match(/language-(\w+)/);
         if (match) {
             console.debug('Language extracted from code element:', match[1]);
             return match[1].toLowerCase();
@@ -1524,7 +1630,7 @@ function extractLanguageFromCodeBlock(pre) {
 
     // Method 2: Check pre element's class
     if (pre.className) {
-        const match = pre.className.match(/language-(\w+)/);
+        var match = pre.className.match(/language-(\w+)/);
         if (match) {
             console.debug('Language extracted from pre element:', match[1]);
             return match[1].toLowerCase();
@@ -1537,8 +1643,8 @@ function extractLanguageFromCodeBlock(pre) {
 
 // Get file extension from language
 function getFileExtension(language) {
-    const extension = languageToExtension[language] || '.source';
-    console.debug(`Language: ${language} -> Extension: ${extension}`);
+    var extension = languageToExtension[language] || '.source';
+    console.debug('Language: ' + language + ' -> Extension: ' + extension);
     return extension;
 }
 
@@ -1560,7 +1666,7 @@ function davisCreateNewFile(codeContent, language) {
 
 // Initialize cancel button event listener
 document.addEventListener('DOMContentLoaded', function() {
-    const cancelBtn = document.getElementById('cancel-btn');
+    var cancelBtn = document.getElementById('cancel-btn');
     if (cancelBtn) {
         cancelBtn.addEventListener('click', function() {
             console.debug('Cancel button clicked');
@@ -1572,6 +1678,15 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 });
+
+// Send button enable/disable function
+function setSendButtonEnabled(enabled) {
+    var sendBtn = document.getElementById('send-btn');
+    if (sendBtn) {
+        sendBtn.disabled = !enabled;
+        console.debug('Send button enabled:', enabled);
+    }
+}
 
 // Browser restrictions function
 function disableBrowserRestrictions() {

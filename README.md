@@ -12,14 +12,13 @@ davis-code-ide-eclipse/
 │   ├── icons/                      # UI 아이콘
 │   ├── lib/                        # 외부 라이브러리 JAR 파일
 │   ├── plugin.xml                  # Eclipse 플러그인 설정
-│   └── META-INF/MANIFEST.MF        # OSGi 매니페스트
+│   ├── META-INF/MANIFEST.MF        # OSGi 매니페스트
+│   └── build.properties            # PDE 빌드 설정
 ├── davis-code-ide-feature/         # Feature 정의
 │   ├── feature.xml                 # Feature 설정
-│   ├── category.xml                # 카테고리 정의
 │   └── feature.png                 # Feature 아이콘
 └── davis-code-ide-update/          # Update Site
     └── site.xml                    # Update Site 설정
-
 ```
 
 ## 📦 프로젝트 컴포넌트
@@ -32,7 +31,11 @@ davis-code-ide-eclipse/
   - WebSocket 기반 AI 채팅 인터페이스
   - 코드 복사, 삽입, 비교(Diff) 도구
   - Eclipse 워크스페이스 동기화
-  - 리소스 관리 및 컨텍스트 추가
+- **기술 스택**:
+  - Java 11 (JavaSE-11)
+  - Flexmark 0.64.8 (마크다운 파싱)
+  - Highlight.js v9.18.5 (IE11 호환 코드 하이라이팅)
+  - JavaScript ES5 (IE11 호환)
 
 ### 2. davis-code-ide-feature
 **Feature 정의 프로젝트** - 플러그인을 배포 가능한 단위로 그룹화
@@ -54,8 +57,8 @@ davis-code-ide-eclipse/
 ## 🛠️ 개발 환경 설정
 
 ### 필수 요구사항
-- **Eclipse IDE**: Eclipse IDE for RCP and RAP Developers (2024-12 권장)
-- **Java**: Java 11 이상 (Java 21 권장)
+- **Eclipse IDE**: Eclipse IDE for RCP and RAP Developers (2020-09 이상)
+- **Java**: JDK 11 이상
 - **PDE**: Plug-in Development Environment
 
 ### 워크스페이스 설정
@@ -63,6 +66,7 @@ davis-code-ide-eclipse/
 2. 새 워크스페이스 생성 또는 기존 워크스페이스 사용
 3. 프로젝트 임포트: `File` → `Import` → `Existing Projects into Workspace`
 4. 세 개 프로젝트 모두 선택하여 임포트
+5. **Window > Preferences > Java > Installed JREs**에서 JDK 11 추가 및 연결
 
 ## 🔨 빌드 및 배포
 
@@ -81,6 +85,11 @@ davis-code-ide-eclipse/
 2. "Export" → "Deployable features"
 3. 배포 가능한 Feature JAR 생성
 ```
+
+**빌드 전 확인사항:**
+- ✅ `MANIFEST.MF`: `Bundle-RequiredExecutionEnvironment: JavaSE-11`
+- ✅ `build.properties`: `javacSource = 11`, `javacTarget = 11`
+- ✅ `.settings/org.eclipse.jdt.core.prefs`: 모든 compiler 설정이 11
 
 ### 3. Update Site 생성
 ```bash
@@ -117,8 +126,7 @@ davis-code-ide-eclipse/
 
 ### Update Site 갱신 시
 1. `site.xml`에서 Feature 버전 업데이트
-2. 카테고리 정보 수정 필요시 `<category-def>` 업데이트
-3. "Build All"로 새 Update Site 생성
+2. "Build All"로 새 Update Site 생성
 
 ## 📚 주요 파일 설명
 
@@ -126,16 +134,26 @@ davis-code-ide-eclipse/
 |------|------|------|
 | `plugin.xml` | Eclipse 확장점 정의 | davis-code-ide-plugin/ |
 | `MANIFEST.MF` | OSGi 번들 메타데이터 | davis-code-ide-plugin/META-INF/ |
+| `build.properties` | PDE 빌드 설정 (javacSource, javacTarget) | davis-code-ide-plugin/ |
 | `feature.xml` | Feature 정의 및 설정 | davis-code-ide-feature/ |
 | `site.xml` | Update Site 구조 정의 | davis-code-ide-update/ |
-| `category.xml` | Feature 카테고리 정의 | davis-code-ide-feature/ |
+
+## 🎯 호환성 매트릭스
+
+| 컴포넌트 | 최소 버전 | 권장 버전 | 비고 |
+|---------|----------|----------|------|
+| Eclipse IDE | 2020-09 (4.17) | 2024-12 | SWT Browser IE11 지원 |
+| JDK | 11 | 11 | JavaSE-11 준수 |
+| SWT Browser | IE11 | IE11 | Windows 환경 |
+| JavaScript | ES5 | ES5 | IE11 호환 |
+| Highlight.js | v9.18.5 | v9.18.5 | IE11 마지막 지원 버전 |
 
 ## 🚀 배포 워크플로우
 
 1. **개발 완료** → 플러그인 코드 완성
 2. **테스트** → Eclipse Application으로 기능 검증
 3. **빌드** → Feature 및 Update Site 생성
-5. **배포** → Update Site를 웹서버에 업로드 또는 로컬 배포
+4. **배포** → Update Site를 웹서버에 업로드 또는 로컬 배포
 
 ## 📄 라이선스
 
@@ -145,4 +163,3 @@ SKAX
 
 DAVIS Code 개발팀
 
----

@@ -158,8 +158,8 @@
       </page>
       <!--<page
             category="com.skax.davis.ui.preference.DavisPreferencePage"
-            class="com.skax.davis.preference.McpPreferencePage"
-            id="com.skax.davis.preference.McpPreferencePage"
+            class="com.skax.davis.ui.preference.McpPreferencePage"
+            id="com.skax.davis.ui.preference.McpPreferencePage"
             name="MCP">
       </page>-->
    </extension>
@@ -171,7 +171,7 @@
             class="com.skax.davis.ui.preference.DavisPreferenceInitializer">
       </initializer>
      <!-- <initializer
-            class="com.skax.davis.preference.McpPreferenceInitializer">
+            class="com.skax.davis.ui.preference.McpPreferenceInitializer">
       </initializer>-->
    </extension>
 

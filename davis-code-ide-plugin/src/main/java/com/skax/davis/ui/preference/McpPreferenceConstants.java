@@ -1,4 +1,4 @@
-package com.skax.davis.preference;
+package com.skax.davis.ui.preference;
 
 public class McpPreferenceConstants {
 

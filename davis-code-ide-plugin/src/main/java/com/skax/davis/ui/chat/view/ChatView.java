@@ -187,7 +187,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		browserContainer.setLayout(new FillLayout());
 
 		// Create browser
-		this.browser = new Browser(browserContainer, SWT.EDGE);
+		this.browser = new Browser(browserContainer, SWT.NONE);
 
 		// Disable right-click context menu and keyboard shortcuts
 		setupBrowserRestrictions();
@@ -558,6 +558,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 	private String createHtmlTemplate() {
 		String htmlTemplate = loadResourceFile("web/html/chatview.html");
+		//System.out.println("--------------------------------");
+		//System.out.println(htmlTemplate.replace("${css}", getCssContent()).replace("${js}", getJsContent()));
+		//System.out.println("--------------------------------");
 		return htmlTemplate.replace("${css}", getCssContent()).replace("${js}", getJsContent());
 	}
 
@@ -568,8 +571,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				return "";
 			}
 			// Use project charset if available, fallback to UTF-8
-			String charset = getProjectCharset();
-			return new String(is.readAllBytes(), Charset.forName(charset));
+			//String charset = getProjectCharset();
+			return new String(is.readAllBytes(), StandardCharsets.UTF_8);
 		} catch (IOException e) {
 			logger.error("Error loading resource file: " + filename, e);
 			return "";
@@ -577,15 +580,17 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 
 	private String getCssContent() {
-		String prismCss = loadResourceFile("web/css/prism.css");
+		//String prismCss = loadResourceFile("web/css/prism.css"); // IE11 incompatible (regex)
+		String highlightCss = loadResourceFile("web/css/highlight-github-9.18.5.css"); // IE11 compatible version
 		String customCss = loadResourceFile("web/css/chatview.css");
-		return prismCss + "\n" + customCss;
+		return highlightCss + "\n" + customCss;
 	}
 
 	private String getJsContent() {
-		String prismJs = loadResourceFile("web/js/prism.js");
+		//String prismJs = loadResourceFile("web/js/prism.js"); // IE11 incompatible (regex)
+		String highlightJs = loadResourceFile("web/js/highlight-9.18.5.min.js"); // IE11 compatible (ES5 only)
 		String customJs = loadResourceFile("web/js/chatview.js");
-		return prismJs + "\n" + customJs;
+		return highlightJs + "\n" + customJs;
 	}
 
 	private void handleSendMessage(String message) {
@@ -697,21 +702,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		// Enable/disable HTML send button separately
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
-				String script;
-				if (enabled) {
-					script = "const sendBtn = document.getElementById('send-btn'); " +
-							"if (sendBtn) { " +
-							"sendBtn.disabled = false; " +
-							"console.debug('Send button enabled'); " +
-							"}";
-				} else {
-					script = "const sendBtn = document.getElementById('send-btn'); " +
-							"if (sendBtn) { " +
-							"sendBtn.disabled = true; " +
-							"console.debug('Send button disabled'); " +
-							"}";
-				}
-				this.browser.execute(script);
+				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
 				logger.debug("Send button enabled: " + enabled);
 			}
 		}, this.browser);
@@ -1016,9 +1007,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						String escapedNotifyJson = escapeForJavaScript(notifyJson);
 						String jsCall = "appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + additionalJson + "');";
 
-						System.out.println("DEBUG: JavaScript call (with details): " + jsCall);
-						System.out.println("DEBUG: Original notifyJson: " + notifyJson);
-						System.out.println("DEBUG: additionalErrorMessage: " + additionalErrorMessage);
+						//System.out.println("DEBUG: JavaScript call (with details): " + jsCall);
+						//System.out.println("DEBUG: Original notifyJson: " + notifyJson);
+						//System.out.println("DEBUG: additionalErrorMessage: " + additionalErrorMessage);
 
 						this.browser.execute(jsCall);
 					}, this.browser);
@@ -1361,9 +1352,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			String escapedJson = escapeForJavaScript(json);
 			String jsCall = "appendNotifyMessage('" + escapedJson + "');";
 
-			System.out.println("DEBUG: JavaScript call: " + jsCall);
-			System.out.println("DEBUG: Original JSON: " + json);
-			System.out.println("DEBUG: Escaped JSON: " + escapedJson);
+			//System.out.println("DEBUG: JavaScript call: " + jsCall);
+			//System.out.println("DEBUG: Original JSON: " + json);
+			//System.out.println("DEBUG: Escaped JSON: " + escapedJson);
 
 			this.browser.execute(jsCall);
 		}, this.browser);
@@ -3871,33 +3862,29 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		
 
 		//code_diff type test
-		String newCodeDiffMessage1 = """
-		{
-		  "kind": "chat",
-		  "action": "code_diff",
-		  "replyTo": "test-req-001",
-		  "timestamp": "2025-01-27T12:00:00Z",
-		  "data": {
-		    "new_content": "11111 public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}",
-		    "resource_absolute_path": "D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\test2\\\\Test2.java"
-		  }
-		}
-		""";
+		String newCodeDiffMessage1 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"code_diff\",\n" +
+		"  \"replyTo\": \"test-req-001\",\n" +
+		"  \"timestamp\": \"2025-01-27T12:00:00Z\",\n" +
+		"  \"data\": {\n" +
+		"    \"new_content\": \"11111 public class BubbleSort {\\\\n  public void sort(int[] arr) {\\\\n    // New bubble sort implementation\\\\n  }\\\\n}\",\n" +
+		"    \"resource_absolute_path\": \"D:\\\\\\\\davis-c_target\\\\\\\\workspace\\\\\\\\test\\\\\\\\src\\\\\\\\test2\\\\\\\\Test2.java\"\n" +
+		"  }\n" +
+		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage1);
 
 		//code_diff type test (NEW FILE - resource_absolute_path가 NON_EXISTS인 경우)
-		String newCodeDiffMessage2 = """
-		{
-		  "kind": "chat",
-		  "action": "code_diff",
-		  "replyTo": "test-req-002",
-		  "timestamp": "2025-01-27T12:01:00Z",
-		  "data": {
-		    "new_content": "22222 .dark-theme { background: #1e1e1e; color: #ffffff; }",
-		    "resource_absolute_path": "D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css"
-		  }
-		}
-		""";
+		String newCodeDiffMessage2 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"code_diff\",\n" +
+		"  \"replyTo\": \"test-req-002\",\n" +
+		"  \"timestamp\": \"2025-01-27T12:01:00Z\",\n" +
+		"  \"data\": {\n" +
+		"    \"new_content\": \"22222 .dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
+		"    \"resource_absolute_path\": \"D:\\\\\\\\davis-c_target\\\\\\\\workspace\\\\\\\\test\\\\\\\\css\\\\\\\\dark.min.css\"\n" +
+		"  }\n" +
+		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage2);
 
 		try {
@@ -3907,21 +3894,19 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		}
 
 		// error type test (NEW SPEC)
-		String errorMessage = """
-		{
-		  "kind": "chat",
-		  "action": "error",
-		  "data": {
-		    "code": "BAD_REQUEST",
-		    "message": "테스트 에러가 발생했습니다. 요청을 다시 확인해주세요.",
-		    "details": {
-		      "errorType": "TEST_ERROR",
-		      "stackTrace": "Test error for demonstration",
-		      "timestamp": "2025-09-22T09:58:41.913617+00:00"
-		    }
-		  }
-		}
-		""";
+		String errorMessage = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"error\",\n" +
+		"  \"data\": {\n" +
+		"    \"code\": \"BAD_REQUEST\",\n" +
+		"    \"message\": \"테스트 에러가 발생했습니다. 요청을 다시 확인해주세요.\",\n" +
+		"    \"details\": {\n" +
+		"      \"errorType\": \"TEST_ERROR\",\n" +
+		"      \"stackTrace\": \"Test error for demonstration\",\n" +
+		"      \"timestamp\": \"2025-09-22T09:58:41.913617+00:00\"\n" +
+		"    }\n" +
+		"  }\n" +
+		"}";
 		this.websocketManager.testMessage(errorMessage);
 
 	}

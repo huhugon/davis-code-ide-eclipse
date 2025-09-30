@@ -1,4 +1,4 @@
-package com.skax.davis.preference;
+package com.skax.davis.ui.preference;
 
 import java.util.HashMap;
 import java.util.Map;

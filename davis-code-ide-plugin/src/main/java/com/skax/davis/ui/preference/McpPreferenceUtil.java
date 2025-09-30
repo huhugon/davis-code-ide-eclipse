@@ -1,4 +1,4 @@
-package com.skax.davis.preference;
+package com.skax.davis.ui.preference;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -8,10 +8,10 @@ import org.eclipse.jface.preference.IPreferenceStore;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.skax.davis.preference.McpPreferencePage.McpServerInfo;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.McpPreferencePage.McpServerInfo;
 
 public class McpPreferenceUtil {
 

@@ -335,6 +335,7 @@ body {
 
 pre {
     background-color: #161b22;
+    border: 1px solid #444c56;
     border-radius: 5px;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
     font-size: 12px;
@@ -830,6 +831,7 @@ table tr:hover {
 /* Override Prism.js styles to match our theme */
 .codeBlock pre[class*="language-"] {
     background-color: #161b22 !important;
+    border: 1px solid #444c56 !important;
     border-radius: 5px;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace !important;
     font-size: 12px;

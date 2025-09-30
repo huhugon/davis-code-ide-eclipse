@@ -1,4 +1,4 @@
-package com.skax.davis.preference;
+package com.skax.davis.ui.preference;
 
 import org.eclipse.core.runtime.preferences.AbstractPreferenceInitializer;
 import org.eclipse.jface.preference.IPreferenceStore;
