@@ -1148,7 +1148,21 @@ table tr:hover {
     word-break: break-all;
 }
 
-/* Code Diff Bubble Styles */
+/* Inline Code Diff Styles (msg 버블 내부) */
+.code-diff-container {
+    margin: 8px 0;
+}
+
+.inline-code-diff {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-left: 4px solid #fbbf24;
+    border-radius: 6px;
+    margin: 8px 0;
+    overflow: hidden;
+}
+
+/* Code Diff Bubble Styles (deprecated - 하위호환용) */
 .chat-bubble.code-diff {
     background-color: #0d1117;
     border: 1px solid #21262d;
@@ -1162,10 +1176,23 @@ table tr:hover {
 .code-diff-header {
     background-color: rgba(88, 166, 255, 0.1);
     padding: 12px 16px;
-    border-bottom: 1px solid #21262d;
+    border-bottom: 1px solid #30363d;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.code-diff-header:hover {
+    background-color: rgba(88, 166, 255, 0.15);
+}
+
+.code-diff-header .accordion-icon {
+    font-size: 12px;
+    color: #8b949e;
+    transition: transform 0.2s ease;
+    min-width: 12px;
 }
 
 .code-diff-left {
@@ -1182,7 +1209,32 @@ table tr:hover {
 
 .code-diff-title {
     font-weight: 600;
-    color: #58a6ff;
+    color: #fbbf24;
+    flex: 1;
+}
+
+.code-diff-actions {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.code-diff-actions .diff-action-btn {
+    background-color: #21262d;
+    color: #fbbf24;
+    border: 1px solid #fbbf24;
+    border-radius: 4px;
+    padding: 4px 12px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    font-weight: 500;
+}
+
+.code-diff-actions .diff-action-btn:hover {
+    background-color: #fbbf24;
+    color: #1e1e1e;
+    border-color: #fbbf24;
 }
 
 .code-diff-header-actions {
@@ -1202,7 +1254,43 @@ table tr:hover {
 }
 
 .code-diff-content {
-    padding: 16px;
+    padding: 12px 16px;
+    transition: max-height 0.3s ease, opacity 0.2s ease;
+    overflow: hidden;
+}
+
+.code-diff-content.collapsed {
+    max-height: 0;
+    padding: 0 16px;
+    opacity: 0;
+}
+
+.code-diff-resource {
+    font-size: 12px;
+    color: #fde68a;
+    margin-bottom: 8px;
+    padding: 6px 8px;
+    background-color: rgba(251, 191, 36, 0.1);
+    border-radius: 4px;
+    border-left: 3px solid #fbbf24;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    word-break: break-all;
+}
+
+.code-diff-code {
+    margin: 0;
+    padding: 12px;
+    background-color: #0d1117;
+    color: #f0f0f0;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    border: 1px solid #21262d;
+    border-radius: 4px;
+    max-height: 400px;
+    overflow-y: auto;
 }
 
 .code-diff-item {

@@ -127,6 +127,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	// Tool message tracking
 	private java.util.Map<String, String> toolMessageIds = new java.util.HashMap<>();
 
+	// Code diff tracking
+	private java.util.Map<String, String> codeDiffMessageIds = new java.util.HashMap<>();
+
 	private IPartListener partListener;
 	
 	// Request ID to turnId mapping for replyTo handling
@@ -853,7 +856,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		/***************************************************
 		 * 자동 전달 메시지 테스트 (NEW SPEC)
 		 ***************************************************/
-		//testView();
+		testView();
 	}
 	
 	@Override
@@ -1210,32 +1213,51 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				break;
 
 			case ChatResponse.Type.CODE_DIFF:
-				// Reset thinking state and hide thinking status
-				isThinking = false;
-				SwtUtils.invokeOnDisplayThreadAsync(() -> {
-					this.browser.execute("hideThinkingStatus();");
-				}, this.browser);
+				// CODE_DIFF는 스트림 중간에 발생하므로 thinking 상태 유지
+				// isThinking, isProcessingMessage 상태 변경 안 함
 
-				// Re-enable input and finalize message
-				setInputEnabled(true);
-				this.isProcessingMessage = false;  // 메시지 처리 완료
-
-				// Show code diff bubble
+				// Get code diff data
 				String codeBlock = chatResponse.getNew_content();
 				String resourcePath = chatResponse.getResource_absolute_path();
+				String codeDiffReplyTo = chatResponse.getReplyTo();
+				String codeDiffTargetTurnId = codeDiffReplyTo != null ? codeDiffReplyTo : currentStreamId;
 
 				// 자동으로 DIFF_VIEW 실행.
 				if(AUTO_DIFF_AI_ASSISTED_CODE) {
 					FileInfo fileInfo = getFileInfoFromResourcePath(resourcePath);
 					codeDiffExecute("editor", false, codeBlock, fileInfo, true, resourcePath);
 				}
-				
-				// Add code diff bubble
+
+				// Generate unique code diff ID
+				String codeDiffId = UUID.randomUUID().toString();
+
+				// Insert marker in current message for code diff position
+				String marker = "<!--CODE_DIFF:" + codeDiffId + "-->";
+				if (this.currentAiMessage != null) {
+					this.currentAiMessage.append(marker);
+					logger.debug("📌 Inserted code diff marker: {}", marker);
+				}
+
+				// Add inline code diff in the target message
+				final String finalTargetTurnId = codeDiffTargetTurnId;
+				final String finalCodeDiffId = codeDiffId;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
-					String escapedContent = escapeForJavaScript(codeBlock);
-					String escapedResource = escapeForJavaScript(resourcePath);
-					this.browser.execute("appendCodeDiffBubble('" + escapedContent + "', '" + escapedResource + "');");
+					String codeDiffScript = String.format(
+						"addInlineCodeDiff('%s', '%s', '%s', '%s');",
+						finalTargetTurnId + "_ai",
+						escapeForJavaScript(finalCodeDiffId),
+						escapeForJavaScript(codeBlock),
+						escapeForJavaScript(resourcePath)
+					);
+					logger.debug("🔍 Executing code diff script: {}", codeDiffScript);
+					this.browser.execute(codeDiffScript);
 				}, this.browser);
+
+				// Store the code diff ID for later reference
+				String trackingKey = (codeDiffReplyTo != null ? codeDiffReplyTo + ":" : "") + codeDiffId;
+				codeDiffMessageIds.put(trackingKey, finalCodeDiffId + ":" + codeDiffTargetTurnId);
+				logger.debug("💾 Stored code diff tracking: {} -> {}", trackingKey, codeDiffMessageIds.get(trackingKey));
+
 				break;
 			
 		}
@@ -3910,7 +3932,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"timestamp\": \"2025-01-27T12:00:00Z\",\n" +
 		"  \"data\": {\n" +
 		"    \"new_content\": \"11111 public class BubbleSort {\\\\n  public void sort(int[] arr) {\\\\n    // New bubble sort implementation\\\\n  }\\\\n}\",\n" +
-		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\test2\\\\Test2.java\"\n" +
+		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage1);

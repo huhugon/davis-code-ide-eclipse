@@ -273,13 +273,28 @@ function updateMessageContent(messageId, htmlContent) {
             }
         });
 
+        // Extract code diff containers with their marker positions
+        var codeDiffContainers = {};
+        var existingCodeDiffs = Array.prototype.slice.call(messageElement.querySelectorAll('.code-diff-container'));
+
+        existingCodeDiffs.forEach(function(container) {
+            var codeDiffId = container.getAttribute('data-code-diff-id');
+            if (codeDiffId) {
+                mapSet(codeDiffContainers, codeDiffId, container);
+                container.parentNode.removeChild(container);
+            }
+        });
+
         // Update the message content
         messageElement.innerHTML = htmlContent;
 
         // Replace tool markers with actual tool containers
         replaceToolMarkers(messageElement, toolContainers);
 
-        console.debug('✅ Message content updated with', mapSize(toolContainers), 'tool containers positioned by markers');
+        // Replace code diff markers with actual code diff containers
+        replaceCodeDiffMarkers(messageElement, codeDiffContainers);
+
+        console.debug('✅ Message content updated with', mapSize(toolContainers), 'tool containers and', mapSize(codeDiffContainers), 'code diff containers positioned by markers');
 
         lastProcessedMessageElement = messageElement;
         debouncedRenderCode();
@@ -308,6 +323,37 @@ function replaceToolMarkers(messageElement, toolContainers) {
 
             if (toolContainer) {
                 markersToReplace.push({ marker: node, container: toolContainer });
+            }
+        }
+    }
+
+    // Replace markers with containers
+    markersToReplace.forEach(function(item) {
+        item.marker.parentNode.replaceChild(item.container, item.marker);
+    });
+}
+
+// Replace code diff markers (<!--CODE_DIFF:codeDiffId-->) with actual code diff containers
+function replaceCodeDiffMarkers(messageElement, codeDiffContainers) {
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var markersToReplace = [];
+    var node;
+
+    while (node = walker.nextNode()) {
+        var content = node.textContent.trim();
+        // IE11 compatible: use indexOf instead of startsWith
+        if (content.indexOf('CODE_DIFF:') === 0) {
+            var codeDiffId = content.substring(10); // Remove 'CODE_DIFF:' prefix
+            var container = mapGet(codeDiffContainers, codeDiffId);
+
+            if (container) {
+                markersToReplace.push({ marker: node, container: container });
             }
         }
     }
@@ -380,11 +426,14 @@ function renderCodeIncremental() {
         }
 
         // Add code action buttons only to new pre elements in this message
+        // Exclude code-diff-code (inline code diff 내부 pre)
         var preElements = lastProcessedMessageElement.querySelectorAll('pre');
         Array.prototype.forEach.call(preElements, function(pre) {
-            if (!pre.querySelector('.codeBlockButtons')) {
-                addCodeActionButtons(pre);
+            // Skip if pre already has buttons or is inside code-diff
+            if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+                return;
             }
+            addCodeActionButtons(pre);
         });
 
         lastProcessedMessageElement = null;
@@ -416,11 +465,14 @@ function renderCode() {
     */
 
     // Add code action buttons to all code blocks
+    // Exclude code-diff-code (inline code diff 내부 pre)
     var allPres = document.querySelectorAll('pre');
     Array.prototype.forEach.call(allPres, function(pre) {
-        if (!pre.querySelector('.codeBlockButtons')) {
-            addCodeActionButtons(pre);
+        // Skip if pre already has buttons or is inside code-diff
+        if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+            return;
         }
+        addCodeActionButtons(pre);
     });
 }
 
@@ -490,7 +542,8 @@ function clearChat() {
 // ES5 compatible Map replacement using plain objects
 var messageStore = {
     notify: {},
-    tool: {}
+    tool: {},
+    codeDiff: {}
 };
 
 // Helper functions for Map-like operations
@@ -681,7 +734,13 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 }
 
 // Append code diff bubble
+/* [DEPRECATED - Inline code diff로 대체됨]
+ * 독립 버블 방식의 code diff 함수들
+ * 하위호환을 위해 유지하지만 사용 권장하지 않음
+ * 대신 addInlineCodeDiff() 사용
+ */
 function appendCodeDiffBubble(newContent, resourcePath) {
+    console.warn('[DEPRECATED] appendCodeDiffBubble is deprecated. Use addInlineCodeDiff instead.');
     try {
         var messageId = generateMessageId('code-diff');
 
@@ -695,7 +754,7 @@ function appendCodeDiffBubble(newContent, resourcePath) {
             timestamp: new Date().toISOString()
         };
 
-        // Store in message store (you can add a code_diff category if needed)
+        // Store in message store
         if (!messageStore.codeDiff) {
             messageStore.codeDiff = {};
         }
@@ -705,12 +764,11 @@ function appendCodeDiffBubble(newContent, resourcePath) {
         renderCodeDiffBubble(codeDiffData);
         smoothScrollToBottom();
     } catch (e) {
-		alert(e);
         console.error('Error creating code diff bubble:', e);
     }
 }
 
-// Render code diff bubble
+// Render code diff bubble [DEPRECATED]
 function renderCodeDiffBubble(data) {
     var content = document.getElementById('content');
 
@@ -749,7 +807,7 @@ function renderCodeDiffBubble(data) {
     content.appendChild(messageDiv);
 }
 
-// Toggle code diff accordion
+// Toggle code diff accordion [DEPRECATED]
 function toggleCodeDiffAccordion(messageId) {
     var accordionContent = document.getElementById('accordion-content-' + messageId);
     var accordionIcon = document.getElementById('accordion-icon-' + messageId);
@@ -767,7 +825,7 @@ function toggleCodeDiffAccordion(messageId) {
     }
 }
 
-// Handle code diff actions
+// Handle code diff actions [DEPRECATED]
 function openCodeDiff(messageId) {
     console.info('Opening code diff for message:', messageId);
 
@@ -1409,6 +1467,160 @@ function addSelectedResourceToList(resourcePath) {
         }
     } else {
         console.error('addResourceByPath function not available');
+    }
+}
+
+// Inline code diff functions
+function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
+    console.debug('🔍 addInlineCodeDiff called:', {
+        messageId: messageId,
+        codeDiffId: codeDiffId,
+        resourcePath: resourcePath,
+        contentLength: newContent ? newContent.length : 0
+    });
+
+    // Try with 'message-' prefix first, then without
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) {
+        messageElement = document.getElementById(messageId);
+    }
+
+    if (!messageElement) {
+        console.error('❌ Message element not found for code diff:', messageId);
+        console.debug('Tried IDs:', ['message-' + messageId, messageId]);
+        return;
+    }
+
+    console.debug('✅ Message element found for code diff:', messageElement);
+
+    // Create code diff container
+    var container = document.createElement('div');
+    container.className = 'code-diff-container';
+    container.setAttribute('data-code-diff-id', codeDiffId);
+
+    // Create inline code diff structure
+    var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
+        '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
+            '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▶</span>' +
+            '<span class="code-diff-icon">🔍</span>' +
+            '<span class="code-diff-title">AI Generated Code</span>' +
+            '<div class="code-diff-actions">' +
+                '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff</button>' +
+                '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffExt(\'' + codeDiffId + '\')">Diff-Ext</button>' +
+            '</div>' +
+        '</div>' +
+        '<div class="code-diff-content collapsed" id="code-diff-content-' + codeDiffId + '">' +
+            '<div class="code-diff-resource">Resource: ' + escapeHtml(resourcePath) + '</div>' +
+            '<pre class="code-diff-code">' + escapeHtml(newContent) + '</pre>' +
+        '</div>' +
+    '</div>';
+
+    container.innerHTML = html;
+
+    // Store data for later use
+    mapSet(messageStore.codeDiff, codeDiffId, {
+        id: codeDiffId,
+        newContent: newContent,
+        resourcePath: resourcePath,
+        messageId: messageId
+    });
+
+    // Find marker and replace, or append
+    var marker = findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container);
+    if (!marker) {
+        console.debug('📍 No CODE_DIFF marker found, appending at end of message');
+        messageElement.appendChild(container);
+    } else {
+        console.debug('📍 Code diff positioned at marker location');
+    }
+
+    console.debug('✅ Code diff element added successfully');
+}
+
+// Find and replace code diff marker with container
+function findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container) {
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var node;
+    while (node = walker.nextNode()) {
+        var content = node.textContent.trim();
+        if (content === 'CODE_DIFF:' + codeDiffId) {
+            node.parentNode.replaceChild(container, node);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Toggle code diff accordion
+function toggleCodeDiff(codeDiffId) {
+    var content = document.getElementById('code-diff-content-' + codeDiffId);
+    var icon = document.getElementById('code-diff-icon-' + codeDiffId);
+
+    if (!content || !icon) {
+        console.error('❌ Code diff content or icon not found for:', codeDiffId);
+        return;
+    }
+
+    var isCollapsed = content.classList.contains('collapsed');
+
+    if (isCollapsed) {
+        // Expand
+        content.classList.remove('collapsed');
+        icon.textContent = '▼';
+        console.debug('🔽 Code diff expanded:', codeDiffId);
+    } else {
+        // Collapse
+        content.classList.add('collapsed');
+        icon.textContent = '▶';
+        console.debug('🔼 Code diff collapsed:', codeDiffId);
+    }
+}
+
+// Open code diff in dialog
+function openInlineCodeDiff(codeDiffId) {
+    console.info('Opening code diff (dialog) for:', codeDiffId);
+
+    var data = mapGet(messageStore.codeDiff, codeDiffId);
+    if (!data) {
+        console.error('Code diff data not found for ID:', codeDiffId);
+        return;
+    }
+
+    if (typeof davisDiffCode === 'function') {
+        try {
+            davisDiffCode("dialog", data.newContent, data.resourcePath);
+        } catch (e) {
+            console.error('Error calling davisDiffCode for dialog:', e);
+        }
+    } else {
+        console.error('davisDiffCode function not available');
+    }
+}
+
+// Open code diff in external editor
+function openInlineCodeDiffExt(codeDiffId) {
+    console.info('Opening code diff (editor) for:', codeDiffId);
+
+    var data = mapGet(messageStore.codeDiff, codeDiffId);
+    if (!data) {
+        console.error('Code diff data not found for ID:', codeDiffId);
+        return;
+    }
+
+    if (typeof davisDiffCode === 'function') {
+        try {
+            davisDiffCode("editor", data.newContent, data.resourcePath);
+        } catch (e) {
+            console.error('Error calling davisDiffCode for editor:', e);
+        }
+    } else {
+        console.error('davisDiffCode function not available');
     }
 }
 
