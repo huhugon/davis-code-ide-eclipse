@@ -1279,18 +1279,30 @@ table tr:hover {
 
 .code-diff-code {
     margin: 0;
-    padding: 12px;
+    padding: 0;
     background-color: #0d1117;
     color: #f0f0f0;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
     font-size: 12px;
     line-height: 1.5;
-    white-space: pre-wrap;
-    word-wrap: break-word;
+    white-space: pre;
+    word-wrap: normal;
     border: 1px solid #21262d;
     border-radius: 4px;
     max-height: 400px;
-    overflow-y: auto;
+    overflow: auto;
+}
+
+.code-diff-code code {
+    display: block;
+    padding: 12px;
+    background: transparent;
+    white-space: pre;
+    word-wrap: normal;
+}
+
+.code-diff-highlight {
+    background: transparent !important;
 }
 
 .code-diff-item {

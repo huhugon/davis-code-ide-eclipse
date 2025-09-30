@@ -1470,6 +1470,55 @@ function addSelectedResourceToList(resourcePath) {
     }
 }
 
+// Detect programming language from file path
+function detectLanguageFromPath(path) {
+    if (!path) return null;
+
+    var extension = path.substring(path.lastIndexOf('.') + 1).toLowerCase();
+
+    var languageMap = {
+        'java': 'java',
+        'js': 'javascript',
+        'jsx': 'javascript',
+        'ts': 'typescript',
+        'tsx': 'typescript',
+        'py': 'python',
+        'rb': 'ruby',
+        'php': 'php',
+        'c': 'c',
+        'cpp': 'cpp',
+        'cc': 'cpp',
+        'cxx': 'cpp',
+        'h': 'cpp',
+        'hpp': 'cpp',
+        'cs': 'csharp',
+        'go': 'go',
+        'rs': 'rust',
+        'swift': 'swift',
+        'kt': 'kotlin',
+        'scala': 'scala',
+        'sh': 'bash',
+        'bash': 'bash',
+        'zsh': 'bash',
+        'ps1': 'powershell',
+        'sql': 'sql',
+        'xml': 'xml',
+        'html': 'html',
+        'htm': 'html',
+        'css': 'css',
+        'scss': 'scss',
+        'sass': 'sass',
+        'less': 'less',
+        'json': 'json',
+        'yaml': 'yaml',
+        'yml': 'yaml',
+        'md': 'markdown',
+        'markdown': 'markdown'
+    };
+
+    return languageMap[extension] || null;
+}
+
 // Inline code diff functions
 function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
     console.debug('🔍 addInlineCodeDiff called:', {
@@ -1498,6 +1547,10 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
     container.className = 'code-diff-container';
     container.setAttribute('data-code-diff-id', codeDiffId);
 
+    // Detect language from resourcePath extension
+    var language = detectLanguageFromPath(resourcePath);
+    var languageClass = language ? ' language-' + language : '';
+
     // Create inline code diff structure
     var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
         '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
@@ -1511,7 +1564,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
         '</div>' +
         '<div class="code-diff-content collapsed" id="code-diff-content-' + codeDiffId + '">' +
             '<div class="code-diff-resource">Resource: ' + escapeHtml(resourcePath) + '</div>' +
-            '<pre class="code-diff-code">' + escapeHtml(newContent) + '</pre>' +
+            '<pre class="code-diff-code"><code class="code-diff-highlight' + languageClass + '">' + escapeHtml(newContent) + '</code></pre>' +
         '</div>' +
     '</div>';
 
@@ -1534,7 +1587,23 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
         console.debug('📍 Code diff positioned at marker location');
     }
 
+    // Apply syntax highlighting to code-diff-highlight elements
+    applyCodeDiffHighlighting(codeDiffId);
+
     console.debug('✅ Code diff element added successfully');
+}
+
+// Apply syntax highlighting to code diff content
+function applyCodeDiffHighlighting(codeDiffId) {
+    var codeElement = document.querySelector('#inline-code-diff-' + codeDiffId + ' .code-diff-highlight');
+    if (codeElement && typeof hljs !== 'undefined') {
+        try {
+            hljs.highlightBlock(codeElement);
+            console.debug('✅ Syntax highlighting applied to code diff:', codeDiffId);
+        } catch (e) {
+            console.warn('Failed to apply syntax highlighting to code diff:', e.message);
+        }
+    }
 }
 
 // Find and replace code diff marker with container

@@ -856,7 +856,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		/***************************************************
 		 * 자동 전달 메시지 테스트 (NEW SPEC)
 		 ***************************************************/
-		testView();
+		//testView();
 	}
 	
 	@Override
@@ -3920,8 +3920,52 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		} catch (InterruptedException e) {
 			e.printStackTrace();
 		}
-
 		
+		// stream_chunk test msg1
+		String streamChunkMessage_msg0 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n일단 하나 보시고,\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage_msg0);
+		
+		
+		// stream_chunk test codeblock1
+		String streamChunkMessage_codeblock1 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n```java\\npublic class TestCode {\\n private final int GO = 1; \\n}\\n ```\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage_codeblock1);
+		
+		
+		
+		// stream_chunk test code1
+		String streamChunkMessage_code1 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n코드 가이드 1\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage_code1);
+
 		
 		//code_diff type test
 		String newCodeDiffMessage1 = "{\n" +
@@ -3931,12 +3975,26 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
 		"  \"timestamp\": \"2025-01-27T12:00:00Z\",\n" +
 		"  \"data\": {\n" +
-		"    \"new_content\": \"11111 public class BubbleSort {\\\\n  public void sort(int[] arr) {\\\\n    // New bubble sort implementation\\\\n  }\\\\n}\",\n" +
+		"    \"new_content\": \"11111 public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}\",\n" +
 		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage1);
 
+		
+		// stream_chunk test code2
+		String streamChunkMessage_code2 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n코드 가이드 2\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage_code2);
 		
 		//code_diff type test (NEW FILE - resource_absolute_path가 NON_EXISTS인 경우)
 		String newCodeDiffMessage2 = "{\n" +
@@ -3953,7 +4011,49 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		this.websocketManager.testMessage(newCodeDiffMessage2);
 		
 		
+		// stream_chunk test msg1
+		String streamChunkMessage_msg1 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n코드를 리뷰하세요...\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage_msg1);
 		
+		
+		// stream_chunk test codeblock2
+		String streamChunkMessage_codeblock2 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n```java\\npublic class SuggestCode {\\n public final boolean FLAG = true;\\n }\\n ```\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage_codeblock2);
+		
+		
+		// stream_chunk test msg2
+		String streamChunkMessage_msg2 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n이제 끝납니다....\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage_msg2);
 		
 		
 		// stream_chunk test 2
