@@ -3975,7 +3975,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
 		"  \"timestamp\": \"2025-01-27T12:00:00Z\",\n" +
 		"  \"data\": {\n" +
-		"    \"new_content\": \"11111 public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}\",\n" +
+		"    \"new_content\": \"public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}\",\n" +
 		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
 		"  }\n" +
 		"}";
@@ -4004,7 +4004,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
 		"  \"timestamp\": \"2025-01-27T12:01:00Z\",\n" +
 		"  \"data\": {\n" +
-		"    \"new_content\": \"22222 .dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
+		"    \"new_content\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
 		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css\"\n" +
 		"  }\n" +
 		"}";
