@@ -867,14 +867,16 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}, this.browser);
 
 				// Start new AI message and reset message buffer
-				if (this.turnId != null) {
+				String streamReplyTo = chatResponse.getReplyTo();
+				if (streamReplyTo != null) {
 					this.currentAiMessage.setLength(0); // Clear previous message
-					appendAiMessage(this.turnId + "_ai", "");
+					appendAiMessage(streamReplyTo + "_ai", "");
 					this.streamStartTime = System.currentTimeMillis(); // 스트리밍 시작 시간 기록
 					this.lastUpdateTime = 0; // Reset update time for immediate first update
 
-					// Store current streamId for cancellation
+					// Store current streamId and replyTo for cancellation
 					this.currentStreamId = chatResponse.getStreamId();
+					this.turnId = streamReplyTo; // Store replyTo as turnId for compatibility
 
 					// Schedule cancel button to appear after 20 seconds
 					scheduleCancelButton();
@@ -3853,40 +3855,120 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 	
 	private void testView() {
-		
+
 		/***************************************************
 		 * 자동 전달 메시지 테스트 (NEW SPEC)
 		 ***************************************************/
 
-		//handleSendMessage("버블소트 자바 코드 2개 만들어줘.");
-		
+		// stream_start test
+		String streamStartMessage = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_start\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.962724+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"message\": \"stream started\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamStartMessage);
 
+		try {
+			Thread.sleep(500);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+
+		// stream_chunk test 1
+		String streamChunkMessage1 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n# planner agent started\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage1);
+
+		try {
+			Thread.sleep(1000);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+
+		
+		
 		//code_diff type test
 		String newCodeDiffMessage1 = "{\n" +
 		"  \"kind\": \"chat\",\n" +
 		"  \"action\": \"code_diff\",\n" +
-		"  \"replyTo\": \"test-req-001\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
 		"  \"timestamp\": \"2025-01-27T12:00:00Z\",\n" +
 		"  \"data\": {\n" +
 		"    \"new_content\": \"11111 public class BubbleSort {\\\\n  public void sort(int[] arr) {\\\\n    // New bubble sort implementation\\\\n  }\\\\n}\",\n" +
-		"    \"resource_absolute_path\": \"D:\\\\\\\\davis-c_target\\\\\\\\workspace\\\\\\\\test\\\\\\\\src\\\\\\\\test2\\\\\\\\Test2.java\"\n" +
+		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\test2\\\\Test2.java\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage1);
 
+		
 		//code_diff type test (NEW FILE - resource_absolute_path가 NON_EXISTS인 경우)
 		String newCodeDiffMessage2 = "{\n" +
 		"  \"kind\": \"chat\",\n" +
 		"  \"action\": \"code_diff\",\n" +
-		"  \"replyTo\": \"test-req-002\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
 		"  \"timestamp\": \"2025-01-27T12:01:00Z\",\n" +
 		"  \"data\": {\n" +
 		"    \"new_content\": \"22222 .dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
-		"    \"resource_absolute_path\": \"D:\\\\\\\\davis-c_target\\\\\\\\workspace\\\\\\\\test\\\\\\\\css\\\\\\\\dark.min.css\"\n" +
+		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage2);
+		
+		
+		
+		
+		
+		// stream_chunk test 2
+		String streamChunkMessage2 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:15.453027+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"🤖 워크플로우 실행 완료\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage2);
 
+		try {
+			Thread.sleep(500);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+
+		// stream_end test
+		String streamEndMessage = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_end\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:15.453696+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"message\": \"done\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamEndMessage);
+
+		/************
+		
 		try {
 			Thread.sleep(2000);
 		} catch (InterruptedException e) {
@@ -3909,6 +3991,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"}";
 		this.websocketManager.testMessage(errorMessage);
 
+		**************/
 	}
 
 }
