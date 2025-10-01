@@ -1730,7 +1730,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
 
     var toolHtml = '<div class="tool-header" onclick="toggleToolAccordion(\'' + toolCallId + '\')">' +
             '<span class="tool-accordion-icon">▶</span>' +
-            '<span class="tool-icon">🔧</span>' +
+            '<span class="tool-icon"> 🔧 </span>' +
             '<span class="tool-name">' + escapeHtml(toolName) + '</span>' +
             '<span class="tool-status running">실행 중...</span>' +
         '</div>' +

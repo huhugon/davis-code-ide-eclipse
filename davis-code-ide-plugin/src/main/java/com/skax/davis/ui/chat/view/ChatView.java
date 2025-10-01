@@ -1056,8 +1056,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				// Determine which message this tool belongs to based on replyTo
 				String targetTurnId = null;
 				if (replyTo != null) {
-					targetTurnId = requestToTurnMapping.get(replyTo);
-					logger.debug("📍 Found targetTurnId from replyTo mapping: {} -> {}", replyTo, targetTurnId);
+					targetTurnId = replyTo;
+					logger.debug("📍 Using replyTo as targetTurnId: {}", targetTurnId);
 				}
 				// Fallback to current turnId if replyTo mapping not found
 				if (targetTurnId == null) {
@@ -3964,6 +3964,22 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"}";
 		this.websocketManager.testMessage(streamChunkMessage1);
 
+		
+		String toolCallMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"tool_call\",\"message\":\"file_search 실행 중...\",\"toolName\":\"file_search\",\"toolArgs\":{\"query\":\"BubbleSort.java\",\"max_results\":5},\"toolCallId\":\"ba9d849a-0a71-4dfa-ae6a-f3aa1cff4985\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:02:29.049032+00:00\"}";
+		this.websocketManager.testMessage(toolCallMsg);
+		
+		
+		try {
+			Thread.sleep(1000);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+		
+		
+		String toolResultMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"tool_result\",\"message\":\"file_search completed\",\"toolName\":\"file_search\",\"result\":{\"content\":[\"검색 결과가 없습니다.\"]},\"toolCallId\":\"ba9d849a-0a71-4dfa-ae6a-f3aa1cff4985\",\"success\":true,\"error\":null},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:02:29.051824+00:00\"}";
+		this.websocketManager.testMessage(toolResultMsg);
+		
+		
 		try {
 			Thread.sleep(1000);
 		} catch (InterruptedException e) {

@@ -1,8 +1,8 @@
 package com.skax.davis.ui.chat.protocol;
 
 import java.util.Map;
+import java.util.UUID;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.util.EditorInfoExtractor;
 
@@ -69,6 +69,7 @@ public class MessageFactory {
             case "system/disconnected":
             case "workspace/workspace_state":
             case "workspace/ack":
+            case "chat/ack":
             	// do-nothing...
             	break;
             default:
@@ -185,6 +186,7 @@ public class MessageFactory {
         return WebSocketMessage.builder()
             .kind(MessageKind.CHAT)
             .action(ChatAction.STREAM_CANCEL)
+            .reqId(UUID.randomUUID().toString())
             .streamId(streamId)
             .build();
     }
