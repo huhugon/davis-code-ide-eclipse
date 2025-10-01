@@ -56,10 +56,6 @@ public class MessageFactory {
                 response = convertStreamChunk(message);
                 break;
 
-            case "chat/code_diff":
-                response = convertCodeDiff(message);
-                break;
-
             case "chat/error":
             case "workspace/error":
             case "system/error":
@@ -128,6 +124,12 @@ public class MessageFactory {
         } else if ("loading_end".equals(messageType)) {
             ChatResponse response = new ChatResponse(ChatResponse.Type.LOADING_END, message.getDataString("message"));
             response.setLoadingId(message.getDataString("loading_id"));
+            return response;
+
+        } else if ("code_diff".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.CODE_DIFF, "");
+            response.setNew_content(message.getDataString("new_content"));
+            response.setResource_absolute_path(message.getDataString("resource_absolute_path"));
             return response;
 
         } else {

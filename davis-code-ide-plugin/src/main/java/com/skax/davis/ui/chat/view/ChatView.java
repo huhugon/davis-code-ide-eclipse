@@ -4138,11 +4138,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		//code_diff type test
 		String newCodeDiffMessage1 = "{\n" +
 		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"code_diff\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
 		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
 		"  \"timestamp\": \"2025-01-27T12:00:00Z\",\n" +
 		"  \"data\": {\n" +
+		"  \"messageType\": \"code_diff\",\n" +
 		"    \"new_content\": \"public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}\",\n" +
 		//"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
 		"    \"resource_absolute_path\": \"test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
@@ -4168,12 +4169,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		//code_diff type test
 		String newCodeDiffMessage2 = "{\n" +
 		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"code_diff\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
 		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
 		"  \"timestamp\": \"2025-01-27T12:01:00Z\",\n" +
 		"  \"data\": {\n" +
-		"    \"new_content\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
+		"  \"messageType\": \"code_diff\",\n" +
+		"  \"new_content\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
 		//"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css\"\n" +
 		"    \"resource_absolute_path\": \"test\\\\css\\\\dark.min.css\"\n" +
 		"  }\n" +
