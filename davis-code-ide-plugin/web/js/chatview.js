@@ -285,6 +285,18 @@ function updateMessageContent(messageId, htmlContent) {
             }
         });
 
+        // Extract loading containers with their marker positions
+        var loadingContainers = {};
+        var existingLoadings = Array.prototype.slice.call(messageElement.querySelectorAll('.loading-container'));
+
+        existingLoadings.forEach(function(container) {
+            var loadingId = container.getAttribute('data-loading-id');
+            if (loadingId) {
+                mapSet(loadingContainers, loadingId, container);
+                container.parentNode.removeChild(container);
+            }
+        });
+
         // Update the message content
         messageElement.innerHTML = htmlContent;
 
@@ -294,7 +306,10 @@ function updateMessageContent(messageId, htmlContent) {
         // Replace code diff markers with actual code diff containers
         replaceCodeDiffMarkers(messageElement, codeDiffContainers);
 
-        console.debug('✅ Message content updated with', mapSize(toolContainers), 'tool containers and', mapSize(codeDiffContainers), 'code diff containers positioned by markers');
+        // Replace loading markers with actual loading containers
+        replaceLoadingMarkers(messageElement, loadingContainers);
+
+        console.debug('✅ Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(loadingContainers), 'loading containers positioned by markers');
 
         lastProcessedMessageElement = messageElement;
         debouncedRenderCode();
@@ -2002,4 +2017,148 @@ function disableBrowserRestrictions() {
     // document.onmousedown = function() { return false; };
 
     console.info('Browser restrictions applied successfully');
+}
+
+/**
+ * Add inline loading bubble (loading_start)
+ * @param {string} messageId - Message ID to attach loading to
+ * @param {string} loadingId - Unique loading ID
+ * @param {string} message - Loading message text
+ */
+function addInlineLoading(messageId, loadingId, message) {
+    console.log('📦 Adding inline loading:', { messageId: messageId, loadingId: loadingId, message: message });
+    console.log('📦 Parameters:', 'messageId=', messageId, 'loadingId=', loadingId, 'message=', message);
+
+    // Find message element
+    var messageElement = document.getElementById(messageId);
+    if (!messageElement) {
+        messageElement = document.getElementById('message-' + messageId);
+    }
+    if (!messageElement) {
+        console.warn('⚠️ Message element not found for loading:', messageId);
+        return;
+    }
+
+    // Create loading container
+    var loadingContainer = document.createElement('div');
+    loadingContainer.className = 'loading-container';
+    loadingContainer.setAttribute('data-loading-id', loadingId);
+
+    // Create inline loading element
+    var loadingElement = document.createElement('div');
+    loadingElement.className = 'inline-loading';
+    loadingElement.id = 'inline-loading-' + loadingId;
+
+    var loadingHtml = '<div class="loading-content">' +
+            '<span class="loading-icon">⏳</span>' +
+            '<span class="loading-message-start">' + escapeHtml(message) + '</span>' +
+            '<span class="loading-message-end" style="display:none"></span>' +
+        '</div>';
+
+    loadingElement.innerHTML = loadingHtml;
+    loadingContainer.appendChild(loadingElement);
+
+    // Look for the marker in the message and replace it, or append at the end
+    var marker = findAndReplaceLoadingMarker(messageElement, loadingId, loadingContainer);
+    if (!marker) {
+        console.debug('📍 No loading marker found, appending loading at end of message');
+        messageElement.appendChild(loadingContainer);
+    } else {
+        console.debug('📍 Loading positioned at marker location');
+    }
+}
+
+/**
+ * Update inline loading bubble (loading_end)
+ * @param {string} messageId - Message ID
+ * @param {string} loadingId - Loading ID to update
+ * @param {string} message - Completion message text
+ */
+function updateInlineLoading(messageId, loadingId, message) {
+    console.log('🔄 Updating inline loading:', { messageId: messageId, loadingId: loadingId, message: message });
+    console.log('🔄 Parameters:', 'messageId=', messageId, 'loadingId=', loadingId, 'message=', message);
+
+    var loadingElement = document.getElementById('inline-loading-' + loadingId);
+    if (!loadingElement) {
+        console.warn('⚠️ Loading element not found for update:', loadingId);
+        return;
+    }
+
+    var startMsg = loadingElement.querySelector('.loading-message-start');
+    var endMsg = loadingElement.querySelector('.loading-message-end');
+    var icon = loadingElement.querySelector('.loading-icon');
+
+    // Hide start message and show end message
+    if (startMsg) {
+        startMsg.style.display = 'none';
+    }
+    if (endMsg) {
+        endMsg.textContent = message;
+        endMsg.style.display = 'inline';
+    }
+
+    // Change icon from spinning to checkmark
+    if (icon) {
+        icon.textContent = '✅';
+        icon.style.animation = 'none';
+    }
+
+    console.debug('✅ Loading updated successfully:', loadingId);
+}
+
+/**
+ * Find and replace loading marker with actual loading container
+ * @param {Element} messageElement - Message element to search in
+ * @param {string} loadingId - Loading ID to match
+ * @param {Element} loadingContainer - Loading container element to insert
+ * @returns {boolean} True if marker was found and replaced
+ */
+function findAndReplaceLoadingMarker(messageElement, loadingId, loadingContainer) {
+    var markerText = 'LOADING:' + loadingId;
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var node;
+    while (node = walker.nextNode()) {
+        if (node.nodeValue.indexOf(markerText) !== -1) {
+            node.parentNode.replaceChild(loadingContainer, node);
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Replace loading markers with saved loading containers
+ * @param {Element} messageElement - Message element
+ * @param {Object} loadingMap - Map of loadingId to loading container elements
+ */
+function replaceLoadingMarkers(messageElement, loadingMap) {
+    var markersToReplace = [];
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var node;
+    while (node = walker.nextNode()) {
+        if (node.nodeValue.indexOf('LOADING:') === 0) {
+            var loadingId = node.nodeValue.substring('LOADING:'.length);
+            markersToReplace.push({ node: node, loadingId: loadingId });
+        }
+    }
+
+    // Replace markers with saved containers
+    Array.prototype.forEach.call(markersToReplace, function(item) {
+        var container = loadingMap[item.loadingId];
+        if (container) {
+            item.node.parentNode.replaceChild(container, item.node);
+        }
+    });
 }

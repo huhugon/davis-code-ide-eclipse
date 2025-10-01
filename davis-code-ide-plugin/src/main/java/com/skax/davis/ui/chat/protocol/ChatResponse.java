@@ -34,6 +34,10 @@ public class ChatResponse {
     @JsonProperty("resource_absolute_path")
 	private String resource_absolute_path;
 
+    // loading-related fields
+    @JsonProperty("loading_id")
+    private String loading_id;
+
 	// 기본 생성자 (Jackson 역직렬화용)
 	public ChatResponse() {
 	}
@@ -155,15 +159,25 @@ public class ChatResponse {
 	public void setStreamId(String stream_id) {
 		this.stream_id = stream_id;
 	}
-	
+
+	public String getLoadingId() {
+		return loading_id;
+	}
+
+	public void setLoadingId(String loading_id) {
+		this.loading_id = loading_id;
+	}
+
 	public static class Type {
         public static final String CHAT_MESSAGE = "chat_message";
         public static final String STREAM_START = "stream_start";
         public static final String STREAM_END = "stream_end";
         public static final String TOOL_CALL = "tool_call";
         public static final String ERROR = "error";
-        
+
         public static final String CODE_DIFF = "code_diff";
+        public static final String LOADING_START = "loading_start";
+        public static final String LOADING_END = "loading_end";
     }
     
 }

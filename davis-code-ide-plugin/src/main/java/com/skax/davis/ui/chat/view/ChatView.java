@@ -1225,6 +1225,79 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 				break;
 
+			case ChatResponse.Type.LOADING_START:
+				// Handle loading_start message type
+				String loadingStartMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "Loading...";
+				String loadingId = chatResponse.getLoadingId();
+				String loadingReplyTo = chatResponse.getReplyTo();
+
+				logger.debug("⏳ Processing LOADING_START: loadingId={}, message={}, replyTo={}",
+					loadingId, loadingStartMessage, loadingReplyTo);
+
+				if (loadingId == null || loadingId.isEmpty()) {
+					logger.warn("⚠️ Received loading_start with empty loadingId, skipping");
+					break;
+				}
+
+				// Determine target message
+				String loadingTargetTurnId = loadingReplyTo != null ? loadingReplyTo : this.turnId;
+
+				// Insert marker in current message for loading position
+				String loadingMarker = "<!--LOADING:" + loadingId + "-->";
+				if (this.currentAiMessage != null) {
+					this.currentAiMessage.append(loadingMarker);
+					logger.debug("📌 Inserted loading marker: {}", loadingMarker);
+				}
+
+				// Add loading start as inline element
+				final String finalLoadingTargetTurnId = loadingTargetTurnId;
+				final String finalLoadingId = loadingId;
+				final String finalLoadingStartMessage = loadingStartMessage;
+				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					String loadingStartScript = String.format(
+						"addInlineLoading('%s', '%s', '%s');",
+						finalLoadingTargetTurnId + "_ai",
+						escapeForJavaScript(finalLoadingId),
+						escapeForJavaScript(finalLoadingStartMessage)
+					);
+					logger.debug("⏳ Executing loading start script: {}", loadingStartScript);
+					this.browser.execute(loadingStartScript);
+				}, this.browser);
+				break;
+
+			case ChatResponse.Type.LOADING_END:
+				// Handle loading_end message type
+				String loadingEndMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "Completed";
+				String loadingEndId = chatResponse.getLoadingId();
+				String loadingEndReplyTo = chatResponse.getReplyTo();
+
+				logger.debug("✅ Processing LOADING_END: loadingId={}, message={}, replyTo={}",
+					loadingEndId, loadingEndMessage, loadingEndReplyTo);
+
+				if (loadingEndId == null || loadingEndId.isEmpty()) {
+					logger.warn("⚠️ Received loading_end with empty loadingId, skipping");
+					break;
+				}
+
+				// Determine target message
+				String loadingEndTargetTurnId = loadingEndReplyTo != null ? loadingEndReplyTo : this.turnId;
+
+				// Update loading with completion message
+				final String finalLoadingEndTargetTurnId = loadingEndTargetTurnId;
+				final String finalLoadingEndId = loadingEndId;
+				final String finalLoadingEndMessage = loadingEndMessage;
+				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					String loadingEndScript = String.format(
+						"updateInlineLoading('%s', '%s', '%s');",
+						finalLoadingEndTargetTurnId + "_ai",
+						escapeForJavaScript(finalLoadingEndId),
+						escapeForJavaScript(finalLoadingEndMessage)
+					);
+					logger.debug("✅ Executing loading end script: {}", loadingEndScript);
+					this.browser.execute(loadingEndScript);
+				}, this.browser);
+				break;
+
 			case ChatResponse.Type.CODE_DIFF:
 				// CODE_DIFF는 스트림 중간에 발생하므로 thinking 상태 유지
 				// isThinking, isProcessingMessage 상태 변경 안 함
@@ -3996,16 +4069,16 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			e.printStackTrace();
 		}
 		
-		String loadingStartMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"loading_start\",\"message\":\"준비 중...\",\"loadingId\":\"1234123412342134123423434\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:24:06.880348+00:00\"}";
+		String loadingStartMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"loading_start\",\"message\":\"준비 중...\",\"loading_id\":\"1234123412342134123423434\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:24:06.880348+00:00\"}";
 		this.websocketManager.testMessage(loadingStartMsg);
-		
+
 		try {
 			Thread.sleep(2000);
 		} catch (InterruptedException e) {
 			e.printStackTrace();
 		}
-		
-		String loadingEndMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"loading_end\",\"message\":\"준비 완료\",\"loadingId\":\"1234123412342134123423434\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:24:06.883961+00:00\"}";
+
+		String loadingEndMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"loading_end\",\"message\":\"준비 완료\",\"loading_id\":\"1234123412342134123423434\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:24:06.883961+00:00\"}";
 		this.websocketManager.testMessage(loadingEndMsg);
 		
 		

@@ -120,6 +120,16 @@ public class MessageFactory {
             response.setError(message.getDataValue("error"));
             return response;
 
+        } else if ("loading_start".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.LOADING_START, message.getDataString("message"));
+            response.setLoadingId(message.getDataString("loading_id"));
+            return response;
+
+        } else if ("loading_end".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.LOADING_END, message.getDataString("message"));
+            response.setLoadingId(message.getDataString("loading_id"));
+            return response;
+
         } else {
             return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
         }
