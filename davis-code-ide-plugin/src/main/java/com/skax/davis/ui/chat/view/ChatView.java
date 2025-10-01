@@ -552,6 +552,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			this.browser.execute("showWelcomeMessage();");
 		}, this.browser);
 	}
+	
+	
+	private void hideWelcomeMessage() {
+		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+			this.browser.execute("hideWelcomeMessage();");
+		}, this.browser);
+	}
 
 	/*
 	private void showChatInterface() {
@@ -860,7 +867,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		 ***************************************************/
 		
 		if(Platform.inDevelopmentMode()) {
-			//testView();
+			testView();
 		}
 		
 	}
@@ -3927,6 +3934,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	
 	private void testView() {
 
+		hideWelcomeMessage();
+		
 		/***************************************************
 		 * 자동 전달 메시지 테스트 (NEW SPEC)
 		 ***************************************************/
@@ -3980,11 +3989,32 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		this.websocketManager.testMessage(toolResultMsg);
 		
 		
+		
+		try {
+			Thread.sleep(2000);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+		
+		String loadingStartMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"loading_start\",\"message\":\"준비 중...\",\"loadingId\":\"1234123412342134123423434\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:24:06.880348+00:00\"}";
+		this.websocketManager.testMessage(loadingStartMsg);
+		
+		try {
+			Thread.sleep(2000);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+		
+		String loadingEndMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"loading_end\",\"message\":\"준비 완료\",\"loadingId\":\"1234123412342134123423434\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:24:06.883961+00:00\"}";
+		this.websocketManager.testMessage(loadingEndMsg);
+		
+		
 		try {
 			Thread.sleep(1000);
 		} catch (InterruptedException e) {
 			e.printStackTrace();
 		}
+		
 		
 		// stream_chunk test msg1
 		String streamChunkMessage_msg0 = "{\n" +
