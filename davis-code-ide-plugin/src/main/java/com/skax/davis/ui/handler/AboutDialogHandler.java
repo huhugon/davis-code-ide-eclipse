@@ -3,6 +3,7 @@ package com.skax.davis.ui.handler;
 import org.eclipse.core.commands.AbstractHandler;
 import org.eclipse.core.commands.ExecutionEvent;
 import org.eclipse.core.commands.ExecutionException;
+import org.eclipse.core.runtime.Platform;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.swt.SWT;
@@ -135,13 +136,13 @@ public class AboutDialogHandler extends AbstractHandler {
             bundleValue.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
             // 빌드 정보 (개발 환경 표시)
-            if ("qualifier".equals(this.qualifier)) {
+            if(Platform.inDevelopmentMode()) {
                 Label buildLabel = new Label(composite, SWT.NONE);
-                buildLabel.setText("빌드 환경:");
+                buildLabel.setText("동작 환경:");
                 buildLabel.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));
 
                 Label buildValue = new Label(composite, SWT.NONE);
-                buildValue.setText("개발 환경 (Development)");
+                buildValue.setText("Debugging Mode");
                 buildValue.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
             }
 

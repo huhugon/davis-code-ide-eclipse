@@ -14,6 +14,12 @@
             id="com.skax.davis.ui.chat.view.ChatView"
             name="DAVIS Code">
       </view>
+      <view
+            category="com.skax.davis.chat"
+            class="com.skax.davis.ui.diff.view.GitDiffView"
+            id="com.skax.davis.ui.diff.view.GitDiffView"
+            name="Git Diff Sample">
+      </view>
    </extension>
    <extension
          point="org.eclipse.ui.perspectiveExtensions">

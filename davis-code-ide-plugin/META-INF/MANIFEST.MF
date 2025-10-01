@@ -42,5 +42,8 @@ Bundle-ClassPath: .,
  lib/flexmark/flexmark-util-sequence-0.64.8.jar,
  lib/flexmark/flexmark-util-visitor-0.64.8.jar,
  lib/flexmark/annotations-24.0.1.jar,
- lib/flexmark/jsoup-1.15.4.jar
+ lib/flexmark/jsoup-1.15.4.jar,
+ lib/org.eclipse.jgit-6.10.0.202406032230-r.jar,
+ lib/javaewah-1.2.3.jar,
+ lib/slf4j-api-1.7.36.jar
 Bundle-RequiredExecutionEnvironment: JavaSE-11
