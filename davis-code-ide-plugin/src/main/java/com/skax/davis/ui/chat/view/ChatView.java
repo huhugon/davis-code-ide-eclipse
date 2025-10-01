@@ -431,6 +431,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		new CopyCodeFunction(this.browser, "davisCopyCode");
 		new InsertCodeFunction(this.browser, "davisInsertCode");
 		new DiffCodeFunction(this.browser, "davisDiffCode");
+		new DiffCodeAutoSaveFunction(this.browser, "davisDiffCodeAutoSave");
 		new ClearChatFunction(this.browser, "davisClearChat");
 		new ClearChatKeepSessionFunction(this.browser, "davisClearChatKeepSession");
 		new SendMessageFunction(this.browser, "davisSendMessage");
@@ -1677,7 +1678,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			if(createNewFileIfNotExists && resourcePath != null && resourcePath.trim().length() > 0) {
 				if (DIFF_MODE == DIFF_MODE_CREATE_FILE_FIRST) {
 					// 옵션 1: Create actual file before diff
-					IFile newFile = createFileForDiff(resourcePath, codeBlock);
+					IFile newFile = createFileForDiff(resourcePath);
 					if (newFile == null) {
 						// Show error if file cannot be created at the specified path
 						MessageDialog.openError(
@@ -1872,7 +1873,87 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			return null;
 		}
 	}
+	
+	private class DiffCodeAutoSaveFunction extends BrowserFunction {
+		public DiffCodeAutoSaveFunction(Browser browser, String name) {
+			super(browser, name);
+		}
 
+		@Override
+		public Object function(Object[] arguments) {
+			if (arguments.length >= 2 && arguments[0] instanceof String && arguments[1] instanceof String) {
+				String editType = (String) arguments[0];
+				String codeBlock = (String) arguments[1];
+				String resourcePath = arguments.length >= 3 && arguments[2] instanceof String ? (String) arguments[2] : null;
+
+				Display.getDefault().asyncExec(() -> {
+					try {
+
+						FileInfo fileInfo;
+						if (resourcePath == null || resourcePath.trim().isEmpty()) {
+							MessageDialog.openError(
+									PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+									"자동 저장 오류",
+									"저장 경로가 지정되지 않았습니다."
+							);
+							return;
+						}
+						
+						// If resourcePath is provided, use it to find the file
+
+						fileInfo = getFileInfoFromResourcePath(resourcePath);
+						
+						if(fileInfo == null) {
+							IFile newFile = createFileForDiff(resourcePath);
+							if (newFile == null) {
+								// Show error if file cannot be created at the specified path
+								MessageDialog.openError(
+									PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+									"파일 생성 실패",
+									"지정된 경로에 파일을 생성할 수 없습니다: " + resourcePath + "\n" +
+									"경로가 올바른지 확인해주세요."
+								);
+								return;
+							}
+							fileInfo = new FileInfo(newFile, "", null);
+
+							// file 저장 로직 - 새 파일에 codeBlock 저장
+							try {
+								InputStream inputStream = new ByteArrayInputStream(codeBlock.getBytes(StandardCharsets.UTF_8));
+								newFile.setContents(inputStream, true, true, null);
+								logger.debug("Saved code to new file: {}", newFile.getFullPath());
+
+								// 파일을 에디터에서 열기
+								try {
+									IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+									IDE.openEditor(page, newFile);
+								} catch (Exception e) {
+									logger.warn("Could not open file in editor: {}", e.getMessage());
+								}
+							} catch (CoreException e) {
+								logger.error("Failed to save code to file: {}", e.getMessage(), e);
+								MessageDialog.openError(
+									PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+									"파일 저장 실패",
+									"파일 저장 중 오류가 발생했습니다: " + e.getMessage()
+								);
+								return;
+							}
+
+						} else {
+							// 기존재하는 파일은 자동으로 저장하는 것은 risky하니, 비교 Dialog 실행
+							codeDiffExecute(editType, false, codeBlock, fileInfo, true, resourcePath);
+						}
+						
+					} catch (Exception e) {
+						logger.error("Error generating diff for code", e);
+					}
+				});
+			}
+			return null;
+		}
+	}
+	
 	private class ClearChatFunction extends BrowserFunction {
 		public ClearChatFunction(Browser browser, String name) {
 			super(browser, name);
@@ -2066,7 +2147,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 * Create a new file for diff comparison
 	 * The file will be created with empty content initially, and the diff editor will show the AI-generated code
 	 */
-	private IFile createFileForDiff(String resourcePath, String codeBlock) {
+	private IFile createFileForDiff(String resourcePath) {
 		try {
 			logger.info("Attempting to create new file for diff: {}", resourcePath);
 
@@ -2856,7 +2937,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					// Show error message to user
 					PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
 						try {
-							org.eclipse.jface.dialogs.MessageDialog.openError(
+							MessageDialog.openError(
 								PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 								"Comparison Error",
 								"Failed to open comparison dialog. The content may not be available after Eclipse restart."
@@ -4146,7 +4227,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"messageType\": \"code_diff\",\n" +
 		"    \"new_content\": \"public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}\",\n" +
 		//"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
-		"    \"resource_absolute_path\": \"test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
+		"    \"resource_absolute_path\": \"test\\\\src\\\\main\\\\java\\\\test3\\\\Test3.java\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage1);
@@ -4177,7 +4258,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"messageType\": \"code_diff\",\n" +
 		"  \"new_content\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
 		//"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css\"\n" +
-		"    \"resource_absolute_path\": \"test\\\\css\\\\dark.min.css\"\n" +
+		"    \"resource_absolute_path\": \"test\\\\css\\\\dark2.min.css\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage2);

@@ -507,13 +507,13 @@ function addCodeActionButtons(pre) {
     insertBtn.onclick = function() { davisInsertCode(pre.innerText); };
 
     var diffBtn = document.createElement('button');
-    diffBtn.textContent = 'Diff';
-    diffBtn.title = '비교';
+    diffBtn.textContent = 'Diff-Pop';
+    diffBtn.title = '비교팝업';
     diffBtn.onclick = function() { davisDiffCode("dialog", pre.innerText); };
 
     var diffExtBtn = document.createElement('button');
-    diffExtBtn.textContent = 'Diff-Ext';
-    diffExtBtn.title = '비교ext';
+    diffExtBtn.textContent = 'Diff-Edit';
+    diffExtBtn.title = '비교에디터';
     diffExtBtn.onclick = function() { davisDiffCode("editor", pre.innerText); };
 
     var newFileBtn = document.createElement('button');
@@ -797,8 +797,8 @@ function renderCodeDiffBubble(data) {
                 '<div class="code-diff-title">' + data.title + '</div>' +
             '</div>' +
             '<div class="code-diff-header-actions">' +
-                '<button class="diff-button" onclick="openCodeDiff(\'' + data.id + '\')">Diff</button>' +
-                '<button class="diff-ext-button" onclick="openCodeDiffExt(\'' + data.id + '\')">Diff-Ext</button>' +
+                '<button class="diff-button" onclick="openCodeDiff(\'' + data.id + '\')">Diff-Pop</button>' +
+                '<button class="diff-ext-button" onclick="openCodeDiffExt(\'' + data.id + '\')">Diff-Edit</button>' +
             '</div>' +
         '</div>' +
         '<div class="code-diff-content">' +
@@ -1573,8 +1573,9 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
             '<span class="code-diff-icon">🔍</span>' +
             '<span class="code-diff-title">AI Generated Code</span>' +
             '<div class="code-diff-actions">' +
-                '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff</button>' +
-                '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffExt(\'' + codeDiffId + '\')">Diff-Ext</button>' +
+                '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff-Pop</button>' +
+				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffExt(\'' + codeDiffId + '\')">Diff-Edit</button>' +
+				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffAutoSave(\'' + codeDiffId + '\')">Save-For-New</button>' +
             '</div>' +
         '</div>' +
         '<div class="code-diff-content collapsed" id="code-diff-content-' + codeDiffId + '">' +
@@ -1705,6 +1706,27 @@ function openInlineCodeDiffExt(codeDiffId) {
         }
     } else {
         console.error('davisDiffCode function not available');
+    }
+}
+
+// auto save
+function openInlineCodeDiffAutoSave(codeDiffId) {
+    console.info('Opening code diff (davisDiffCodeAutoSave) for:', codeDiffId);
+
+    var data = mapGet(messageStore.codeDiff, codeDiffId);
+    if (!data) {
+        console.error('Code diff data not found for ID:', codeDiffId);
+        return;
+    }
+
+    if (typeof davisDiffCodeAutoSave === 'function') {
+        try {
+            davisDiffCodeAutoSave("dialog", data.newContent, data.resourcePath);
+        } catch (e) {
+            console.error('Error calling davisDiffCodeAutoSave for editor:', e);
+        }
+    } else {
+        console.error('davisDiffCodeAutoSave function not available');
     }
 }
 
