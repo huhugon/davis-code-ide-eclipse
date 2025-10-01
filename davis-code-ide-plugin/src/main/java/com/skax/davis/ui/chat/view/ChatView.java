@@ -27,7 +27,9 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.Platform;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.ITextSelection;
@@ -856,7 +858,11 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		/***************************************************
 		 * 자동 전달 메시지 테스트 (NEW SPEC)
 		 ***************************************************/
-		//testView();
+		
+		if(Platform.inDevelopmentMode()) {
+			//testView();
+		}
+		
 	}
 	
 	@Override
@@ -1845,11 +1851,52 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 			// Convert Windows path to workspace resource
 			IFile file = findFileFromAbsolutePath(resourcePath);
+
+			
+			/******************
+			
+			/////////////////////////////////////////////////////////
+			// resourcePath가 상대경로 (project하위의 상대경로의 케이스)
+			/////////////////////////////////////////////////////////
+			
 			if (file == null || !file.exists()) {
-				logger.warn("File not found in workspace: {}", resourcePath);
-				return null;
+				// 절대경로로 찾지 못한 경우, 상대경로로 시도
+				IProject currentProject = resourceSelectionManager.getCurrentSelectedProject();
+
+				if (currentProject == null) {
+					logger.warn("No current project selected and file not found: {}", resourcePath);
+					return null;
+				}
+
+				// 현재 project의 상대경로로 인식
+				file = currentProject.getFile(resourcePath);
+				//if (file == null || !file.exists()) {
+				//	logger.warn("File not found in current project {}: {}", currentProject.getName(), resourcePath);
+				//	return null;
+				//}
+
+				logger.debug("Found file in current project {} using relative path: {}", currentProject.getName(), resourcePath);
 			}
 
+			 *******************/
+			
+			/////////////////////////////////////////////////////////
+			// resourcePath가 상대경로 (project를 포함한 상대경로의 케이스)
+			/////////////////////////////////////////////////////////
+			
+			if (file == null || !file.exists()) {
+				
+				IWorkspaceRoot workspaceRoot = ResourcesPlugin.getWorkspace().getRoot();
+				//String workspaceAbsolutePath = workspaceRoot.getLocation().toOSString();
+				String workspaceAbsolutePath = workspaceRoot.getLocation().toString();
+				
+				file = findFileFromAbsolutePath(workspaceAbsolutePath + "/" + resourcePath);
+			}
+			
+			/////////////////////////////////////////////////////////
+			// case end.
+			/////////////////////////////////////////////////////////
+			
 			// Read file content
 			String content = readFileContentFromFile(file);
 
@@ -1894,8 +1941,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			String normalizedPath = absolutePath.replace('\\', '/');
 
 			// Get all projects in workspace
-			org.eclipse.core.resources.IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
-			org.eclipse.core.resources.IProject[] projects = root.getProjects();
+			IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
+			IProject[] projects = root.getProjects();
 
 			for (org.eclipse.core.resources.IProject project : projects) {
 				if (!project.isOpen()) {
@@ -2786,8 +2833,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				Display.getDefault().asyncExec(() -> {
 					try {
 						// Find the resource by path
-						org.eclipse.core.resources.IWorkspaceRoot root = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot();
-						org.eclipse.core.resources.IResource resource = root.findMember(resourcePath);
+						IWorkspaceRoot root = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot();
+						IResource resource = root.findMember(resourcePath);
 
 						if (resource != null) {
 							// Skip projects
@@ -2859,8 +2906,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				Display.getDefault().asyncExec(() -> {
 					try {
 						// Find the resource by path
-						org.eclipse.core.resources.IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
-						org.eclipse.core.resources.IResource resource = root.findMember(resourcePath);
+						IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
+						IResource resource = root.findMember(resourcePath);
 
 						if (resource != null) {
 							// Skip projects
@@ -3728,8 +3775,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				String fileName = page.getFileName();
 
 				if (containerPath != null && fileName != null) {
-					org.eclipse.core.runtime.IPath filePath = containerPath.append(fileName);
-					IFile file = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getFile(filePath);
+					IPath filePath = containerPath.append(fileName);
+					IFile file = ResourcesPlugin.getWorkspace().getRoot().getFile(filePath);
 
 					if (file != null) {
 						logger.debug("Constructed file path: {}", file.getFullPath());
@@ -3842,6 +3889,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Get the current project from active editor
 	 */
+	/*
 	private IProject getCurrentProject() {
 		try {
 			IWorkbenchPage activePage = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
@@ -3861,7 +3909,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		}
 		return null;
 	}
-
+	*/
+	
 	// ResourceSelectionListener 구현
 	@Override
 	public void onResourceSelectionChanged(IResource resource, IFile file) {
@@ -3976,7 +4025,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"timestamp\": \"2025-01-27T12:00:00Z\",\n" +
 		"  \"data\": {\n" +
 		"    \"new_content\": \"public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}\",\n" +
-		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
+		//"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
+		"    \"resource_absolute_path\": \"test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage1);
@@ -3996,7 +4046,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"}";
 		this.websocketManager.testMessage(streamChunkMessage_code2);
 		
-		//code_diff type test (NEW FILE - resource_absolute_path가 NON_EXISTS인 경우)
+		//code_diff type test
 		String newCodeDiffMessage2 = "{\n" +
 		"  \"kind\": \"chat\",\n" +
 		"  \"action\": \"code_diff\",\n" +
@@ -4005,7 +4055,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"timestamp\": \"2025-01-27T12:01:00Z\",\n" +
 		"  \"data\": {\n" +
 		"    \"new_content\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
-		"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css\"\n" +
+		//"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css\"\n" +
+		"    \"resource_absolute_path\": \"test\\\\css\\\\dark.min.css\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage2);

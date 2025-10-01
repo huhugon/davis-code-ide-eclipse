@@ -4,6 +4,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.jdt.core.ICompilationUnit;
 import org.eclipse.jdt.core.IJavaElement;
@@ -272,6 +273,11 @@ public class ResourceSelectionManager {
         if (listener != null) {
             listeners.remove(listener);
         }
+    }
+    
+    public IProject getCurrentSelectedProject() {
+    	if(currentSelectedResource != null) return currentSelectedResource.getProject();
+    	else return null;
     }
 
     /**
