@@ -2,7 +2,6 @@ package com.skax.davis.ui.chat.view;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -38,7 +37,6 @@ import org.eclipse.jface.text.TextSelection;
 import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.window.Window;
 import org.eclipse.jface.wizard.WizardDialog;
-import org.eclipse.jgit.util.FileUtils;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
@@ -4563,6 +4561,6 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		this.websocketManager.testMessage(errorMessage);
 
 		**************/
-	}
 
+	}
 }
