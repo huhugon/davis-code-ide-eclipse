@@ -12,31 +12,49 @@ public class ChatResponse {
     private String tool_name;
     private String status;
     private String query;
-    private Object result;
+    private Object tool_result;
     @JsonProperty("tool_call_id")
     private String tool_call_id;
-    private Object success;
-    private Object error;
+    private Object tool_success;
+    private Object tool_error;
 
     // Message routing fields
     @JsonProperty("reply_to")
     private String reply_to;
     @JsonProperty("stream_id")
     private String stream_id;
-    
+
     // error-related fields
     private String additionalErrorMessage;
-    
-    
-    // code_diff-related fields
-    @JsonProperty("new_content")
-    private String new_content;
-    @JsonProperty("resource_absolute_path")
-	private String resource_absolute_path;
 
-    // loading-related fields
-    @JsonProperty("loading_id")
-    private String loading_id;
+
+    // code_diff-related fields
+    @JsonProperty("filePath")
+    private String filePath;
+    @JsonProperty("modifiedCode")
+    private String modifiedCode;
+    @JsonProperty("originalCode")
+    private String originalCode;
+    @JsonProperty("diff")
+    private String diff;
+
+    // agent_task-related fields (formerly loading)
+    @JsonProperty("taskId")
+    private String taskId;
+    @JsonProperty("agentName")
+    private String agentName;
+    @JsonProperty("taskDescription")
+    private String taskDescription;
+    @JsonProperty("taskParams")
+    private Object taskParams;
+    @JsonProperty("result")
+    private Object task_result;
+    @JsonProperty("success")
+    private Boolean task_success;
+    @JsonProperty("error")
+    private String task_error;
+    @JsonProperty("duration")
+    private Double duration;
 
 	// 기본 생성자 (Jackson 역직렬화용)
 	public ChatResponse() {
@@ -89,11 +107,11 @@ public class ChatResponse {
     }
 
     public Object getResult() {
-        return result;
+        return tool_result;
     }
 
     public void setResult(Object result) {
-        this.result = result;
+        this.tool_result = result;
     }
 
     public String getToolCallId() {
@@ -105,19 +123,19 @@ public class ChatResponse {
     }
 
     public Object getSuccess() {
-        return success;
+        return tool_success;
     }
 
     public void setSuccess(Object success) {
-        this.success = success;
+        this.tool_success = success;
     }
 
     public Object getError() {
-        return error;
+        return tool_error;
     }
 
     public void setError(Object error) {
-        this.error = error;
+        this.tool_error = error;
     }
 
     public String getReplyTo() {
@@ -136,20 +154,102 @@ public class ChatResponse {
 		this.additionalErrorMessage = additionalErrorMessage;
 	}
 	
-	public String getNew_content() {
-		return new_content;
+	// code_diff getters/setters
+	public String getFilePath() {
+		return filePath;
 	}
 
-	public void setNew_content(String new_content) {
-		this.new_content = new_content;
+	public void setFilePath(String filePath) {
+		this.filePath = filePath;
 	}
 
-    public String getResource_absolute_path() {
-		return resource_absolute_path;
+	public String getModifiedCode() {
+		return modifiedCode;
 	}
 
-	public void setResource_absolute_path(String resource_absolute_path) {
-		this.resource_absolute_path = resource_absolute_path;
+	public void setModifiedCode(String modifiedCode) {
+		this.modifiedCode = modifiedCode;
+	}
+
+	public String getOriginalCode() {
+		return originalCode;
+	}
+
+	public void setOriginalCode(String originalCode) {
+		this.originalCode = originalCode;
+	}
+
+	public String getDiff() {
+		return diff;
+	}
+
+	public void setDiff(String diff) {
+		this.diff = diff;
+	}
+
+	// agent_task getters/setters
+	public String getTaskId() {
+		return taskId;
+	}
+
+	public void setTaskId(String taskId) {
+		this.taskId = taskId;
+	}
+
+	public String getAgentName() {
+		return agentName;
+	}
+
+	public void setAgentName(String agentName) {
+		this.agentName = agentName;
+	}
+
+	public String getTaskDescription() {
+		return taskDescription;
+	}
+
+	public void setTaskDescription(String taskDescription) {
+		this.taskDescription = taskDescription;
+	}
+
+	public Object getTaskParams() {
+		return taskParams;
+	}
+
+	public void setTaskParams(Object taskParams) {
+		this.taskParams = taskParams;
+	}
+
+	public Boolean getTaskSuccess() {
+		return task_success;
+	}
+
+	public void setTaskSuccess(Boolean success) {
+		this.task_success = success;
+	}
+
+	public String getTaskError() {
+		return task_error;
+	}
+
+	public void setTaskError(String error) {
+		this.task_error = error;
+	}
+
+	public Double getDuration() {
+		return duration;
+	}
+
+	public void setDuration(Double duration) {
+		this.duration = duration;
+	}
+
+	public Object getTaskResult() {
+		return task_result;
+	}
+
+	public void setTaskResult(Object result) {
+		this.task_result = result;
 	}
 
 	public String getStreamId() {
@@ -160,14 +260,6 @@ public class ChatResponse {
 		this.stream_id = stream_id;
 	}
 
-	public String getLoadingId() {
-		return loading_id;
-	}
-
-	public void setLoadingId(String loading_id) {
-		this.loading_id = loading_id;
-	}
-
 	public static class Type {
         public static final String CHAT_MESSAGE = "chat_message";
         public static final String STREAM_START = "stream_start";
@@ -176,8 +268,8 @@ public class ChatResponse {
         public static final String ERROR = "error";
 
         public static final String CODE_DIFF = "code_diff";
-        public static final String LOADING_START = "loading_start";
-        public static final String LOADING_END = "loading_end";
+        public static final String AGENT_TASK_START = "agent_task_start";
+        public static final String AGENT_TASK_END = "agent_task_end";
     }
     
 }

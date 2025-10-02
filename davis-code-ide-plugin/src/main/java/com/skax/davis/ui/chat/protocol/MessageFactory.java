@@ -116,20 +116,46 @@ public class MessageFactory {
             response.setError(message.getDataValue("error"));
             return response;
 
-        } else if ("loading_start".equals(messageType)) {
-            ChatResponse response = new ChatResponse(ChatResponse.Type.LOADING_START, message.getDataString("message"));
-            response.setLoadingId(message.getDataString("loading_id"));
+        } else if ("agent_task_start".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.AGENT_TASK_START, message.getDataString("message"));
+            response.setTaskId(message.getDataString("taskId"));
+            response.setAgentName(message.getDataString("agentName"));
+            response.setTaskDescription(message.getDataString("taskDescription"));
+            response.setTaskParams(message.getDataValue("taskParams"));
             return response;
 
-        } else if ("loading_end".equals(messageType)) {
-            ChatResponse response = new ChatResponse(ChatResponse.Type.LOADING_END, message.getDataString("message"));
-            response.setLoadingId(message.getDataString("loading_id"));
+        } else if ("agent_task_end".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.AGENT_TASK_END, message.getDataString("message"));
+            response.setTaskId(message.getDataString("taskId"));
+            response.setAgentName(message.getDataString("agentName"));
+            response.setTaskResult(message.getDataValue("result"));
+
+            // Safe type conversion for success
+            Object successObj = message.getDataValue("success");
+            if (successObj instanceof Boolean) {
+                response.setTaskSuccess((Boolean) successObj);
+            } else if (successObj != null) {
+                response.setTaskSuccess(Boolean.valueOf(successObj.toString()));
+            }
+
+            response.setTaskError(message.getDataString("error"));
+
+            // Safe type conversion for duration
+            Object durationObj = message.getDataValue("duration");
+            if (durationObj instanceof Double) {
+                response.setDuration((Double) durationObj);
+            } else if (durationObj instanceof Number) {
+                response.setDuration(((Number) durationObj).doubleValue());
+            }
+
             return response;
 
         } else if ("code_diff".equals(messageType)) {
-            ChatResponse response = new ChatResponse(ChatResponse.Type.CODE_DIFF, "");
-            response.setNew_content(message.getDataString("new_content"));
-            response.setResource_absolute_path(message.getDataString("resource_absolute_path"));
+            ChatResponse response = new ChatResponse(ChatResponse.Type.CODE_DIFF, message.getDataString("message"));
+            response.setFilePath(message.getDataString("filePath"));
+            response.setModifiedCode(message.getDataString("modifiedCode"));
+            response.setOriginalCode(message.getDataString("originalCode"));
+            response.setDiff(message.getDataString("diff"));
             return response;
 
         } else {
@@ -137,12 +163,6 @@ public class MessageFactory {
         }
     }
 
-    private static ChatResponse convertCodeDiff(WebSocketMessage message) {
-        ChatResponse response = new ChatResponse(ChatResponse.Type.CODE_DIFF, "");
-        response.setNew_content(message.getDataString("new_content"));
-        response.setResource_absolute_path(message.getDataString("resource_absolute_path"));
-        return response;
-    }
 
     private static ChatResponse convertError(WebSocketMessage message) {
         ChatResponse response = new ChatResponse(ChatResponse.Type.ERROR, message.getDataString("message"));

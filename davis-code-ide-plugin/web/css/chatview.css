@@ -1510,68 +1510,185 @@ table tr:hover {
 }
 
 .tool-query {
-    font-size: 12px;
+    padding: 4px 0;
+    border-bottom: 1px solid #21262d;
+}
+
+.tool-query-label {
+    font-size: 11px;
+    font-weight: 600;
     color: #8b949e;
-    margin-bottom: 8px;
-    padding: 6px 8px;
-    background-color: #0d1117;
-    border-radius: 4px;
-    border-left: 3px solid #58a6ff;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+    padding-left: 12px;
+}
+
+.tool-query-value {
+    font-size: 12px;
+    color: #c9d1d9;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    line-height: 1.4;
+    padding-left: 12px;
+    padding-right: 12px;
 }
 
 .tool-result {
+    padding: 4px 0;
+}
+
+.tool-result-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+    padding-left: 12px;
+}
+
+.tool-result-value {
     font-size: 12px;
-    color: #f0f0f0;
-    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
-    background-color: #0d1117;
-    padding: 8px;
-    border-radius: 4px;
-    border-left: 3px solid #58a6ff;
+    color: #c9d1d9;
     white-space: pre-wrap;
     word-wrap: break-word;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    line-height: 1.4;
+    padding-left: 12px;
+    padding-right: 12px;
 }
 
-/* Loading Bubble Styles */
-.loading-container {
-    margin: 6px 0;
+/* Agent Task Bubble Styles */
+.agent-task-container {
+    margin: 8px 0;
 }
 
-.inline-loading {
+.inline-agent-task {
     background-color: #161b22;
     border: 1px solid #30363d;
     border-left: 3px solid #a78bfa;
     border-radius: 6px;
     margin: 6px 0;
-    padding: 6px 10px;
+    overflow: hidden;
 }
 
-.loading-content {
+.agent-task-header {
     display: flex;
     align-items: center;
     gap: 8px;
+    padding: 8px 12px;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.2s;
 }
 
-.loading-icon {
-    font-size: 14px;
-    animation: spin 2s linear infinite;
+.agent-task-header:hover {
+    background-color: #1c2128;
 }
 
-@keyframes spin {
-    from {
-        transform: rotate(0deg);
-    }
-    to {
-        transform: rotate(360deg);
-    }
+.task-accordion-icon {
+    font-size: 12px;
+    color: #8b949e;
+    transition: transform 0.2s;
+    min-width: 12px;
 }
 
-.loading-message-start,
-.loading-message-end {
+.task-icon {
+    font-size: 16px;
+}
+
+.task-message-start,
+.task-message-end {
+    flex: 1;
     font-size: 13px;
     color: #a78bfa;
     font-weight: 500;
 }
 
-.loading-message-end {
+.task-message-end {
     color: #22c55e;
+}
+
+.task-status {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.task-status.running {
+    background-color: #fbbf2420;
+    color: #fbbf24;
+}
+
+.task-status.success {
+    background-color: #22c55e20;
+    color: #22c55e;
+}
+
+.task-status.error {
+    background-color: #ef444420;
+    color: #ef4444;
+}
+
+.agent-task-content {
+    max-height: 500px;
+    overflow: auto;
+    transition: max-height 0.3s ease-out;
+    border-top: 1px solid #30363d;
+}
+
+.agent-task-content.collapsed {
+    max-height: 0;
+    overflow: hidden;
+    border-top: none;
+}
+
+.task-description,
+.task-params,
+.task-result,
+.task-error,
+.task-result-data,
+.task-duration {
+    padding: 4px 0;
+    border-bottom: 1px solid #21262d;
+}
+
+.task-description:last-child,
+.task-params:last-child,
+.task-result:last-child,
+.task-error:last-child,
+.task-result-data:last-child,
+.task-duration:last-child {
+    border-bottom: none;
+}
+
+.task-section-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+    padding-left: 12px;
+}
+
+.task-section-value {
+    font-size: 12px;
+    color: #c9d1d9;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    line-height: 1.4;
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+.task-error .task-section-value {
+    color: #ef4444;
+}
+
+.task-duration .task-section-value {
+    color: #a78bfa;
+    font-family: monospace;
 }

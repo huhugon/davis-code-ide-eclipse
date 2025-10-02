@@ -285,14 +285,14 @@ function updateMessageContent(messageId, htmlContent) {
             }
         });
 
-        // Extract loading containers with their marker positions
-        var loadingContainers = {};
-        var existingLoadings = Array.prototype.slice.call(messageElement.querySelectorAll('.loading-container'));
+        // Extract agent task containers with their marker positions
+        var agentTaskContainers = {};
+        var existingAgentTasks = Array.prototype.slice.call(messageElement.querySelectorAll('.agent-task-container'));
 
-        existingLoadings.forEach(function(container) {
-            var loadingId = container.getAttribute('data-loading-id');
-            if (loadingId) {
-                mapSet(loadingContainers, loadingId, container);
+        existingAgentTasks.forEach(function(container) {
+            var taskId = container.getAttribute('data-task-id');
+            if (taskId) {
+                mapSet(agentTaskContainers, taskId, container);
                 container.parentNode.removeChild(container);
             }
         });
@@ -306,10 +306,10 @@ function updateMessageContent(messageId, htmlContent) {
         // Replace code diff markers with actual code diff containers
         replaceCodeDiffMarkers(messageElement, codeDiffContainers);
 
-        // Replace loading markers with actual loading containers
-        replaceLoadingMarkers(messageElement, loadingContainers);
+        // Replace agent task markers with actual agent task containers
+        replaceAgentTaskMarkers(messageElement, agentTaskContainers);
 
-        console.debug('✅ Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(loadingContainers), 'loading containers positioned by markers');
+        console.debug('✅ Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
 
         lastProcessedMessageElement = messageElement;
         debouncedRenderCode();
@@ -793,7 +793,7 @@ function renderCodeDiffBubble(data) {
 
     var html = '<div class="code-diff-header">' +
             '<div class="code-diff-left">' +
-                '<div class="code-diff-icon">🔍</div>' +
+                '<div class="code-diff-icon">💾</div>' +
                 '<div class="code-diff-title">' + data.title + '</div>' +
             '</div>' +
             '<div class="code-diff-header-actions">' +
@@ -1572,7 +1572,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
     var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
         '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
             '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▶</span>' +
-            '<span class="code-diff-icon">🔍</span>' +
+            '<span class="code-diff-icon">💾</span>' +
             '<span class="code-diff-title">AI Generated Code</span>' +
             '<div class="code-diff-actions">' +
                 '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff-Pop</button>' +
@@ -1768,6 +1768,14 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     toolElement.className = 'inline-tool';
     toolElement.id = 'inline-tool-' + toolCallId;
 
+    var queryHtml = '';
+    if (query) {
+        queryHtml = '<div class="tool-query">' +
+                '<div class="tool-query-label">Query:</div>' +
+                '<div class="tool-query-value">' + escapeHtml(query) + '</div>' +
+            '</div>';
+    }
+
     var toolHtml = '<div class="tool-header" onclick="toggleToolAccordion(\'' + toolCallId + '\')">' +
             '<span class="tool-accordion-icon">▶</span>' +
             '<span class="tool-icon"> 🔧 </span>' +
@@ -1775,7 +1783,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
             '<span class="tool-status running">실행 중...</span>' +
         '</div>' +
         '<div class="tool-content collapsed" id="tool-content-' + toolCallId + '">' +
-            (query ? '<div class="tool-query">' + escapeHtml(query) + '</div>' : '') +
+            queryHtml +
             '<div class="tool-result" style="display: none;"></div>' +
         '</div>';
 
@@ -1889,9 +1897,11 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     // Update result
     var resultElement = toolElement.querySelector('.tool-result');
     if (resultElement) {
-        resultElement.textContent = result || (success ? '작업이 완료되었습니다.' : '작업이 실패했습니다.');
+        var resultText = result || (success ? '작업이 완료되었습니다.' : '작업이 실패했습니다.');
+        resultElement.innerHTML = '<div class="tool-result-label">Result:</div>' +
+            '<div class="tool-result-value">' + escapeHtml(resultText) + '</div>';
         resultElement.style.display = 'block'; // 결과가 업데이트될 때만 보이게 함
-        console.debug('✅ Result updated and shown:', resultElement.textContent);
+        console.debug('✅ Result updated and shown:', resultText);
     }
 }
 
@@ -2045,14 +2055,23 @@ function disableBrowserRestrictions() {
 }
 
 /**
- * Add inline loading bubble (loading_start)
- * @param {string} messageId - Message ID to attach loading to
- * @param {string} loadingId - Unique loading ID
- * @param {string} message - Loading message text
+ * Add inline agent task bubble (agent_task_start)
+ * @param {string} messageId - Message ID to attach agent task to
+ * @param {string} taskId - Unique task ID
+ * @param {string} agentName - Agent name
+ * @param {string} message - Task start message text
+ * @param {string} taskDescription - Task description (optional)
+ * @param {string} taskParamsJson - Task parameters as JSON string (optional)
  */
-function addInlineLoading(messageId, loadingId, message) {
-    console.log('📦 Adding inline loading:', { messageId: messageId, loadingId: loadingId, message: message });
-    console.log('📦 Parameters:', 'messageId=', messageId, 'loadingId=', loadingId, 'message=', message);
+function addInlineAgentTask(messageId, taskId, agentName, message, taskDescription, taskParamsJson) {
+    console.log('🤖 Adding inline agent task:', {
+        messageId: messageId,
+        taskId: taskId,
+        agentName: agentName,
+        message: message,
+        taskDescription: taskDescription,
+        taskParamsJson: taskParamsJson
+    });
 
     // Find message element
     var messageElement = document.getElementById(messageId);
@@ -2060,86 +2079,188 @@ function addInlineLoading(messageId, loadingId, message) {
         messageElement = document.getElementById('message-' + messageId);
     }
     if (!messageElement) {
-        console.warn('⚠️ Message element not found for loading:', messageId);
+        console.warn('⚠️ Message element not found for agent task:', messageId);
         return;
     }
 
-    // Create loading container
-    var loadingContainer = document.createElement('div');
-    loadingContainer.className = 'loading-container';
-    loadingContainer.setAttribute('data-loading-id', loadingId);
+    // Create agent task container
+    var taskContainer = document.createElement('div');
+    taskContainer.className = 'agent-task-container';
+    taskContainer.setAttribute('data-task-id', taskId);
 
-    // Create inline loading element
-    var loadingElement = document.createElement('div');
-    loadingElement.className = 'inline-loading';
-    loadingElement.id = 'inline-loading-' + loadingId;
+    // Create inline agent task element
+    var taskElement = document.createElement('div');
+    taskElement.className = 'inline-agent-task';
+    taskElement.id = 'inline-agent-task-' + taskId;
 
-    var loadingHtml = '<div class="loading-content">' +
-            '<span class="loading-icon">⏳</span>' +
-            '<span class="loading-message-start">' + escapeHtml(message) + '</span>' +
-            '<span class="loading-message-end" style="display:none"></span>' +
+    // Build display message: agentName + message
+    var displayMessage = '[' + escapeHtml(agentName) + '] ' + escapeHtml(message);
+
+    var taskHtml = '<div class="agent-task-header" onclick="toggleAgentTask(\'' + taskId + '\')">' +
+            '<span class="task-accordion-icon" id="task-icon-' + taskId + '">▶</span>' +
+            '<span class="task-icon">⚙️</span>' +
+            '<span class="task-message-start">' + displayMessage + '</span>' +
+            '<span class="task-message-end" style="display:none"></span>' +
+            '<span class="task-status running">실행 중...</span>' +
+        '</div>' +
+        '<div class="agent-task-content collapsed" id="task-content-' + taskId + '">';
+
+    // Add task description if provided
+    if (taskDescription && taskDescription.trim() !== '') {
+        taskHtml += '<div class="task-description">' +
+                //'<div class="task-section-label">설명:</div>' +
+                '<div class="task-section-value">' + escapeHtml(taskDescription) + '</div>' +
+            '</div>';
+    }
+
+    // Add task params if provided
+    if (taskParamsJson && taskParamsJson !== 'null') {
+        taskHtml += '<div class="task-params">' +
+                '<div class="task-section-label">Parameters:</div>' +
+                '<div class="task-section-value">' + escapeHtml(taskParamsJson) + '</div>' +
+            '</div>';
+    }
+
+    // Result area (will be filled on task_end)
+    taskHtml += '<div class="task-result" style="display:none;"></div>' +
         '</div>';
 
-    loadingElement.innerHTML = loadingHtml;
-    loadingContainer.appendChild(loadingElement);
+    taskElement.innerHTML = taskHtml;
+    taskContainer.appendChild(taskElement);
 
     // Look for the marker in the message and replace it, or append at the end
-    var marker = findAndReplaceLoadingMarker(messageElement, loadingId, loadingContainer);
+    var marker = findAndReplaceAgentTaskMarker(messageElement, taskId, taskContainer);
     if (!marker) {
-        console.debug('📍 No loading marker found, appending loading at end of message');
-        messageElement.appendChild(loadingContainer);
+        console.debug('📍 No agent task marker found, appending task at end of message');
+        messageElement.appendChild(taskContainer);
     } else {
-        console.debug('📍 Loading positioned at marker location');
+        console.debug('📍 Agent task positioned at marker location');
     }
 }
 
 /**
- * Update inline loading bubble (loading_end)
+ * Update inline agent task bubble (agent_task_end)
  * @param {string} messageId - Message ID
- * @param {string} loadingId - Loading ID to update
+ * @param {string} taskId - Task ID to update
+ * @param {string} agentName - Agent name
  * @param {string} message - Completion message text
+ * @param {string} resultJson - Result as JSON string (optional)
+ * @param {boolean} success - Task success status
+ * @param {string} error - Error message (optional)
+ * @param {number} duration - Task duration in seconds (optional)
  */
-function updateInlineLoading(messageId, loadingId, message) {
-    console.log('🔄 Updating inline loading:', { messageId: messageId, loadingId: loadingId, message: message });
-    console.log('🔄 Parameters:', 'messageId=', messageId, 'loadingId=', loadingId, 'message=', message);
+function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson, success, error, duration) {
+    console.log('🔄 Updating inline agent task:', {
+        messageId: messageId,
+        taskId: taskId,
+        agentName: agentName,
+        message: message,
+        resultJson: resultJson,
+        success: success,
+        error: error,
+        duration: duration
+    });
 
-    var loadingElement = document.getElementById('inline-loading-' + loadingId);
-    if (!loadingElement) {
-        console.warn('⚠️ Loading element not found for update:', loadingId);
+    var taskElement = document.getElementById('inline-agent-task-' + taskId);
+    if (!taskElement) {
+        console.warn('⚠️ Agent task element not found for update:', taskId);
         return;
     }
 
-    var startMsg = loadingElement.querySelector('.loading-message-start');
-    var endMsg = loadingElement.querySelector('.loading-message-end');
-    var icon = loadingElement.querySelector('.loading-icon');
+    var startMsg = taskElement.querySelector('.task-message-start');
+    var endMsg = taskElement.querySelector('.task-message-end');
+    var statusElement = taskElement.querySelector('.task-status');
+    var resultElement = taskElement.querySelector('.task-result');
+
+    // Build display message: agentName + message
+    var displayMessage = '[' + escapeHtml(agentName) + '] ' + escapeHtml(message);
 
     // Hide start message and show end message
     if (startMsg) {
         startMsg.style.display = 'none';
     }
     if (endMsg) {
-        endMsg.textContent = message;
+        endMsg.textContent = displayMessage;
         endMsg.style.display = 'inline';
     }
 
-    // Change icon from spinning to checkmark
-    if (icon) {
-        icon.textContent = '✅';
-        icon.style.animation = 'none';
+    // Update status
+    if (statusElement) {
+        statusElement.textContent = success ? '완료' : '실패';
+        statusElement.className = success ? 'task-status success' : 'task-status error';
     }
 
-    console.debug('✅ Loading updated successfully:', loadingId);
+    // Update result area
+    if (resultElement) {
+        var resultHtml = '';
+
+        if (error && error !== 'null') {
+            resultHtml += '<div class="task-error">' +
+                    '<div class="task-section-label">Error:</div>' +
+                    '<div class="task-section-value">' + escapeHtml(error) + '</div>' +
+                '</div>';
+        }
+
+        if (resultJson && resultJson !== 'null') {
+            resultHtml += '<div class="task-result-data">' +
+                    '<div class="task-section-label">Result:</div>' +
+                    '<div class="task-section-value">' + escapeHtml(resultJson) + '</div>' +
+                '</div>';
+        }
+
+        if (duration !== null && duration !== 'null') {
+            resultHtml += '<div class="task-duration">' +
+                    '<div class="task-section-label">Duration:</div>' +
+                    '<div class="task-section-value">' + duration + 's</div>' +
+                '</div>';
+        }
+
+        if (resultHtml !== '') {
+            resultElement.innerHTML = resultHtml;
+            resultElement.style.display = 'block';
+        }
+    }
+
+    console.debug('✅ Agent task updated successfully:', taskId);
 }
 
 /**
- * Find and replace loading marker with actual loading container
+ * Toggle agent task accordion
+ * @param {string} taskId - Task ID
+ */
+function toggleAgentTask(taskId) {
+    var taskContent = document.getElementById('task-content-' + taskId);
+    var accordionIcon = document.getElementById('task-icon-' + taskId);
+
+    if (!taskContent || !accordionIcon) {
+        console.error('❌ Task content or icon not found for:', taskId);
+        return;
+    }
+
+    var isCollapsed = taskContent.classList.contains('collapsed');
+
+    if (isCollapsed) {
+        // Expand
+        taskContent.classList.remove('collapsed');
+        accordionIcon.textContent = '▼';
+        console.debug('🔽 Agent task expanded:', taskId);
+    } else {
+        // Collapse
+        taskContent.classList.add('collapsed');
+        accordionIcon.textContent = '▶';
+        console.debug('🔼 Agent task collapsed:', taskId);
+    }
+}
+
+/**
+ * Find and replace agent task marker with actual task container
  * @param {Element} messageElement - Message element to search in
- * @param {string} loadingId - Loading ID to match
- * @param {Element} loadingContainer - Loading container element to insert
+ * @param {string} taskId - Task ID to match
+ * @param {Element} taskContainer - Task container element to insert
  * @returns {boolean} True if marker was found and replaced
  */
-function findAndReplaceLoadingMarker(messageElement, loadingId, loadingContainer) {
-    var markerText = 'LOADING:' + loadingId;
+function findAndReplaceAgentTaskMarker(messageElement, taskId, taskContainer) {
+    var markerText = 'AGENT_TASK:' + taskId;
     var walker = document.createTreeWalker(
         messageElement,
         NodeFilter.SHOW_COMMENT,
@@ -2150,7 +2271,7 @@ function findAndReplaceLoadingMarker(messageElement, loadingId, loadingContainer
     var node;
     while (node = walker.nextNode()) {
         if (node.nodeValue.indexOf(markerText) !== -1) {
-            node.parentNode.replaceChild(loadingContainer, node);
+            node.parentNode.replaceChild(taskContainer, node);
             return true;
         }
     }
@@ -2158,11 +2279,11 @@ function findAndReplaceLoadingMarker(messageElement, loadingId, loadingContainer
 }
 
 /**
- * Replace loading markers with saved loading containers
+ * Replace agent task markers with saved agent task containers
  * @param {Element} messageElement - Message element
- * @param {Object} loadingMap - Map of loadingId to loading container elements
+ * @param {Object} agentTaskMap - Map of taskId to agent task container elements
  */
-function replaceLoadingMarkers(messageElement, loadingMap) {
+function replaceAgentTaskMarkers(messageElement, agentTaskMap) {
     var markersToReplace = [];
     var walker = document.createTreeWalker(
         messageElement,
@@ -2173,15 +2294,15 @@ function replaceLoadingMarkers(messageElement, loadingMap) {
 
     var node;
     while (node = walker.nextNode()) {
-        if (node.nodeValue.indexOf('LOADING:') === 0) {
-            var loadingId = node.nodeValue.substring('LOADING:'.length);
-            markersToReplace.push({ node: node, loadingId: loadingId });
+        if (node.nodeValue.indexOf('AGENT_TASK:') === 0) {
+            var taskId = node.nodeValue.substring('AGENT_TASK:'.length);
+            markersToReplace.push({ node: node, taskId: taskId });
         }
     }
 
     // Replace markers with saved containers
     Array.prototype.forEach.call(markersToReplace, function(item) {
-        var container = loadingMap[item.loadingId];
+        var container = agentTaskMap[item.taskId];
         if (container) {
             item.node.parentNode.replaceChild(container, item.node);
         }

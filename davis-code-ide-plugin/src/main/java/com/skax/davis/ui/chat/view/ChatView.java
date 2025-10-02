@@ -704,6 +704,22 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				   .replace("\t", "\\t");
 	}
 
+	/**
+	 * Convert object to JSON string using Jackson ObjectMapper
+	 */
+	private String objectToJsonString(Object obj) {
+		if (obj == null) {
+			return null;
+		}
+		try {
+			com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+			return mapper.writeValueAsString(obj);
+		} catch (Exception e) {
+			logger.warn("Failed to convert object to JSON string: {}", e.getMessage());
+			return obj.toString();
+		}
+	}
+
 	private void setInputEnabled(boolean enabled) {
 		this.isInputEnabled = enabled;
 
@@ -1228,76 +1244,106 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 				break;
 
-			case ChatResponse.Type.LOADING_START:
-				// Handle loading_start message type
-				String loadingStartMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "Loading...";
-				String loadingId = chatResponse.getLoadingId();
-				String loadingReplyTo = chatResponse.getReplyTo();
+			case ChatResponse.Type.AGENT_TASK_START:
+				// Handle agent_task_start message type
+				String agentName = chatResponse.getAgentName() != null ? chatResponse.getAgentName() : "Agent";
+				String taskStartMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "작업을 시작합니다...";
+				String taskId = chatResponse.getTaskId();
+				String taskReplyTo = chatResponse.getReplyTo();
+				String taskDescription = chatResponse.getTaskDescription();
+				Object taskParams = chatResponse.getTaskParams();
 
-				logger.debug("⏳ Processing LOADING_START: loadingId={}, message={}, replyTo={}",
-					loadingId, loadingStartMessage, loadingReplyTo);
+				logger.debug("🤖 Processing AGENT_TASK_START: taskId={}, agentName={}, message={}, replyTo={}",
+					taskId, agentName, taskStartMessage, taskReplyTo);
 
-				if (loadingId == null || loadingId.isEmpty()) {
-					logger.warn("⚠️ Received loading_start with empty loadingId, skipping");
-					break;
+				if (taskId == null || taskId.isEmpty()) {
+					logger.warn("⚠️ Received agent_task_start with empty taskId, generating UUID");
+					taskId = UUID.randomUUID().toString();
 				}
 
 				// Determine target message
-				String loadingTargetTurnId = loadingReplyTo != null ? loadingReplyTo : this.turnId;
+				String taskTargetTurnId = taskReplyTo != null ? taskReplyTo : this.turnId;
 
-				// Insert marker in current message for loading position
-				String loadingMarker = "<!--LOADING:" + loadingId + "-->";
+				// Insert marker in current message for agent task position
+				String taskMarker = "<!--AGENT_TASK:" + taskId + "-->";
 				if (this.currentAiMessage != null) {
-					this.currentAiMessage.append(loadingMarker);
-					logger.debug("📌 Inserted loading marker: {}", loadingMarker);
+					this.currentAiMessage.append(taskMarker);
+					logger.debug("📌 Inserted agent task marker: {}", taskMarker);
 				}
 
-				// Add loading start as inline element
-				final String finalLoadingTargetTurnId = loadingTargetTurnId;
-				final String finalLoadingId = loadingId;
-				final String finalLoadingStartMessage = loadingStartMessage;
+				// Convert taskParams to JSON string
+				String taskParamsJson = taskParams != null ? objectToJsonString(taskParams) : null;
+
+				// Add agent task start as inline element
+				final String finalTaskTargetTurnId = taskTargetTurnId;
+				final String finalTaskId = taskId;
+				final String finalAgentName = agentName;
+				final String finalTaskStartMessage = taskStartMessage;
+				final String finalTaskDescription = taskDescription;
+				final String finalTaskParamsJson = taskParamsJson;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
-					String loadingStartScript = String.format(
-						"addInlineLoading('%s', '%s', '%s');",
-						finalLoadingTargetTurnId + "_ai",
-						escapeForJavaScript(finalLoadingId),
-						escapeForJavaScript(finalLoadingStartMessage)
+					String taskStartScript = String.format(
+						"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
+						finalTaskTargetTurnId + "_ai",
+						escapeForJavaScript(finalTaskId),
+						escapeForJavaScript(finalAgentName),
+						escapeForJavaScript(finalTaskStartMessage),
+						escapeForJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+						finalTaskParamsJson != null ? "'" + escapeForJavaScript(finalTaskParamsJson) + "'" : "null"
 					);
-					logger.debug("⏳ Executing loading start script: {}", loadingStartScript);
-					this.browser.execute(loadingStartScript);
+					logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
+					this.browser.execute(taskStartScript);
 				}, this.browser);
 				break;
 
-			case ChatResponse.Type.LOADING_END:
-				// Handle loading_end message type
-				String loadingEndMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "Completed";
-				String loadingEndId = chatResponse.getLoadingId();
-				String loadingEndReplyTo = chatResponse.getReplyTo();
+			case ChatResponse.Type.AGENT_TASK_END:
+				// Handle agent_task_end message type
+				String agentNameEnd = chatResponse.getAgentName() != null ? chatResponse.getAgentName() : "Agent";
+				String taskEndMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "작업이 완료되었습니다.";
+				String taskIdEnd = chatResponse.getTaskId();
+				String taskReplyToEnd = chatResponse.getReplyTo();
+				Object taskResult = chatResponse.getTaskResult();
+				Boolean taskSuccess = chatResponse.getTaskSuccess();
+				String taskError = chatResponse.getTaskError();
+				Double duration = chatResponse.getDuration();
 
-				logger.debug("✅ Processing LOADING_END: loadingId={}, message={}, replyTo={}",
-					loadingEndId, loadingEndMessage, loadingEndReplyTo);
+				logger.debug("✅ Processing AGENT_TASK_END: taskId={}, agentName={}, message={}, replyTo={}, success={}",
+					taskIdEnd, agentNameEnd, taskEndMessage, taskReplyToEnd, taskSuccess);
 
-				if (loadingEndId == null || loadingEndId.isEmpty()) {
-					logger.warn("⚠️ Received loading_end with empty loadingId, skipping");
+				if (taskIdEnd == null || taskIdEnd.isEmpty()) {
+					logger.warn("⚠️ Received agent_task_end with empty taskId, skipping");
 					break;
 				}
 
 				// Determine target message
-				String loadingEndTargetTurnId = loadingEndReplyTo != null ? loadingEndReplyTo : this.turnId;
+				String taskEndTargetTurnId = taskReplyToEnd != null ? taskReplyToEnd : this.turnId;
 
-				// Update loading with completion message
-				final String finalLoadingEndTargetTurnId = loadingEndTargetTurnId;
-				final String finalLoadingEndId = loadingEndId;
-				final String finalLoadingEndMessage = loadingEndMessage;
+				// Convert result to JSON string
+				String taskResultJson = taskResult != null ? objectToJsonString(taskResult) : null;
+
+				// Update agent task with completion message
+				final String finalTaskEndTargetTurnId = taskEndTargetTurnId;
+				final String finalTaskIdEnd = taskIdEnd;
+				final String finalAgentNameEnd = agentNameEnd;
+				final String finalTaskEndMessage = taskEndMessage;
+				final String finalTaskResultJson = taskResultJson;
+				final Boolean finalTaskSuccess = taskSuccess != null ? taskSuccess : true;
+				final String finalTaskError = taskError;
+				final Double finalDuration = duration;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
-					String loadingEndScript = String.format(
-						"updateInlineLoading('%s', '%s', '%s');",
-						finalLoadingEndTargetTurnId + "_ai",
-						escapeForJavaScript(finalLoadingEndId),
-						escapeForJavaScript(finalLoadingEndMessage)
+					String taskEndScript = String.format(
+						"updateInlineAgentTask('%s', '%s', '%s', '%s', %s, %b, %s, %s);",
+						finalTaskEndTargetTurnId + "_ai",
+						escapeForJavaScript(finalTaskIdEnd),
+						escapeForJavaScript(finalAgentNameEnd),
+						escapeForJavaScript(finalTaskEndMessage),
+						finalTaskResultJson != null ? "'" + escapeForJavaScript(finalTaskResultJson) + "'" : "null",
+						finalTaskSuccess,
+						finalTaskError != null ? "'" + escapeForJavaScript(finalTaskError) + "'" : "null",
+						finalDuration != null ? finalDuration.toString() : "null"
 					);
-					logger.debug("✅ Executing loading end script: {}", loadingEndScript);
-					this.browser.execute(loadingEndScript);
+					logger.debug("✅ Executing agent task end script: {}", taskEndScript);
+					this.browser.execute(taskEndScript);
 				}, this.browser);
 				break;
 
@@ -1305,16 +1351,21 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				// CODE_DIFF는 스트림 중간에 발생하므로 thinking 상태 유지
 				// isThinking, isProcessingMessage 상태 변경 안 함
 
-				// Get code diff data
-				String codeBlock = chatResponse.getNew_content();
-				String resourcePath = chatResponse.getResource_absolute_path();
+				// Get code diff data (new field names)
+				String filePath = chatResponse.getFilePath();
+				String modifiedCode = chatResponse.getModifiedCode();
+				String originalCode = chatResponse.getOriginalCode();
+				String diff = chatResponse.getDiff();
 				String codeDiffReplyTo = chatResponse.getReplyTo();
 				String codeDiffTargetTurnId = codeDiffReplyTo != null ? codeDiffReplyTo : currentStreamId;
 
+				logger.debug("🔍 Processing CODE_DIFF: filePath={}, modifiedCodeLength={}, replyTo={}",
+					filePath, modifiedCode != null ? modifiedCode.length() : 0, codeDiffReplyTo);
+
 				// 자동으로 DIFF_VIEW 실행.
-				if(AUTO_DIFF_AI_ASSISTED_CODE) {
-					FileInfo fileInfo = getFileInfoFromResourcePath(resourcePath);
-					codeDiffExecute("editor", false, codeBlock, fileInfo, true, resourcePath);
+				if(AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null) {
+					FileInfo fileInfo = getFileInfoFromResourcePath(filePath);
+					codeDiffExecute("editor", false, modifiedCode, fileInfo, true, filePath);
 				}
 
 				// Generate unique code diff ID
@@ -1330,13 +1381,15 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				// Add inline code diff in the target message
 				final String finalTargetTurnId = codeDiffTargetTurnId;
 				final String finalCodeDiffId = codeDiffId;
+				final String finalFilePath = filePath;
+				final String finalModifiedCode = modifiedCode;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
 					String codeDiffScript = String.format(
 						"addInlineCodeDiff('%s', '%s', '%s', '%s');",
 						finalTargetTurnId + "_ai",
 						escapeForJavaScript(finalCodeDiffId),
-						escapeForJavaScript(codeBlock),
-						escapeForJavaScript(resourcePath)
+						escapeForJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
+						escapeForJavaScript(finalFilePath != null ? finalFilePath : "")
 					);
 					logger.debug("🔍 Executing code diff script: {}", codeDiffScript);
 					this.browser.execute(codeDiffScript);
@@ -4246,26 +4299,6 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		this.websocketManager.testMessage(toolResultMsg);
 		
 		
-		
-		try {
-			Thread.sleep(2000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-		
-		String loadingStartMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"loading_start\",\"message\":\"준비 중...\",\"loading_id\":\"1234123412342134123423434\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:24:06.880348+00:00\"}";
-		this.websocketManager.testMessage(loadingStartMsg);
-
-		try {
-			Thread.sleep(2000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-
-		String loadingEndMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"loading_end\",\"message\":\"준비 완료\",\"loading_id\":\"1234123412342134123423434\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:24:06.883961+00:00\"}";
-		this.websocketManager.testMessage(loadingEndMsg);
-		
-		
 		try {
 			Thread.sleep(1000);
 		} catch (InterruptedException e) {
@@ -4302,7 +4335,11 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"}";
 		this.websocketManager.testMessage(streamChunkMessage_codeblock1);
 		
-		
+		try {
+			Thread.sleep(1000);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
 		
 		// stream_chunk test code1
 		String streamChunkMessage_code1 = "{\n" +
@@ -4319,18 +4356,74 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		this.websocketManager.testMessage(streamChunkMessage_code1);
 
 		
-		//code_diff type test
+		
+		
+		// agent_task_start test
+		String agentTaskStartMessage = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
+		"  \"timestamp\": \"2025-09-22T10:00:16.706540+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"agent_task_start\",\n" +
+		"    \"message\": \"코드 분석 작업을 시작합니다...\",\n" +
+		"    \"agentName\": \"code_analyzer\",\n" +
+		"    \"taskDescription\": \"Java 소스코드 구조 분석 및 의존성 파악\",\n" +
+		"    \"taskId\": \"task-3f9b9ea26ae5437a93ce61457cab654b\",\n" +
+		"    \"taskParams\": {\n" +
+		"      \"target_path\": \"src/main/java/nexbank/xyz\",\n" +
+		"      \"analysis_depth\": \"deep\"\n" +
+		"    }\n" +
+		"  }\n" +
+		"}";
+		this.websocketManager.testMessage(agentTaskStartMessage);
+
+		
+		try {
+			Thread.sleep(1000);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+		
+		// agent_task_end test
+		String agentTaskEndMessage = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
+		"  \"timestamp\": \"2025-09-22T10:00:18.450320+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"agent_task_end\",\n" +
+		"    \"message\": \"코드 분석 작업이 완료되었습니다.\",\n" +
+		"    \"agentName\": \"code_analyzer\",\n" +
+		"    \"taskId\": \"task-3f9b9ea26ae5437a93ce61457cab654b\",\n" +
+		"    \"result\": {\n" +
+		"      \"analyzed_files\": 15,\n" +
+		"      \"dependencies_found\": 8,\n" +
+		"      \"issues_detected\": 2\n" +
+		"    },\n" +
+		"    \"success\": true,\n" +
+		"    \"error\": \"\",\n" +
+		"    \"duration\": 1.743\n" +
+		"  }\n" +
+		"}";
+		this.websocketManager.testMessage(agentTaskEndMessage);
+
+		//code_diff type test (new spec)
 		String newCodeDiffMessage1 = "{\n" +
 		"  \"kind\": \"chat\",\n" +
 		"  \"action\": \"stream_chunk\",\n" +
 		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
-		"  \"timestamp\": \"2025-01-27T12:00:00Z\",\n" +
+		"  \"timestamp\": \"2025-09-22T10:00:19.120450+00:00\",\n" +
 		"  \"data\": {\n" +
-		"  \"messageType\": \"code_diff\",\n" +
-		"    \"new_content\": \"public class BubbleSort {\\n  public void sort(int[] arr) {\\n    // New bubble sort implementation\\n  }\\n}\",\n" +
-		//"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\src\\\\main\\\\java\\\\test2\\\\Test2.java\"\n" +
-		"    \"resource_absolute_path\": \"test\\\\src\\\\main\\\\java\\\\test3\\\\Test3.java\"\n" +
+		"    \"messageType\": \"code_diff\",\n" +
+		"    \"message\": \"소스코드가 수정되었습니다.\",\n" +
+		"    \"filePath\": \"test/src/main/java/nexbank/xyz/xyzac/FUBranchManager.java\",\n" +
+		"    \"modifiedCode\": \"public class FUBranchManager {\\n    private String branchCode;\\n    private Logger logger;\\n    \\n    public void process() {\\n        logger.info(\\\"Processing branch: \\\" + branchCode);\\n        // new implementation\\n    }\\n}\",\n" +
+		"    \"originalCode\": \"public class FUBranchManager {\\n    private String branchCode;\\n    \\n    public void process() {\\n        // old implementation\\n    }\\n}\",\n" +
+		"    \"diff\": \"@@ -1,6 +1,8 @@\\n public class FUBranchManager {\\n     private String branchCode;\\n+    private Logger logger;\\n     \\n     public void process() {\\n-        // old implementation\\n+        logger.info(\\\\\\\"Processing branch: \\\\\\\" + branchCode);\\n+        // new implementation\\n     }\\n }\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage1);
@@ -4350,7 +4443,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"}";
 		this.websocketManager.testMessage(streamChunkMessage_code2);
 		
-		//code_diff type test
+		//code_diff type test 2 (new spec)
 		String newCodeDiffMessage2 = "{\n" +
 		"  \"kind\": \"chat\",\n" +
 		"  \"action\": \"stream_chunk\",\n" +
@@ -4358,10 +4451,10 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
 		"  \"timestamp\": \"2025-01-27T12:01:00Z\",\n" +
 		"  \"data\": {\n" +
-		"  \"messageType\": \"code_diff\",\n" +
-		"  \"new_content\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\",\n" +
-		//"    \"resource_absolute_path\": \"D:\\\\davis-c_target\\\\workspace\\\\test\\\\css\\\\dark.min.css\"\n" +
-		"    \"resource_absolute_path\": \"test\\\\css\\\\dark2.min.css\"\n" +
+		"    \"messageType\": \"code_diff\",\n" +
+		"    \"message\": \"CSS 파일이 수정되었습니다.\",\n" +
+		"    \"filePath\": \"test\\\\css\\\\dark2.min.css\",\n" +
+		"    \"modifiedCode\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\"\n" +
 		"  }\n" +
 		"}";
 		this.websocketManager.testMessage(newCodeDiffMessage2);
