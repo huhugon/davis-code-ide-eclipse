@@ -841,6 +841,7 @@ function toggleCodeDiffAccordion(messageId) {
 }
 
 // Handle code diff actions [DEPRECATED]
+/*
 function openCodeDiff(messageId) {
     console.info('Opening code diff for message:', messageId);
 
@@ -858,7 +859,7 @@ function openCodeDiff(messageId) {
     // Call davisDiffCode with three parameters: editType, aiCode, resourcePath
     if (typeof davisDiffCode === 'function') {
         try {
-            davisDiffCode("dialog", codeDiffData.newContent, codeDiffData.resourcePath);
+			davisDiffCode("dialog", codeDiffData.newContent, codeDiffData.resourcePath);
         } catch (e) {
             console.error('Error calling davisDiffCode for diff:', e);
         }
@@ -892,6 +893,7 @@ function openCodeDiffExt(messageId) {
         console.error('davisDiffCode function not available');
     }
 }
+*/
 
 // Append tool message
 function appendToolMessage(toolData) {
@@ -1679,7 +1681,8 @@ function openInlineCodeDiff(codeDiffId) {
 
     if (typeof davisDiffCode === 'function') {
         try {
-            davisDiffCode("dialog", data.newContent, data.resourcePath);
+            //davisDiffCode("multi-dialog", data.newContent, data.resourcePath);
+			davisDiffCode("dialog", data.newContent, data.resourcePath);
         } catch (e) {
             console.error('Error calling davisDiffCode for dialog:', e);
         }

@@ -2,6 +2,7 @@ package com.skax.davis.ui.chat.view;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -37,6 +38,7 @@ import org.eclipse.jface.text.TextSelection;
 import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.window.Window;
 import org.eclipse.jface.wizard.WizardDialog;
+import org.eclipse.jgit.util.FileUtils;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
@@ -868,7 +870,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		 ***************************************************/
 		
 		if(Platform.inDevelopmentMode()) {
-			testView();
+			//testView();
 		}
 		
 	}
@@ -1728,8 +1730,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			}
 		}
 
-		String fileName = fileInfo.file.getName();
-		String displayPath = getDisplayPath(fileInfo.file);
+		String fileName = fileInfo.file != null ? fileInfo.file.getName() : "new_file.txt";
+		String displayPath = fileInfo.file != null ? getDisplayPath(fileInfo.file) : resourcePath;
 
 		// Create compare items - make current file editable
 		ITypedElement currentFile;
@@ -1743,17 +1745,16 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 		// Use the file's charset if available, otherwise fallback to project charset
 		String charset = getCharsetForFile(fileInfo.file);
-		CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
-
-		// Create and show compare dialog
-		CodeCompareEditorInput compareInput = new CodeCompareEditorInput(
-			"AI 코드 비교 - " + displayPath, currentFile, newCode);
 
 		if("dialog".equals(editType)) {
-			// Open in compare dialog - no queue needed, dialogs don't conflict
-			CompareUI.openCompareDialog(compareInput);
-			logger.info("Diff comparison dialog opened for file: " + displayPath);
+			openSingleCompareDialog(fileInfo, codeBlock, charset, displayPath);
+		} else if("multi-dialog".equals(editType)) {
+			// Use custom multi-file diff dialog
+			openCustomMultiDiffDialog(fileInfo, codeBlock, charset, displayPath);
 		} else if("editor".equals(editType)) {
+			// Keep editor mode using Eclipse Compare (for now)
+			CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
+			CodeCompareEditorInput compareInput = new CodeCompareEditorInput("AI 코드 비교 - " + displayPath, currentFile, newCode);
 			// Add to queue for sequential processing
 			CompareEditorTask task = new CompareEditorTask(compareInput, displayPath, editType);
 			compareEditorQueue.offer(task);
@@ -1761,6 +1762,99 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 			// Process the queue
 			processCompareEditorQueue();
+		}
+	}
+
+	/**
+	 * Open multi-file compare editor using Eclipse standard framework
+	 */
+	private void openCustomMultiDiffDialog(FileInfo fileInfo, String codeBlock, String charset, String displayPath) {
+		try {
+			logger.info("[COMPARE] Starting multi-file compare for: " + displayPath);
+
+			// Create DiffItem for actual file
+			com.skax.davis.ui.diff.model.DiffItem diffItem1 = new com.skax.davis.ui.diff.model.DiffItem(
+				displayPath,
+				fileInfo.file,
+				fileInfo.content != null ? fileInfo.content : "",
+				codeBlock,
+				charset
+			);
+			logger.debug("[COMPARE] Created DiffItem 1: " + displayPath);
+
+			// TODO: TEMPORARY TEST - Create additional test items
+			com.skax.davis.ui.diff.model.DiffItem diffItem2 = new com.skax.davis.ui.diff.model.DiffItem(
+				"test/file2.txt",
+				null, // No actual file
+				"Original content of file 2\nLine 2\nLine 3",
+				"Modified content of file 2\nNew Line 2\nNew Line 3",
+				charset
+			);
+			logger.debug("[COMPARE] Created test DiffItem 2: test/file2.txt");
+
+			com.skax.davis.ui.diff.model.DiffItem diffItem3 = new com.skax.davis.ui.diff.model.DiffItem(
+				"test/file3.txt",
+				null, // No actual file
+				"Original file 3",
+				"Modified file 3 with changes",
+				charset
+			);
+			logger.debug("[COMPARE] Created test DiffItem 3: test/file3.txt");
+
+			// Create list with multiple items for testing
+			java.util.List<com.skax.davis.ui.diff.model.DiffItem> diffItems = new java.util.ArrayList<>();
+			diffItems.add(diffItem1);
+			diffItems.add(diffItem2);
+			diffItems.add(diffItem3);
+
+			logger.info("[COMPARE] Total diff items: " + diffItems.size());
+
+			// Create compare configuration
+			org.eclipse.compare.CompareConfiguration config = new org.eclipse.compare.CompareConfiguration();
+			config.setLeftEditable(true);
+			config.setRightEditable(false);
+			config.setLeftLabel("Current");
+			config.setRightLabel("AI Generated");
+			logger.debug("[COMPARE] CompareConfiguration created");
+
+			// Create and open compare dialog
+			com.skax.davis.ui.diff.editor.MultiFileCompareEditorInput input =
+				new com.skax.davis.ui.diff.editor.MultiFileCompareEditorInput(config, diffItems);
+			logger.info("[COMPARE] MultiFileCompareEditorInput created, opening compare dialog...");
+
+			// Always use dialog (works for both single and multi-file)
+			org.eclipse.compare.CompareUI.openCompareDialog(input);
+			logger.info("[COMPARE] Compare dialog opened successfully for " + diffItems.size() + " file(s)");
+		} catch (Exception e) {
+			logger.error("[COMPARE] Failed to open compare editor", e);
+			MessageDialog.openError(
+					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+					"Diff Dialog Error",
+					e.getMessage()
+			);
+			return;
+		}
+	}
+
+	/**
+	 * Fallback to Eclipse Compare dialog
+	 */
+	private void openSingleCompareDialog(FileInfo fileInfo, String codeBlock, String charset, String displayPath) {
+		try {
+			ITypedElement currentFile;
+			if (fileInfo.editor != null) {
+				currentFile = new EditableCompareItem("Current: " + displayPath, fileInfo.content, fileInfo.editor);
+			} else {
+				currentFile = new FileBasedEditableCompareItem("Current: " + displayPath, fileInfo.content, fileInfo.file);
+			}
+
+			CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
+			CodeCompareEditorInput compareInput = new CodeCompareEditorInput("AI 코드 비교 - " + displayPath, currentFile, newCode);
+
+			CompareUI.openCompareDialog(compareInput);
+			logger.info("Fallback: Eclipse compare dialog opened for file: " + displayPath);
+		} catch (Exception e) {
+			logger.error("Failed to open fallback compare dialog", e);
 		}
 	}
 
@@ -1898,12 +1992,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							);
 							return;
 						}
-						
-						// If resourcePath is provided, use it to find the file
 
+						// Check if file already exists
 						fileInfo = getFileInfoFromResourcePath(resourcePath);
-						
-						if(fileInfo == null) {
+
+						if(fileInfo == null || fileInfo.file == null) {
+							// File doesn't exist - create new file and save directly
 							IFile newFile = createFileForDiff(resourcePath);
 							if (newFile == null) {
 								// Show error if file cannot be created at the specified path
@@ -1915,15 +2009,14 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 								);
 								return;
 							}
-							fileInfo = new FileInfo(newFile, "", null);
 
-							// file 저장 로직 - 새 파일에 codeBlock 저장
+							// Save codeBlock to new file
 							try {
 								InputStream inputStream = new ByteArrayInputStream(codeBlock.getBytes(StandardCharsets.UTF_8));
 								newFile.setContents(inputStream, true, true, null);
 								logger.debug("Saved code to new file: {}", newFile.getFullPath());
 
-								// 파일을 에디터에서 열기
+								// Open file in editor
 								try {
 									IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
 									IDE.openEditor(page, newFile);
@@ -1941,7 +2034,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							}
 
 						} else {
-							// 기존재하는 파일은 자동으로 저장하는 것은 risky하니, 비교 Dialog 실행
+							// File exists - show compare dialog (risky to auto-save)
 							codeDiffExecute(editType, false, codeBlock, fileInfo, true, resourcePath);
 						}
 						
@@ -2073,7 +2166,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						IEditorInput editorInput = editorPart.getEditorInput();
 						if (editorInput instanceof org.eclipse.ui.part.FileEditorInput) {
 							org.eclipse.ui.part.FileEditorInput fileInput = (org.eclipse.ui.part.FileEditorInput) editorInput;
-							if (file.equals(fileInput.getFile())) {
+							if (file != null && file.equals(fileInput.getFile())) {
 								// Try to get ITextEditor adapter
 								textEditor = editorPart.getAdapter(ITextEditor.class);
 								break;
@@ -2420,6 +2513,16 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 * Read content from IFile
 	 */
 	private String readFileContentFromFile(IFile file) throws Exception {
+		if (file == null) {
+			logger.warn("readFileContentFromFile called with null file");
+			return "";
+		}
+
+		if (!file.exists()) {
+			logger.warn("readFileContentFromFile: file does not exist: " + file.getFullPath());
+			return "";
+		}
+
 		StringBuilder content = new StringBuilder();
 		try (InputStream is = file.getContents();
 			 BufferedReader reader = new BufferedReader(new InputStreamReader(is, file.getCharset()))) {
