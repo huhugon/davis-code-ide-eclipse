@@ -884,7 +884,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		 ***************************************************/
 		
 		if(Platform.inDevelopmentMode()) {
-			//testView();
+			testView();
 		}
 		
 	}
@@ -1090,11 +1090,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 
 				if ("start".equalsIgnoreCase(status)) {
-					// Insert marker in current message for tool position
-					String marker = "<!--TOOL:" + toolCallId + "-->";
+					// Insert placeholder marker in current message for tool position
+					// This will be converted to HTML comment after markdown parsing
+					// Add newlines to ensure marker is on its own line for proper markdown parsing
+					String marker = "\n\nXMARKERXTOOL:" + toolCallId + "XENDX\n\n";
 					if (this.currentAiMessage != null) {
 						this.currentAiMessage.append(marker);
-						logger.debug("📌 Inserted tool marker: {}", marker);
+						logger.debug("📌 Inserted tool placeholder: {}", marker);
 					}
 
 					// Use the generated or existing toolCallId
@@ -1262,11 +1264,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				// Determine target message
 				String taskTargetTurnId = taskReplyTo != null ? taskReplyTo : this.turnId;
 
-				// Insert marker in current message for agent task position
-				String taskMarker = "<!--AGENT_TASK:" + taskId + "-->";
+				// Insert placeholder marker in current message for agent task position
+				// This will be converted to HTML comment after markdown parsing
+				// Add newlines to ensure marker is on its own line for proper markdown parsing
+				String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
 				if (this.currentAiMessage != null) {
 					this.currentAiMessage.append(taskMarker);
-					logger.debug("📌 Inserted agent task marker: {}", taskMarker);
+					logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
 				}
 
 				// Convert taskParams to JSON string
@@ -1369,11 +1373,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				// Generate unique code diff ID
 				String codeDiffId = UUID.randomUUID().toString();
 
-				// Insert marker in current message for code diff position
-				String marker = "<!--CODE_DIFF:" + codeDiffId + "-->";
+				// Insert placeholder marker in current message for code diff position
+				// This will be converted to HTML comment after markdown parsing
+				// Add newlines to ensure marker is on its own line for proper markdown parsing
+				String marker = "\n\nXMARKERXCODE_DIFF:" + codeDiffId + "XENDX\n\n";
 				if (this.currentAiMessage != null) {
 					this.currentAiMessage.append(marker);
-					logger.debug("📌 Inserted code diff marker: {}", marker);
+					logger.debug("📌 Inserted code diff placeholder: {}", marker);
 				}
 
 				// Add inline code diff in the target message

@@ -1,6 +1,7 @@
 package com.skax.davis.ui.chat.util;
 
 import java.util.Arrays;
+import java.util.regex.Pattern;
 
 import com.vladsch.flexmark.ext.gfm.strikethrough.StrikethroughExtension;
 import com.vladsch.flexmark.ext.tables.TablesExtension;
@@ -14,6 +15,11 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class FlexmarkParser {
 
     private static final Logger logger = LoggerFactory.getLogger(FlexmarkParser.class);
+
+    // Marker placeholder constants
+    // Using a format that won't be interpreted by markdown parser
+    private static final String MARKER_PREFIX = "XMARKERX";
+    private static final String MARKER_SUFFIX = "XENDX";
 
     private final Parser parser;
     private final HtmlRenderer renderer;
@@ -52,12 +58,20 @@ public class FlexmarkParser {
         }
 
         try {
+            // Remove <think> tags that can interfere with markdown parsing
+            // These tags trigger HTML block mode in Flexmark which breaks code fence parsing
+            markdownText = markdownText.replaceAll("<think>\\s*</think>", "");
+            markdownText = markdownText.replaceAll("<think>\\s*\n\\s*</think>", "");
+
             Document document = parser.parse(markdownText);
             String html = renderer.render(document);
 
             // Apply code block styling for consistency with existing UI
             html = html.replace("<pre><code class=\"language-", "<div class=\"codeBlock\"><pre><code class=\"language-");
             html = html.replace("</code></pre>", "</code></pre></div>");
+
+            // Restore marker placeholders to HTML comments
+            html = restoreMarkers(html);
 
             return html;
         } catch (Exception e) {
@@ -117,17 +131,66 @@ public class FlexmarkParser {
         String completePart = markdownText.substring(0, lastFenceIndex);
         String incompletePart = markdownText.substring(lastFenceIndex);
 
-        // Parse the complete part normally
+        // Parse the complete part normally (includes marker restoration)
         String completeHtml = parseToHtml(completePart);
+
+        // For incomplete part: First restore markers, then escape HTML, then restore markers again
+        // This ensures markers outside code blocks are preserved as HTML comments
+        String incompletWithMarkers = incompletePart;
+
+        // Temporarily replace markers with a safe placeholder before escaping
+        incompletWithMarkers = incompletWithMarkers.replaceAll(
+            Pattern.quote(MARKER_PREFIX) + "(AGENT_TASK|TOOL|CODE_DIFF):(.*?)" + Pattern.quote(MARKER_SUFFIX),
+            "<!##TEMP_MARKER##$1##$2##>"
+        );
+
+        // Escape HTML
+        String escapedIncomplete = escapeHtml(incompletWithMarkers);
+
+        // Restore temporary markers to HTML comments
+        escapedIncomplete = escapedIncomplete.replaceAll(
+            "&lt;!##TEMP_MARKER##(AGENT_TASK|TOOL|CODE_DIFF)##(.*?)##&gt;",
+            "<!--$1:$2-->"
+        );
 
         // Handle incomplete part as pre-formatted text with a visual indicator
         String incompleteHtml = "<div class=\"incomplete-code-block\">" +
                                "<pre><code>" +
-                               escapeHtml(incompletePart) +
+                               escapedIncomplete +
                                "<span class=\"typing-cursor\">|</span>" +
                                "</code></pre></div>";
 
         return completeHtml + incompleteHtml;
+    }
+
+    /**
+     * Restore marker placeholders to HTML comments
+     * This converts safe placeholders back to HTML comments after markdown parsing
+     *
+     * @param html The HTML content with marker placeholders
+     * @return HTML content with HTML comment markers
+     */
+    private String restoreMarkers(String html) {
+        // Restore AGENT_TASK markers
+        html = html.replaceAll(
+            Pattern.quote(MARKER_PREFIX) + "AGENT_TASK:(.*?)" + Pattern.quote(MARKER_SUFFIX),
+            "<!--AGENT_TASK:$1-->"
+        );
+
+        // Restore TOOL markers
+        html = html.replaceAll(
+            Pattern.quote(MARKER_PREFIX) + "TOOL:(.*?)" + Pattern.quote(MARKER_SUFFIX),
+            "<!--TOOL:$1-->"
+        );
+
+        // Restore CODE_DIFF markers
+        html = html.replaceAll(
+            Pattern.quote(MARKER_PREFIX) + "CODE_DIFF:(.*?)" + Pattern.quote(MARKER_SUFFIX),
+            "<!--CODE_DIFF:$1-->"
+        );
+
+        logger.debug("Markers restored in HTML output");
+        return html;
     }
 
     private String escapeHtml(String text) {
