@@ -40,8 +40,8 @@ public class UiUtils {
 	private static final int MAX_SPACE_TO_ADD = 500;
 	private static final List<String> REVEAL_IN_EXPLORER_VIEW_IDS = List.of("org.eclipse.ui.navigator.ProjectExplorer",
 			"org.eclipse.jdt.ui.PackageExplorer");
-	public static final Color SLASH_COMMAND_FORGROUND_COLOR = new Color(48, 108, 170);
-	public static final Color SLASH_COMMAND_BACKGROUND_COLOR = new Color(228, 244, 255);
+	public static final Color SLASH_COMMAND_FORGROUND_COLOR = new Color(Display.getCurrent(), 48, 108, 170);
+	public static final Color SLASH_COMMAND_BACKGROUND_COLOR = new Color(Display.getCurrent(),228, 244, 255);
 //	public static final int VERTICAL_ALIGN_BASELINE = 1 << 24;	// 16777216
 	
 

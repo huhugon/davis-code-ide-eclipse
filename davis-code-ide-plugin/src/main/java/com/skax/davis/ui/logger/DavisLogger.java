@@ -6,6 +6,8 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.FrameworkUtil;
 
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
@@ -162,7 +164,20 @@ public class DavisLogger implements Logger, IPropertyChangeListener {
     @Override
     public void propertyChange(PropertyChangeEvent event) {
         if (DavisPreferenceConstants.DEBUG_LOG_ENABLED.equals(event.getProperty())) {
-            this.debugEnabled = (Boolean) event.getNewValue();
+            Object newValue = event.getNewValue();
+            if (newValue instanceof Boolean) {
+                this.debugEnabled = (Boolean) newValue;
+            } else if (newValue instanceof String) {
+                this.debugEnabled = Boolean.parseBoolean((String) newValue);
+            } else {
+                // fallback: 예상치 못한 타입의 경우 PreferenceStore에서 직접 읽기
+                try {
+                    IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+                    this.debugEnabled = store.getBoolean(DavisPreferenceConstants.DEBUG_LOG_ENABLED);
+                } catch (Exception e) {
+                    this.debugEnabled = false;
+                }
+            }
         }
     }
 
