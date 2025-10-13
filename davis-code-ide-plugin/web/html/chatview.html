@@ -15,6 +15,7 @@
 		<div id="header-actions">
 			<button id="new-chat-btn" title="새 채팅">+</button>
 			<button id="new-chat-keep-session-btn" title="기존 세션으로 새 채팅">↻</button>
+			<!--<button id="history-btn" title="채팅 히스토리">🕐</button>-->
 			<!--<button id="settings-btn" title="설정">⚙</button>--><!-- TODO: linkact: 주석 해제 -->
 		</div>
 	</div>
@@ -71,6 +72,21 @@
 			</div>
 			<div class="detail-content" id="detailContent">
 				<!-- 상세정보가 여기에 표시됩니다 -->
+			</div>
+		</div>
+	</div>
+
+	<!-- 히스토리 팝업 -->
+	<div id="historyOverlay" class="history-overlay">
+		<div class="history-popup">
+			<div class="popup-header">
+				<h3 class="popup-title">채팅 히스토리</h3>
+				<button class="close-btn" onclick="closeHistoryPopup()">&times;</button>
+			</div>
+			<div class="popup-body">
+				<div class="history-list" id="historyList">
+					<!-- 히스토리 아이템들이 여기에 동적으로 추가됩니다 -->
+				</div>
 			</div>
 		</div>
 	</div>

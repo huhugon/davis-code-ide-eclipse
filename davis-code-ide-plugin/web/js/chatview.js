@@ -1,5 +1,25 @@
 /* ChatView JavaScript Functions */
 
+// Element.closest polyfill for IE11
+if (!Element.prototype.closest) {
+    Element.prototype.closest = function(selector) {
+        var el = this;
+        while (el) {
+            if (el.matches && el.matches(selector)) {
+                return el;
+            }
+            el = el.parentElement;
+        }
+        return null;
+    };
+}
+
+// Element.matches polyfill for IE11
+if (!Element.prototype.matches) {
+    Element.prototype.matches = Element.prototype.msMatchesSelector ||
+                                 Element.prototype.webkitMatchesSelector;
+}
+
 // Console 로그를 Eclipse로 리다이렉트
 (function() {
     // 원본 console 메서드들 백업
@@ -1061,6 +1081,14 @@ document.addEventListener('DOMContentLoaded', function() {
     if (sendBtn) {
         sendBtn.onclick = function() {
             davisSendMessage();
+        };
+    }
+
+    // Add event listener for history button
+    var historyBtn = document.getElementById('history-btn');
+    if (historyBtn) {
+        historyBtn.onclick = function() {
+            showHistoryPopup();
         };
     }
 
@@ -2308,3 +2336,155 @@ function replaceAgentTaskMarkers(messageElement, agentTaskMap) {
         }
     });
 }
+
+// Chat history popup functions
+function showHistoryPopup() {
+    console.debug('showHistoryPopup called');
+    document.getElementById('historyOverlay').style.display = 'block';
+    loadChatHistory();
+}
+
+function closeHistoryPopup() {
+    console.debug('closeHistoryPopup called');
+    document.getElementById('historyOverlay').style.display = 'none';
+}
+
+function loadChatHistory() {
+    try {
+        var historyJson = getChatHistory();
+        console.info('★★★ Chat history JSON:', historyJson);
+        console.info('★★★ Type of historyJson:', typeof historyJson);
+
+        var sessions = [];
+        if (historyJson && historyJson !== 'undefined' && historyJson !== '[]') {
+            sessions = JSON.parse(historyJson) || [];
+            console.info('★★★ Parsed sessions:', sessions);
+            console.info('★★★ Sessions length:', sessions.length);
+        } else {
+            console.info('★★★ No history data or empty array');
+        }
+
+        renderChatHistoryList(sessions);
+    } catch (error) {
+        console.error('★★★ Failed to load chat history:', error);
+        renderChatHistoryList([]);
+    }
+}
+
+function renderChatHistoryList(sessions) {
+    var listContainer = document.getElementById('historyList');
+    console.info('★★★ renderChatHistoryList called with sessions:', sessions);
+    console.info('★★★ listContainer:', listContainer);
+
+    if (!listContainer) {
+        console.error('★★★ historyList element not found!');
+        return;
+    }
+
+    if (sessions.length === 0) {
+        console.info('★★★ No sessions, showing empty state');
+        listContainer.innerHTML = '<div class="empty-state">저장된 채팅 세션이 없습니다.</div>';
+        return;
+    }
+
+    console.info('★★★ Rendering', sessions.length, 'sessions');
+    var html = sessions.map(function(session) {
+        var date = new Date(session.timestamp);
+        var dateStr = formatDate(date);
+        console.info('★★★ Rendering session:', session.id, session.title, dateStr);
+
+        return '<div class="history-item" onclick="handleSessionClick(\'' + escapeHtml(session.id) + '\')">' +
+            '<div class="history-icon">💬</div>' +
+            '<div class="history-info">' +
+                '<div class="history-title">' + escapeHtml(session.title) + '</div>' +
+                '<div class="history-date">' + dateStr + '</div>' +
+            '</div>' +
+        '</div>';
+    }).join('');
+
+    console.info('★★★ Generated HTML length:', html.length);
+    listContainer.innerHTML = html;
+    console.info('★★★ Render complete');
+}
+
+function formatDate(date) {
+    var now = new Date();
+    var diffMs = now - date;
+    var diffMins = Math.floor(diffMs / 60000);
+    var diffHours = Math.floor(diffMs / 3600000);
+    var diffDays = Math.floor(diffMs / 86400000);
+
+    if (diffMins < 60) {
+        return diffMins + '분 전';
+    } else if (diffHours < 24) {
+        return diffHours + '시간 전';
+    } else if (diffDays < 7) {
+        return diffDays + '일 전';
+    } else {
+        var year = date.getFullYear();
+        var month = ('0' + (date.getMonth() + 1)).slice(-2);
+        var day = ('0' + date.getDate()).slice(-2);
+        return year + '-' + month + '-' + day;
+    }
+}
+
+function handleSessionClick(sessionId) {
+    console.info('Session clicked:', sessionId);
+
+    // Close popup first
+    closeHistoryPopup();
+
+    // Then show alert
+    alert('세션 로드: ' + sessionId);
+
+    // Call Java function to load session
+    if (typeof loadChatSession === 'function') {
+        try {
+            var result = loadChatSession(sessionId);
+            console.debug('Load session result:', result);
+        } catch (error) {
+            console.error('Failed to load session:', error);
+        }
+    } else {
+        console.error('loadChatSession function not available');
+    }
+}
+
+// Initialize history overlay click event and ESC key handler
+document.addEventListener('DOMContentLoaded', function() {
+    var historyOverlay = document.getElementById('historyOverlay');
+    if (historyOverlay) {
+        historyOverlay.addEventListener('click', function(e) {
+            // IE11 compatible: check if click is outside popup
+            var target = e.target || e.srcElement;
+            var historyPopup = document.querySelector('.history-popup');
+
+            // Only close if clicked outside the popup content
+            if (historyPopup && !historyPopup.contains(target)) {
+                closeHistoryPopup();
+            }
+        });
+    }
+
+    // Add ESC key handler for history popup (updating existing ESC handler)
+    var existingKeyHandler = document.querySelector('[data-esc-handler]');
+    if (!existingKeyHandler) {
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                var historyOverlay = document.getElementById('historyOverlay');
+                var detailOverlay = document.getElementById('detailOverlay');
+                var resourceOverlay = document.getElementById('resourceOverlay');
+
+                if (historyOverlay && historyOverlay.style.display === 'block') {
+                    closeHistoryPopup();
+                } else if (detailOverlay && detailOverlay.style.display === 'block') {
+                    closeDetailPopup();
+                } else if (resourceOverlay && resourceOverlay.style.display === 'block') {
+                    closeResourcePopup();
+                }
+            }
+        });
+        // Mark that we've added the handler
+        document.body.setAttribute('data-esc-handler', 'true');
+    }
+});

@@ -126,6 +126,10 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	private static final int MAX_HISTORY_SIZE = 5;
 	private java.util.List<String> messageHistory = new java.util.ArrayList<>();
 
+	// Chat session history
+	private static final int MAX_SESSION_HISTORY_SIZE = 10;
+	private java.util.List<ChatSession> chatSessions = new java.util.ArrayList<>();
+
 	// Tool message tracking
 	private java.util.Map<String, String> toolMessageIds = new java.util.HashMap<>();
 
@@ -158,6 +162,29 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 			}
 			logger.debug("Restored {} message history items", messageHistory.size());
+
+			// Restore chat session history from memento
+			for (int i = 0; i < MAX_SESSION_HISTORY_SIZE; i++) {
+				String sessionId = memento.getString("sessionId_" + i);
+				String sessionTitle = memento.getString("sessionTitle_" + i);
+				String sessionTimestamp = memento.getString("sessionTimestamp_" + i);
+
+				if (sessionId != null && sessionTitle != null && sessionTimestamp != null) {
+					try {
+						chatSessions.add(new ChatSession(sessionId, sessionTitle, Long.parseLong(sessionTimestamp)));
+					} catch (NumberFormatException e) {
+						logger.warn("Failed to parse session timestamp: {}", sessionTimestamp);
+					}
+				} else {
+					break; // No more session items
+				}
+			}
+			logger.debug("Restored {} chat session items", chatSessions.size());
+		}
+
+		// Initialize test sessions if empty
+		if (chatSessions.isEmpty()) {
+			initializeTestChatSessions();
 		}
 	}
 
@@ -171,6 +198,15 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			memento.putString("messageHistory_" + i, messageHistory.get(i));
 		}
 		logger.debug("Saved {} message history items", messageHistory.size());
+
+		// Save chat session history to memento
+		for (int i = 0; i < chatSessions.size() && i < MAX_SESSION_HISTORY_SIZE; i++) {
+			ChatSession session = chatSessions.get(i);
+			memento.putString("sessionId_" + i, session.getId());
+			memento.putString("sessionTitle_" + i, session.getTitle());
+			memento.putString("sessionTimestamp_" + i, String.valueOf(session.getTimestamp()));
+		}
+		logger.debug("Saved {} chat session items", chatSessions.size());
 	}
 
 	@Override
@@ -239,6 +275,11 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 		// Note: We don't immediately handle auth status here to avoid overriding welcome message
 		// Auth status changes will be handled through listener callbacks
+
+		// Initialize test chat sessions if empty (in case init() is not called)
+		if (chatSessions.isEmpty()) {
+			initializeTestChatSessions();
+		}
 	}
 
 	/*
@@ -446,6 +487,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		new ClearAllResourceListFunction(this.browser, "clearAllResourceList");
 		new ConsoleLogFunction(this.browser, "eclipseConsoleLog");
 		new CancelStreamFunction(this.browser, "davisCancelStream");
+		new GetChatHistoryFunction(this.browser, "getChatHistory");
+		new LoadChatSessionFunction(this.browser, "loadChatSession");
 	}
 
 	private void createInputArea(Composite parent) {
@@ -4568,5 +4611,136 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 		**************/
 
+	}
+
+	/**
+	 * Initialize test chat sessions (temporary hardcoded data for testing)
+	 */
+	private void initializeTestChatSessions() {
+		if (chatSessions.isEmpty()) {
+			long now = System.currentTimeMillis();
+			chatSessions.add(new ChatSession("session-001", "안녕하세요 인사하기", now - 3600000)); // 1 hour ago
+			chatSessions.add(new ChatSession("session-002", "New Chat", now - 7200000)); // 2 hours ago
+			chatSessions.add(new ChatSession("session-003", "New Chat", now - 86400000)); // 1 day ago
+			chatSessions.add(new ChatSession("session-004", "코드 리뷰나 최적화", now - 172800000)); // 2 days ago
+			logger.info("★★★ Initialized {} test chat sessions", chatSessions.size());
+		} else {
+			logger.info("★★★ Chat sessions already exist: {} items", chatSessions.size());
+		}
+	}
+
+	/**
+	 * Browser function to get chat history
+	 */
+	private class GetChatHistoryFunction extends BrowserFunction {
+		public GetChatHistoryFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			logger.info("★★★ GetChatHistoryFunction called, chatSessions.size() = {}", chatSessions.size());
+
+			try {
+				// Build JSON array of chat sessions
+				StringBuilder json = new StringBuilder("[");
+				for (int i = 0; i < chatSessions.size(); i++) {
+					ChatSession session = chatSessions.get(i);
+					if (i > 0) {
+						json.append(",");
+					}
+					json.append("{");
+					json.append("\"id\":\"").append(escapeJson(session.getId())).append("\",");
+					json.append("\"title\":\"").append(escapeJson(session.getTitle())).append("\",");
+					json.append("\"timestamp\":").append(session.getTimestamp());
+					json.append("}");
+				}
+				json.append("]");
+
+				logger.info("★★★ Returning chat history JSON: {}", json.toString());
+				return json.toString();
+
+			} catch (Exception e) {
+				logger.error("★★★ Error getting chat history", e);
+				return "[]";
+			}
+		}
+
+		private String escapeJson(String str) {
+			if (str == null) {
+				return "";
+			}
+			return str.replace("\\", "\\\\")
+					  .replace("\"", "\\\"")
+					  .replace("\n", "\\n")
+					  .replace("\r", "\\r")
+					  .replace("\t", "\\t");
+		}
+	}
+
+	/**
+	 * Browser function to load a specific chat session
+	 */
+	private class LoadChatSessionFunction extends BrowserFunction {
+		public LoadChatSessionFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			if (arguments.length > 0 && arguments[0] instanceof String) {
+				String sessionId = (String) arguments[0];
+				logger.debug("LoadChatSessionFunction called with sessionId: {}", sessionId);
+
+				// Find the session
+				ChatSession foundSession = null;
+				for (ChatSession session : chatSessions) {
+					if (session.getId().equals(sessionId)) {
+						foundSession = session;
+						break;
+					}
+				}
+
+				if (foundSession != null) {
+					logger.info("Loading chat session: {} ({})", foundSession.getTitle(), sessionId);
+					// TODO: Implement actual session loading logic here
+					// For now, just return success
+					return "Session loaded: " + foundSession.getTitle();
+				} else {
+					logger.warn("Chat session not found: {}", sessionId);
+					return "Session not found";
+				}
+			}
+
+			logger.warn("Invalid arguments for LoadChatSessionFunction");
+			return "Invalid session ID";
+		}
+	}
+
+	/**
+	 * Chat session data structure
+	 */
+	private static class ChatSession {
+		private String id;
+		private String title;
+		private long timestamp;
+
+		public ChatSession(String id, String title, long timestamp) {
+			this.id = id;
+			this.title = title;
+			this.timestamp = timestamp;
+		}
+
+		public String getId() {
+			return id;
+		}
+
+		public String getTitle() {
+			return title;
+		}
+
+		public long getTimestamp() {
+			return timestamp;
+		}
 	}
 }
