@@ -60,8 +60,8 @@ public class FlexmarkParser {
         try {
             // Remove <think> tags that can interfere with markdown parsing
             // These tags trigger HTML block mode in Flexmark which breaks code fence parsing
-            markdownText = markdownText.replaceAll("<think>\\s*</think>", "");
-            markdownText = markdownText.replaceAll("<think>\\s*\n\\s*</think>", "");
+            //markdownText = markdownText.replaceAll("<think>\\s*</think>", "");
+            //markdownText = markdownText.replaceAll("<think>\\s*\n\\s*</think>", "");
 
             Document document = parser.parse(markdownText);
             String html = renderer.render(document);
