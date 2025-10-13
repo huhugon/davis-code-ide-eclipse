@@ -4,19 +4,20 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.util.ProjectChangeMonitor;
 
 public class DavisCodeUI extends AbstractUIPlugin {
-	
+
 	public static final String PLUGIN_ID = "com.skax.davis.ui";
 
 	private static DavisCodeUI DAVISCODE_UI_PLUGIN;
-	
+
 	//private ChatServiceManager chatServiceManager;
-	
+
 	private ChatWebSocketManager websocketManager;
 
 	private ResourceSelectionManager resourceSelectionManager;
@@ -42,6 +43,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		// ResourceSelectionManager는 StartUp.earlyStartup()에서 자동으로 시작됨
 		this.resourceSelectionManager = ResourceSelectionManager.getInstance();
 		this.websocketManager = ChatWebSocketManager.getInstance();
+
+		// ChatView HTML 템플릿 캐시 초기화 (운영 모드에서만 실행됨)
+		ChatViewHtmlLoader.initializeCache();
 	}
 	
 	@Override

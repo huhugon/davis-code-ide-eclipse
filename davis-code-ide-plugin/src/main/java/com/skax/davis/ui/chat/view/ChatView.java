@@ -227,8 +227,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		Composite browserContainer = new Composite(this.sashForm, SWT.NONE);
 		browserContainer.setLayout(new FillLayout());
 
-		// Create browser
-		this.browser = new Browser(browserContainer, SWT.NONE);
+		// Create browser with engine selection
+		this.browser = createBrowser(browserContainer);
 
 		// Disable right-click context menu and keyboard shortcuts
 		setupBrowserRestrictions();
@@ -356,6 +356,29 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 
 	/**
+	 * Create browser with optimal engine selection
+	 * - Development mode: Always use IE11 (for consistency)
+	 * - Production mode: Try Edge (Chromium) first, fallback to IE11
+	 */
+	private Browser createBrowser(Composite parent) {
+		// Development mode: Force IE11 for consistency
+		if (Platform.inDevelopmentMode()) {
+			logger.info("Development mode: Using IE11 browser engine (SWT.NONE)");
+			return new Browser(parent, SWT.NONE);
+		}
+
+		// Production mode: Try Edge (Chromium) first
+		try {
+			Browser browser = new Browser(parent, SWT.EDGE);
+			logger.info("Production mode: Using Chromium Edge browser engine (SWT.EDGE)");
+			return browser;
+		} catch (org.eclipse.swt.SWTError e) {
+			logger.warn("Edge engine not available ({}), falling back to IE11", e.getMessage());
+			return new Browser(parent, SWT.NONE);
+		}
+	}
+
+	/**
 	 * Setup browser restrictions to disable right-click and keyboard shortcuts
 	 */
 	private void setupBrowserRestrictions() {
@@ -464,8 +487,16 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	*/
 	
 	private void initializeBrowser() {
-		String htmlTemplate = createHtmlTemplate();
+		String htmlTemplate = getHtmlTemplate();
 		this.browser.setText(htmlTemplate);
+	}
+
+	/**
+	 * HTML 템플릿 가져오기
+	 * - ChatViewHtmlLoader가 개발/운영 모드 판단 및 캐싱 처리
+	 */
+	private String getHtmlTemplate() {
+		return ChatViewHtmlLoader.getHtmlTemplate();
 	}
 
 	private void initializeBrowserFunctions() {
@@ -612,42 +643,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 	*/
 
-	private String createHtmlTemplate() {
-		String htmlTemplate = loadResourceFile("web/html/chatview.html");
-		//System.out.println("--------------------------------");
-		//System.out.println(htmlTemplate.replace("${css}", getCssContent()).replace("${js}", getJsContent()));
-		//System.out.println("--------------------------------");
-		return htmlTemplate.replace("${css}", getCssContent()).replace("${js}", getJsContent());
-	}
-
-	private String loadResourceFile(String filename) {
-		try (InputStream is = getClass().getClassLoader().getResourceAsStream(filename)) {
-			if (is == null) {
-				logger.error("Resource file not found: " + filename);
-				return "";
-			}
-			// Use project charset if available, fallback to UTF-8
-			//String charset = getProjectCharset();
-			return new String(is.readAllBytes(), StandardCharsets.UTF_8);
-		} catch (IOException e) {
-			logger.error("Error loading resource file: " + filename, e);
-			return "";
-		}
-	}
-
-	private String getCssContent() {
-		//String prismCss = loadResourceFile("web/css/prism.css"); // IE11 incompatible (regex)
-		String highlightCss = loadResourceFile("web/css/highlight-github-9.18.5.css"); // IE11 compatible version
-		String customCss = loadResourceFile("web/css/chatview.css");
-		return highlightCss + "\n" + customCss;
-	}
-
-	private String getJsContent() {
-		//String prismJs = loadResourceFile("web/js/prism.js"); // IE11 incompatible (regex)
-		String highlightJs = loadResourceFile("web/js/highlight-9.18.5.min.js"); // IE11 compatible (ES5 only)
-		String customJs = loadResourceFile("web/js/chatview.js");
-		return highlightJs + "\n" + customJs;
-	}
+	// Removed: createHtmlTemplate(), loadResourceFile(), getCssContent(), getJsContent()
+	// These methods are now handled by ChatViewHtmlLoader
 
 	private void handleSendMessage(String message) {
 		if (this.websocketManager != null) {

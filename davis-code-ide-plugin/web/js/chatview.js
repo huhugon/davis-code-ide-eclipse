@@ -2092,7 +2092,7 @@ function disableBrowserRestrictions() {
  * @param {string} taskParamsJson - Task parameters as JSON string (optional)
  */
 function addInlineAgentTask(messageId, taskId, agentName, message, taskDescription, taskParamsJson) {
-    console.log('🤖 Adding inline agent task:', {
+    console.debug('🤖 Adding inline agent task:', {
         messageId: messageId,
         taskId: taskId,
         agentName: agentName,
@@ -2178,7 +2178,7 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
  * @param {number} duration - Task duration in seconds (optional)
  */
 function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson, success, error, duration) {
-    console.log('🔄 Updating inline agent task:', {
+    console.debug('🔄 Updating inline agent task:', {
         messageId: messageId,
         taskId: taskId,
         agentName: agentName,
