@@ -333,7 +333,7 @@ function updateMessageContent(messageId, htmlContent) {
 
         lastProcessedMessageElement = messageElement;
         debouncedRenderCode();
-        smoothScrollToBottom();
+        // Note: Scroll will be handled by renderCodeIncremental() after code highlighting completes
     }
 }
 
@@ -366,6 +366,8 @@ function replaceToolMarkers(messageElement, toolContainers) {
     markersToReplace.forEach(function(item) {
         item.marker.parentNode.replaceChild(item.container, item.marker);
     });
+	
+	debouncedScroll();
 }
 
 // Replace code diff markers (<!--CODE_DIFF:codeDiffId-->) with actual code diff containers
@@ -397,6 +399,8 @@ function replaceCodeDiffMarkers(messageElement, codeDiffContainers) {
     markersToReplace.forEach(function(item) {
         item.marker.parentNode.replaceChild(item.container, item.marker);
     });
+	
+	debouncedScroll();
 }
 
 // Debounced render code function to prevent excessive calls
@@ -472,6 +476,9 @@ function renderCodeIncremental() {
         });
 
         lastProcessedMessageElement = null;
+
+        // Scroll after rendering is complete (Double RAF for guarantee)
+        smoothScrollAfterRender();
     }
 }
 
@@ -564,6 +571,18 @@ function smoothScrollToBottom() {
     if (content) {
         requestAnimationFrame(function() {
             content.scrollTop = content.scrollHeight;
+        });
+    }
+}
+
+// Smooth scroll with Double RAF for render completion guarantee
+function smoothScrollAfterRender() {
+    var content = document.getElementById('content');
+    if (content) {
+        requestAnimationFrame(function() {
+            requestAnimationFrame(function() {
+                content.scrollTop = content.scrollHeight;
+            });
         });
     }
 }
@@ -2164,6 +2183,8 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
     } else {
         console.debug('📍 Agent task positioned at marker location');
     }
+	
+	debouncedScroll();
 }
 
 /**
@@ -2249,6 +2270,8 @@ function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson
         }
     }
 
+	debouncedScroll();
+	
     console.debug('✅ Agent task updated successfully:', taskId);
 }
 
@@ -2303,6 +2326,7 @@ function findAndReplaceAgentTaskMarker(messageElement, taskId, taskContainer) {
             return true;
         }
     }
+	
     return false;
 }
 
@@ -2335,6 +2359,8 @@ function replaceAgentTaskMarkers(messageElement, agentTaskMap) {
             item.node.parentNode.replaceChild(container, item.node);
         }
     });
+	
+	debouncedScroll();
 }
 
 // Chat history popup functions
