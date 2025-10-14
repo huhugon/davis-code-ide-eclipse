@@ -3,7 +3,6 @@ package com.skax.davis.ui.handler;
 import org.eclipse.core.commands.AbstractHandler;
 import org.eclipse.core.commands.ExecutionEvent;
 import org.eclipse.core.commands.ExecutionException;
-import org.eclipse.core.runtime.Platform;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.swt.SWT;
@@ -20,6 +19,7 @@ import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.util.DevelopmentMode;
 
 /**
  * DAVIS-C 플러그인 정보를 보여주는 핸들러
@@ -136,7 +136,7 @@ public class AboutDialogHandler extends AbstractHandler {
             bundleValue.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
             // 빌드 정보 (개발 환경 표시)
-            if(Platform.inDevelopmentMode()) {
+            if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
                 Label buildLabel = new Label(composite, SWT.NONE);
                 buildLabel.setText("동작 환경:");
                 buildLabel.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));

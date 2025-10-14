@@ -8,6 +8,7 @@ import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
+import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.ProjectChangeMonitor;
 
 public class DavisCodeUI extends AbstractUIPlugin {
@@ -39,6 +40,10 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	@Override
 	public void start(BundleContext context) throws Exception {
 		logger.info("Start DavisCode UI plugin...");
+
+		// 개발 모드 여부 초기화 (getInstance() 호출 시 자동 초기화됨)
+		DevelopmentMode devMode = DevelopmentMode.getInstance();
+		logger.info("Development mode: " + devMode.isInDevelopmentMode());
 
 		// ResourceSelectionManager는 StartUp.earlyStartup()에서 자동으로 시작됨
 		this.resourceSelectionManager = ResourceSelectionManager.getInstance();
