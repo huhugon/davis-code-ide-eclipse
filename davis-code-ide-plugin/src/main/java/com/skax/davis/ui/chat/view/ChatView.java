@@ -2,7 +2,6 @@ package com.skax.davis.ui.chat.view;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.Charset;
@@ -11,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.compare.CompareConfiguration;
 import org.eclipse.compare.CompareEditorInput;
@@ -29,13 +30,24 @@ import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.jdt.core.ICompilationUnit;
+import org.eclipse.jdt.core.IJavaProject;
+import org.eclipse.jdt.core.IPackageFragment;
+import org.eclipse.jdt.core.IPackageFragmentRoot;
+import org.eclipse.jdt.core.IType;
+import org.eclipse.jdt.core.JavaCore;
+import org.eclipse.jdt.core.JavaModelException;
+import org.eclipse.jdt.ui.wizards.NewClassWizardPage;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.ITextSelection;
 import org.eclipse.jface.text.TextSelection;
+import org.eclipse.jface.viewers.ISelection;
+import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.window.Window;
+import org.eclipse.jface.wizard.Wizard;
 import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
@@ -60,9 +72,12 @@ import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.IEditorReference;
 import org.eclipse.ui.IMemento;
 import org.eclipse.ui.IPartListener;
+import org.eclipse.ui.ISelectionService;
 import org.eclipse.ui.IViewSite;
+import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchPart;
+import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.dialogs.PreferencesUtil;
@@ -86,6 +101,7 @@ import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
+import com.skax.davis.util.DevelopmentMode;
 
 
 public class ChatView extends ViewPart implements ChatEventListener, ChatTargetResourceRepositoryListener, ResourceSelectionManager.ResourceSelectionListener {
@@ -93,11 +109,18 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	public static final String ID = "com.skax.davis.ui.chat.view.ChatView";
 
 	private static final boolean AUTO_DIFF_AI_ASSISTED_CODE = false;
-	
+
 	// Diff mode options
 	private static final int DIFF_MODE_CREATE_FILE_FIRST = 1;  // 옵션 1: 파일 먼저 생성
 	private static final int DIFF_MODE_CREATE_ON_SAVE = 2;     // 옵션 2: 저장 시 생성
 	private static final int DIFF_MODE = DIFF_MODE_CREATE_ON_SAVE;  // 현재 모드 설정
+
+	/**
+	 * New File 생성 시 Java 파일에 대해 New Class Wizard 사용 여부
+	 * - true: Java 파일은 New Class Wizard 사용 (CompilationUnit 생성)
+	 * - false: Java 파일도 기존 New File Wizard 사용 (일반 텍스트 파일)
+	 */
+	private static final boolean USE_NEW_CLASS_WIZARD = true;
 
 	// Browser-based components
 	private Browser browser = null;
@@ -362,7 +385,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 */
 	private Browser createBrowser(Composite parent) {
 		// Development mode: Force IE11 for consistency
-		if (Platform.inDevelopmentMode()) {
+		if (DevelopmentMode.getInstance().isInDevelopmentMode()) {
 			logger.info("Development mode: Using IE11 browser engine (SWT.NONE)");
 			return new Browser(parent, SWT.NONE);
 		}
@@ -916,17 +939,17 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 	
 	private void initViewAfterBrowserLoaded() {
-	
+
 		viewConnectionStatus();
-		
+
 		/***************************************************
 		 * 자동 전달 메시지 테스트 (NEW SPEC)
 		 ***************************************************/
-		
-		if(Platform.inDevelopmentMode()) {
+
+		if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
 			testView();
 		}
-		
+
 	}
 	
 	@Override
@@ -1831,23 +1854,28 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		String displayPath = fileInfo.file != null ? getDisplayPath(fileInfo.file) : resourcePath;
 
 		// Create compare items - make current file editable
+		// displayPath already includes [새파일] tag if file doesn't exist (from getDisplayPath)
+		// Only add "Current: " prefix for existing files
+		boolean isNewFile = (fileInfo.file == null || !fileInfo.file.exists());
+		String fileLabel = isNewFile ? displayPath : "Current: " + displayPath;
+
 		ITypedElement currentFile;
 		if (fileInfo.editor != null) {
 			// If we have an active editor, use EditableCompareItem
-			currentFile = new EditableCompareItem("Current: " + displayPath, fileInfo.content, fileInfo.editor);
+			currentFile = new EditableCompareItem(fileLabel, fileInfo.content, fileInfo.editor);
 		} else {
 			// If no editor (selected from explorer), create a pseudo-editable item
-			currentFile = new FileBasedEditableCompareItem("Current: " + displayPath, fileInfo.content, fileInfo.file);
+			currentFile = new FileBasedEditableCompareItem(fileLabel, fileInfo.content, fileInfo.file);
 		}
 
 		// Use the file's charset if available, otherwise fallback to project charset
 		String charset = getCharsetForFile(fileInfo.file);
 
 		if("dialog".equals(editType)) {
-			openSingleCompareDialog(fileInfo, codeBlock, charset, displayPath);
-		} else if("multi-dialog".equals(editType)) {
+			openSingleCompareDialog(currentFile, codeBlock, charset, displayPath);
+		//} else if("multi-dialog".equals(editType)) {
 			// Use custom multi-file diff dialog
-			openCustomMultiDiffDialog(fileInfo, codeBlock, charset, displayPath);
+			//openCustomMultiDiffDialog(fileInfo, codeBlock, charset, displayPath);
 		} else if("editor".equals(editType)) {
 			// Keep editor mode using Eclipse Compare (for now)
 			CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
@@ -1936,15 +1964,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Fallback to Eclipse Compare dialog
 	 */
-	private void openSingleCompareDialog(FileInfo fileInfo, String codeBlock, String charset, String displayPath) {
+	private void openSingleCompareDialog(ITypedElement currentFile, String codeBlock, String charset, String displayPath) {
 		try {
-			ITypedElement currentFile;
-			if (fileInfo.editor != null) {
-				currentFile = new EditableCompareItem("Current: " + displayPath, fileInfo.content, fileInfo.editor);
-			} else {
-				currentFile = new FileBasedEditableCompareItem("Current: " + displayPath, fileInfo.content, fileInfo.file);
-			}
-
 			CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
 			CodeCompareEditorInput compareInput = new CodeCompareEditorInput("AI 코드 비교 - " + displayPath, currentFile, newCode);
 
@@ -2093,7 +2114,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						// Check if file already exists
 						fileInfo = getFileInfoFromResourcePath(resourcePath);
 
-						if(fileInfo == null || fileInfo.file == null) {
+						if(fileInfo == null || fileInfo.file == null || !fileInfo.file.exists()) {
 							// File doesn't exist - create new file and save directly
 							IFile newFile = createFileForDiff(resourcePath);
 							if (newFile == null) {
@@ -2245,9 +2266,17 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			}
 			
 			/////////////////////////////////////////////////////////
+			// If still not found, create virtual IFile reference for new file
+			/////////////////////////////////////////////////////////
+			if (file == null || !file.exists()) {
+				logger.debug("File does not exist, creating virtual IFile reference: {}", resourcePath);
+				file = getVirtualFileReference(resourcePath);
+			}
+
+			/////////////////////////////////////////////////////////
 			// case end.
 			/////////////////////////////////////////////////////////
-			
+
 			// Read file content
 			String content = readFileContentFromFile(file);
 
@@ -3799,6 +3828,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						// Determine file extension from language or use .source as fallback
 						String extension = getExtensionFromLanguage(langType);
 
+						// 🆕 Java 파일이고 USE_NEW_CLASS_WIZARD가 true이면 New Class Wizard 사용
+						if (USE_NEW_CLASS_WIZARD && ".java".equals(extension)) {
+							showNewClassWizard(codeContent, charset);
+							return;
+						}
+
+						// 기존 방식: New File Wizard 사용
 						// Create a custom new file wizard that can access the created file
 						CustomNewFileWizard customWizard = new CustomNewFileWizard(codeContent, charset, extension);
 						customWizard.init(PlatformUI.getWorkbench(), new StructuredSelection());
@@ -3885,6 +3921,73 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			"새 파일이 생성되었으나. 내용이 자동으로 저장되지 못했습니다.\n" +
 			"클립보드로 자동 복사해 두었으니, 붙여넣기(Ctrl+V)로 새파일에 내용을 저장하세요."
 		);
+	}
+
+	/**
+	 * Show New Class Wizard for Java files
+	 * (Used when USE_NEW_CLASS_WIZARD is true)
+	 */
+	private void showNewClassWizard(String codeContent, String charset) {
+		logger.info("Opening New Class Wizard for Java file (USE_NEW_CLASS_WIZARD=true)");
+
+		try {
+			// AI 생성 코드에서 클래스명과 패키지명 추출
+			String className = extractClassNameFromCode(codeContent);
+			if (className == null || className.isEmpty()) {
+				className = "NewClass";
+			}
+			logger.debug("Extracted class name: {}", className);
+
+			String packageName = extractPackageNameFromCode(codeContent);
+			logger.debug("Extracted package name: {}", packageName);
+
+			// 현재 선택된 컨텍스트 가져오기
+			IStructuredSelection selection = getCurrentSelection();
+
+			// CustomNewClassWizard 생성
+			CustomNewClassWizard classWizard = new CustomNewClassWizard(
+				codeContent,
+				charset,
+				className,
+				packageName
+			);
+			classWizard.init(PlatformUI.getWorkbench(), selection);
+
+			// Wizard Dialog 열기
+			WizardDialog dialog = new WizardDialog(
+				PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+				classWizard
+			);
+
+			if (dialog.open() == Window.OK) {
+				// 생성된 파일 가져오기
+				IFile createdFile = classWizard.getCreatedFile();
+				if (createdFile != null && createdFile.exists()) {
+					logger.info("Successfully created Java class: {}", createdFile.getFullPath());
+
+					// 에디터에서 열기
+					try {
+						IDE.openEditor(
+							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage(),
+							createdFile
+						);
+					} catch (Exception e) {
+						logger.warn("Could not open created file in editor: {}", e.getMessage());
+					}
+				} else {
+					logger.warn("Java class wizard completed but file not found");
+					showFallbackDialog(codeContent);
+				}
+			}
+
+		} catch (Exception e) {
+			logger.error("Error showing new class wizard", e);
+			MessageDialog.openError(
+				PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+				"New Class Wizard Error",
+				"Failed to open new class wizard: " + e.getMessage()
+			);
+		}
 	}
 
 	/**
@@ -3999,6 +4102,249 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 		// Default to .txt if no pattern matches
 		return ".txt";
+	}
+
+	/**
+	 * Extract class name from AI-generated Java code
+	 */
+	private String extractClassNameFromCode(String code) {
+		if (code == null || code.trim().isEmpty()) {
+			return null;
+		}
+
+		// Regex: public class ClassName
+		// Also handles: abstract class, final class, or just class
+		Pattern pattern = Pattern.compile(
+			"(?:public\\s+)?(?:abstract\\s+)?(?:final\\s+)?(?:class|interface|enum)\\s+(\\w+)"
+		);
+		Matcher matcher = pattern.matcher(code);
+		if (matcher.find()) {
+			String className = matcher.group(1);
+			logger.debug("Extracted class name from code: {}", className);
+			return className;
+		}
+
+		logger.debug("Could not extract class name from code");
+		return null;
+	}
+
+	/**
+	 * Extract package name from AI-generated Java code
+	 */
+	private String extractPackageNameFromCode(String code) {
+		if (code == null || code.trim().isEmpty()) {
+			return null;
+		}
+
+		// Regex: package com.example.foo;
+		Pattern pattern = Pattern.compile("package\\s+([\\w.]+)\\s*;");
+		Matcher matcher = pattern.matcher(code);
+		if (matcher.find()) {
+			String packageName = matcher.group(1);
+			logger.debug("Extracted package name from code: {}", packageName);
+			return packageName;
+		}
+
+		logger.debug("Could not extract package name from code");
+		return null;
+	}
+
+	/**
+	 * Get current selection in workspace
+	 */
+	private IStructuredSelection getCurrentSelection() {
+		try {
+			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+			if (window != null) {
+				ISelectionService service = window.getSelectionService();
+				ISelection selection = service.getSelection();
+				if (selection instanceof IStructuredSelection) {
+					return (IStructuredSelection) selection;
+				}
+			}
+		} catch (Exception e) {
+			logger.debug("Could not get current selection: {}", e.getMessage());
+		}
+		return new StructuredSelection();
+	}
+
+	/**
+	 * Custom New Class Wizard for creating Java classes with AI-generated content
+	 */
+	private class CustomNewClassWizard extends Wizard {
+		private final String codeContent;
+		private final String charset;
+		private final String initialClassName;
+		private final String initialPackageName;
+
+		private NewClassWizardPage page;
+		private IStructuredSelection selection;
+		private IFile createdFile;
+
+		public CustomNewClassWizard(String codeContent, String charset,
+		                            String className, String packageName) {
+			this.codeContent = codeContent;
+			this.charset = charset;
+			this.initialClassName = className;
+			this.initialPackageName = packageName;
+
+			setWindowTitle("New Java Class");
+			setNeedsProgressMonitor(true);
+		}
+
+		public void init(IWorkbench workbench, IStructuredSelection selection) {
+			this.selection = selection;
+		}
+
+		@Override
+		public void addPages() {
+			page = new NewClassWizardPage();
+			page.init(selection);
+
+			// 초기 클래스명 설정
+			if (initialClassName != null && !initialClassName.isEmpty()) {
+				page.setTypeName(initialClassName, true);
+			}
+
+			// Package 설정 (가능한 경우)
+			if (initialPackageName != null && !initialPackageName.isEmpty()) {
+				try {
+					// Selection에서 Java project 찾기
+					IJavaProject javaProject = getJavaProjectFromSelection();
+					if (javaProject != null && javaProject.exists()) {
+						// Source folder 찾기
+						IPackageFragmentRoot sourceRoot = getSourceFolderFromSelection(javaProject);
+						if (sourceRoot != null) {
+							page.setPackageFragmentRoot(sourceRoot, true);
+
+							// Package fragment 설정
+							IPackageFragment pkg = sourceRoot.getPackageFragment(initialPackageName);
+							page.setPackageFragment(pkg, true);
+						}
+					}
+				} catch (Exception e) {
+					logger.debug("Could not set initial package: {}", e.getMessage());
+				}
+			}
+
+			addPage(page);
+		}
+
+		@Override
+		public boolean performFinish() {
+			try {
+				// CompilationUnit 생성
+				page.createType(new NullProgressMonitor());
+
+				// 생성된 Type 가져오기
+				IType createdType = page.getCreatedType();
+
+				if (createdType != null) {
+					ICompilationUnit cu = createdType.getCompilationUnit();
+
+					// AI 생성 코드로 내용 교체
+					replaceGeneratedContent(cu);
+
+					// IFile 가져오기
+					createdFile = (IFile) cu.getResource();
+					if (createdFile != null) {
+						createdFile.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
+					}
+
+					logger.info("Java class created: {}", createdFile != null ? createdFile.getFullPath() : "null");
+					return true;
+				}
+
+			} catch (CoreException e) {
+				logger.error("Failed to create Java class", e);
+				MessageDialog.openError(
+					getShell(),
+					"Create Class Failed",
+					"Could not create Java class: " + e.getMessage()
+				);
+			} catch (InterruptedException e) {
+				logger.error("Java class creation was interrupted", e);
+				Thread.currentThread().interrupt();
+			}
+
+			return false;
+		}
+
+		/**
+		 * Replace generated stub with AI-generated code
+		 */
+		private void replaceGeneratedContent(ICompilationUnit cu) {
+			try {
+				// AI 생성 코드로 전체 교체
+				cu.getBuffer().setContents(codeContent);
+
+				// Save
+				cu.save(new NullProgressMonitor(), false);
+
+				logger.debug("Replaced compilation unit content with AI-generated code");
+
+			} catch (JavaModelException e) {
+				logger.error("Failed to replace content", e);
+			}
+		}
+
+		public IFile getCreatedFile() {
+			return createdFile;
+		}
+
+		/**
+		 * Get Java project from selection
+		 */
+		private IJavaProject getJavaProjectFromSelection() {
+			if (selection == null || selection.isEmpty()) {
+				return null;
+			}
+
+			Object firstElement = selection.getFirstElement();
+
+			// IResource에서 project 추출
+			if (firstElement instanceof IResource) {
+				IProject project = ((IResource) firstElement).getProject();
+				return JavaCore.create(project);
+			}
+
+			// IJavaProject 직접 반환
+			if (firstElement instanceof IJavaProject) {
+				return (IJavaProject) firstElement;
+			}
+
+			return null;
+		}
+
+		/**
+		 * Get source folder from selection or project
+		 */
+		private IPackageFragmentRoot getSourceFolderFromSelection(IJavaProject javaProject) {
+			try {
+				// Selection에서 먼저 찾기
+				if (selection != null && !selection.isEmpty()) {
+					Object firstElement = selection.getFirstElement();
+					if (firstElement instanceof IPackageFragmentRoot) {
+						IPackageFragmentRoot root = (IPackageFragmentRoot) firstElement;
+						if (root.getKind() == IPackageFragmentRoot.K_SOURCE) {
+							return root;
+						}
+					}
+				}
+
+				// 프로젝트의 첫 번째 source folder 반환
+				IPackageFragmentRoot[] roots = javaProject.getPackageFragmentRoots();
+				for (IPackageFragmentRoot root : roots) {
+					if (root.getKind() == IPackageFragmentRoot.K_SOURCE) {
+						return root;
+					}
+				}
+			} catch (JavaModelException e) {
+				logger.debug("Could not get source folder: {}", e.getMessage());
+			}
+
+			return null;
+		}
 	}
 
 	/**
@@ -4527,7 +4873,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
 		"  \"data\": {\n" +
 		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n```java\\npublic class SuggestCode {\\n public final boolean FLAG = true;\\n }\\n ```\\n\"\n" +
+		"    \"message\": \"\\n```java\\nimport java.util.HashMap;\\n\\npublic class SuggestCode extends HashMap {\\n public final boolean FLAG = true;\\n }\\n ```\\n\"\n" +
 		"  },\n" +
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
 		"}";

@@ -4,11 +4,10 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 
-import org.eclipse.core.runtime.Platform;
-
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.DevelopmentMode;
 
 /**
  * ChatView HTML 템플릿 로더
@@ -78,7 +77,7 @@ public class ChatViewHtmlLoader {
 				cachedHtmlTemplate = null;
 			}
 		} else {
-			if (Platform.inDevelopmentMode()) {
+			if (DevelopmentMode.getInstance().isInDevelopmentMode()) {
 				logger.info("Development mode: HTML template will be loaded on each ChatView creation");
 			} else if (FORCE_RELOAD_HTML) {
 				logger.info("Force reload enabled: HTML template will be loaded on each ChatView creation");
@@ -100,7 +99,7 @@ public class ChatViewHtmlLoader {
 	 * 캐시된 템플릿을 사용할지 여부 확인
 	 */
 	private static boolean shouldUseCachedTemplate() {
-		return !Platform.inDevelopmentMode() && !FORCE_RELOAD_HTML;
+		return !DevelopmentMode.getInstance().isInDevelopmentMode() && !FORCE_RELOAD_HTML;
 	}
 
 	/**
