@@ -1,4 +1,4 @@
-package com.skax.davis.ui.chat.util;
+package com.skax.davis.util;
 
 import java.util.ArrayList;
 import java.util.List;

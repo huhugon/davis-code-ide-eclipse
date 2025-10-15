@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import com.skax.davis.ui.chat.util.EditorInfoExtractor;
+import com.skax.davis.util.EditorInfoExtractor;
 
 /**
  * New WebSocket message structure according to updated specification

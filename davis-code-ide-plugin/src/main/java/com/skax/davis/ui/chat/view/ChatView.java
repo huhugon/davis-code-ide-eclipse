@@ -1,10 +1,8 @@
 package com.skax.davis.ui.chat.view;
 
 import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -13,14 +11,8 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.eclipse.compare.CompareConfiguration;
-import org.eclipse.compare.CompareEditorInput;
 import org.eclipse.compare.CompareUI;
-import org.eclipse.compare.IEditableContent;
-import org.eclipse.compare.IStreamContentAccessor;
 import org.eclipse.compare.ITypedElement;
-import org.eclipse.compare.structuremergeviewer.DiffNode;
-import org.eclipse.compare.structuremergeviewer.Differencer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
@@ -28,37 +20,20 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
-import org.eclipse.core.runtime.IPath;
-import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.NullProgressMonitor;
-import org.eclipse.jdt.core.ICompilationUnit;
-import org.eclipse.jdt.core.IJavaProject;
-import org.eclipse.jdt.core.IPackageFragment;
-import org.eclipse.jdt.core.IPackageFragmentRoot;
-import org.eclipse.jdt.core.IType;
-import org.eclipse.jdt.core.JavaCore;
-import org.eclipse.jdt.core.JavaModelException;
-import org.eclipse.jdt.ui.wizards.NewClassWizardPage;
 import org.eclipse.jface.dialogs.MessageDialog;
-import org.eclipse.jface.text.BadLocationException;
-import org.eclipse.jface.text.ITextSelection;
-import org.eclipse.jface.text.TextSelection;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.window.Window;
-import org.eclipse.jface.wizard.Wizard;
 import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
-import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.events.TraverseEvent;
 import org.eclipse.swt.events.TraverseListener;
-import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
@@ -74,20 +49,18 @@ import org.eclipse.ui.IMemento;
 import org.eclipse.ui.IPartListener;
 import org.eclipse.ui.ISelectionService;
 import org.eclipse.ui.IViewSite;
-import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchPart;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
-import org.eclipse.ui.dialogs.PreferencesUtil;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.part.FileEditorInput;
 import org.eclipse.ui.part.ViewPart;
 import org.eclipse.ui.texteditor.ITextEditor;
-import org.eclipse.ui.wizards.newresource.BasicNewFileResourceWizard;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.markdown.FlexmarkParser;
 import com.skax.davis.ui.chat.message.NotifyMessage;
 import com.skax.davis.ui.chat.message.ToolMessage;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
@@ -95,12 +68,21 @@ import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
-import com.skax.davis.ui.chat.util.FlexmarkParser;
+import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
+import com.skax.davis.ui.chat.view.function.FileInfo;
+import com.skax.davis.ui.debug.ViewDebug;
+import com.skax.davis.ui.diff.editor.CodeCompareEditorInput;
+import com.skax.davis.ui.diff.model.CompareEditorTask;
+import com.skax.davis.ui.diff.model.CompareItem;
+import com.skax.davis.ui.diff.model.EditableCompareItem;
+import com.skax.davis.ui.diff.model.FileBasedEditableCompareItem;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
+import com.skax.davis.ui.wizard.CustomNewClassWizard;
+import com.skax.davis.ui.wizard.CustomNewFileWizard;
 import com.skax.davis.util.DevelopmentMode;
 
 
@@ -523,26 +505,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 
 	private void initializeBrowserFunctions() {
-		new CopyCodeFunction(this.browser, "davisCopyCode");
-		new InsertCodeFunction(this.browser, "davisInsertCode");
-		new DiffCodeFunction(this.browser, "davisDiffCode");
-		new DiffCodeAutoSaveFunction(this.browser, "davisDiffCodeAutoSave");
-		new ClearChatFunction(this.browser, "davisClearChat");
-		new ClearChatKeepSessionFunction(this.browser, "davisClearChatKeepSession");
-		new SendMessageFunction(this.browser, "davisSendMessage");
-		new OpenSettingsFunction(this.browser, "davisOpenSettings");
-		new AddResourceByPathFunction(this.browser, "addResourceByPath");
-		new OpenFileInEditorFunction(this.browser, "openFileInEditor");
-		new ShowNewFileWizardFunction(this.browser, "showNewFileWizard");
-		new RetryConnectionFunction(this.browser, "davisRetryConnection");
-		new OpenResourceManagementFunction(this.browser, "davisOpenResourceManagement");
-		new GetResourceListFunction(this.browser, "getResourceList");
-		new RemoveResourceFunction(this.browser, "removeResource");
-		new ClearAllResourceListFunction(this.browser, "clearAllResourceList");
-		new ConsoleLogFunction(this.browser, "eclipseConsoleLog");
-		new CancelStreamFunction(this.browser, "davisCancelStream");
-		new GetChatHistoryFunction(this.browser, "getChatHistory");
-		new LoadChatSessionFunction(this.browser, "loadChatSession");
+		// Register all browser functions using the centralized registry
+		BrowserFunctionRegistry.register(this.browser, this);
 	}
 
 	private void createInputArea(Composite parent) {
@@ -669,7 +633,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	// Removed: createHtmlTemplate(), loadResourceFile(), getCssContent(), getJsContent()
 	// These methods are now handled by ChatViewHtmlLoader
 
-	private void handleSendMessage(String message) {
+	public void handleSendMessage(String message) {
 		if (this.websocketManager != null) {
 			// Add message to history
 			addToMessageHistory(message);
@@ -734,8 +698,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 	private void appendUserMessage(String messageId, String message) {
 		// Parse markdown for user message (usually simple text, but might have inline code)
-		FlexmarkParser parser = new FlexmarkParser();
-		String htmlContent = parser.parseToHtml(message);
+		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
 
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			// Hide welcome message when user sends first message
@@ -747,8 +710,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 	private void appendAiMessage(String messageId, String message) {
 		// Parse markdown for AI message (can contain code blocks, formatting, etc.)
-		FlexmarkParser parser = new FlexmarkParser();
-		String htmlContent = parser.parseToHtml(message);
+		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
 
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			this.browser.execute("appendMessage('" + messageId + "', 'assistant');");
@@ -756,7 +718,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		}, this.browser);
 	}
 
-	private String escapeForJavaScript(String text) {
+	public String escapeForJavaScript(String text) {
 		return text.replace("\\", "\\\\")
 				   .replace("'", "\\'")
 				   .replace("\"", "\\\"")
@@ -784,14 +746,21 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	private void setInputEnabled(boolean enabled) {
 		this.isInputEnabled = enabled;
 
-		// Enable/disable SWT input area
+		// Enable/disable both SWT input area and HTML send button together
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
 				this.inputArea.setEnabled(enabled);
 			}
+
+			// Set focus to input area when enabled
+			if (enabled) {
+				this.inputArea.setFocus();
+				// logger.debug("Input area focused");
+			}
+
 		}, this.inputArea);
 
-		// Enable/disable HTML send button separately
+		// 두 번째 비동기 작업 - 전송 버튼 활성화
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
@@ -943,11 +912,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		viewConnectionStatus();
 
 		/***************************************************
-		 * 자동 전달 메시지 테스트 (NEW SPEC)
+		 * 메시지 테스트
 		 ***************************************************/
-
 		if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
-			testView();
+			hideWelcomeMessage();
+			appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
+			new ViewDebug(this, websocketManager).checkView();
 		}
 
 	}
@@ -960,6 +930,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				isThinking = false;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
 					this.browser.execute("hideThinkingStatus();");
+					// Enable auto-scroll when stream starts
+					this.browser.execute("if (typeof autoScrollEnabled !== 'undefined') { autoScrollEnabled = true; console.debug('Auto-scroll enabled (stream start)'); }");
 				}, this.browser);
 
 				// Start new AI message and reset message buffer
@@ -1032,8 +1004,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						SwtUtils.invokeOnDisplayThreadAsync(() -> {
 							String fullMessage = this.currentAiMessage.toString();
 							// Parse markdown for the accumulated message with streaming support
-							FlexmarkParser parser = new FlexmarkParser();
-							String htmlContent = parser.parseStreamingToHtml(fullMessage);
+							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
 							this.browser.execute("updateMessageContent('" + this.turnId + "_ai', '" + escapeForJavaScript(htmlContent) + "');");
 						}, this.browser);
 
@@ -1063,12 +1034,15 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					SwtUtils.invokeOnDisplayThreadAsync(() -> {
 						String finalMessage = this.currentAiMessage.toString();
 						// Final markdown parsing for complete message
-						FlexmarkParser parser = new FlexmarkParser();
-						String htmlContent = parser.parseToHtml(finalMessage);
+						String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
 						this.browser.execute("updateMessageContent('" + this.turnId + "_ai', '" + escapeForJavaScript(htmlContent) + "');");
 					}, this.browser);
+				} else {
+					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+						this.browser.execute("debouncedScroll();");
+					}, this.browser);	
 				}
-
+				
 				// Reset update time tracking
 				lastUpdateTime = 0;
 				break;
@@ -1427,7 +1401,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				logger.debug("🔍 Processing CODE_DIFF: filePath={}, modifiedCodeLength={}, replyTo={}",
 					filePath, modifiedCode != null ? modifiedCode.length() : 0, codeDiffReplyTo);
 
-				// 자동으로 DIFF_VIEW 실행.
+				// 자동으로 DIFF_VIEW 실행 Flag. default:false;
 				if(AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null) {
 					FileInfo fileInfo = getFileInfoFromResourcePath(filePath);
 					codeDiffExecute("editor", false, modifiedCode, fileInfo, true, filePath);
@@ -1638,19 +1612,187 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 ************************************************************************************/
 	
 	// Helper method to get file for diff operations
-	private static class FileInfo {
-		public final IFile file;
-		public final String content;
-		public final ITextEditor editor;
+	// FileInfo class is now in com.skax.davis.ui.chat.view.function package
 
-		public FileInfo(IFile file, String content, ITextEditor editor) {
-			this.file = file;
-			this.content = content;
-			this.editor = editor;
+	// ======== Public Accessor Methods for BrowserFunctions ========
+
+	// WebSocket Management
+	public ChatWebSocketManager getWebSocketManager() {
+		return websocketManager;
+	}
+
+	public void disconnectWebSocket() {
+		if (websocketManager != null) {
+			websocketManager.disconnect();
 		}
 	}
 
-	private FileInfo getFileForDiff() {
+	public void connectWebSocket() {
+		if (websocketManager != null) {
+			websocketManager.connect();
+		}
+	}
+
+	public void connectWebSocketManually() {
+		if (websocketManager != null) {
+			websocketManager.connectManually();
+		}
+	}
+
+	public void clearWebSocketSession() {
+		if (websocketManager != null) {
+			websocketManager.clearSession();
+		}
+	}
+
+	public boolean isWebSocketConnected() {
+		return websocketManager != null && websocketManager.isConnected();
+	}
+
+	public void resetWebSocketReconnectAttempts() {
+		if (websocketManager != null) {
+			websocketManager.resetReconnectAttempts();
+		}
+	}
+
+	public void sendStreamCancel(String streamId) {
+		if (websocketManager != null) {
+			websocketManager.sendStreamCancel(streamId);
+		}
+	}
+
+	// State Management
+	public StringBuilder getCurrentAiMessage() {
+		return currentAiMessage;
+	}
+
+	public void clearCurrentAiMessage() {
+		currentAiMessage = new StringBuilder();
+	}
+
+	public String getTurnId() {
+		return turnId;
+	}
+
+	public void clearTurnId() {
+		turnId = null;
+	}
+
+	public String getCurrentStreamId() {
+		return currentStreamId;
+	}
+
+	public void clearCurrentStreamId() {
+		currentStreamId = null;
+	}
+
+	// Browser Management
+	public Browser getBrowser() {
+		return browser;
+	}
+
+	public void executeJavaScript(String script) {
+		if (browser != null && !browser.isDisposed()) {
+			browser.execute(script);
+		}
+	}
+
+	// Input Management
+	public Text getInputArea() {
+		return inputArea;
+	}
+
+	public void clearInputArea() {
+		if (inputArea != null && !inputArea.isDisposed()) {
+			inputArea.setText("");
+		}
+	}
+
+	public String getInputAreaText() {
+		if (inputArea != null && !inputArea.isDisposed()) {
+			return inputArea.getText();
+		}
+		return "";
+	}
+
+	public boolean isInputEnabled() {
+		return isInputEnabled;
+	}
+
+	// Resource Management
+	public String getResourceListAsJson() {
+		List<ChatTargetResourceItem> resources = ChatTargetResourceRepository.getInstance().getAllResources();
+		StringBuilder json = new StringBuilder();
+		json.append("[");
+		for (int i = 0; i < resources.size(); i++) {
+			if (i > 0) json.append(",");
+			ChatTargetResourceItem item = resources.get(i);
+			json.append("{");
+			json.append("\"name\":\"").append(escapeJson(item.getName())).append("\",");
+			json.append("\"path\":\"").append(escapeJson(item.getAbsolutePath())).append("\",");
+			json.append("\"type\":\"").append(item.getType()).append("\"");
+			json.append("}");
+		}
+		json.append("]");
+		return json.toString();
+	}
+
+	public void removeResourceByPath(String resourcePath) {
+		ChatTargetResourceRepository.getInstance().removeResourceByPath(resourcePath);
+	}
+
+	public void clearAllResources() {
+		ChatTargetResourceRepository.getInstance().clearAllResources();
+	}
+
+	// File Wizard Support
+	public boolean shouldUseNewClassWizard() {
+		return USE_NEW_CLASS_WIZARD;
+	}
+
+	// Chat Session Management
+	public List<ChatSession> getChatSessions() {
+		return chatSessions;
+	}
+
+	public String getChatSessionsAsJson() {
+		StringBuilder json = new StringBuilder();
+		json.append("[");
+		for (int i = 0; i < chatSessions.size(); i++) {
+			ChatSession session = chatSessions.get(i);
+			if (i > 0) json.append(",");
+			json.append("{");
+			json.append("\"id\":\"").append(escapeJson(session.getId())).append("\",");
+			json.append("\"title\":\"").append(escapeJson(session.getTitle())).append("\",");
+			json.append("\"timestamp\":").append(session.getTimestamp());
+			json.append("}");
+		}
+		json.append("]");
+		return json.toString();
+	}
+
+	private String escapeJson(String str) {
+		if (str == null) return "";
+		return str.replace("\\", "\\\\")
+				.replace("\"", "\\\"")
+				.replace("\n", "\\n")
+				.replace("\r", "\\r")
+				.replace("\t", "\\t");
+	}
+
+	public void loadChatSession(String sessionId) {
+		// TODO: Implement chat session loading logic
+		logger.info("Loading chat session: {}", sessionId);
+		// This would typically:
+		// 1. Clear current chat
+		// 2. Load session data from storage
+		// 3. Restore messages to UI
+		// 4. Restore session state
+	}
+
+	// ======== End of Public Accessor Methods ========
+
+	public FileInfo getFileForDiff() {
 
 		// 1. Try to get active editor first
 		Optional<ITextEditor> activeEditor = Optional.ofNullable(PlatformUI.getWorkbench())
@@ -1692,109 +1834,14 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 
 	// BrowserFunction classes for code actions
-	private class CopyCodeFunction extends BrowserFunction {
-		public CopyCodeFunction(Browser browser, String name) {
-			super(browser, name);
-		}
 
-		@Override
-		public Object function(Object[] arguments) {
-			if (arguments.length > 0 && arguments[0] instanceof String) {
-				String codeBlock = (String) arguments[0];
-				logger.debug("codeBlock: {}", codeBlock);
-				// Copy to clipboard
-				Display.getDefault().asyncExec(() -> {
-					try {
-						Clipboard clipboard = new Clipboard(Display.getDefault());
-						TextTransfer textTransfer = TextTransfer.getInstance();
-						clipboard.setContents(new Object[] { codeBlock }, new Transfer[] { textTransfer });
-						clipboard.dispose();
-						logger.debug("Code copied to clipboard");
-					} catch (Exception e) {
-						logger.error("Error copying code to clipboard", e);
-					}
-				});
-			}
-			return null;
-		}
-	}
-
-	private class InsertCodeFunction extends BrowserFunction {
-		public InsertCodeFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			if (arguments.length > 0 && arguments[0] instanceof String) {
-				String codeBlock = (String) arguments[0];
-
-				Display.getDefault().asyncExec(() -> {
-					try {
-						Optional.ofNullable(PlatformUI.getWorkbench())
-							.map(workbench -> workbench.getActiveWorkbenchWindow())
-							.map(window -> window.getActivePage())
-							.map(page -> page.getActiveEditor())
-							.flatMap(editor -> Optional.ofNullable(editor.getAdapter(ITextEditor.class)))
-							.ifPresent(textEditor -> {
-								org.eclipse.jface.viewers.ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
-								org.eclipse.jface.text.IDocument document = textEditor.getDocumentProvider()
-										.getDocument(textEditor.getEditorInput());
-
-								if (selectionProvider != null && document != null) {
-									ITextSelection selection = (ITextSelection) selectionProvider.getSelection();
-									try {
-										int insertOffset;
-										// Replace selection or insert at cursor position
-										if (selection.getLength() > 0) {
-											// Replace selected text
-											document.replace(selection.getOffset(), selection.getLength(), codeBlock);
-											insertOffset = selection.getOffset() + codeBlock.length();
-										} else {
-											// Insert at cursor position
-											document.replace(selection.getOffset(), 0, codeBlock);
-											insertOffset = selection.getOffset() + codeBlock.length();
-										}
-
-										// Move cursor to end of inserted text
-										selectionProvider.setSelection(new TextSelection(insertOffset, 0));
-
-										logger.debug("Code inserted into editor");
-									} catch (BadLocationException e) {
-										logger.error("Error inserting code at location", e);
-									}
-								} else {
-									logger.error("Selection provider or document is null");
-								}
-							});
-					} catch (Exception e) {
-						logger.error("Error inserting code", e);
-					}
-				});
-			}
-			return null;
-		}
-	}
 
 	// Queue for managing compare editor operations to prevent handler conflicts
 	private static final java.util.Queue<CompareEditorTask> compareEditorQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
 	private static volatile boolean isProcessingCompareQueue = false;
 	private static final int COMPARE_EDITOR_DELAY_MS = 100; // 0.1 seconds between operations
 
-	// Inner class to hold compare editor task information
-	private static class CompareEditorTask {
-		final CodeCompareEditorInput compareInput;
-		final String fileName;
-		final String editType;
-
-		CompareEditorTask(CodeCompareEditorInput compareInput, String fileName, String editType) {
-			this.compareInput = compareInput;
-			this.fileName = fileName;
-			this.editType = editType;
-		}
-	}
-
-	private void codeDiffExecute(String editType, boolean needActiveEdit, String codeBlock, FileInfo fileInfo, boolean createNewFileIfNotExists, String resourcePath) {
+	public void codeDiffExecute(String editType, boolean needActiveEdit, String codeBlock, FileInfo fileInfo, boolean createNewFileIfNotExists, String resourcePath) {
 		if (fileInfo == null) {
 			
 			if(createNewFileIfNotExists && resourcePath != null && resourcePath.trim().length() > 0) {
@@ -2049,175 +2096,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 
 
-	private class DiffCodeFunction extends BrowserFunction {
-		public DiffCodeFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			if (arguments.length >= 2 && arguments[0] instanceof String && arguments[1] instanceof String) {
-				String editType = (String) arguments[0];
-				String codeBlock = (String) arguments[1];
-				String resourcePath = arguments.length >= 3 && arguments[2] instanceof String ? (String) arguments[2] : null;
-
-				Display.getDefault().asyncExec(() -> {
-					try {
-
-						FileInfo fileInfo;
-						boolean needActiveEdit = false;
-						// If resourcePath is provided, use it to find the file
-						if (resourcePath != null && !resourcePath.trim().isEmpty()) {
-							fileInfo = getFileInfoFromResourcePath(resourcePath);
-						} else {
-							// Fallback to existing logic
-							fileInfo = getFileForDiff();
-							needActiveEdit = true;
-						}
-
-						codeDiffExecute(editType, needActiveEdit, codeBlock, fileInfo, true, resourcePath);
-						
-					} catch (Exception e) {
-						logger.error("Error generating diff for code", e);
-					}
-				});
-			}
-			return null;
-		}
-	}
 	
-	private class DiffCodeAutoSaveFunction extends BrowserFunction {
-		public DiffCodeAutoSaveFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			if (arguments.length >= 2 && arguments[0] instanceof String && arguments[1] instanceof String) {
-				String editType = (String) arguments[0];
-				String codeBlock = (String) arguments[1];
-				String resourcePath = arguments.length >= 3 && arguments[2] instanceof String ? (String) arguments[2] : null;
-
-				Display.getDefault().asyncExec(() -> {
-					try {
-
-						FileInfo fileInfo;
-						if (resourcePath == null || resourcePath.trim().isEmpty()) {
-							MessageDialog.openError(
-									PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-									"자동 저장 오류",
-									"저장 경로가 지정되지 않았습니다."
-							);
-							return;
-						}
-
-						// Check if file already exists
-						fileInfo = getFileInfoFromResourcePath(resourcePath);
-
-						if(fileInfo == null || fileInfo.file == null || !fileInfo.file.exists()) {
-							// File doesn't exist - create new file and save directly
-							IFile newFile = createFileForDiff(resourcePath);
-							if (newFile == null) {
-								// Show error if file cannot be created at the specified path
-								MessageDialog.openError(
-									PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-									"파일 생성 실패",
-									"지정된 경로에 파일을 생성할 수 없습니다: " + resourcePath + "\n" +
-									"경로가 올바른지 확인해주세요."
-								);
-								return;
-							}
-
-							// Save codeBlock to new file
-							try {
-								InputStream inputStream = new ByteArrayInputStream(codeBlock.getBytes(StandardCharsets.UTF_8));
-								newFile.setContents(inputStream, true, true, null);
-								logger.debug("Saved code to new file: {}", newFile.getFullPath());
-
-								// Open file in editor
-								try {
-									IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-									IDE.openEditor(page, newFile);
-								} catch (Exception e) {
-									logger.warn("Could not open file in editor: {}", e.getMessage());
-								}
-							} catch (CoreException e) {
-								logger.error("Failed to save code to file: {}", e.getMessage(), e);
-								MessageDialog.openError(
-									PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-									"파일 저장 실패",
-									"파일 저장 중 오류가 발생했습니다: " + e.getMessage()
-								);
-								return;
-							}
-
-						} else {
-							// File exists - show compare dialog (risky to auto-save)
-							codeDiffExecute(editType, false, codeBlock, fileInfo, true, resourcePath);
-						}
-						
-					} catch (Exception e) {
-						logger.error("Error generating diff for code", e);
-					}
-				});
-			}
-			return null;
-		}
-	}
 	
-	private class ClearChatFunction extends BrowserFunction {
-		public ClearChatFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			Display.getDefault().asyncExec(() -> {
-				try {
-					// Clear chat state immediately
-					currentAiMessage = new StringBuilder();
-					turnId = null;
-
-					// Clear input field
-					if (inputArea != null && !inputArea.isDisposed()) {
-						inputArea.setText("");
-					}
-
-					// Clear browser chat content immediately
-					browser.execute("clearChat();");
-					browser.execute("showWelcomeMessage();");
-
-					// Disconnect existing WebSocket and clear session
-					if (websocketManager != null) {
-						websocketManager.disconnect();
-						websocketManager.clearSession(); // Clear session for new conversation
-						logger.info("WebSocket disconnected and session cleared for chat clear");
-					}
-
-					// Reset connection status
-					onConnectionStatusChanged(false);
-
-					// Wait for disconnect to complete before reconnecting
-					Display.getDefault().timerExec(500, () -> {
-						if (websocketManager != null) {
-							websocketManager.connect();
-							logger.info("WebSocket reconnecting after chat clear");
-						}
-					});
-
-					logger.info("Chat cleared and WebSocket reconnection scheduled");
-				} catch (Exception e) {
-					logger.error("Error clearing chat", e);
-				}
-			});
-			return null;
-		}
-	}
 
 	/**
 	 * Convert Windows absolute path to workspace resource and create FileInfo
 	 */
-	private FileInfo getFileInfoFromResourcePath(String resourcePath) {
+	public FileInfo getFileInfoFromResourcePath(String resourcePath) {
 		try {
 			logger.debug("Attempting to find resource from path: {}", resourcePath);
 
@@ -2366,7 +2251,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 * Create a new file for diff comparison
 	 * The file will be created with empty content initially, and the diff editor will show the AI-generated code
 	 */
-	private IFile createFileForDiff(String resourcePath) {
+	public IFile createFileForDiff(String resourcePath) {
 		try {
 			logger.info("Attempting to create new file for diff: {}", resourcePath);
 
@@ -2660,929 +2545,6 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		return content.toString();
 	}
 
-	// Helper classes for Eclipse Compare API
-	private static class CompareItem implements IStreamContentAccessor, ITypedElement, IEditableContent {
-		private String content;
-		private String name;
-		private boolean editable;
-		private String charset;
-
-		public CompareItem(String name, String content, boolean editable, String charset) {
-			this.name = name != null ? name : "Unknown";
-			this.content = content != null ? content : "";
-			this.editable = editable;
-			this.charset = charset != null ? charset : StandardCharsets.UTF_8.name();
-		}
-
-		@Override
-		public java.io.InputStream getContents() throws CoreException {
-			try {
-				// Defensive code for null or missing content
-				String safeContent = content != null ? content : "";
-				return new java.io.ByteArrayInputStream(safeContent.getBytes(Charset.forName(charset)));
-			} catch (Exception e) {
-				// Fallback to empty content if anything goes wrong
-				return new java.io.ByteArrayInputStream("Content unavailable".getBytes(Charset.forName(charset)));
-			}
-		}
-
-		@Override
-		public String getName() {
-			return name;
-		}
-
-		@Override
-		public Image getImage() {
-			return null;
-		}
-
-		@Override
-		public String getType() {
-			return ITypedElement.TEXT_TYPE;
-		}
-
-		@Override
-		public boolean isEditable() {
-			return editable;
-		}
-
-		@Override
-		public void setContent(byte[] newContent) {
-			this.content = new String(newContent);
-		}
-
-		@Override
-		public ITypedElement replace(ITypedElement dest, ITypedElement src) {
-			return null;
-		}
-	}
-
-	private static class EditableCompareItem implements IStreamContentAccessor, ITypedElement, IEditableContent {
-		private String content;
-		private String name;
-		private ITextEditor textEditor;
-
-		public EditableCompareItem(String name, String content, ITextEditor textEditor) {
-			this.name = name;
-			this.content = content;
-			this.textEditor = textEditor;
-		}
-
-		@Override
-		public java.io.InputStream getContents() throws CoreException {
-			return new java.io.ByteArrayInputStream(content.getBytes());
-		}
-
-		@Override
-		public String getName() {
-			return name;
-		}
-
-		@Override
-		public Image getImage() {
-			return null;
-		}
-
-		@Override
-		public String getType() {
-			return ITypedElement.TEXT_TYPE;
-		}
-
-		@Override
-		public boolean isEditable() {
-			return true;
-		}
-
-		@Override
-		public void setContent(byte[] newContent) {
-			this.content = new String(newContent);
-
-			// Save changes back to the actual editor
-			if (textEditor != null) {
-				Display.getDefault().asyncExec(() -> {
-					try {
-						org.eclipse.jface.text.IDocument document = textEditor.getDocumentProvider()
-						.getDocument(textEditor.getEditorInput());
-						if (document != null) {
-							document.replace(0, document.getLength(), this.content);
-							textEditor.doSave(null);
-						}
-					} catch (BadLocationException e) {
-						// Log error but don't fail
-						logger.warn("Failed to update editor content: " + e.getMessage());
-					}
-				});
-			}
-		}
-
-		@Override
-		public ITypedElement replace(ITypedElement dest, ITypedElement src) {
-			return null;
-		}
-	}
-
-	/**
-	 * Static version of createParentFolders for use in inner classes
-	 */
-	private static void createParentFoldersStatic(IFolder folder) throws CoreException {
-		if (!folder.exists()) {
-			IResource parent = folder.getParent();
-			if (parent instanceof IFolder) {
-				createParentFoldersStatic((IFolder) parent);
-			}
-			folder.create(true, true, null);
-			logger.debug("Created folder: {}", folder.getFullPath());
-		}
-	}
-
-	private static class FileBasedEditableCompareItem implements IStreamContentAccessor, ITypedElement, IEditableContent {
-		private String content;
-		private String name;
-		private IFile file;
-
-		public FileBasedEditableCompareItem(String name, String content, IFile file) {
-			this.name = name;
-			this.content = content;
-			this.file = file;
-		}
-
-		@Override
-		public java.io.InputStream getContents() throws CoreException {
-			return new java.io.ByteArrayInputStream(content.getBytes());
-		}
-
-		@Override
-		public String getName() {
-			return name;
-		}
-
-		@Override
-		public Image getImage() {
-			return null;
-		}
-
-		@Override
-		public String getType() {
-			return ITypedElement.TEXT_TYPE;
-		}
-
-		@Override
-		public boolean isEditable() {
-			return true;
-		}
-
-		@Override
-		public void setContent(byte[] newContent) {
-			this.content = new String(newContent);
-
-			// Save changes back to the file
-			if (file != null) {
-				Display.getDefault().asyncExec(() -> {
-					try {
-						// Use file's charset or fallback to UTF-8
-						String charset = StandardCharsets.UTF_8.name();
-						try {
-							charset = file.getCharset();
-						} catch (CoreException e) {
-							// Use UTF-8 as fallback
-							charset = StandardCharsets.UTF_8.name();
-						}
-						java.io.ByteArrayInputStream inputStream = new java.io.ByteArrayInputStream(this.content.getBytes(Charset.forName(charset)));
-
-						if (DIFF_MODE == DIFF_MODE_CREATE_ON_SAVE && !file.exists()) {
-							// 옵션 2: Create parent folders and file on first save
-							IResource parent = file.getParent();
-							if (parent instanceof IFolder && !parent.exists()) {
-								// Recursively create parent folders
-								createParentFoldersStatic((IFolder) parent);
-							}
-							file.create(inputStream, true, null);
-							logger.debug("Created new file on save: {}", file.getFullPath());
-
-							// Set the file's charset to match what we used for encoding
-							try {
-								file.setCharset(charset, null);
-								logger.debug("Set charset {} for newly created file: {}", charset, file.getFullPath());
-							} catch (CoreException e2) {
-								logger.debug("Could not set charset for file, will use project default: {}", e2.getMessage());
-							}
-						} else {
-							// 옵션 1 또는 파일이 이미 존재: Update existing file
-							file.setContents(inputStream, true, true, null);
-						}
-
-						// Try to open the file in editor if not already open
-						try {
-							IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-							IDE.openEditor(page, file);
-						} catch (Exception e) {
-							// Don't fail if we can't open editor
-							logger.warn("Could not open editor for file: " + e.getMessage());
-						}
-					} catch (Exception e) {
-						logger.warn("Failed to update file content: " + e.getMessage());
-					}
-				});
-			}
-		}
-
-		@Override
-		public ITypedElement replace(ITypedElement dest, ITypedElement src) {
-			return null;
-		}
-	}
-
-	private static class CodeCompareEditorInput extends CompareEditorInput {
-		private ITypedElement left;
-		private ITypedElement right;
-		private String title;
-		private final String uniqueId = UUID.randomUUID().toString(); // Unique ID for each instance
-
-		private static CompareConfiguration createUniqueConfiguration() {
-			CompareConfiguration config = new CompareConfiguration();
-			// Set unique properties to avoid handler conflicts
-			config.setProperty(CompareConfiguration.USE_OUTLINE_VIEW, Boolean.FALSE);
-			return config;
-		}
-
-		public CodeCompareEditorInput(String title, ITypedElement left, ITypedElement right) {
-			super(createUniqueConfiguration());
-			this.title = title != null ? title : "Code Comparison";
-
-			// Defensive code for Eclipse restart scenario
-			try {
-				String defaultCharset = StandardCharsets.UTF_8.name();
-				this.left = left != null ? left : new CompareItem("Empty", "", false, defaultCharset);
-				this.right = right != null ? right : new CompareItem("Empty", "", false, defaultCharset);
-
-				// Configure the comparison
-				CompareConfiguration config = getCompareConfiguration();
-				config.setLeftLabel(this.left.getName());
-				config.setRightLabel(this.right.getName());
-
-				// Set editability based on the actual type
-				config.setLeftEditable(this.left instanceof IEditableContent && ((IEditableContent) this.left).isEditable());
-				config.setRightEditable(this.right instanceof IEditableContent && ((IEditableContent) this.right).isEditable());
-
-				logger.debug("CodeCompareEditorInput created successfully: {}", this.title);
-			} catch (Exception e) {
-				logger.error("Error creating CodeCompareEditorInput, using fallback empty items", e);
-				String defaultCharset = StandardCharsets.UTF_8.name();
-				this.left = new CompareItem("Error", "Failed to load content on restart", false, defaultCharset);
-				this.right = new CompareItem("Error", "Failed to load content on restart", false, defaultCharset);
-			}
-		}
-
-		@Override
-		protected Object prepareInput(IProgressMonitor monitor) throws InterruptedException {
-			try {
-				// Defensive check for null elements
-				if (left == null || right == null) {
-					logger.warn("Null elements detected in prepareInput, creating fallback content");
-					String defaultCharset = StandardCharsets.UTF_8.name();
-					ITypedElement safeLeft = left != null ? left : new CompareItem("Empty", "", false, defaultCharset);
-					ITypedElement safeRight = right != null ? right : new CompareItem("Empty", "", false, defaultCharset);
-					return new DiffNode(Differencer.CHANGE, null, safeLeft, safeRight);
-				}
-
-				return new DiffNode(Differencer.CHANGE, null, left, right);
-			} catch (Exception e) {
-				logger.error("Error in prepareInput, returning empty diff", e);
-				// Return a safe fallback diff node
-				String defaultCharset = StandardCharsets.UTF_8.name();
-				ITypedElement fallbackLeft = new CompareItem("Error", "Content unavailable after restart", false, defaultCharset);
-				ITypedElement fallbackRight = new CompareItem("Error", "Content unavailable after restart", false, defaultCharset);
-				return new DiffNode(Differencer.CHANGE, null, fallbackLeft, fallbackRight);
-			}
-		}
-
-		@Override
-		public String getTitle() {
-			return title;
-		}
-
-		@Override
-		public String getOKButtonLabel() {
-			return "저장";
-		}
-
-		@Override
-		public Composite createContents(Composite parent) {
-			try {
-				// Add error handling for createContents to prevent handler conflicts
-				logger.debug("Creating compare editor contents for: {}", title);
-				return (Composite) super.createContents(parent);
-			} catch (Exception e) {
-				logger.error("Error creating compare editor contents", e);
-				// Return a simple composite as fallback
-				Composite fallback = new Composite(parent, SWT.NONE);
-				fallback.setLayout(new GridLayout());
-				org.eclipse.swt.widgets.Label errorLabel = new org.eclipse.swt.widgets.Label(fallback, SWT.NONE);
-				errorLabel.setText("Error displaying comparison: " + e.getMessage());
-				return fallback;
-			}
-			
-			/***************************			
-			
-			// Simple approach: only add toolbar in dialog mode
-			boolean isEditorMode = isInEditorMode();
-
-			if (isEditorMode) {
-				// Editor mode: return default content to avoid layout issues
-				return (Composite) super.createContents(parent);
-			}
-
-			// Dialog mode: check if resources exist and add table viewer if needed
-			ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
-			List<ChatTargetResourceItem> resources = repository.getAllResources();
-
-			Composite mainComposite = new Composite(parent, SWT.NONE);
-			GridLayout layout = new GridLayout(1, false);
-			layout.marginWidth = 0;
-			layout.marginHeight = 0;
-			layout.verticalSpacing = 2;
-			layout.horizontalSpacing = 0;
-			mainComposite.setLayout(layout);
-
-			// Only create table viewer if resources exist
-			if (!resources.isEmpty()) {
-				// Create table viewer container
-				Composite tableContainer = new Composite(mainComposite, SWT.NONE);
-				tableContainer.setLayout(new GridLayout(1, false));
-				GridData tableContainerData = new GridData(SWT.FILL, SWT.CENTER, true, false);
-				tableContainerData.heightHint = 120; // Fixed height for table
-				tableContainer.setLayoutData(tableContainerData);
-
-				// Create table viewer
-				TableViewer tableViewer = new TableViewer(tableContainer, SWT.BORDER | SWT.FULL_SELECTION);
-				Table table = tableViewer.getTable();
-				table.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
-				table.setHeaderVisible(true);
-				table.setLinesVisible(true);
-
-				// Create columns
-				TableColumn nameColumn = new TableColumn(table, SWT.NONE);
-				nameColumn.setText("이름");
-				nameColumn.setWidth(150);
-
-				TableColumn typeColumn = new TableColumn(table, SWT.NONE);
-				typeColumn.setText("타입");
-				typeColumn.setWidth(80);
-
-				TableColumn pathColumn = new TableColumn(table, SWT.NONE);
-				pathColumn.setText("경로");
-				pathColumn.setWidth(250);
-
-				// Set content and label providers
-				tableViewer.setContentProvider(ArrayContentProvider.getInstance());
-				tableViewer.setLabelProvider(new ITableLabelProvider() {
-					@Override
-					public Image getColumnImage(Object element, int columnIndex) {
-						return null;
-					}
-
-					@Override
-					public String getColumnText(Object element, int columnIndex) {
-						if (element instanceof ChatTargetResourceItem) {
-							ChatTargetResourceItem item = (ChatTargetResourceItem) element;
-							switch (columnIndex) {
-								case 0: return item.getName();
-								case 1: return item.getType() == ChatTargetResourceItem.ResourceType.FILE ? "파일" : "폴더";
-								case 2: return item.getRelativePath();
-							}
-						}
-						return "";
-					}
-
-					@Override
-					public void addListener(org.eclipse.jface.viewers.ILabelProviderListener listener) {}
-
-					@Override
-					public void dispose() {}
-
-					@Override
-					public boolean isLabelProperty(Object element, String property) {
-						return false;
-					}
-
-					@Override
-					public void removeListener(org.eclipse.jface.viewers.ILabelProviderListener listener) {}
-				});
-
-				// Set resource data
-				tableViewer.setInput(resources.toArray());
-
-				// Add selection listener for diff comparison
-				tableViewer.addSelectionChangedListener(event -> {
-					IStructuredSelection selection = (IStructuredSelection) event.getSelection();
-					if (!selection.isEmpty()) {
-						ChatTargetResourceItem selectedResource = (ChatTargetResourceItem) selection.getFirstElement();
-						// Only handle file resources
-						if (selectedResource.getType() == ChatTargetResourceItem.ResourceType.FILE) {
-							updateComparisonWithResource(selectedResource);
-						}
-					}
-				});
-			}
-
-			// Add default compare content
-			Composite compareContent = (Composite) super.createContents(mainComposite);
-			compareContent.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
-
-			return mainComposite;
-			
-			********************/
-		}
-
-		private void updateComparisonWithResource(ChatTargetResourceItem selectedResource) {
-			try {
-				// Read the selected resource content
-				IFile file = selectedResource.getProject().getFile(selectedResource.getRelativePath());
-				if (file.exists()) {
-					String content = readFileContent(file);
-
-					// Handle selection range if specified
-					if (selectedResource.getSelectionStart() != null && selectedResource.getSelectionEnd() != null) {
-						int start = selectedResource.getSelectionStart();
-						int end = selectedResource.getSelectionEnd();
-						if (start >= 0 && end <= content.length() && start < end) {
-							content = content.substring(start, end);
-						}
-					}
-
-					// Update the left side of comparison
-					String fileName = selectedResource.getName();
-					if (selectedResource.getSelectionStart() != null && selectedResource.getSelectionEnd() != null) {
-						fileName += " (선택영역: " + selectedResource.getSelectionStart() + "-" + selectedResource.getSelectionEnd() + ")";
-					}
-
-					// Update the comparison using the new method
-					updateLeftContent(fileName, content);
-				}
-			} catch (Exception e) {
-				logger.error("Error updating comparison with resource: " + selectedResource.getName(), e);
-			}
-		}
-
-		private String readFileContent(IFile file) throws Exception {
-			StringBuilder content = new StringBuilder();
-			try (InputStream is = file.getContents();
-				 BufferedReader reader = new BufferedReader(new InputStreamReader(is, file.getCharset()))) {
-				String line;
-				while ((line = reader.readLine()) != null) {
-					content.append(line).append("\n");
-				}
-			}
-			return content.toString();
-		}
-
-		public void updateLeftContent(String fileName, String content) {
-			// Update the left side content
-			String defaultCharset = StandardCharsets.UTF_8.name();
-			left = new CompareItem(fileName, content, true, defaultCharset);
-
-			// Update compare configuration labels
-			CompareConfiguration config = getCompareConfiguration();
-			config.setLeftLabel(left.getName());
-
-			// Open new comparison dialog with updated content
-			PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
-				try {
-					// Defensive checks before creating comparison
-					if (left == null || right == null) {
-						logger.warn("Cannot create comparison - null elements detected");
-						return;
-					}
-
-					// Create new comparison input with error handling
-					CodeCompareEditorInput newInput = new CodeCompareEditorInput(getTitle(), left, right);
-
-					// Try to open the comparison dialog
-					CompareUI.openCompareDialog(newInput);
-					logger.debug("Opened new comparison dialog with: {}", fileName);
-				} catch (Exception ex) {
-					logger.error("Error opening new comparison dialog", ex);
-
-					// Show error message to user
-					PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
-						try {
-							MessageDialog.openError(
-								PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-								"Comparison Error",
-								"Failed to open comparison dialog. The content may not be available after Eclipse restart."
-							);
-						} catch (Exception msgEx) {
-							logger.error("Failed to show error dialog", msgEx);
-						}
-					});
-				}
-			});
-
-			logger.debug("Updated comparison left side to: {}", fileName);
-		}
-
-		private boolean isInEditorMode() {
-			try {
-				return getContainer() != null &&
-					   getContainer().getClass().getSimpleName().toLowerCase().contains("editor");
-			} catch (Exception e) {
-				return false;
-			}
-		}
-
-		@Override
-		public boolean equals(Object obj) {
-			if (this == obj) return true;
-			if (obj == null || getClass() != obj.getClass()) return false;
-			CodeCompareEditorInput that = (CodeCompareEditorInput) obj;
-			return uniqueId.equals(that.uniqueId);
-		}
-
-		@Override
-		public int hashCode() {
-			return uniqueId.hashCode();
-		}
-
-		@Override
-		public String getName() {
-			// Return unique name for each instance to prevent caching issues
-			return title + " [" + uniqueId.substring(0, 8) + "]";
-		}
-	}
-
-	private class AddResourceByPathFunction extends BrowserFunction {
-		public AddResourceByPathFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			if (arguments.length > 0 && arguments[0] instanceof String) {
-				String resourcePath = (String) arguments[0];
-
-				Display.getDefault().asyncExec(() -> {
-					try {
-						// Find the resource by path
-						IWorkspaceRoot root = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot();
-						IResource resource = root.findMember(resourcePath);
-
-						if (resource != null) {
-							// Skip projects
-							if (resource instanceof org.eclipse.core.resources.IProject) {
-								logger.debug("Cannot add project to resource list: " + resourcePath);
-								return;
-							}
-
-							if (resource instanceof IFile) {
-								IFile file = (IFile) resource;
-
-								// Create ChatTargetResourceItem for file
-								ChatTargetResourceItem resourceItem = new ChatTargetResourceItem(
-									file.getName(),
-									file.getProjectRelativePath().toString(),
-									file.getLocation().toString(),
-									file.getProject(),
-									ChatTargetResourceItem.ResourceType.FILE,
-									null, // No selection start
-									null  // No selection end
-								);
-
-								// Add to repository
-								ChatTargetResourceRepository.getInstance().addResource(resourceItem);
-								logger.debug("Added file resource from path: " + resourcePath);
-
-							} else if (resource instanceof org.eclipse.core.resources.IFolder) {
-								org.eclipse.core.resources.IFolder folder = (org.eclipse.core.resources.IFolder) resource;
-
-								// Create ChatTargetResourceItem for folder
-								ChatTargetResourceItem resourceItem = new ChatTargetResourceItem(
-									folder.getName(),
-									folder.getProjectRelativePath().toString(),
-									folder.getLocation().toString(),
-									folder.getProject(),
-									ChatTargetResourceItem.ResourceType.DIRECTORY,
-									null, // No selection start
-									null  // No selection end
-								);
-
-								// Add to repository
-								ChatTargetResourceRepository.getInstance().addResource(resourceItem);
-								logger.debug("Added folder resource from path: " + resourcePath);
-							} else {
-								logger.warn("Resource type not supported: " + resourcePath);
-							}
-						} else {
-							logger.warn("Resource not found: " + resourcePath);
-						}
-					} catch (Exception e) {
-						logger.error("Error adding resource by path: " + resourcePath, e);
-					}
-				});
-			}
-			return null;
-		}
-	}
-
-	private class OpenFileInEditorFunction extends BrowserFunction {
-		public OpenFileInEditorFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			if (arguments.length > 0 && arguments[0] instanceof String) {
-				String resourcePath = (String) arguments[0];
-
-				Display.getDefault().asyncExec(() -> {
-					try {
-						// Find the resource by path
-						IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
-						IResource resource = root.findMember(resourcePath);
-
-						if (resource != null) {
-							// Skip projects
-							if (resource instanceof org.eclipse.core.resources.IProject) {
-								logger.debug("Cannot open project in editor: " + resourcePath);
-								return;
-							}
-
-							if (resource instanceof IFile) {
-								IFile file = (IFile) resource;
-
-								// Open file in editor
-								IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-								IDE.openEditor(page, file);
-
-								logger.debug("Opened file in editor: " + resourcePath);
-							} else if (resource instanceof org.eclipse.core.resources.IFolder) {
-								logger.debug("Cannot open folder in editor, skipping: " + resourcePath);
-							} else {
-								logger.warn("Resource type not supported for editing: " + resourcePath);
-							}
-						} else {
-							logger.warn("Resource not found: " + resourcePath);
-						}
-					} catch (Exception e) {
-						logger.error("Error opening file in editor: " + resourcePath, e);
-					}
-				});
-			}
-			return null;
-		}
-	}
-
-	private class ClearChatKeepSessionFunction extends BrowserFunction {
-		public ClearChatKeepSessionFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			Display.getDefault().asyncExec(() -> {
-				try {
-					// Clear chat state but keep session ID
-					currentAiMessage = new StringBuilder();
-					turnId = null;
-
-					// Clear input field
-					if (inputArea != null && !inputArea.isDisposed()) {
-						inputArea.setText("");
-					}
-
-					// Clear browser chat content immediately
-					browser.execute("clearChat();");
-					browser.execute("showWelcomeMessage();");
-
-					// Reset connection status
-					onConnectionStatusChanged(false);
-
-					// Disconnect and wait before reconnecting with existing session
-					if (websocketManager != null) {
-						websocketManager.disconnect();
-						// Note: No clearSession() call - keep existing session ID
-						logger.info("WebSocket disconnected, will reconnect with existing session");
-					}
-
-					// Wait for disconnect to complete before reconnecting
-					Display.getDefault().timerExec(500, () -> {
-						if (websocketManager != null) {
-							websocketManager.connect();
-							logger.info("WebSocket reconnecting with existing session after chat clear");
-						}
-					});
-
-					logger.info("Chat cleared with existing session, reconnection scheduled");
-				} catch (Exception e) {
-					logger.error("Error clearing chat with keep session", e);
-				}
-			});
-			return null;
-		}
-	}
-
-	private class SendMessageFunction extends BrowserFunction {
-		public SendMessageFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			Display.getDefault().asyncExec(() -> {
-				try {
-					// Get message from SWT input area
-					String message = inputArea.getText().trim();
-					
-					if (!message.isEmpty() && isInputEnabled) {
-						// Clear SWT input area
-						inputArea.setText("");
-
-						// Handle the message
-						handleSendMessage(message);
-						logger.debug("Message sent from status area button: " + message);
-					}
-				} catch (Exception e) {
-					logger.error("Error sending message from status area button", e);
-				}
-			});
-			return null;
-		}
-	}
-
-	private class OpenSettingsFunction extends BrowserFunction {
-		public OpenSettingsFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			Display.getDefault().asyncExec(() -> {
-				try {
-					// Open DAVIS preference page
-					PreferencesUtil.createPreferenceDialogOn(
-						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-						"com.skax.davis.ui.preference.DavisPreferencePage",
-						null,
-						null
-					).open();
-					logger.debug("Settings dialog opened");
-				} catch (Exception e) {
-					logger.error("Error opening settings dialog", e);
-				}
-			});
-			return null;
-		}
-	}
-
-	private class RetryConnectionFunction extends BrowserFunction {
-		public RetryConnectionFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			Display.getDefault().asyncExec(() -> {
-				try {
-					if (websocketManager != null) {
-						// Reset reconnection attempts to allow retry
-						websocketManager.resetReconnectAttempts();
-
-						// Attempt connection
-						if (!websocketManager.isConnected()) {
-							websocketManager.connectManually();
-							logger.info("Manual reconnection attempt initiated from overlay");
-						} else {
-							// Already connected, hide overlay
-							this.getBrowser().execute("hideConnectionFailedOverlay();");
-							logger.info("Connection already established, hiding overlay");
-						}
-					}
-				} catch (Exception e) {
-					logger.error("Error during manual reconnection attempt", e);
-					// Show error in overlay
-					String errorMsg = "재연결에 실패했습니다. Agent 상태를 확인해주세요.";
-					this.getBrowser().execute("updateOverlayMessage('" + escapeForJavaScript(errorMsg) + "');");
-				}
-			});
-			return null;
-		}
-	}
-
-	private class OpenResourceManagementFunction extends BrowserFunction {
-		public OpenResourceManagementFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			Display.getDefault().asyncExec(() -> {
-				try {
-					// 웹 기반 리소스 관리 팝업을 브라우저에서 직접 열기
-					browser.execute("showResourcePopup();");
-				} catch (Exception e) {
-					logger.error("Error opening resource management popup", e);
-				}
-			});
-			return null;
-		}
-	}
-
-	private class GetResourceListFunction extends BrowserFunction {
-		public GetResourceListFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-		@Override
-		public Object function(Object[] arguments) {
-			try {
-				// JSON 형태로 리소스 목록 반환
-				ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
-				List<ChatTargetResourceItem> resources = repository.getAllResources();
-
-				StringBuilder jsonBuilder = new StringBuilder();
-				jsonBuilder.append("[");
-
-				for (int i = 0; i < resources.size(); i++) {
-					ChatTargetResourceItem item = resources.get(i);
-					if (i > 0) jsonBuilder.append(",");
-
-					jsonBuilder.append("{");
-					jsonBuilder.append("\"name\":\"").append(escapeJson(item.getName())).append("\",");
-					jsonBuilder.append("\"type\":\"").append(item.getType().toString()).append("\",");
-					jsonBuilder.append("\"relativePath\":\"").append(escapeJson(item.getRelativePath())).append("\",");
-					jsonBuilder.append("\"absolutePath\":\"").append(escapeJson(item.getAbsolutePath())).append("\",");
-					jsonBuilder.append("\"projectName\":\"").append(item.getProject() != null ? escapeJson(item.getProject().getName()) : "").append("\",");
-					jsonBuilder.append("\"selectionStart\":").append(item.getSelectionStart() != null ? item.getSelectionStart() : "null").append(",");
-					jsonBuilder.append("\"selectionEnd\":").append(item.getSelectionEnd() != null ? item.getSelectionEnd() : "null");
-					jsonBuilder.append("}");
-				}
-
-				jsonBuilder.append("]");
-				return jsonBuilder.toString();
-			} catch (Exception e) {
-				logger.error("Error getting resource list", e);
-				return "[]";
-			}
-		}
-	}
-
-	private class RemoveResourceFunction extends BrowserFunction {
-		public RemoveResourceFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-		@Override
-		public Object function(Object[] arguments) {
-			try {
-				if (arguments.length > 0 && arguments[0] instanceof String) {
-					String resourceJson = (String) arguments[0];
-					// 간단한 JSON 파싱 대신 absolutePath로 리소스 찾기
-					ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
-					List<ChatTargetResourceItem> resources = repository.getAllResources();
-
-					// JSON에서 absolutePath 추출
-					String absolutePath = extractJsonValue(resourceJson, "absolutePath");
-
-					for (ChatTargetResourceItem item : resources) {
-						if (item.getAbsolutePath().equals(absolutePath)) {
-							repository.removeResource(item);
-							logger.debug("Removed resource: {}", absolutePath);
-							return true;
-						}
-					}
-				}
-				return false;
-			} catch (Exception e) {
-				logger.error("Error removing resource", e);
-				return false;
-			}
-		}
-	}
-
-	private class ClearAllResourceListFunction extends BrowserFunction {
-		public ClearAllResourceListFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-		@Override
-		public Object function(Object[] arguments) {
-			try {
-				ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
-				repository.clearAllResources();
-				logger.debug("Cleared all resources");
-				return true;
-			} catch (Exception e) {
-				logger.error("Error clearing all resources", e);
-				return false;
-			}
-		}
-	}
-
-	private String escapeJson(String text) {
-		if (text == null) return "";
-		return text.replace("\\", "\\\\")
-				   .replace("\"", "\\\"")
-				   .replace("\n", "\\n")
-				   .replace("\r", "\\r")
-				   .replace("\t", "\\t");
-	}
-
 	private String extractJsonValue(String json, String key) {
 		String keyPattern = "\"" + key + "\":\"";
 		int startIndex = json.indexOf(keyPattern);
@@ -3595,48 +2557,6 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		return json.substring(startIndex, endIndex);
 	}
 
-	private class ConsoleLogFunction extends BrowserFunction {
-		public ConsoleLogFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-		@Override
-		public Object function(Object[] arguments) {
-			try {
-				if (arguments.length > 0) {
-					String level = "INFO";
-					String message = "";
-
-					if (arguments.length >= 2) {
-						level = arguments[0] != null ? arguments[0].toString() : "INFO";
-						message = arguments[1] != null ? arguments[1].toString() : "";
-					} else {
-						message = arguments[0] != null ? arguments[0].toString() : "";
-					}
-
-					// Eclipse 로거를 통해 출력
-					switch (level.toUpperCase()) {
-						case "ERROR":
-							logger.error("[Browser] {}", message);
-							break;
-						case "WARN":
-						case "WARNING":
-							logger.warn("[Browser] {}", message);
-							break;
-						case "DEBUG":
-							logger.debug("[Browser] {}", message);
-							break;
-						default:
-							logger.info("[Browser] {}", message);
-							break;
-					}
-				}
-				return null;
-			} catch (Exception e) {
-				logger.error("Error in console log function", e);
-				return null;
-			}
-		}
-	}
 
 
 	/*************************************************************************************
@@ -3725,7 +2645,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Cancel the scheduled cancel button timer
 	 */
-	private void cancelButtonTimerCancel() {
+	public void cancelButtonTimerCancel() {
 		// Mark timer as inactive first
 		this.cancelButtonTimerActive = false;
 
@@ -3761,7 +2681,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Hide cancel button from status area
 	 */
-	private void hideCancelButton() {
+	public void hideCancelButton() {
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("hideCancelButton();");
@@ -3772,138 +2692,15 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Browser function to handle cancel button click
 	 */
-	private class CancelStreamFunction extends BrowserFunction {
-		public CancelStreamFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			Display.getDefault().asyncExec(() -> {
-				try {
-					if (websocketManager != null && currentStreamId != null) {
-						logger.info("Cancelling stream: " + currentStreamId);
-						websocketManager.sendStreamCancel(currentStreamId);
-
-						// Cancel timer, hide cancel button immediately
-						cancelButtonTimerCancel();
-						hideCancelButton();
-
-						// Clear current stream
-						currentStreamId = null;
-					}
-				} catch (Exception e) {
-					logger.error("Error cancelling stream", e);
-				}
-			});
-			return null;
-		}
-	}
 
 	/**
 	 * Browser function to handle New File creation wizard
 	 */
-	private class ShowNewFileWizardFunction extends BrowserFunction {
-		public ShowNewFileWizardFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			if (arguments.length > 0 && arguments[0] instanceof String) {
-				String codeContent = (String) arguments[0];
-				String language = null;
-
-				// Check if language parameter is provided
-				if (arguments.length > 1 && arguments[1] instanceof String) {
-					language = (String) arguments[1];
-				}
-				final String langType = language;
-				Display.getDefault().asyncExec(() -> {
-					try {
-						// Get charset from current file if available, otherwise project charset
-						IFile currentFile = getCurrentFile();
-						String charset = getCharsetForFile(currentFile);
-
-						// Determine file extension from language or use .source as fallback
-						String extension = getExtensionFromLanguage(langType);
-
-						// 🆕 Java 파일이고 USE_NEW_CLASS_WIZARD가 true이면 New Class Wizard 사용
-						if (USE_NEW_CLASS_WIZARD && ".java".equals(extension)) {
-							showNewClassWizard(codeContent, charset);
-							return;
-						}
-
-						// 기존 방식: New File Wizard 사용
-						// Create a custom new file wizard that can access the created file
-						CustomNewFileWizard customWizard = new CustomNewFileWizard(codeContent, charset, extension);
-						customWizard.init(PlatformUI.getWorkbench(), new StructuredSelection());
-
-						WizardDialog dialog = new WizardDialog(
-							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-							customWizard
-						);
-
-						// Open the wizard dialog
-						if (dialog.open() == Window.OK) {
-							// Wait a moment for file creation to complete
-							try {
-								Thread.sleep(100);  // Short delay to ensure file creation
-							} catch (InterruptedException e) {
-								Thread.currentThread().interrupt();
-							}
-
-							IFile createdFile = customWizard.getCreatedFile();
-							logger.debug("Created file from wizard: {}", createdFile != null ? createdFile.getFullPath() : "null");
-
-							if (createdFile != null) {
-								// Refresh the file to ensure it exists
-								try {
-									createdFile.refreshLocal(IResource.DEPTH_ZERO, null);
-								} catch (CoreException e) {
-									logger.debug("Could not refresh file: {}", e.getMessage());
-								}
-
-								if (createdFile.exists()) {
-									// File was created and content was written successfully
-									logger.info("Successfully created new file with content: {}", createdFile.getFullPath());
-
-									// Open the file in editor (no success dialog, just open the file)
-									try {
-										IDE.openEditor(
-											PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage(),
-											createdFile
-										);
-									} catch (Exception e) {
-										logger.warn("Could not open created file in editor: {}", e.getMessage());
-									}
-								} else {
-									logger.warn("File was created by wizard but does not exist: {}", createdFile.getFullPath());
-									showFallbackDialog(codeContent);
-								}
-							} else {
-								logger.warn("CustomNewFileWizard did not return a created file");
-								showFallbackDialog(codeContent);
-							}
-						}
-					} catch (Exception e) {
-						logger.error("Error showing new file wizard", e);
-						MessageDialog.openError(
-							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-							"New File Wizard Error",
-							"Failed to open new file wizard: " + e.getMessage()
-						);
-					}
-				});
-			}
-			return null;
-		}
-	}
 
 	/**
 	 * Show fallback dialog when automatic file content writing fails
 	 */
-	private void showFallbackDialog(String codeContent) {
+	public void showFallbackDialog(String codeContent) {
 		// Fallback: copy to clipboard
 		Display display = Display.getCurrent();
 		if (display == null) display = Display.getDefault();
@@ -3927,7 +2724,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	 * Show New Class Wizard for Java files
 	 * (Used when USE_NEW_CLASS_WIZARD is true)
 	 */
-	private void showNewClassWizard(String codeContent, String charset) {
+	public void showNewClassWizard(String codeContent, String charset) {
 		logger.info("Opening New Class Wizard for Java file (USE_NEW_CLASS_WIZARD=true)");
 
 		try {
@@ -3949,7 +2746,8 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				codeContent,
 				charset,
 				className,
-				packageName
+				packageName,
+				this
 			);
 			classWizard.init(PlatformUI.getWorkbench(), selection);
 
@@ -3993,7 +2791,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Get file extension from language tag (simple mapping + .source fallback)
 	 */
-	private String getExtensionFromLanguage(String langType) {
+	public String getExtensionFromLanguage(String langType) {
 		if (langType == null || langType.trim().isEmpty()) {
 			logger.debug("No langType provided, using .source extension");
 			return ".source";
@@ -4131,7 +2929,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Extract package name from AI-generated Java code
 	 */
-	private String extractPackageNameFromCode(String code) {
+	String extractPackageNameFromCode(String code) {
 		if (code == null || code.trim().isEmpty()) {
 			return null;
 		}
@@ -4152,7 +2950,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Get current selection in workspace
 	 */
-	private IStructuredSelection getCurrentSelection() {
+	IStructuredSelection getCurrentSelection() {
 		try {
 			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
 			if (window != null) {
@@ -4169,358 +2967,19 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	}
 
 	/**
-	 * Custom New Class Wizard for creating Java classes with AI-generated content
+	 * Public method to show Custom New File Wizard
 	 */
-	private class CustomNewClassWizard extends Wizard {
-		private final String codeContent;
-		private final String charset;
-		private final String initialClassName;
-		private final String initialPackageName;
-
-		private NewClassWizardPage page;
-		private IStructuredSelection selection;
-		private IFile createdFile;
-
-		public CustomNewClassWizard(String codeContent, String charset,
-		                            String className, String packageName) {
-			this.codeContent = codeContent;
-			this.charset = charset;
-			this.initialClassName = className;
-			this.initialPackageName = packageName;
-
-			setWindowTitle("New Java Class");
-			setNeedsProgressMonitor(true);
-		}
-
-		public void init(IWorkbench workbench, IStructuredSelection selection) {
-			this.selection = selection;
-		}
-
-		@Override
-		public void addPages() {
-			page = new NewClassWizardPage();
-			page.init(selection);
-
-			// 초기 클래스명 설정
-			if (initialClassName != null && !initialClassName.isEmpty()) {
-				page.setTypeName(initialClassName, true);
-			}
-
-			// Package 설정 (가능한 경우)
-			if (initialPackageName != null && !initialPackageName.isEmpty()) {
-				try {
-					// Selection에서 Java project 찾기
-					IJavaProject javaProject = getJavaProjectFromSelection();
-					if (javaProject != null && javaProject.exists()) {
-						// Source folder 찾기
-						IPackageFragmentRoot sourceRoot = getSourceFolderFromSelection(javaProject);
-						if (sourceRoot != null) {
-							page.setPackageFragmentRoot(sourceRoot, true);
-
-							// Package fragment 설정
-							IPackageFragment pkg = sourceRoot.getPackageFragment(initialPackageName);
-							page.setPackageFragment(pkg, true);
-						}
-					}
-				} catch (Exception e) {
-					logger.debug("Could not set initial package: {}", e.getMessage());
-				}
-			}
-
-			addPage(page);
-		}
-
-		@Override
-		public boolean performFinish() {
-			try {
-				// CompilationUnit 생성
-				page.createType(new NullProgressMonitor());
-
-				// 생성된 Type 가져오기
-				IType createdType = page.getCreatedType();
-
-				if (createdType != null) {
-					ICompilationUnit cu = createdType.getCompilationUnit();
-
-					// AI 생성 코드로 내용 교체
-					replaceGeneratedContent(cu);
-
-					// IFile 가져오기
-					createdFile = (IFile) cu.getResource();
-					if (createdFile != null) {
-						createdFile.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
-					}
-
-					logger.info("Java class created: {}", createdFile != null ? createdFile.getFullPath() : "null");
-					return true;
-				}
-
-			} catch (CoreException e) {
-				logger.error("Failed to create Java class", e);
-				MessageDialog.openError(
-					getShell(),
-					"Create Class Failed",
-					"Could not create Java class: " + e.getMessage()
-				);
-			} catch (InterruptedException e) {
-				logger.error("Java class creation was interrupted", e);
-				Thread.currentThread().interrupt();
-			}
-
-			return false;
-		}
-
-		/**
-		 * Replace generated stub with AI-generated code
-		 */
-		private void replaceGeneratedContent(ICompilationUnit cu) {
-			try {
-				// AI 생성 코드로 전체 교체
-				cu.getBuffer().setContents(codeContent);
-
-				// Save
-				cu.save(new NullProgressMonitor(), false);
-
-				logger.debug("Replaced compilation unit content with AI-generated code");
-
-			} catch (JavaModelException e) {
-				logger.error("Failed to replace content", e);
-			}
-		}
-
-		public IFile getCreatedFile() {
-			return createdFile;
-		}
-
-		/**
-		 * Get Java project from selection
-		 */
-		private IJavaProject getJavaProjectFromSelection() {
-			if (selection == null || selection.isEmpty()) {
-				return null;
-			}
-
-			Object firstElement = selection.getFirstElement();
-
-			// IResource에서 project 추출
-			if (firstElement instanceof IResource) {
-				IProject project = ((IResource) firstElement).getProject();
-				return JavaCore.create(project);
-			}
-
-			// IJavaProject 직접 반환
-			if (firstElement instanceof IJavaProject) {
-				return (IJavaProject) firstElement;
-			}
-
-			return null;
-		}
-
-		/**
-		 * Get source folder from selection or project
-		 */
-		private IPackageFragmentRoot getSourceFolderFromSelection(IJavaProject javaProject) {
-			try {
-				// Selection에서 먼저 찾기
-				if (selection != null && !selection.isEmpty()) {
-					Object firstElement = selection.getFirstElement();
-					if (firstElement instanceof IPackageFragmentRoot) {
-						IPackageFragmentRoot root = (IPackageFragmentRoot) firstElement;
-						if (root.getKind() == IPackageFragmentRoot.K_SOURCE) {
-							return root;
-						}
-					}
-				}
-
-				// 프로젝트의 첫 번째 source folder 반환
-				IPackageFragmentRoot[] roots = javaProject.getPackageFragmentRoots();
-				for (IPackageFragmentRoot root : roots) {
-					if (root.getKind() == IPackageFragmentRoot.K_SOURCE) {
-						return root;
-					}
-				}
-			} catch (JavaModelException e) {
-				logger.debug("Could not get source folder: {}", e.getMessage());
-			}
-
-			return null;
-		}
-	}
-
-	/**
-	 * Custom New File Wizard that automatically writes content to the created file
-	 */
-	private class CustomNewFileWizard extends BasicNewFileResourceWizard {
-		private final String codeContent;
-		private final String charset;
-		private final String extension;
-		private IFile createdFile;
-
-		public CustomNewFileWizard(String codeContent, String charset, String extension) {
-			this.codeContent = codeContent;
-			this.charset = charset;
-			this.extension = extension;
-		}
-
-		@Override
-		public void addPages() {
-			super.addPages();
-
-			// Set default filename with appropriate extension based on code content
-			try {
-				java.lang.reflect.Field mainPageField = BasicNewFileResourceWizard.class.getDeclaredField("mainPage");
-				mainPageField.setAccessible(true);
-				Object mainPage = mainPageField.get(this);
-
-				if (mainPage != null) {
-					// Use extension determined from language tag (or .source fallback)
-					String defaultFileName = "NewFile" + this.extension;
-
-					// Set the default filename
-					java.lang.reflect.Method setFileNameMethod = mainPage.getClass().getMethod("setFileName", String.class);
-					setFileNameMethod.invoke(mainPage, defaultFileName);
-
-					logger.debug("Set default filename with extension from language: {}", defaultFileName);
-
-					// Schedule text selection after the page is shown
-					Display.getDefault().asyncExec(() -> {
-						try {
-							selectFileNameText(mainPage, "NewFile");
-						} catch (Exception e) {
-							logger.debug("Could not select filename text: {}", e.getMessage());
-						}
-					});
-				}
-			} catch (Exception e) {
-				logger.debug("Could not set default filename: {}", e.getMessage());
-			}
-		}
-
-		/**
-		 * Select the filename part (without extension) in the text field
-		 */
-		private void selectFileNameText(Object mainPage, String baseFileName) throws Exception {
-			// Access the filename text widget
-			java.lang.reflect.Field resourceGroupField = mainPage.getClass().getDeclaredField("resourceGroup");
-			resourceGroupField.setAccessible(true);
-			Object resourceGroup = resourceGroupField.get(mainPage);
-
-			if (resourceGroup != null) {
-				// Get the text widget from resource group
-				java.lang.reflect.Method getTextMethod = resourceGroup.getClass().getMethod("getText");
-				Object textWidget = getTextMethod.invoke(resourceGroup);
-
-				if (textWidget instanceof org.eclipse.swt.widgets.Text) {
-					org.eclipse.swt.widgets.Text text = (org.eclipse.swt.widgets.Text) textWidget;
-
-					// Select only the filename part (excluding extension)
-					text.setSelection(0, baseFileName.length());
-					text.setFocus();
-
-					logger.debug("Selected filename text: {}", baseFileName);
-				}
-			}
-		}
-
-		@Override
-		public boolean performFinish() {
-			boolean result = super.performFinish();
-			if (result) {
-				// Try to get the created file and write content to it
-				try {
-					// Access the main page to get the created file
-					java.lang.reflect.Field mainPageField = BasicNewFileResourceWizard.class.getDeclaredField("mainPage");
-					mainPageField.setAccessible(true);
-					Object mainPage = mainPageField.get(this);
-
-					if (mainPage != null && mainPage instanceof org.eclipse.ui.dialogs.WizardNewFileCreationPage) {
-						org.eclipse.ui.dialogs.WizardNewFileCreationPage page = (org.eclipse.ui.dialogs.WizardNewFileCreationPage) mainPage;
-
-						// Try multiple methods to get the created file
-						createdFile = tryGetCreatedFile(page);
-
-						if (createdFile != null) {
-							// Write content to the file
-							if (codeContent != null && !codeContent.trim().isEmpty()) {
-								ByteArrayInputStream inputStream = new ByteArrayInputStream(
-									codeContent.getBytes(Charset.forName(charset))
-								);
-
-								if (createdFile.exists()) {
-									createdFile.setContents(inputStream, true, true, null);
-								} else {
-									createdFile.create(inputStream, true, null);
-								}
-
-								// Set the file's charset to match what we used for encoding
-								try {
-									createdFile.setCharset(charset, null);
-									logger.debug("Set charset {} for newly created file: {}", charset, createdFile.getFullPath());
-								} catch (CoreException e) {
-									logger.debug("Could not set charset for file, will use project default: {}", e.getMessage());
-								}
-							}
-						}
-					}
-				} catch (Exception e) {
-					// If reflection fails, try alternative method or just continue
-					Logger logger = LoggerFactory.getLogger(CustomNewFileWizard.class);
-					logger.debug("Could not write content to file via reflection: {}", e.getMessage());
-				}
-			}
-			return result;
-		}
-
-		/**
-		 * Try multiple methods to get the created file from WizardNewFileCreationPage
-		 */
-		private IFile tryGetCreatedFile(org.eclipse.ui.dialogs.WizardNewFileCreationPage page) {
-			// Method 1: Try to construct file path manually (most reliable)
-			try {
-				// Get container path and filename from the page
-				org.eclipse.core.runtime.IPath containerPath = page.getContainerFullPath();
-				String fileName = page.getFileName();
-
-				if (containerPath != null && fileName != null) {
-					IPath filePath = containerPath.append(fileName);
-					IFile file = ResourcesPlugin.getWorkspace().getRoot().getFile(filePath);
-
-					if (file != null) {
-						logger.debug("Constructed file path: {}", file.getFullPath());
-						return file;
-					}
-				}
-			} catch (Exception e) {
-				logger.debug("Could not construct file path: {}", e.getMessage());
-			}
-
-			// Method 2: Try to access internal file handle field
-			try {
-				java.lang.reflect.Field fileField = org.eclipse.ui.dialogs.WizardNewFileCreationPage.class.getDeclaredField("newFileHandle");
-				fileField.setAccessible(true);
-				Object fileHandle = fileField.get(page);
-
-				if (fileHandle instanceof IFile) {
-					logger.debug("Got file via newFileHandle field: {}", ((IFile) fileHandle).getFullPath());
-					return (IFile) fileHandle;
-				}
-			} catch (Exception e) {
-				logger.debug("Could not access newFileHandle field: {}", e.getMessage());
-			}
-
-			logger.warn("Could not get created file from WizardNewFileCreationPage using any method");
-			return null;
-		}
-
-		public IFile getCreatedFile() {
-			return createdFile;
-		}
+	public void showCustomNewFileWizard(String codeContent, String charset, String extension) {
+		CustomNewFileWizard wizard = new CustomNewFileWizard(codeContent, charset, extension, this);
+		wizard.init(PlatformUI.getWorkbench(), getCurrentSelection());
+		WizardDialog dialog = new WizardDialog(PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(), wizard);
+		dialog.open();
 	}
 
 	/**
 	 * Get the best charset for a given file, with proper fallback hierarchy
 	 */
-	private String getCharsetForFile(IFile file) {
+	public String getCharsetForFile(IFile file) {
 		if (file != null) {
 			try {
 				// 1st priority: file's own charset
@@ -4574,7 +3033,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Get the current file from active editor
 	 */
-	private IFile getCurrentFile() {
+	public IFile getCurrentFile() {
 		try {
 			IWorkbenchPage activePage = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
 			if (activePage != null) {
@@ -4632,330 +3091,9 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		}
 	}
 	
-	private void testView() {
 
-		hideWelcomeMessage();
-		
-		/***************************************************
-		 * 자동 전달 메시지 테스트 (NEW SPEC)
-		 ***************************************************/
-
-		// stream_start test
-		String streamStartMessage = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_start\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.962724+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"message\": \"stream started\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamStartMessage);
-
-		try {
-			Thread.sleep(500);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-
-		// stream_chunk test 1
-		String streamChunkMessage1 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n# planner agent started\\n\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage1);
-
-		
-		String toolCallMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"tool_call\",\"message\":\"file_search 실행 중...\",\"toolName\":\"file_search\",\"toolArgs\":{\"query\":\"BubbleSort.java\",\"max_results\":5},\"toolCallId\":\"ba9d849a-0a71-4dfa-ae6a-f3aa1cff4985\"},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:02:29.049032+00:00\"}";
-		this.websocketManager.testMessage(toolCallMsg);
-		
-		
-		try {
-			Thread.sleep(1000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-		
-		
-		String toolResultMsg = "{\"kind\":\"chat\",\"action\":\"stream_chunk\",\"replyTo\":\"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\"data\":{\"messageType\":\"tool_result\",\"message\":\"file_search completed\",\"toolName\":\"file_search\",\"result\":{\"content\":[\"검색 결과가 없습니다.\"]},\"toolCallId\":\"ba9d849a-0a71-4dfa-ae6a-f3aa1cff4985\",\"success\":true,\"error\":null},\"streamId\":\"3010c5d7841c462996691990c86d7128\",\"timestamp\":\"2025-10-01T02:02:29.051824+00:00\"}";
-		this.websocketManager.testMessage(toolResultMsg);
-		
-		
-		try {
-			Thread.sleep(1000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-		
-		
-		// stream_chunk test msg1
-		String streamChunkMessage_msg0 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n일단 하나 보시고,\\n\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage_msg0);
-		
-		
-		// stream_chunk test codeblock1
-		String streamChunkMessage_codeblock1 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n```java\\npublic class TestCode {\\n private final int GO = 1; \\n}\\n ```\\n\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage_codeblock1);
-		
-		try {
-			Thread.sleep(1000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-		
-		// stream_chunk test code1
-		String streamChunkMessage_code1 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n코드 가이드 1\\n\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage_code1);
-
-		
-		
-		
-		// agent_task_start test
-		String agentTaskStartMessage = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
-		"  \"timestamp\": \"2025-09-22T10:00:16.706540+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"agent_task_start\",\n" +
-		"    \"message\": \"코드 분석 작업을 시작합니다...\",\n" +
-		"    \"agentName\": \"code_analyzer\",\n" +
-		"    \"taskDescription\": \"Java 소스코드 구조 분석 및 의존성 파악\",\n" +
-		"    \"taskId\": \"task-3f9b9ea26ae5437a93ce61457cab654b\",\n" +
-		"    \"taskParams\": {\n" +
-		"      \"target_path\": \"src/main/java/nexbank/xyz\",\n" +
-		"      \"analysis_depth\": \"deep\"\n" +
-		"    }\n" +
-		"  }\n" +
-		"}";
-		this.websocketManager.testMessage(agentTaskStartMessage);
-
-		
-		try {
-			Thread.sleep(1000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-		
-		// agent_task_end test
-		String agentTaskEndMessage = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
-		"  \"timestamp\": \"2025-09-22T10:00:18.450320+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"agent_task_end\",\n" +
-		"    \"message\": \"코드 분석 작업이 완료되었습니다.\",\n" +
-		"    \"agentName\": \"code_analyzer\",\n" +
-		"    \"taskId\": \"task-3f9b9ea26ae5437a93ce61457cab654b\",\n" +
-		"    \"result\": {\n" +
-		"      \"analyzed_files\": 15,\n" +
-		"      \"dependencies_found\": 8,\n" +
-		"      \"issues_detected\": 2\n" +
-		"    },\n" +
-		"    \"success\": true,\n" +
-		"    \"error\": \"\",\n" +
-		"    \"duration\": 1.743\n" +
-		"  }\n" +
-		"}";
-		this.websocketManager.testMessage(agentTaskEndMessage);
-
-		//code_diff type test (new spec)
-		String newCodeDiffMessage1 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
-		"  \"timestamp\": \"2025-09-22T10:00:19.120450+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"code_diff\",\n" +
-		"    \"message\": \"소스코드가 수정되었습니다.\",\n" +
-		"    \"filePath\": \"test/src/main/java/nexbank/xyz/xyzac/FUBranchManager.java\",\n" +
-		"    \"modifiedCode\": \"public class FUBranchManager {\\n    private String branchCode;\\n    private Logger logger;\\n    \\n    public void process() {\\n        logger.info(\\\"Processing branch: \\\" + branchCode);\\n        // new implementation\\n    }\\n}\",\n" +
-		"    \"originalCode\": \"public class FUBranchManager {\\n    private String branchCode;\\n    \\n    public void process() {\\n        // old implementation\\n    }\\n}\",\n" +
-		"    \"diff\": \"@@ -1,6 +1,8 @@\\n public class FUBranchManager {\\n     private String branchCode;\\n+    private Logger logger;\\n     \\n     public void process() {\\n-        // old implementation\\n+        logger.info(\\\\\\\"Processing branch: \\\\\\\" + branchCode);\\n+        // new implementation\\n     }\\n }\"\n" +
-		"  }\n" +
-		"}";
-		this.websocketManager.testMessage(newCodeDiffMessage1);
-
-		
-		// stream_chunk test code2
-		String streamChunkMessage_code2 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n코드 가이드 2\\n\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage_code2);
-		
-		//code_diff type test 2 (new spec)
-		String newCodeDiffMessage2 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
-		"  \"timestamp\": \"2025-01-27T12:01:00Z\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"code_diff\",\n" +
-		"    \"message\": \"CSS 파일이 수정되었습니다.\",\n" +
-		"    \"filePath\": \"test\\\\css\\\\dark2.min.css\",\n" +
-		"    \"modifiedCode\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\"\n" +
-		"  }\n" +
-		"}";
-		this.websocketManager.testMessage(newCodeDiffMessage2);
-		
-		
-		// stream_chunk test msg1
-		String streamChunkMessage_msg1 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n코드를 리뷰하세요...\\n\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage_msg1);
-		
-		
-		// stream_chunk test codeblock2
-		String streamChunkMessage_codeblock2 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n```java\\nimport java.util.HashMap;\\n\\npublic class SuggestCode extends HashMap {\\n public final boolean FLAG = true;\\n }\\n ```\\n\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage_codeblock2);
-		
-		
-		// stream_chunk test msg2
-		String streamChunkMessage_msg2 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n이제 끝납니다....\\n\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage_msg2);
-		
-		
-		// stream_chunk test 2
-		String streamChunkMessage2 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:15.453027+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"🤖 워크플로우 실행 완료\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamChunkMessage2);
-
-		try {
-			Thread.sleep(500);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-
-		// stream_end test
-		String streamEndMessage = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_end\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"timestamp\": \"2025-09-30T06:22:15.453696+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"message\": \"done\"\n" +
-		"  },\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
-		"}";
-		this.websocketManager.testMessage(streamEndMessage);
-
-		/************
-		
-		try {
-			Thread.sleep(2000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-
-		// error type test (NEW SPEC)
-		String errorMessage = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"error\",\n" +
-		"  \"data\": {\n" +
-		"    \"code\": \"BAD_REQUEST\",\n" +
-		"    \"message\": \"테스트 에러가 발생했습니다. 요청을 다시 확인해주세요.\",\n" +
-		"    \"details\": {\n" +
-		"      \"errorType\": \"TEST_ERROR\",\n" +
-		"      \"stackTrace\": \"Test error for demonstration\",\n" +
-		"      \"timestamp\": \"2025-09-22T09:58:41.913617+00:00\"\n" +
-		"    }\n" +
-		"  }\n" +
-		"}";
-		this.websocketManager.testMessage(errorMessage);
-
-		**************/
-
-	}
-
+	
+	
 	/**
 	 * Initialize test chat sessions (temporary hardcoded data for testing)
 	 */
@@ -4975,90 +3113,10 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	/**
 	 * Browser function to get chat history
 	 */
-	private class GetChatHistoryFunction extends BrowserFunction {
-		public GetChatHistoryFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			logger.info("★★★ GetChatHistoryFunction called, chatSessions.size() = {}", chatSessions.size());
-
-			try {
-				// Build JSON array of chat sessions
-				StringBuilder json = new StringBuilder("[");
-				for (int i = 0; i < chatSessions.size(); i++) {
-					ChatSession session = chatSessions.get(i);
-					if (i > 0) {
-						json.append(",");
-					}
-					json.append("{");
-					json.append("\"id\":\"").append(escapeJson(session.getId())).append("\",");
-					json.append("\"title\":\"").append(escapeJson(session.getTitle())).append("\",");
-					json.append("\"timestamp\":").append(session.getTimestamp());
-					json.append("}");
-				}
-				json.append("]");
-
-				logger.info("★★★ Returning chat history JSON: {}", json.toString());
-				return json.toString();
-
-			} catch (Exception e) {
-				logger.error("★★★ Error getting chat history", e);
-				return "[]";
-			}
-		}
-
-		private String escapeJson(String str) {
-			if (str == null) {
-				return "";
-			}
-			return str.replace("\\", "\\\\")
-					  .replace("\"", "\\\"")
-					  .replace("\n", "\\n")
-					  .replace("\r", "\\r")
-					  .replace("\t", "\\t");
-		}
-	}
 
 	/**
 	 * Browser function to load a specific chat session
 	 */
-	private class LoadChatSessionFunction extends BrowserFunction {
-		public LoadChatSessionFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			if (arguments.length > 0 && arguments[0] instanceof String) {
-				String sessionId = (String) arguments[0];
-				logger.debug("LoadChatSessionFunction called with sessionId: {}", sessionId);
-
-				// Find the session
-				ChatSession foundSession = null;
-				for (ChatSession session : chatSessions) {
-					if (session.getId().equals(sessionId)) {
-						foundSession = session;
-						break;
-					}
-				}
-
-				if (foundSession != null) {
-					logger.info("Loading chat session: {} ({})", foundSession.getTitle(), sessionId);
-					// TODO: Implement actual session loading logic here
-					// For now, just return success
-					return "Session loaded: " + foundSession.getTitle();
-				} else {
-					logger.warn("Chat session not found: {}", sessionId);
-					return "Session not found";
-				}
-			}
-
-			logger.warn("Invalid arguments for LoadChatSessionFunction");
-			return "Invalid session ID";
-		}
-	}
 
 	/**
 	 * Chat session data structure

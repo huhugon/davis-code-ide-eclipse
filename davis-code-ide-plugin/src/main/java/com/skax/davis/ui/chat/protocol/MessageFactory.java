@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.skax.davis.ui.chat.util.EditorInfoExtractor;
+import com.skax.davis.util.EditorInfoExtractor;
 
 /**
  * Factory for WebSocket message serialization/deserialization

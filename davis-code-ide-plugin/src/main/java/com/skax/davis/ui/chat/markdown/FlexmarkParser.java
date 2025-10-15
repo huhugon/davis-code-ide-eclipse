@@ -1,4 +1,4 @@
-package com.skax.davis.ui.chat.util;
+package com.skax.davis.ui.chat.markdown;
 
 import java.util.Arrays;
 import java.util.regex.Pattern;
@@ -21,10 +21,42 @@ public class FlexmarkParser {
     private static final String MARKER_PREFIX = "XMARKERX";
     private static final String MARKER_SUFFIX = "XENDX";
 
+    // Cached Pattern instances for performance
+    private static final Pattern AGENT_TASK_PATTERN = Pattern.compile(
+        Pattern.quote(MARKER_PREFIX) + "AGENT_TASK:(.*?)" + Pattern.quote(MARKER_SUFFIX)
+    );
+    private static final Pattern TOOL_PATTERN = Pattern.compile(
+        Pattern.quote(MARKER_PREFIX) + "TOOL:(.*?)" + Pattern.quote(MARKER_SUFFIX)
+    );
+    private static final Pattern CODE_DIFF_PATTERN = Pattern.compile(
+        Pattern.quote(MARKER_PREFIX) + "CODE_DIFF:(.*?)" + Pattern.quote(MARKER_SUFFIX)
+    );
+    private static final Pattern TEMP_MARKER_PATTERN = Pattern.compile(
+        Pattern.quote(MARKER_PREFIX) + "(AGENT_TASK|TOOL|CODE_DIFF):(.*?)" + Pattern.quote(MARKER_SUFFIX)
+    );
+    private static final Pattern TEMP_MARKER_RESTORE_PATTERN = Pattern.compile(
+        "&lt;!##TEMP_MARKER##(AGENT_TASK|TOOL|CODE_DIFF)##(.*?)##&gt;"
+    );
+
     private final Parser parser;
     private final HtmlRenderer renderer;
 
-    public FlexmarkParser() {
+    /**
+     * Singleton holder pattern - thread-safe and lazy initialization
+     */
+    private static class Holder {
+        private static final FlexmarkParser INSTANCE = new FlexmarkParser();
+    }
+
+    /**
+     * Get the singleton instance of FlexmarkParser
+     * @return the singleton instance
+     */
+    public static FlexmarkParser getInstance() {
+        return Holder.INSTANCE;
+    }
+
+    private FlexmarkParser() {
         MutableDataSet options = new MutableDataSet();
 
         // Configure flexmark extensions
@@ -58,11 +90,6 @@ public class FlexmarkParser {
         }
 
         try {
-            // Remove <think> tags that can interfere with markdown parsing
-            // These tags trigger HTML block mode in Flexmark which breaks code fence parsing
-            //markdownText = markdownText.replaceAll("<think>\\s*</think>", "");
-            //markdownText = markdownText.replaceAll("<think>\\s*\n\\s*</think>", "");
-
             Document document = parser.parse(markdownText);
             String html = renderer.render(document);
 
@@ -76,8 +103,7 @@ public class FlexmarkParser {
             return html;
         } catch (Exception e) {
             // Fallback to escaped plain text if parsing fails
-            logger.warn("FlexmarkParser error: " + e.getMessage());
-            e.printStackTrace();
+            logger.error("FlexmarkParser error", e);
             return "<p>" + escapeHtml(markdownText) + "</p>";
         }
     }
@@ -138,20 +164,16 @@ public class FlexmarkParser {
         // This ensures markers outside code blocks are preserved as HTML comments
         String incompletWithMarkers = incompletePart;
 
-        // Temporarily replace markers with a safe placeholder before escaping
-        incompletWithMarkers = incompletWithMarkers.replaceAll(
-            Pattern.quote(MARKER_PREFIX) + "(AGENT_TASK|TOOL|CODE_DIFF):(.*?)" + Pattern.quote(MARKER_SUFFIX),
-            "<!##TEMP_MARKER##$1##$2##>"
-        );
+        // Temporarily replace markers with a safe placeholder before escaping (use cached Pattern)
+        incompletWithMarkers = TEMP_MARKER_PATTERN.matcher(incompletWithMarkers)
+            .replaceAll("<!##TEMP_MARKER##$1##$2##>");
 
         // Escape HTML
         String escapedIncomplete = escapeHtml(incompletWithMarkers);
 
-        // Restore temporary markers to HTML comments
-        escapedIncomplete = escapedIncomplete.replaceAll(
-            "&lt;!##TEMP_MARKER##(AGENT_TASK|TOOL|CODE_DIFF)##(.*?)##&gt;",
-            "<!--$1:$2-->"
-        );
+        // Restore temporary markers to HTML comments (use cached Pattern)
+        escapedIncomplete = TEMP_MARKER_RESTORE_PATTERN.matcher(escapedIncomplete)
+            .replaceAll("<!--$1:$2-->");
 
         // Handle incomplete part as pre-formatted text with a visual indicator
         String incompleteHtml = "<div class=\"incomplete-code-block\">" +
@@ -171,23 +193,10 @@ public class FlexmarkParser {
      * @return HTML content with HTML comment markers
      */
     private String restoreMarkers(String html) {
-        // Restore AGENT_TASK markers
-        html = html.replaceAll(
-            Pattern.quote(MARKER_PREFIX) + "AGENT_TASK:(.*?)" + Pattern.quote(MARKER_SUFFIX),
-            "<!--AGENT_TASK:$1-->"
-        );
-
-        // Restore TOOL markers
-        html = html.replaceAll(
-            Pattern.quote(MARKER_PREFIX) + "TOOL:(.*?)" + Pattern.quote(MARKER_SUFFIX),
-            "<!--TOOL:$1-->"
-        );
-
-        // Restore CODE_DIFF markers
-        html = html.replaceAll(
-            Pattern.quote(MARKER_PREFIX) + "CODE_DIFF:(.*?)" + Pattern.quote(MARKER_SUFFIX),
-            "<!--CODE_DIFF:$1-->"
-        );
+        // Use cached Pattern instances for performance
+        html = AGENT_TASK_PATTERN.matcher(html).replaceAll("<!--AGENT_TASK:$1-->");
+        html = TOOL_PATTERN.matcher(html).replaceAll("<!--TOOL:$1-->");
+        html = CODE_DIFF_PATTERN.matcher(html).replaceAll("<!--CODE_DIFF:$1-->");
 
         logger.debug("Markers restored in HTML output");
         return html;
