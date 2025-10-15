@@ -119,6 +119,11 @@ var renderCodeTimeout = null;
 var scrollTimeout = null;
 var lastProcessedMessageElement = null;
 
+// Auto-scroll control variables
+var autoScrollEnabled = true;  // 자동 스크롤 활성화 상태
+var userScrolling = false;     // 사용자가 스크롤 중인지 여부
+var programmaticScroll = false; // 프로그램에 의한 스크롤인지 여부
+
 function showStatus(message) {
     var content = document.getElementById('content');
     content.innerHTML = '<div class="status-message"><p>' + message + '</p></div>';
@@ -565,23 +570,56 @@ function addCodeActionButtons(pre) {
     codeBlock.appendChild(pre);
 }
 
+// Check if user is at the bottom of scroll
+function isScrolledToBottom() {
+    var content = document.getElementById('content');
+    if (!content) return true;
+
+    // 여유 범위: 하단에서 50px 이내면 "하단에 있다"고 판단
+    var threshold = 50;
+    var scrollPosition = content.scrollTop + content.clientHeight;
+    var scrollHeight = content.scrollHeight;
+
+    return scrollHeight - scrollPosition <= threshold;
+}
+
 // Smooth scroll with RAF for better performance
 function smoothScrollToBottom() {
+    // 자동 스크롤이 비활성화되어 있으면 스크롤하지 않음
+    if (!autoScrollEnabled) {
+        return;
+    }
+
     var content = document.getElementById('content');
     if (content) {
+        programmaticScroll = true; // 프로그램에 의한 스크롤 시작
         requestAnimationFrame(function() {
             content.scrollTop = content.scrollHeight;
+            // 스크롤 완료 후 플래그 해제
+            setTimeout(function() {
+                programmaticScroll = false;
+            }, 100);
         });
     }
 }
 
 // Smooth scroll with Double RAF for render completion guarantee
 function smoothScrollAfterRender() {
+    // 자동 스크롤이 비활성화되어 있으면 스크롤하지 않음
+    if (!autoScrollEnabled) {
+        return;
+    }
+
     var content = document.getElementById('content');
     if (content) {
+        programmaticScroll = true; // 프로그램에 의한 스크롤 시작
         requestAnimationFrame(function() {
             requestAnimationFrame(function() {
                 content.scrollTop = content.scrollHeight;
+                // 스크롤 완료 후 플래그 해제
+                setTimeout(function() {
+                    programmaticScroll = false;
+                }, 100);
             });
         });
     }
@@ -1160,6 +1198,81 @@ document.addEventListener('DOMContentLoaded', function() {
         console.error('Failed to load initial resources for button state:', error);
         currentResources = [];
         updateFileButtonState();
+    }
+
+    // Add scroll event listener to detect user manual scrolling
+    var content = document.getElementById('content');
+    if (content) {
+        var scrollDebounceTimer = null;
+        var lastScrollTop = 0;
+
+        // 스크롤 위치 체크 함수
+        function checkScrollPosition() {
+            // 사용자가 맨 아래로 스크롤했는지 확인
+            if (isScrolledToBottom()) {
+                // 맨 아래에 있으면 자동 스크롤 재개
+                if (!autoScrollEnabled) {
+                    autoScrollEnabled = true;
+                    console.debug('Auto-scroll re-enabled (user scrolled to bottom)');
+                }
+            } else {
+                // 맨 아래가 아니면 자동 스크롤 중지
+                if (autoScrollEnabled) {
+                    autoScrollEnabled = false;
+                    console.debug('Auto-scroll disabled (user scrolled up)');
+                }
+            }
+        }
+
+        // scroll 이벤트: 모든 스크롤 방식 (휠, 스크롤바, 키보드 등)
+        content.addEventListener('scroll', function() {
+            // 프로그램에 의한 스크롤이면 무시
+            if (programmaticScroll) {
+                return;
+            }
+
+            var currentScrollTop = content.scrollTop;
+
+            // 위로 스크롤 감지 (이전 위치보다 작으면 위로 스크롤)
+            if (currentScrollTop < lastScrollTop) {
+                // 위로 스크롤 중 - 자동 스크롤 즉시 중지
+                if (autoScrollEnabled) {
+                    autoScrollEnabled = false;
+                    console.debug('Auto-scroll disabled immediately (scrolled up)');
+                }
+            }
+
+            // 현재 위치 저장
+            lastScrollTop = currentScrollTop;
+
+            // 스크롤 중임을 표시
+            userScrolling = true;
+
+            // Debounce: 스크롤이 멈춘 후 150ms 후에 위치 재확인
+            if (scrollDebounceTimer) {
+                clearTimeout(scrollDebounceTimer);
+            }
+
+            scrollDebounceTimer = setTimeout(function() {
+                userScrolling = false;
+                checkScrollPosition();
+            }, 150);
+        });
+
+        // wheel 이벤트: 마우스 휠 스크롤 즉시 감지
+        content.addEventListener('wheel', function(e) {
+            // 휠 방향 확인 (deltaY > 0: 아래로, deltaY < 0: 위로)
+            if (e.deltaY < 0) {
+                // 위로 스크롤 중 - 자동 스크롤 즉시 중지
+                if (autoScrollEnabled) {
+                    autoScrollEnabled = false;
+                    console.debug('Auto-scroll disabled immediately (wheel up)');
+                }
+            }
+            // 아래로 스크롤은 scroll 이벤트에서 처리 (debounce 적용)
+        });
+
+        console.debug('Scroll and wheel event listeners attached to content');
     }
 });
 
