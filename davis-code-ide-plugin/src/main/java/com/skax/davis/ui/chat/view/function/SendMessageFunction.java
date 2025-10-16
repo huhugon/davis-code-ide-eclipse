@@ -4,7 +4,7 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -15,9 +15,9 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class SendMessageFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(SendMessageFunction.class);
-	private final ChatView chatView;
+	private final ChatContentView chatView;
 
-	public SendMessageFunction(Browser browser, String name, ChatView chatView) {
+	public SendMessageFunction(Browser browser, String name, ChatContentView chatView) {
 		super(browser, name);
 		this.chatView = chatView;
 	}

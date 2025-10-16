@@ -27,7 +27,9 @@ import com.skax.davis.util.EditorInfoExtractor;
 public class ChatWebSocketManager {
 
 	private final boolean TRACE_DATA = true;	// flag 4 send/recv raw message logging
-	
+
+    // Legacy singleton instance for backward compatibility
+    @Deprecated
     private static ChatWebSocketManager instance = null;
 	private static ObjectMapper objectMapper = new ObjectMapper();
     private static String SERVER_URL_PREFIX = "ws://";
@@ -54,19 +56,40 @@ public class ChatWebSocketManager {
     private String pendingMessage = null;
     private boolean autoReconnectOnSend = true;
     private boolean isManualRetry = false;
-    
+
     private static final Logger logger = LoggerFactory.getLogger(ChatWebSocketManager.class);
 
+    /**
+     * Constructor for instance-based usage (recommended)
+     * @param chatSessionId unique identifier for this chat session
+     */
+    public ChatWebSocketManager(String chatSessionId) {
+        // Use chatSessionId as CSID
+        this.csid = chatSessionId;
+        logger.info("ChatWebSocketManager initialized for session: {}", csid);
+    }
+
+    /**
+     * Legacy constructor for backward compatibility
+     * @deprecated Use ChatWebSocketManagerRegistry.getOrCreate(chatSessionId) instead
+     */
+    @Deprecated
     private ChatWebSocketManager() {
         // Generate CSID once during plugin initialization
         csid = UUID.randomUUID().toString();
-        logger.info("ChatWebSocketManager initialized with persistent CSID: {}", csid);
+        logger.info("ChatWebSocketManager initialized with generated CSID: {} (legacy mode)", csid);
     }
-    
+
+    /**
+     * Legacy singleton accessor for backward compatibility
+     * @deprecated Use ChatWebSocketManagerRegistry.getOrCreate(chatSessionId) instead
+     */
+    @Deprecated
     public static synchronized ChatWebSocketManager getInstance() {
         if (instance == null) {
             instance = new ChatWebSocketManager();
         }
+        logger.warn("Using deprecated singleton getInstance(). Please use ChatWebSocketManagerRegistry instead.");
         return instance;
     }
 
@@ -78,11 +101,11 @@ public class ChatWebSocketManager {
         try {
             // Generate or reuse CSID for this plugin instance
             String currentCsid = getOrCreateCSID();
-            
+
             String prepServerUri = DavisPreferenceUtil.getRuntimeUri(currentCsid);
             if(prepServerUri == null) prepServerUri = "localhost:8000";
-            String serverUri = SERVER_URL_PREFIX = "ws://" + prepServerUri + SERVER_URL_SUFFIX;
-            
+            String serverUri = SERVER_URL_PREFIX + prepServerUri + SERVER_URL_SUFFIX;
+
             client = new WebSocketClient(new URI(serverUri + currentCsid)) {
                 @Override
                 public void onOpen(ServerHandshake handshake) {

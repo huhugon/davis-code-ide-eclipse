@@ -4,7 +4,7 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -15,9 +15,9 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class OpenResourceManagementFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(OpenResourceManagementFunction.class);
-	private final ChatView chatView;
+	private final ChatContentView chatView;
 
-	public OpenResourceManagementFunction(Browser browser, String name, ChatView chatView) {
+	public OpenResourceManagementFunction(Browser browser, String name, ChatContentView chatView) {
 		super(browser, name);
 		this.chatView = chatView;
 	}

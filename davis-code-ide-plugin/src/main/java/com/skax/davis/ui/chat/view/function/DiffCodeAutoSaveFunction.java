@@ -14,7 +14,7 @@ import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -26,9 +26,9 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class DiffCodeAutoSaveFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(DiffCodeAutoSaveFunction.class);
-	private final ChatView view;
+	private final ChatContentView view;
 
-	public DiffCodeAutoSaveFunction(Browser browser, String name, ChatView view) {
+	public DiffCodeAutoSaveFunction(Browser browser, String name, ChatContentView view) {
 		super(browser, name);
 		this.view = view;
 	}

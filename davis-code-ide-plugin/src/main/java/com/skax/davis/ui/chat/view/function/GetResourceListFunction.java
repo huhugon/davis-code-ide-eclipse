@@ -7,7 +7,7 @@ import org.eclipse.swt.browser.BrowserFunction;
 
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -18,9 +18,9 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class GetResourceListFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(GetResourceListFunction.class);
-	private final ChatView chatView;
+	private final ChatContentView chatView;
 
-	public GetResourceListFunction(Browser browser, String name, ChatView chatView) {
+	public GetResourceListFunction(Browser browser, String name, ChatContentView chatView) {
 		super(browser, name);
 		this.chatView = chatView;
 	}

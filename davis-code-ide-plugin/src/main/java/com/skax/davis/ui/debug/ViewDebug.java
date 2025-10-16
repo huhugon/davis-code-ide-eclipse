@@ -1,14 +1,14 @@
 package com.skax.davis.ui.debug;
 
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 
 public class ViewDebug {
 	
-	private ChatView chatView;
+	private ChatContentView chatView;
 	private ChatWebSocketManager websocketManager;
 	
-	public ViewDebug(ChatView chatView, ChatWebSocketManager websocketManager) {
+	public ViewDebug(ChatContentView chatView, ChatWebSocketManager websocketManager) {
 		this.chatView = chatView;
 		this.websocketManager = websocketManager;
 	}

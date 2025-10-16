@@ -10,7 +10,7 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.wizards.newresource.BasicNewFileResourceWizard;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -28,7 +28,7 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class CustomNewFileWizard extends BasicNewFileResourceWizard {
 	private static final Logger logger = LoggerFactory.getLogger(CustomNewFileWizard.class);
 
-	private final ChatView chatView;
+	private final ChatContentView chatView;
 	private final String codeContent;
 	private final String charset;
 	private final String extension;
@@ -42,7 +42,7 @@ public class CustomNewFileWizard extends BasicNewFileResourceWizard {
 	 * @param extension the file extension (e.g., ".java", ".py")
 	 * @param chatView the ChatView instance to access helper methods
 	 */
-	public CustomNewFileWizard(String codeContent, String charset, String extension, ChatView chatView) {
+	public CustomNewFileWizard(String codeContent, String charset, String extension, ChatContentView chatView) {
 		this.codeContent = codeContent;
 		this.charset = charset;
 		this.extension = extension;

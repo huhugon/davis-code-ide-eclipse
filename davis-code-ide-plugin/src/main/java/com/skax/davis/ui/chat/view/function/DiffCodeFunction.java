@@ -4,7 +4,7 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -14,9 +14,9 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class DiffCodeFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(DiffCodeFunction.class);
-	private final ChatView view;
+	private final ChatContentView view;
 
-	public DiffCodeFunction(Browser browser, String name, ChatView view) {
+	public DiffCodeFunction(Browser browser, String name, ChatContentView view) {
 		super(browser, name);
 		this.view = view;
 	}

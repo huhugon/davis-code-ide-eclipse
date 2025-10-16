@@ -11,7 +11,7 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.texteditor.ITextEditor;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -21,9 +21,9 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class InsertCodeFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(InsertCodeFunction.class);
-	private final ChatView view;
+	private final ChatContentView view;
 
-	public InsertCodeFunction(Browser browser, String name, ChatView view) {
+	public InsertCodeFunction(Browser browser, String name, ChatContentView view) {
 		super(browser, name);
 		this.view = view;
 	}

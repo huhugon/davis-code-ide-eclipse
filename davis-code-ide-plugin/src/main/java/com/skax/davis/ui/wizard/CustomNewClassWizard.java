@@ -18,7 +18,7 @@ import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.jface.wizard.Wizard;
 import org.eclipse.ui.IWorkbench;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -36,7 +36,7 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class CustomNewClassWizard extends Wizard {
 	private static final Logger logger = LoggerFactory.getLogger(CustomNewClassWizard.class);
 
-	private final ChatView chatView;
+	private final ChatContentView chatView;
 	private final String codeContent;
 	private final String charset;
 	private final String initialClassName;
@@ -56,7 +56,7 @@ public class CustomNewClassWizard extends Wizard {
 	 * @param chatView the ChatView instance to access helper methods
 	 */
 	public CustomNewClassWizard(String codeContent, String charset,
-	                            String className, String packageName, ChatView chatView) {
+	                            String className, String packageName, ChatContentView chatView) {
 		this.codeContent = codeContent;
 		this.charset = charset;
 		this.initialClassName = className;

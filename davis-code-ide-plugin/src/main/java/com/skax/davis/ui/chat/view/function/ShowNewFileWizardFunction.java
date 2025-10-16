@@ -8,7 +8,7 @@ import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.jface.dialogs.MessageDialog;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -20,9 +20,9 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class ShowNewFileWizardFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(ShowNewFileWizardFunction.class);
-	private final ChatView chatView;
+	private final ChatContentView chatView;
 
-	public ShowNewFileWizardFunction(Browser browser, String name, ChatView chatView) {
+	public ShowNewFileWizardFunction(Browser browser, String name, ChatContentView chatView) {
 		super(browser, name);
 		this.chatView = chatView;
 	}

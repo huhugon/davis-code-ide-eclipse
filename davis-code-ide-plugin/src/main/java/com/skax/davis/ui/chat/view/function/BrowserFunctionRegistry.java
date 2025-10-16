@@ -2,7 +2,7 @@ package com.skax.davis.ui.chat.view.function;
 
 import org.eclipse.swt.browser.Browser;
 
-import com.skax.davis.ui.chat.view.ChatView;
+import com.skax.davis.ui.chat.view.ChatContentView;
 
 /**
  * Registry for managing all BrowserFunction registrations.
@@ -12,12 +12,12 @@ import com.skax.davis.ui.chat.view.ChatView;
 public class BrowserFunctionRegistry {
 
 	/**
-	 * Registers all browser functions for the given browser and ChatView.
+	 * Registers all browser functions for the given browser and ChatContentView.
 	 *
 	 * @param browser the Browser widget to register functions with
-	 * @param view the ChatView instance that provides context and methods
+	 * @param view the ChatContentView instance that provides context and methods
 	 */
-	public static void register(Browser browser, ChatView view) {
+	public static void register(Browser browser, ChatContentView view) {
 		// Code operation functions
 		new CopyCodeFunction(browser, "davisCopyCode");
 		new InsertCodeFunction(browser, "davisInsertCode", view);

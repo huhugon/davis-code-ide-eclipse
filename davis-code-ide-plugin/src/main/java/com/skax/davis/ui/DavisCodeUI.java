@@ -4,6 +4,7 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -19,7 +20,12 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 	//private ChatServiceManager chatServiceManager;
 
+	// Legacy singleton manager - kept for backward compatibility
+	@Deprecated
 	private ChatWebSocketManager websocketManager;
+
+	// New registry for managing multiple WebSocket managers (one per tab)
+	private ChatWebSocketManagerRegistry websocketManagerRegistry;
 
 	private ResourceSelectionManager resourceSelectionManager;
 
@@ -47,6 +53,11 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 		// ResourceSelectionManager는 StartUp.earlyStartup()에서 자동으로 시작됨
 		this.resourceSelectionManager = ResourceSelectionManager.getInstance();
+
+		// Initialize new registry for managing multiple WebSocket connections
+		this.websocketManagerRegistry = ChatWebSocketManagerRegistry.getInstance();
+
+		// Legacy singleton manager - kept for backward compatibility
 		this.websocketManager = ChatWebSocketManager.getInstance();
 
 		// ChatView HTML 템플릿 캐시 초기화 (운영 모드에서만 실행됨)
@@ -56,6 +67,16 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	@Override
 	public void stop(BundleContext context) throws Exception {
 		logger.info("Shutting down DavisCode UI plugin...");
+
+		// Dispose all WebSocket managers
+		try {
+			if (this.websocketManagerRegistry != null) {
+				this.websocketManagerRegistry.disposeAll();
+				logger.info("✅ All WebSocket managers disposed");
+			}
+		} catch (Exception e) {
+			logger.error("❌ Failed to dispose WebSocket managers", e);
+		}
 
 		// ResourceSelectionManager 중지
 		try {
@@ -79,7 +100,20 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		}
 
 	}
-	
+
+	/**
+	 * Get the WebSocket manager registry for managing multiple connections
+	 * @return ChatWebSocketManagerRegistry instance
+	 */
+	public ChatWebSocketManagerRegistry getWebsocketManagerRegistry() {
+		return websocketManagerRegistry;
+	}
+
+	/**
+	 * Legacy method - kept for backward compatibility
+	 * @deprecated Use getWebsocketManagerRegistry() instead
+	 */
+	@Deprecated
 	public ChatWebSocketManager getWebsocketManager() {
 		return websocketManager;
 	}
