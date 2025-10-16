@@ -25,6 +25,7 @@ import org.eclipse.ui.part.ViewPart;
 
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.StringEscapeUtil;
 
 /**
  * ChatView is the main view container that manages multiple chat tabs.
@@ -629,23 +630,10 @@ public class ChatView extends ViewPart {
 			if (i > 0) {
 				json.append(",");
 			}
-			json.append("\"").append(escapeForJavaScript(messageHistory.get(i))).append("\"");
+			String escaped = StringEscapeUtil.escapeJson(messageHistory.get(i));
+			json.append("\"").append(escaped).append("\"");
 		}
 		json.append("]");
 		return json.toString();
-	}
-
-	/**
-	 * Escape string for JavaScript
-	 */
-	private String escapeForJavaScript(String str) {
-		if (str == null) {
-			return "";
-		}
-		return str.replace("\\", "\\\\")
-				.replace("\"", "\\\"")
-				.replace("\n", "\\n")
-				.replace("\r", "\\r")
-				.replace("\t", "\\t");
 	}
 }

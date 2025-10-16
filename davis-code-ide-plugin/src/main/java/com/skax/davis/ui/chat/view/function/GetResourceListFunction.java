@@ -10,6 +10,7 @@ import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.StringEscapeUtil;
 
 /**
  * BrowserFunction to get the list of resources added to the chat context.
@@ -40,11 +41,11 @@ public class GetResourceListFunction extends BrowserFunction {
 				if (i > 0) jsonBuilder.append(",");
 
 				jsonBuilder.append("{");
-				jsonBuilder.append("\"name\":\"").append(escapeJson(item.getName())).append("\",");
+				jsonBuilder.append("\"name\":\"").append(StringEscapeUtil.escapeJson(item.getName())).append("\",");
 				jsonBuilder.append("\"type\":\"").append(item.getType().toString()).append("\",");
-				jsonBuilder.append("\"relativePath\":\"").append(escapeJson(item.getRelativePath())).append("\",");
-				jsonBuilder.append("\"absolutePath\":\"").append(escapeJson(item.getAbsolutePath())).append("\",");
-				jsonBuilder.append("\"projectName\":\"").append(item.getProject() != null ? escapeJson(item.getProject().getName()) : "").append("\",");
+				jsonBuilder.append("\"relativePath\":\"").append(StringEscapeUtil.escapeJson(item.getRelativePath())).append("\",");
+				jsonBuilder.append("\"absolutePath\":\"").append(StringEscapeUtil.escapeJson(item.getAbsolutePath())).append("\",");
+				jsonBuilder.append("\"projectName\":\"").append(item.getProject() != null ? StringEscapeUtil.escapeJson(item.getProject().getName()) : "").append("\",");
 				jsonBuilder.append("\"selectionStart\":").append(item.getSelectionStart() != null ? item.getSelectionStart() : "null").append(",");
 				jsonBuilder.append("\"selectionEnd\":").append(item.getSelectionEnd() != null ? item.getSelectionEnd() : "null");
 				jsonBuilder.append("}");
@@ -56,14 +57,5 @@ public class GetResourceListFunction extends BrowserFunction {
 			logger.error("Error getting resource list", e);
 			return "[]";
 		}
-	}
-
-	private String escapeJson(String text) {
-		if (text == null) return "";
-		return text.replace("\\", "\\\\")
-				   .replace("\"", "\\\"")
-				   .replace("\n", "\\n")
-				   .replace("\r", "\\r")
-				   .replace("\t", "\\t");
 	}
 }

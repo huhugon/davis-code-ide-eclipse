@@ -7,6 +7,7 @@ import org.eclipse.swt.widgets.Display;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.StringEscapeUtil;
 
 /**
  * BrowserFunction to handle manual retry connection from the connection failed overlay.
@@ -42,7 +43,7 @@ public class RetryConnectionFunction extends BrowserFunction {
 				logger.error("Error during manual reconnection attempt", e);
 				// Show error in overlay
 				String errorMsg = "재연결에 실패했습니다. Agent 상태를 확인해주세요.";
-				this.getBrowser().execute("updateOverlayMessage('" + chatView.escapeForJavaScript(errorMsg) + "');");
+				this.getBrowser().execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(errorMsg) + "');");
 			}
 		});
 		return null;

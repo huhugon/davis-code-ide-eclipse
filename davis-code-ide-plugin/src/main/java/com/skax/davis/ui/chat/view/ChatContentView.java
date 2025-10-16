@@ -81,6 +81,8 @@ import com.skax.davis.ui.util.SwtUtils;
 import com.skax.davis.ui.wizard.CustomNewClassWizard;
 import com.skax.davis.ui.wizard.CustomNewFileWizard;
 import com.skax.davis.util.DevelopmentMode;
+import com.skax.davis.util.JsonUtil;
+import com.skax.davis.util.StringEscapeUtil;
 
 
 /**
@@ -718,7 +720,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			// Hide welcome message when user sends first message
 			this.browser.execute("hideWelcomeMessage();");
 			this.browser.execute("appendMessage('" + messageId + "', 'user');");
-			this.browser.execute("updateMessageContent('" + messageId + "', '" + escapeForJavaScript(htmlContent) + "');");
+			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 		}, this.browser);
 	}
 
@@ -730,7 +732,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			// Hide welcome message when user sends first message
 			this.browser.execute("hideWelcomeMessage();");
 			this.browser.execute("appendMessage('" + messageId + "', 'user');");
-			this.browser.execute("updateMessageContent('" + messageId + "', '" + escapeForJavaScript(htmlContent) + "');");
+			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 		}, this.browser);
 	}
 
@@ -740,33 +742,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			this.browser.execute("appendMessage('" + messageId + "', 'assistant');");
-			this.browser.execute("updateMessageContent('" + messageId + "', '" + escapeForJavaScript(htmlContent) + "');");
+			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 		}, this.browser);
-	}
-
-	public String escapeForJavaScript(String text) {
-		return text.replace("\\", "\\\\")
-				   .replace("'", "\\'")
-				   .replace("\"", "\\\"")
-				   .replace("\n", "\\n")
-				   .replace("\r", "\\r")
-				   .replace("\t", "\\t");
-	}
-
-	/**
-	 * Convert object to JSON string using Jackson ObjectMapper
-	 */
-	private String objectToJsonString(Object obj) {
-		if (obj == null) {
-			return null;
-		}
-		try {
-			com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-			return mapper.writeValueAsString(obj);
-		} catch (Exception e) {
-			logger.warn("Failed to convert object to JSON string: {}", e.getMessage());
-			return obj.toString();
-		}
 	}
 
 	private void setInputEnabled(boolean enabled) {
@@ -1114,7 +1091,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 							String fullMessage = this.currentAiMessage.toString();
 							// Parse markdown for the accumulated message with streaming support
 							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
-							this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + escapeForJavaScript(htmlContent) + "');");
+							this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 						}, this.browser);
 
 						lastUpdateTime = currentTime;
@@ -1144,7 +1121,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 						String finalMessage = this.currentAiMessage.toString();
 						// Final markdown parsing for complete message
 						String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
-						this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + escapeForJavaScript(htmlContent) + "');");
+						this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 					}, this.browser);
 				} else {
 					SwtUtils.invokeOnDisplayThreadAsync(() -> {
@@ -1184,8 +1161,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					// Add additional error message as a hidden section
 					SwtUtils.invokeOnDisplayThreadAsync(() -> {
 						String notifyJson = notifyMessage.toJson();
-						String additionalJson = escapeForJavaScript(additionalErrorMessage);
-						String escapedNotifyJson = escapeForJavaScript(notifyJson);
+						String additionalJson = StringEscapeUtil.escapeJavaScript(additionalErrorMessage);
+						String escapedNotifyJson = StringEscapeUtil.escapeJavaScript(notifyJson);
 						String jsCall = "appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + additionalJson + "');";
 
 						//System.out.println("DEBUG: JavaScript call (with details): " + jsCall);
@@ -1255,9 +1232,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 						String toolStartScript = String.format(
 							"addInlineToolStart('%s', '%s', '%s', '%s');",
 							finalTargetReplyTo + "_ai",
-							escapeForJavaScript(finalToolCallId),
-							escapeForJavaScript(toolName),
-							escapeForJavaScript(query)
+							StringEscapeUtil.escapeJavaScript(finalToolCallId),
+							StringEscapeUtil.escapeJavaScript(toolName),
+							StringEscapeUtil.escapeJavaScript(query)
 						);
 						logger.debug("🔧 Executing tool start script: {}", toolStartScript);
 						this.browser.execute(toolStartScript);
@@ -1282,8 +1259,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 										String autoCompleteScript = String.format(
 											"updateInlineToolResult('%s', '%s', '%s', %b);",
 											finalTargetReplyTo + "_ai",
-											escapeForJavaScript(finalDisplayToolId),
-											escapeForJavaScript("작업 완료"),
+											StringEscapeUtil.escapeJavaScript(finalDisplayToolId),
+											StringEscapeUtil.escapeJavaScript("작업 완료"),
 											true
 										);
 										this.browser.execute(autoCompleteScript);
@@ -1340,8 +1317,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 							String toolEndScript = String.format(
 								"updateInlineToolResult('%s', '%s', '%s', %b);",
 								storedReplyTO + "_ai",
-								escapeForJavaScript(displayToolId),
-								escapeForJavaScript(finalResult),
+								StringEscapeUtil.escapeJavaScript(displayToolId),
+								StringEscapeUtil.escapeJavaScript(finalResult),
 								finalSuccess
 							);
 							logger.debug("🔄 Executing tool end script: {}", toolEndScript);
@@ -1371,8 +1348,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 									String toolEndScript = String.format(
 										"updateInlineToolResult('%s', '%s', '%s', %b);",
 										storedReplyTo + "_ai",
-										escapeForJavaScript(displayToolId),
-										escapeForJavaScript(finalResult),
+										StringEscapeUtil.escapeJavaScript(displayToolId),
+										StringEscapeUtil.escapeJavaScript(finalResult),
 										finalSuccess
 									);
 									logger.debug("🔄 Executing tool end script (fallback): {}", toolEndScript);
@@ -1420,7 +1397,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				}
 
 				// Convert taskParams to JSON string
-				String taskParamsJson = taskParams != null ? objectToJsonString(taskParams) : null;
+				String taskParamsJson = taskParams != null ? JsonUtil.toJsonString(taskParams) : null;
 
 				// Add agent task start as inline element
 				final String finalTaskTargetReplyTo = taskTargetReplyTo;
@@ -1433,11 +1410,11 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					String taskStartScript = String.format(
 						"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
 						finalTaskTargetReplyTo + "_ai",
-						escapeForJavaScript(finalTaskId),
-						escapeForJavaScript(finalAgentName),
-						escapeForJavaScript(finalTaskStartMessage),
-						escapeForJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
-						finalTaskParamsJson != null ? "'" + escapeForJavaScript(finalTaskParamsJson) + "'" : "null"
+						StringEscapeUtil.escapeJavaScript(finalTaskId),
+						StringEscapeUtil.escapeJavaScript(finalAgentName),
+						StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+						StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+						finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
 					);
 					logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
 					this.browser.execute(taskStartScript);
@@ -1467,7 +1444,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				String taskEndTargetReplyTo = taskReplyToEnd != null ? taskReplyToEnd : this.currentReqId;
 
 				// Convert result to JSON string
-				String taskResultJson = taskResult != null ? objectToJsonString(taskResult) : null;
+				String taskResultJson = taskResult != null ? JsonUtil.toJsonString(taskResult) : null;
 
 				// Update agent task with completion message
 				final String finalTaskEndTargetReplyTo = taskEndTargetReplyTo;
@@ -1482,12 +1459,12 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					String taskEndScript = String.format(
 						"updateInlineAgentTask('%s', '%s', '%s', '%s', %s, %b, %s, %s);",
 						finalTaskEndTargetReplyTo + "_ai",
-						escapeForJavaScript(finalTaskIdEnd),
-						escapeForJavaScript(finalAgentNameEnd),
-						escapeForJavaScript(finalTaskEndMessage),
-						finalTaskResultJson != null ? "'" + escapeForJavaScript(finalTaskResultJson) + "'" : "null",
+						StringEscapeUtil.escapeJavaScript(finalTaskIdEnd),
+						StringEscapeUtil.escapeJavaScript(finalAgentNameEnd),
+						StringEscapeUtil.escapeJavaScript(finalTaskEndMessage),
+						finalTaskResultJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskResultJson) + "'" : "null",
 						finalTaskSuccess,
-						finalTaskError != null ? "'" + escapeForJavaScript(finalTaskError) + "'" : "null",
+						finalTaskError != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskError) + "'" : "null",
 						finalDuration != null ? finalDuration.toString() : "null"
 					);
 					logger.debug("✅ Executing agent task end script: {}", taskEndScript);
@@ -1537,9 +1514,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					String codeDiffScript = String.format(
 						"addInlineCodeDiff('%s', '%s', '%s', '%s');",
 						finalTargetReplyTO + "_ai",
-						escapeForJavaScript(finalCodeDiffId),
-						escapeForJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
-						escapeForJavaScript(finalFilePath != null ? finalFilePath : "")
+						StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
+						StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
+						StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : "")
 					);
 					logger.debug("🔍 Executing code diff script: {}", codeDiffScript);
 					this.browser.execute(codeDiffScript);
@@ -1651,12 +1628,12 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			if ("exists".equals(this.browser.evaluate(jsCheck))) {
 				// Overlay exists, this is a manual retry failure
 				failedMsg = "재연결에 실패했습니다.<br>Agent 상태를 확인하고 다시 시도해주세요.";
-				this.browser.execute("updateOverlayMessage('" + escapeForJavaScript(failedMsg) + "');");
+				this.browser.execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(failedMsg) + "');");
 			} else {
 				// Initial failure, show full overlay
 				//failedMsg = "연결에 실패했습니다. (" + attemptCount + "번 시도)<br>Agent 상태를 확인하고 새 채팅을 시작해주세요.";
 				failedMsg = "연결에 실패했습니다.<br>Agent 상태를 확인하고 새 채팅을 시작해주세요.";
-				this.browser.execute("showConnectionFailedOverlay('" + escapeForJavaScript(failedMsg) + "');");
+				this.browser.execute("showConnectionFailedOverlay('" + StringEscapeUtil.escapeJavaScript(failedMsg) + "');");
 			}
 		}, this.browser);
 	}
@@ -1665,7 +1642,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	public void appendNotifyMessage(NotifyMessage notifyMessage) {
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			String json = notifyMessage.toJson();
-			String escapedJson = escapeForJavaScript(json);
+			String escapedJson = StringEscapeUtil.escapeJavaScript(json);
 			String jsCall = "appendNotifyMessage('" + escapedJson + "');";
 
 			//System.out.println("DEBUG: JavaScript call: " + jsCall);
@@ -1706,8 +1683,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	public void addToolSection(String toolId, String label, Object content, ToolMessage.SectionType type) {
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
 			String sectionJson = "{"
-				+ "\"label\":\"" + escapeForJavaScript(label) + "\","
-				+ "\"content\":\"" + escapeForJavaScript(content.toString()) + "\","
+				+ "\"label\":\"" + StringEscapeUtil.escapeJavaScript(label) + "\","
+				+ "\"content\":\"" + StringEscapeUtil.escapeJavaScript(content.toString()) + "\","
 				+ "\"type\":\"" + type.getValue() + "\""
 				+ "}";
 			this.browser.execute("addToolSection('" + toolId + "', " + sectionJson + ");");
@@ -1837,8 +1814,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			if (i > 0) json.append(",");
 			ChatTargetResourceItem item = resources.get(i);
 			json.append("{");
-			json.append("\"name\":\"").append(escapeJson(item.getName())).append("\",");
-			json.append("\"path\":\"").append(escapeJson(item.getAbsolutePath())).append("\",");
+			json.append("\"name\":\"").append(StringEscapeUtil.escapeJson(item.getName())).append("\",");
+			json.append("\"path\":\"").append(StringEscapeUtil.escapeJson(item.getAbsolutePath())).append("\",");
 			json.append("\"type\":\"").append(item.getType()).append("\"");
 			json.append("}");
 		}
@@ -1871,8 +1848,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			ChatSession session = chatSessions.get(i);
 			if (i > 0) json.append(",");
 			json.append("{");
-			json.append("\"id\":\"").append(escapeJson(session.getId())).append("\",");
-			json.append("\"title\":\"").append(escapeJson(session.getTitle())).append("\",");
+			json.append("\"id\":\"").append(StringEscapeUtil.escapeJson(session.getId())).append("\",");
+			json.append("\"title\":\"").append(StringEscapeUtil.escapeJson(session.getTitle())).append("\",");
 			json.append("\"timestamp\":").append(session.getTimestamp());
 			json.append("}");
 		}
@@ -1880,14 +1857,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		return json.toString();
 	}
 
-	private String escapeJson(String str) {
-		if (str == null) return "";
-		return str.replace("\\", "\\\\")
-				.replace("\"", "\\\"")
-				.replace("\n", "\\n")
-				.replace("\r", "\\r")
-				.replace("\t", "\\t");
-	}
 
 	public void loadChatSession(String sessionId) {
 		// TODO: Implement chat session loading logic
