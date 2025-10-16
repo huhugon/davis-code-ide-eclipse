@@ -21,6 +21,7 @@ import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.EditorInfoExtractor;
 
 public class ChatWebSocketManager {
@@ -29,7 +30,8 @@ public class ChatWebSocketManager {
 	
     private static ChatWebSocketManager instance = null;
 	private static ObjectMapper objectMapper = new ObjectMapper();
-    private static String serverUri = "ws://localhost:8000/ws?csid=";
+    private static String SERVER_URL_PREFIX = "ws://";
+    private static String SERVER_URL_SUFFIX = "/ws?csid=";
 
     private LinkedHashSet<ChatEventListener> listeners = new LinkedHashSet<>();
     private WebSocketClient client = null;
@@ -76,6 +78,11 @@ public class ChatWebSocketManager {
         try {
             // Generate or reuse CSID for this plugin instance
             String currentCsid = getOrCreateCSID();
+            
+            String prepServerUri = DavisPreferenceUtil.getRuntimeUri(currentCsid);
+            if(prepServerUri == null) prepServerUri = "localhost:8000";
+            String serverUri = SERVER_URL_PREFIX = "ws://" + prepServerUri + SERVER_URL_SUFFIX;
+            
             client = new WebSocketClient(new URI(serverUri + currentCsid)) {
                 @Override
                 public void onOpen(ServerHandshake handshake) {

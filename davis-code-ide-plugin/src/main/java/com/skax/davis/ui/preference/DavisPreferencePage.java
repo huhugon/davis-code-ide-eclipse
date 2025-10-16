@@ -22,6 +22,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	@Override
 	public void createFieldEditors() {
 
+		// Runtime 서비스 URL
+		addField(new StringFieldEditor(DavisPreferenceConstants.DAVIS_RUNTIME_URI, "런타임 URL:", getFieldEditorParent()));
+		
 		// Debug 로그 활성화 체크박스
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.DEBUG_LOG_ENABLED,
