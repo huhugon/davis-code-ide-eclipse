@@ -29,7 +29,7 @@ public class ClearChatFunction extends BrowserFunction {
 			try {
 				// Clear chat state immediately
 				chatView.clearCurrentAiMessage();
-				chatView.clearTurnId();
+				chatView.clearCurrentReqId();
 
 				// Clear input field
 				chatView.clearInputArea();

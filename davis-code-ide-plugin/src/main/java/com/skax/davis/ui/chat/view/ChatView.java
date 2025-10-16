@@ -114,7 +114,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	private ChatWebSocketManager websocketManager = null;
 
 	// State management
-	private String turnId = null;
+	private String currentReqId = null;
 	private String currentStreamId = null;
 	private Runnable cancelButtonTimer = null;
 	private boolean cancelButtonTimerActive = false;
@@ -142,9 +142,6 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	private java.util.Map<String, String> codeDiffMessageIds = new java.util.HashMap<>();
 
 	private IPartListener partListener;
-	
-	// Request ID to turnId mapping for replyTo handling
-	private java.util.Map<String, String> requestToTurnMapping = new java.util.HashMap<>();
 
 	// Resource selection manager for tracking current selection
 	private ResourceSelectionManager resourceSelectionManager;
@@ -638,8 +635,6 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 			// Add message to history
 			addToMessageHistory(message);
 
-			String turnId = UUID.randomUUID().toString();
-			this.turnId = turnId;
 			this.isProcessingMessage = true;  // 메시지 처리 시작
 
 			// Clear input
@@ -648,16 +643,16 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				this.setInputEnabled(false);
 			}, this.inputArea);
 
-			// Add user message to chat
-			appendUserMessage(turnId, message);
-
-			// Send to websocket with current resource context and store reqId mapping
+			// Send to websocket with current resource context
 			IResource currentResource = this.resourceSelectionManager != null ?
 				this.resourceSelectionManager.getCurrentSelectedResource() : null;
 			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource);
-			if (reqId != null) {
-				requestToTurnMapping.put(reqId, turnId);
-			}
+
+			// Use reqId as currentReqId
+			this.currentReqId = reqId;
+
+			// Add user message to chat with reqId
+			appendUserMessage(reqId, message);
 		}
 	}
 
@@ -825,7 +820,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 	
 	/*
 	@Override
-	public void onMessageSend(String turnId, String message) {
+	public void onMessageSend(String reqId, String message) {
 		// This interface method is not used in browser-based implementation
 		// Message sending is handled directly through handleSendMessage
 	}
@@ -944,7 +939,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 					// Store current streamId and replyTo for cancellation
 					this.currentStreamId = chatResponse.getStreamId();
-					this.turnId = streamReplyTo; // Store replyTo as turnId for compatibility
+					this.currentReqId = streamReplyTo; // Store replyTo as currentReqId
 
 					// Schedule cancel button to appear after 20 seconds
 					scheduleCancelButton();
@@ -953,7 +948,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 			case ChatResponse.Type.CHAT_MESSAGE:
 				// Append new chunk to AI message with optimized processing
-				if (this.turnId != null && chatResponse.getMessage() != null) {
+				if (this.currentReqId != null && chatResponse.getMessage() != null) {
 					String newChunk = chatResponse.getMessage();
 
 					// message가 <think>, <thinking>인 경우는 message처리를 수행하지 않고, "생각중..." 상태를 보여줌.
@@ -1005,7 +1000,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 							String fullMessage = this.currentAiMessage.toString();
 							// Parse markdown for the accumulated message with streaming support
 							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
-							this.browser.execute("updateMessageContent('" + this.turnId + "_ai', '" + escapeForJavaScript(htmlContent) + "');");
+							this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + escapeForJavaScript(htmlContent) + "');");
 						}, this.browser);
 
 						lastUpdateTime = currentTime;
@@ -1030,12 +1025,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
 				// Final render to ensure code blocks are properly formatted
-				if (this.turnId != null && this.currentAiMessage.length() > 0) {
+				if (this.currentReqId != null && this.currentAiMessage.length() > 0) {
 					SwtUtils.invokeOnDisplayThreadAsync(() -> {
 						String finalMessage = this.currentAiMessage.toString();
 						// Final markdown parsing for complete message
 						String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
-						this.browser.execute("updateMessageContent('" + this.turnId + "_ai', '" + escapeForJavaScript(htmlContent) + "');");
+						this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + escapeForJavaScript(htmlContent) + "');");
 					}, this.browser);
 				} else {
 					SwtUtils.invokeOnDisplayThreadAsync(() -> {
@@ -1115,15 +1110,15 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					toolName, status, toolCallId, replyTo);
 
 				// Determine which message this tool belongs to based on replyTo
-				String targetTurnId = null;
+				String targetReplyTo = null;
 				if (replyTo != null) {
-					targetTurnId = replyTo;
-					logger.debug("📍 Using replyTo as targetTurnId: {}", targetTurnId);
+					targetReplyTo = replyTo;
+					logger.debug("📍 Using replyTo as targetReplyTo: {}", targetReplyTo);
 				}
-				// Fallback to current turnId if replyTo mapping not found
-				if (targetTurnId == null) {
-					targetTurnId = this.turnId;
-					logger.debug("📍 Using fallback turnId: {}", targetTurnId);
+				// Fallback to currentReqId if replyTo mapping not found
+				if (targetReplyTo == null) {
+					targetReplyTo = this.currentReqId;
+					logger.debug("📍 Using fallback targetReplyTo: {}", targetReplyTo);
 				}
 
 				if ("start".equalsIgnoreCase(status)) {
@@ -1140,12 +1135,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					String displayToolId = toolCallId;
 
 					// Add tool start as inline element in the target message
-					final String finalTargetTurnId = targetTurnId;
+					final String finalTargetReplyTo = targetReplyTo;
 					final String finalToolCallId = toolCallId;
 					SwtUtils.invokeOnDisplayThreadAsync(() -> {
 						String toolStartScript = String.format(
 							"addInlineToolStart('%s', '%s', '%s', '%s');",
-							finalTargetTurnId + "_ai",
+							finalTargetReplyTo + "_ai",
 							escapeForJavaScript(finalToolCallId),
 							escapeForJavaScript(toolName),
 							escapeForJavaScript(query)
@@ -1156,7 +1151,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 					// Store the tool call ID for later updates, including replyTo context
 					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
-					toolMessageIds.put(trackingKey, displayToolId + ":" + targetTurnId);
+					toolMessageIds.put(trackingKey, displayToolId + ":" + targetReplyTo);
 
 					// Commented out auto-complete logic until server sends proper toolCallId
 					// TODO: Re-enable this after server fix
@@ -1172,7 +1167,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 									SwtUtils.invokeOnDisplayThreadAsync(() -> {
 										String autoCompleteScript = String.format(
 											"updateInlineToolResult('%s', '%s', '%s', %b);",
-											finalTargetTurnId + "_ai",
+											finalTargetReplyTo + "_ai",
 											escapeForJavaScript(finalDisplayToolId),
 											escapeForJavaScript("작업 완료"),
 											true
@@ -1222,7 +1217,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 					if (storedValue != null) {
 						String[] parts = storedValue.split(":");
 						String displayToolId = parts[0];
-						String storedTurnId = parts.length > 1 ? parts[1] : targetTurnId;
+						String storedReplyTO = parts.length > 1 ? parts[1] : targetReplyTo;
 
 						final String finalResult = resultString;
 						final boolean finalSuccess = isSuccess;
@@ -1230,7 +1225,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 						SwtUtils.invokeOnDisplayThreadAsync(() -> {
 							String toolEndScript = String.format(
 								"updateInlineToolResult('%s', '%s', '%s', %b);",
-								storedTurnId + "_ai",
+								storedReplyTO + "_ai",
 								escapeForJavaScript(displayToolId),
 								escapeForJavaScript(finalResult),
 								finalSuccess
@@ -1253,7 +1248,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 								String[] parts = entry.getValue().split(":");
 								String displayToolId = parts[0];
-								String storedTurnId = parts.length > 1 ? parts[1] : targetTurnId;
+								String storedReplyTo = parts.length > 1 ? parts[1] : targetReplyTo;
 
 								final String finalResult = resultString;
 								final boolean finalSuccess = isSuccess;
@@ -1261,7 +1256,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 								SwtUtils.invokeOnDisplayThreadAsync(() -> {
 									String toolEndScript = String.format(
 										"updateInlineToolResult('%s', '%s', '%s', %b);",
-										storedTurnId + "_ai",
+										storedReplyTo + "_ai",
 										escapeForJavaScript(displayToolId),
 										escapeForJavaScript(finalResult),
 										finalSuccess
@@ -1299,7 +1294,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 
 				// Determine target message
-				String taskTargetTurnId = taskReplyTo != null ? taskReplyTo : this.turnId;
+				String taskTargetReplyTo = taskReplyTo != null ? taskReplyTo : this.currentReqId;
 
 				// Insert placeholder marker in current message for agent task position
 				// This will be converted to HTML comment after markdown parsing
@@ -1314,7 +1309,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				String taskParamsJson = taskParams != null ? objectToJsonString(taskParams) : null;
 
 				// Add agent task start as inline element
-				final String finalTaskTargetTurnId = taskTargetTurnId;
+				final String finalTaskTargetReplyTo = taskTargetReplyTo;
 				final String finalTaskId = taskId;
 				final String finalAgentName = agentName;
 				final String finalTaskStartMessage = taskStartMessage;
@@ -1323,7 +1318,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
 					String taskStartScript = String.format(
 						"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
-						finalTaskTargetTurnId + "_ai",
+						finalTaskTargetReplyTo + "_ai",
 						escapeForJavaScript(finalTaskId),
 						escapeForJavaScript(finalAgentName),
 						escapeForJavaScript(finalTaskStartMessage),
@@ -1355,13 +1350,13 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 
 				// Determine target message
-				String taskEndTargetTurnId = taskReplyToEnd != null ? taskReplyToEnd : this.turnId;
+				String taskEndTargetReplyTo = taskReplyToEnd != null ? taskReplyToEnd : this.currentReqId;
 
 				// Convert result to JSON string
 				String taskResultJson = taskResult != null ? objectToJsonString(taskResult) : null;
 
 				// Update agent task with completion message
-				final String finalTaskEndTargetTurnId = taskEndTargetTurnId;
+				final String finalTaskEndTargetReplyTo = taskEndTargetReplyTo;
 				final String finalTaskIdEnd = taskIdEnd;
 				final String finalAgentNameEnd = agentNameEnd;
 				final String finalTaskEndMessage = taskEndMessage;
@@ -1372,7 +1367,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
 					String taskEndScript = String.format(
 						"updateInlineAgentTask('%s', '%s', '%s', '%s', %s, %b, %s, %s);",
-						finalTaskEndTargetTurnId + "_ai",
+						finalTaskEndTargetReplyTo + "_ai",
 						escapeForJavaScript(finalTaskIdEnd),
 						escapeForJavaScript(finalAgentNameEnd),
 						escapeForJavaScript(finalTaskEndMessage),
@@ -1396,7 +1391,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				String originalCode = chatResponse.getOriginalCode();
 				String diff = chatResponse.getDiff();
 				String codeDiffReplyTo = chatResponse.getReplyTo();
-				String codeDiffTargetTurnId = codeDiffReplyTo != null ? codeDiffReplyTo : currentStreamId;
+				String codeDiffTargetReplyTo = codeDiffReplyTo != null ? codeDiffReplyTo : currentStreamId;
 
 				logger.debug("🔍 Processing CODE_DIFF: filePath={}, modifiedCodeLength={}, replyTo={}",
 					filePath, modifiedCode != null ? modifiedCode.length() : 0, codeDiffReplyTo);
@@ -1420,14 +1415,14 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 				}
 
 				// Add inline code diff in the target message
-				final String finalTargetTurnId = codeDiffTargetTurnId;
+				final String finalTargetReplyTO = codeDiffTargetReplyTo;
 				final String finalCodeDiffId = codeDiffId;
 				final String finalFilePath = filePath;
 				final String finalModifiedCode = modifiedCode;
 				SwtUtils.invokeOnDisplayThreadAsync(() -> {
 					String codeDiffScript = String.format(
 						"addInlineCodeDiff('%s', '%s', '%s', '%s');",
-						finalTargetTurnId + "_ai",
+						finalTargetReplyTO + "_ai",
 						escapeForJavaScript(finalCodeDiffId),
 						escapeForJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
 						escapeForJavaScript(finalFilePath != null ? finalFilePath : "")
@@ -1438,7 +1433,7 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 
 				// Store the code diff ID for later reference
 				String trackingKey = (codeDiffReplyTo != null ? codeDiffReplyTo + ":" : "") + codeDiffId;
-				codeDiffMessageIds.put(trackingKey, finalCodeDiffId + ":" + codeDiffTargetTurnId);
+				codeDiffMessageIds.put(trackingKey, finalCodeDiffId + ":" + codeDiffTargetReplyTo);
 				logger.debug("💾 Stored code diff tracking: {} -> {}", trackingKey, codeDiffMessageIds.get(trackingKey));
 
 				break;
@@ -1670,12 +1665,12 @@ public class ChatView extends ViewPart implements ChatEventListener, ChatTargetR
 		currentAiMessage = new StringBuilder();
 	}
 
-	public String getTurnId() {
-		return turnId;
+	public String getCurrentReqId() {
+		return currentReqId;
 	}
 
-	public void clearTurnId() {
-		turnId = null;
+	public void clearCurrentReqId() {
+		currentReqId = null;
 	}
 
 	public String getCurrentStreamId() {

@@ -29,7 +29,7 @@ public class ClearChatKeepSessionFunction extends BrowserFunction {
 			try {
 				// Clear chat state but keep session ID
 				chatView.clearCurrentAiMessage();
-				chatView.clearTurnId();
+				chatView.clearCurrentReqId();
 
 				// Clear input field
 				chatView.clearInputArea();
