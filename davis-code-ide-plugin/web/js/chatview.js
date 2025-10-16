@@ -1731,7 +1731,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
     // Create inline code diff structure
     var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
         '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
-            '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▶</span>' +
+            '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▼</span>' +
             '<span class="code-diff-icon">💾</span>' +
             '<span class="code-diff-title">AI Generated Code</span>' +
             '<div class="code-diff-actions">' +
@@ -1740,7 +1740,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
 				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffAutoSave(\'' + codeDiffId + '\')">Save-For-New</button>' +
             '</div>' +
         '</div>' +
-        '<div class="code-diff-content collapsed" id="code-diff-content-' + codeDiffId + '">' +
+        '<div class="code-diff-content" id="code-diff-content-' + codeDiffId + '">' +
             '<div class="code-diff-resource">Resource: ' + escapeHtml(resourcePath) + '</div>' +
             '<pre class="code-diff-code"><code class="code-diff-highlight' + languageClass + '">' + escapeHtml(newContent) + '</code></pre>' +
         '</div>' +
