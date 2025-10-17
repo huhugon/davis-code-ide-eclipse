@@ -1,16 +1,16 @@
 package com.skax.davis.ui.chat.view.function;
 
 import org.eclipse.core.resources.IFile;
+import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.PlatformUI;
-import org.eclipse.ui.ide.IDE;
-import org.eclipse.jface.dialogs.MessageDialog;
 
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.EclipseFileUtil;
 
 /**
  * BrowserFunction to handle New File creation wizard.
@@ -41,8 +41,8 @@ public class ShowNewFileWizardFunction extends BrowserFunction {
 			Display.getDefault().asyncExec(() -> {
 				try {
 					// Get charset from current file if available, otherwise project charset
-					IFile currentFile = chatView.getCurrentFile();
-					String charset = chatView.getCharsetForFile(currentFile);
+					IFile currentFile = EclipseFileUtil.getCurrentFile();
+					String charset = EclipseFileUtil.getCharsetForFile(currentFile);
 
 					// Determine file extension from language or use .source as fallback
 					String extension = chatView.getExtensionFromLanguage(langType);

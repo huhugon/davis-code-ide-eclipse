@@ -17,6 +17,7 @@ import org.eclipse.ui.ide.IDE;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.DiffUtil;
 
 /**
  * BrowserFunction that auto-saves code blocks to files.
@@ -54,11 +55,11 @@ public class DiffCodeAutoSaveFunction extends BrowserFunction {
 					}
 
 					// Check if file already exists
-					fileInfo = view.getFileInfoFromResourcePath(resourcePath);
+					fileInfo = DiffUtil.getFileInfoFromResourcePath(resourcePath);
 
 					if(fileInfo == null || fileInfo.file == null || !fileInfo.file.exists()) {
 						// File doesn't exist - create new file and save directly
-						IFile newFile = view.createFileForDiff(resourcePath);
+						IFile newFile = DiffUtil.createFileForDiff(resourcePath);
 						if (newFile == null) {
 							// Show error if file cannot be created at the specified path
 							MessageDialog.openError(

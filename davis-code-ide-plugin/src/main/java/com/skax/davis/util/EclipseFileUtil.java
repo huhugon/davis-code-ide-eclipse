@@ -3,6 +3,7 @@ package com.skax.davis.util;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
@@ -11,6 +12,11 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.ui.IEditorInput;
+import org.eclipse.ui.IEditorPart;
+import org.eclipse.ui.IWorkbenchPage;
+import org.eclipse.ui.PlatformUI;
+import org.eclipse.ui.part.FileEditorInput;
 
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -362,5 +368,81 @@ public class EclipseFileUtil {
 			logger.error("Error getting virtual file reference: " + resourcePath, e);
 			return null;
 		}
+	}
+	
+	/**
+	 * Get the best charset for a given file, with proper fallback hierarchy
+	 */
+	public static String getCharsetForFile(IFile file) {
+		if (file != null) {
+			try {
+				// 1st priority: file's own charset
+				return file.getCharset();
+			} catch (CoreException e) {
+				logger.debug("Could not get file charset, trying project: {}", e.getMessage());
+
+				try {
+					// 2nd priority: file's project charset
+					return file.getProject().getDefaultCharset();
+				} catch (CoreException e2) {
+					logger.debug("Could not get project charset, using workspace: {}", e2.getMessage());
+				}
+			}
+		}
+
+		// 3rd priority: current project charset
+		return getProjectCharset();
+	}
+	
+	/**
+	 * Get the charset of the current project or workspace default
+	 */
+	public static String getProjectCharset() {
+		try {
+			// Try to get charset from current active editor's project
+			IWorkbenchPage activePage = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+			if (activePage != null) {
+				IEditorPart activeEditor = activePage.getActiveEditor();
+				if (activeEditor != null) {
+					IEditorInput editorInput = activeEditor.getEditorInput();
+					if (editorInput instanceof FileEditorInput) {
+						FileEditorInput fileInput = (FileEditorInput) editorInput;
+						IFile file = fileInput.getFile();
+						IProject project = file.getProject();
+						if (project != null && project.exists()) {
+							return project.getDefaultCharset();
+						}
+					}
+				}
+			}
+
+			// Fallback to workspace default charset
+			return ResourcesPlugin.getWorkspace().getRoot().getDefaultCharset();
+		} catch (CoreException e) {
+			logger.debug("Failed to get project charset, using UTF-8: {}", e.getMessage());
+			return StandardCharsets.UTF_8.name();
+		}
+	}
+	
+	/**
+	 * Get the current file from active editor
+	 */
+	public static IFile getCurrentFile() {
+		try {
+			IWorkbenchPage activePage = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+			if (activePage != null) {
+				IEditorPart activeEditor = activePage.getActiveEditor();
+				if (activeEditor != null) {
+					IEditorInput editorInput = activeEditor.getEditorInput();
+					if (editorInput instanceof FileEditorInput) {
+						FileEditorInput fileInput = (FileEditorInput) editorInput;
+						return fileInput.getFile();
+					}
+				}
+			}
+		} catch (Exception e) {
+			logger.debug("Failed to get current file: {}", e.getMessage());
+		}
+		return null;
 	}
 }

@@ -7,6 +7,7 @@ import org.eclipse.swt.widgets.Display;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.DiffUtil;
 
 /**
  * BrowserFunction that generates diff comparison for code blocks.
@@ -35,7 +36,7 @@ public class DiffCodeFunction extends BrowserFunction {
 					boolean needActiveEdit = false;
 					// If resourcePath is provided, use it to find the file
 					if (resourcePath != null && !resourcePath.trim().isEmpty()) {
-						fileInfo = view.getFileInfoFromResourcePath(resourcePath);
+						fileInfo = DiffUtil.getFileInfoFromResourcePath(resourcePath);
 
 						// Validate that the path is within workspace and project exists
 						if (fileInfo == null || fileInfo.file == null) {
@@ -49,7 +50,7 @@ public class DiffCodeFunction extends BrowserFunction {
 						}
 					} else {
 						// Fallback to existing logic
-						fileInfo = view.getFileForDiff();
+						fileInfo = DiffUtil.getFileForDiff();
 						needActiveEdit = true;
 					}
 
