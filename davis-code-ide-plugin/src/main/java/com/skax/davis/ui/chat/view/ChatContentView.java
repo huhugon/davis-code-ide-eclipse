@@ -1,23 +1,13 @@
 package com.skax.davis.ui.chat.view;
 
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-import org.eclipse.compare.CompareUI;
-import org.eclipse.compare.ITypedElement;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
-import org.eclipse.core.resources.IWorkspaceRoot;
-import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IAdaptable;
 import org.eclipse.jdt.core.IJavaElement;
 import org.eclipse.jface.dialogs.MessageDialog;
@@ -47,9 +37,7 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Text;
-import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IEditorPart;
-import org.eclipse.ui.IEditorReference;
 import org.eclipse.ui.IMemento;
 import org.eclipse.ui.IPartListener;
 import org.eclipse.ui.ISelectionService;
@@ -74,11 +62,6 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.debug.ViewDebug;
-import com.skax.davis.ui.diff.editor.CodeCompareEditorInput;
-import com.skax.davis.ui.diff.model.CompareEditorTask;
-import com.skax.davis.ui.diff.model.CompareItem;
-import com.skax.davis.ui.diff.model.EditableCompareItem;
-import com.skax.davis.ui.diff.model.FileBasedEditableCompareItem;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -86,9 +69,9 @@ import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
 import com.skax.davis.ui.wizard.CustomNewClassWizard;
 import com.skax.davis.ui.wizard.CustomNewFileWizard;
+import com.skax.davis.util.CodeFileUtil;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.DiffUtil;
-import com.skax.davis.util.EclipseFileUtil;
 import com.skax.davis.util.JsonUtil;
 import com.skax.davis.util.StringEscapeUtil;
 
@@ -106,11 +89,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	private ChatView parentView;
 
 	private static final boolean AUTO_DIFF_AI_ASSISTED_CODE = false;
-
-	// Diff mode options
-	private static final int DIFF_MODE_CREATE_FILE_FIRST = 1;  // 옵션 1: 파일 먼저 생성
-	private static final int DIFF_MODE_CREATE_ON_SAVE = 2;     // 옵션 2: 저장 시 생성
-	private static final int DIFF_MODE = DIFF_MODE_CREATE_ON_SAVE;  // 현재 모드 설정
 
 	/**
 	 * New File 생성 시 Java 파일에 대해 New Class Wizard 사용 여부
@@ -715,27 +693,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			logger.error("Failed to update active editor on tab activation", e);
 		}
 	}
-
-	/*
-	private void updateSelectedResourceDisplay() {
-		if (browser != null && !browser.isDisposed()) {
-			SwtUtils.invokeOnDisplayThreadAsync(() -> {
-				// Double-check browser is still valid before executing
-				if (browser != null && !browser.isDisposed()) {
-					if (currentSelectedResource != null) {
-						String resourceName = currentSelectedResource.getName();
-						String resourcePath = currentSelectedResource.getFullPath().toString();
-						String jsCall = String.format("updateSelectedResource('%s', '%s');",
-							resourceName.replace("'", "\\'"), resourcePath.replace("'", "\\'"));
-						browser.execute(jsCall);
-					} else {
-						browser.execute("clearSelectedResource();");
-					}
-				}
-			}, browser);
-		}
-	}
-	*/
 	
 	private void initializeBrowser() {
 		String htmlTemplate = getHtmlTemplate();
@@ -1766,36 +1723,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
 					toolMessageIds.put(trackingKey, displayToolId + ":" + targetReplyTo);
 
-					// Commented out auto-complete logic until server sends proper toolCallId
-					// TODO: Re-enable this after server fix
-					/*
-					if (toolCallId.isEmpty()) {
-						final String finalDisplayToolId = displayToolId;
-						final String finalTrackingKey = trackingKey;
-						new Thread(() -> {
-							try {
-								Thread.sleep(5000); // Wait 5 seconds
-								if (toolMessageIds.containsKey(finalTrackingKey)) {
-									// Tool still not completed, auto-complete it
-									SwtUtils.invokeOnDisplayThreadAsync(() -> {
-										String autoCompleteScript = String.format(
-											"updateInlineToolResult('%s', '%s', '%s', %b);",
-											finalTargetReplyTo + "_ai",
-											StringEscapeUtil.escapeJavaScript(finalDisplayToolId),
-											StringEscapeUtil.escapeJavaScript("작업 완료"),
-											true
-										);
-										this.browser.execute(autoCompleteScript);
-									}, this.browser);
-									toolMessageIds.remove(finalTrackingKey);
-								}
-							} catch (InterruptedException e) {
-								Thread.currentThread().interrupt();
-							}
-						}).start();
-					}
-					*/
-
 				} else if ("end".equalsIgnoreCase(status)) {
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
@@ -2012,7 +1939,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				// 자동으로 DIFF_VIEW 실행 Flag. default:false;
 				if(AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null) {
 					FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
-					codeDiffExecute("editor", false, modifiedCode, fileInfo, true, filePath);
+					DiffUtil.codeDiffExecute("editor", false, modifiedCode, fileInfo, true, filePath);
 				}
 
 				// Generate unique code diff ID
@@ -2213,18 +2140,11 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		}, this.browser);
 	}
 	
-	/*************************************************************************************
-	 *
-	 * Browser Plugin Function
-	 *
-	 ************************************************************************************/
-	
-	// Helper method to get file for diff operations
-	// FileInfo class is now in com.skax.davis.ui.chat.view.function package
 
-	// ======== Public Accessor Methods for BrowserFunctions ========
-
+	//////////////////////////////////////////////////////
 	// WebSocket Management
+	//////////////////////////////////////////////////////
+	
 	public ChatWebSocketManager getWebSocketManager() {
 		return websocketManager;
 	}
@@ -2327,6 +2247,11 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		return isInputEnabled;
 	}
 
+	
+	
+	
+	
+	
 	// Resource Management
 	public String getResourceListAsJson() {
 		List<ChatTargetResourceItem> resources = resourceRepository.getAllResources();
@@ -2390,284 +2315,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		// 4. Restore session state
 	}
 
-	// ======== End of Public Accessor Methods ========
-
-
-	// Queue for managing compare editor operations to prevent handler conflicts
-	private static final java.util.Queue<CompareEditorTask> compareEditorQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
-	private static volatile boolean isProcessingCompareQueue = false;
-	private static final int COMPARE_EDITOR_DELAY_MS = 100; // 0.1 seconds between operations
-
-	public void codeDiffExecute(String editType, boolean needActiveEdit, String codeBlock, FileInfo fileInfo, boolean createNewFileIfNotExists, String resourcePath) {
-		if (fileInfo == null) {
-			
-			if(createNewFileIfNotExists && resourcePath != null && resourcePath.trim().length() > 0) {
-				if (DIFF_MODE == DIFF_MODE_CREATE_FILE_FIRST) {
-					// 옵션 1: Create actual file before diff
-					IFile newFile = DiffUtil.createFileForDiff(resourcePath);
-					if (newFile == null) {
-						// Show error if file cannot be created at the specified path
-						MessageDialog.openError(
-							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-							"파일 생성 실패",
-							"지정된 경로에 파일을 생성할 수 없습니다: " + resourcePath + "\n" +
-							"경로가 올바른지 확인해주세요."
-						);
-						return;
-					}
-					// Create FileInfo for the new file
-					fileInfo = new FileInfo(newFile, "", null);
-				} else if(DIFF_MODE == DIFF_MODE_CREATE_ON_SAVE) {
-					// 옵션 2: Create virtual file reference (file will be created on save)
-					IFile virtualFile = DiffUtil.getVirtualFileReference(resourcePath);
-					if (virtualFile == null) {
-						MessageDialog.openError(
-							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-							"경로 오류",
-							"유효하지 않은 파일 경로입니다: " + resourcePath
-						);
-						return;
-					}
-					// Create FileInfo with virtual file (not yet created)
-					fileInfo = new FileInfo(virtualFile, "", null);
-				}
-				
-			} else {
-				
-				if(needActiveEdit) {
-					MessageDialog.openInformation(
-						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-						"파일 선택 필요",
-						"비교할 파일을 에디터에 오픈하여 주세요."
-					);
-				} else {
-					// Show message dialog when no file available
-					MessageDialog.openInformation(
-						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-						"파일 선택 필요",
-						//"비교할 파일을 에디터에 열거나 탐색기에서 파일을 선택해 주세요."
-						"비교할 파일이 존재하지 않습니다."
-					);
-				}
-				
-				return;
-			}
-		}
-
-		String fileName = fileInfo.file != null ? fileInfo.file.getName() : "new_file.txt";
-		String displayPath = fileInfo.file != null ? DiffUtil.getDisplayPath(fileInfo.file) : resourcePath;
-
-		// Create compare items - make current file editable
-		// displayPath already includes [새파일] tag if file doesn't exist (from getDisplayPath)
-		// Only add "Current: " prefix for existing files
-		boolean isNewFile = (fileInfo.file == null || !fileInfo.file.exists());
-		String fileLabel = isNewFile ? displayPath : "Current: " + displayPath;
-
-		ITypedElement currentFile;
-		if (fileInfo.editor != null) {
-			// If we have an active editor, use EditableCompareItem
-			currentFile = new EditableCompareItem(fileLabel, fileInfo.content, fileInfo.editor);
-		} else {
-			// If no editor (selected from explorer), create a pseudo-editable item
-			currentFile = new FileBasedEditableCompareItem(fileLabel, fileInfo.content, fileInfo.file);
-		}
-
-		// Use the file's charset if available, otherwise fallback to project charset
-		String charset = EclipseFileUtil.getCharsetForFile(fileInfo.file);
-
-		if("dialog".equals(editType)) {
-			openSingleCompareDialog(currentFile, codeBlock, charset, displayPath);
-		//} else if("multi-dialog".equals(editType)) {
-			// Use custom multi-file diff dialog
-			//openCustomMultiDiffDialog(fileInfo, codeBlock, charset, displayPath);
-		} else if("editor".equals(editType)) {
-			// Keep editor mode using Eclipse Compare (for now)
-			CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
-			CodeCompareEditorInput compareInput = new CodeCompareEditorInput("AI 코드 비교 - " + displayPath, currentFile, newCode);
-			// Add to queue for sequential processing
-			CompareEditorTask task = new CompareEditorTask(compareInput, displayPath, editType);
-			compareEditorQueue.offer(task);
-			logger.info("Added compare editor task to queue for file: " + displayPath + " (Queue size: " + compareEditorQueue.size() + ")");
-
-			// Process the queue
-			processCompareEditorQueue();
-		}
-	}
-
-	/**
-	 * Open multi-file compare editor using Eclipse standard framework
-	 */
-	private void openCustomMultiDiffDialog(FileInfo fileInfo, String codeBlock, String charset, String displayPath) {
-		try {
-			logger.info("[COMPARE] Starting multi-file compare for: " + displayPath);
-
-			// Create DiffItem for actual file
-			com.skax.davis.ui.diff.model.DiffItem diffItem1 = new com.skax.davis.ui.diff.model.DiffItem(
-				displayPath,
-				fileInfo.file,
-				fileInfo.content != null ? fileInfo.content : "",
-				codeBlock,
-				charset
-			);
-			logger.debug("[COMPARE] Created DiffItem 1: " + displayPath);
-
-			// TODO: TEMPORARY TEST - Create additional test items
-			com.skax.davis.ui.diff.model.DiffItem diffItem2 = new com.skax.davis.ui.diff.model.DiffItem(
-				"test/file2.txt",
-				null, // No actual file
-				"Original content of file 2\nLine 2\nLine 3",
-				"Modified content of file 2\nNew Line 2\nNew Line 3",
-				charset
-			);
-			logger.debug("[COMPARE] Created test DiffItem 2: test/file2.txt");
-
-			com.skax.davis.ui.diff.model.DiffItem diffItem3 = new com.skax.davis.ui.diff.model.DiffItem(
-				"test/file3.txt",
-				null, // No actual file
-				"Original file 3",
-				"Modified file 3 with changes",
-				charset
-			);
-			logger.debug("[COMPARE] Created test DiffItem 3: test/file3.txt");
-
-			// Create list with multiple items for testing
-			java.util.List<com.skax.davis.ui.diff.model.DiffItem> diffItems = new java.util.ArrayList<>();
-			diffItems.add(diffItem1);
-			diffItems.add(diffItem2);
-			diffItems.add(diffItem3);
-
-			logger.info("[COMPARE] Total diff items: " + diffItems.size());
-
-			// Create compare configuration
-			org.eclipse.compare.CompareConfiguration config = new org.eclipse.compare.CompareConfiguration();
-			config.setLeftEditable(true);
-			config.setRightEditable(false);
-			config.setLeftLabel("Current");
-			config.setRightLabel("AI Generated");
-			logger.debug("[COMPARE] CompareConfiguration created");
-
-			// Create and open compare dialog
-			com.skax.davis.ui.diff.editor.MultiFileCompareEditorInput input =
-				new com.skax.davis.ui.diff.editor.MultiFileCompareEditorInput(config, diffItems);
-			logger.info("[COMPARE] MultiFileCompareEditorInput created, opening compare dialog...");
-
-			// Always use dialog (works for both single and multi-file)
-			org.eclipse.compare.CompareUI.openCompareDialog(input);
-			logger.info("[COMPARE] Compare dialog opened successfully for " + diffItems.size() + " file(s)");
-		} catch (Exception e) {
-			logger.error("[COMPARE] Failed to open compare editor", e);
-			MessageDialog.openError(
-					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-					"Diff Dialog Error",
-					e.getMessage()
-			);
-			return;
-		}
-	}
-
-	/**
-	 * Fallback to Eclipse Compare dialog
-	 */
-	private void openSingleCompareDialog(ITypedElement currentFile, String codeBlock, String charset, String displayPath) {
-		try {
-			CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
-			CodeCompareEditorInput compareInput = new CodeCompareEditorInput("AI 코드 비교 - " + displayPath, currentFile, newCode);
-
-			CompareUI.openCompareDialog(compareInput);
-			logger.info("Fallback: Eclipse compare dialog opened for file: " + displayPath);
-		} catch (Exception e) {
-			logger.error("Failed to open fallback compare dialog", e);
-		}
-	}
-
-	// Process the compare editor queue sequentially with delays
-	private void processCompareEditorQueue() {
-		// If already processing, return
-		if (isProcessingCompareQueue) {
-			logger.debug("Compare editor queue is already being processed");
-			return;
-		}
-
-		// Check if queue has items
-		if (compareEditorQueue.isEmpty()) {
-			logger.debug("Compare editor queue is empty");
-			return;
-		}
-
-		isProcessingCompareQueue = true;
-
-		Display.getDefault().asyncExec(() -> {
-			CompareEditorTask task = compareEditorQueue.poll();
-			if (task == null) {
-				isProcessingCompareQueue = false;
-				return;
-			}
-
-			logger.info("Processing compare editor task for file: " + task.fileName);
-
-			try {
-				IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-
-				// Don't close existing editors - just open sequentially with delay
-				// This allows multiple compare editors to coexist
-
-				Display.getDefault().timerExec(100, () -> {
-					try {
-						// Use MATCH_NONE to force creation of new editor instance
-						// This prevents reusing existing compare editors
-						page.openEditor(task.compareInput, "org.eclipse.compare.CompareEditor",
-								true, IWorkbenchPage.MATCH_NONE);
-						logger.info("Successfully opened NEW compare editor for: " + task.fileName);
-					} catch (Exception ex) {
-						logger.error("Failed to open compare editor for: " + task.fileName, ex);
-						// Fallback to dialog
-						Display.getDefault().asyncExec(() -> {
-							CompareUI.openCompareDialog(task.compareInput);
-							logger.info("Opened compare dialog as fallback for: " + task.fileName);
-						});
-					} finally {
-						// Schedule next item processing after delay
-						Display.getDefault().timerExec(COMPARE_EDITOR_DELAY_MS, () -> {
-							isProcessingCompareQueue = false;
-							// Process next item in queue
-							if (!compareEditorQueue.isEmpty()) {
-								logger.debug("Processing next item in queue (remaining: " + compareEditorQueue.size() + ")");
-								processCompareEditorQueue();
-							}
-						});
-					}
-				});
-
-			} catch (Exception e) {
-				logger.error("Error processing compare editor task for: " + task.fileName, e);
-				// Try dialog as fallback
-				CompareUI.openCompareDialog(task.compareInput);
-
-				// Continue processing queue after delay
-				Display.getDefault().timerExec(COMPARE_EDITOR_DELAY_MS, () -> {
-					isProcessingCompareQueue = false;
-					processCompareEditorQueue();
-				});
-			}
-		});
-	}
 	
-
-	
-
-	private String extractJsonValue(String json, String key) {
-		String keyPattern = "\"" + key + "\":\"";
-		int startIndex = json.indexOf(keyPattern);
-		if (startIndex == -1) return "";
-
-		startIndex += keyPattern.length();
-		int endIndex = json.indexOf("\"", startIndex);
-		if (endIndex == -1) return "";
-
-		return json.substring(startIndex, endIndex);
-	}
-
-
 
 	/**
 	 * Schedule cancel button to appear after delay
@@ -2794,13 +2442,13 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		try {
 			// AI 생성 코드에서 클래스명과 패키지명 추출
-			String className = extractClassNameFromCode(codeContent);
+			String className = CodeFileUtil.extractClassNameFromCode(codeContent);
 			if (className == null || className.isEmpty()) {
 				className = "NewClass";
 			}
 			logger.debug("Extracted class name: {}", className);
 
-			String packageName = extractPackageNameFromCode(codeContent);
+			String packageName = CodeFileUtil.extractPackageNameFromCode(codeContent);
 			logger.debug("Extracted package name: {}", packageName);
 
 			// 현재 선택된 컨텍스트 가져오기
@@ -2853,164 +2501,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		}
 	}
 
-	/**
-	 * Get file extension from language tag (simple mapping + .source fallback)
-	 */
-	public String getExtensionFromLanguage(String langType) {
-		if (langType == null || langType.trim().isEmpty()) {
-			logger.debug("No langType provided, using .source extension");
-			return ".source";
-		}
-
-		String normalizedLanguage = langType.toLowerCase().trim();
-
-		// Simple language to extension mapping
-		switch (normalizedLanguage) {
-			case "java": return ".java";
-			case "python":
-			case "py": return ".py";
-			case "javascript":
-			case "js": return ".js";
-			case "typescript":
-			case "ts": return ".ts";
-			case "html": return ".html";
-			case "css": return ".css";
-			case "json": return ".json";
-			case "xml": return ".xml";
-			case "sql": return ".sql";
-			case "shell":
-			case "bash": return ".sh";
-			case "yaml":
-			case "yml": return ".yml";
-			case "c": return ".c";
-			case "cpp":
-			case "c++": return ".cpp";
-			case "go": return ".go";
-			case "rust": return ".rs";
-			case "php": return ".php";
-			default:
-				logger.debug("Unknown langType '{}', using .source extension", langType);
-				return ".source";
-		}
-	}
-
-	/**
-	 * Infer file extension from code content (deprecated - keeping for backward compatibility)
-	 */
-	private String inferFileExtension(String codeContent) {
-		if (codeContent == null || codeContent.trim().isEmpty()) {
-			return ".txt";
-		}
-
-		String content = codeContent.trim().toLowerCase();
-
-		// Java
-		if (content.contains("public class ") || content.contains("package ") ||
-			content.contains("import java.") || content.contains("@override")) {
-			return ".java";
-		}
-
-		// Python
-		if (content.contains("def ") || content.contains("import ") ||
-			content.contains("from ") || content.contains("__init__")) {
-			return ".py";
-		}
-
-		// JavaScript/TypeScript
-		if (content.contains("function ") || content.contains("const ") ||
-			content.contains("let ") || content.contains("var ") ||
-			content.contains("=>") || content.contains("console.log")) {
-			if (content.contains("interface ") || content.contains("type ") ||
-				content.contains(": string") || content.contains(": number")) {
-				return ".ts";
-			}
-			return ".js";
-		}
-
-		// HTML
-		if (content.contains("<html") || content.contains("<!doctype") ||
-			content.contains("<div") || content.contains("<head")) {
-			return ".html";
-		}
-
-		// CSS
-		if (content.contains("{") && content.contains("}") &&
-			(content.contains("color:") || content.contains("margin:") ||
-			 content.contains("padding:") || content.contains("#") || content.contains("."))) {
-			return ".css";
-		}
-
-		// JSON
-		if (content.startsWith("{") && content.endsWith("}") ||
-			content.startsWith("[") && content.endsWith("]")) {
-			return ".json";
-		}
-
-		// XML
-		if (content.contains("<?xml") || (content.contains("<") && content.contains("/>"))) {
-			return ".xml";
-		}
-
-		// SQL
-		if (content.contains("select ") || content.contains("insert ") ||
-			content.contains("update ") || content.contains("create table")) {
-			return ".sql";
-		}
-
-		// Shell script
-		if (content.startsWith("#!/bin/bash") || content.startsWith("#!/bin/sh") ||
-			content.contains("echo ") || content.contains("grep ")) {
-			return ".sh";
-		}
-
-		// Default to .txt if no pattern matches
-		return ".txt";
-	}
-
-	/**
-	 * Extract class name from AI-generated Java code
-	 */
-	private String extractClassNameFromCode(String code) {
-		if (code == null || code.trim().isEmpty()) {
-			return null;
-		}
-
-		// Regex: public class ClassName
-		// Also handles: abstract class, final class, or just class
-		Pattern pattern = Pattern.compile(
-			"(?:public\\s+)?(?:abstract\\s+)?(?:final\\s+)?(?:class|interface|enum)\\s+(\\w+)"
-		);
-		Matcher matcher = pattern.matcher(code);
-		if (matcher.find()) {
-			String className = matcher.group(1);
-			logger.debug("Extracted class name from code: {}", className);
-			return className;
-		}
-
-		logger.debug("Could not extract class name from code");
-		return null;
-	}
-
-	/**
-	 * Extract package name from AI-generated Java code
-	 */
-	String extractPackageNameFromCode(String code) {
-		if (code == null || code.trim().isEmpty()) {
-			return null;
-		}
-
-		// Regex: package com.example.foo;
-		Pattern pattern = Pattern.compile("package\\s+([\\w.]+)\\s*;");
-		Matcher matcher = pattern.matcher(code);
-		if (matcher.find()) {
-			String packageName = matcher.group(1);
-			logger.debug("Extracted package name from code: {}", packageName);
-			return packageName;
-		}
-
-		logger.debug("Could not extract package name from code");
-		return null;
-	}
 
 	/**
 	 * Get current selection in workspace
@@ -3074,14 +2564,11 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		}
 	}
 
-	/**
-	 * Browser function to get chat history
-	 */
-
-	/**
-	 * Browser function to load a specific chat session
-	 */
-
+	
+	
+	
+	
+	
 	// ChatTargetResourceRepositoryListener implementation
 	@Override
 	public void onResourceAdded(ChatTargetResourceItem resource) {

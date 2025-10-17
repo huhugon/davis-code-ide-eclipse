@@ -54,7 +54,7 @@ public class DiffCodeFunction extends BrowserFunction {
 						needActiveEdit = true;
 					}
 
-					view.codeDiffExecute(editType, needActiveEdit, codeBlock, fileInfo, true, resourcePath);
+					DiffUtil.codeDiffExecute(editType, needActiveEdit, codeBlock, fileInfo, true, resourcePath);
 
 				} catch (Exception e) {
 					logger.error("Error generating diff for code", e);

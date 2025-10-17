@@ -1608,6 +1608,7 @@ function updateSelectedResource(resourceName, resourcePath, selectionStart, sele
         };
 
         // Double click handler - add to resource list
+		/*
         selectedResourceElement.ondblclick = function() {
             if (clickTimer !== null) {
                 clearTimeout(clickTimer);
@@ -1615,6 +1616,7 @@ function updateSelectedResource(resourceName, resourcePath, selectionStart, sele
             }
             addSelectedResourceToList(resourcePath);
         };
+		*/
 
         console.debug('Updated selected resource display:', displayText, 'enabled:', activeEditorEnabled);
     }

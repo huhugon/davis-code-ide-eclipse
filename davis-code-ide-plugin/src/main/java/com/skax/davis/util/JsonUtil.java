@@ -94,4 +94,17 @@ public class JsonUtil {
 		json.append("]");
 		return json.toString();
 	}
+	
+	public static String extractJsonValue(String json, String key) {
+		String keyPattern = "\"" + key + "\":\"";
+		int startIndex = json.indexOf(keyPattern);
+		if (startIndex == -1) return "";
+
+		startIndex += keyPattern.length();
+		int endIndex = json.indexOf("\"", startIndex);
+		if (endIndex == -1) return "";
+
+		return json.substring(startIndex, endIndex);
+	}
+	
 }

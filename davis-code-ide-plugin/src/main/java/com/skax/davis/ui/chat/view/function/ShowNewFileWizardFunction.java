@@ -10,6 +10,7 @@ import org.eclipse.ui.PlatformUI;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.CodeFileUtil;
 import com.skax.davis.util.EclipseFileUtil;
 
 /**
@@ -45,7 +46,7 @@ public class ShowNewFileWizardFunction extends BrowserFunction {
 					String charset = EclipseFileUtil.getCharsetForFile(currentFile);
 
 					// Determine file extension from language or use .source as fallback
-					String extension = chatView.getExtensionFromLanguage(langType);
+					String extension = CodeFileUtil.getExtensionFromLanguage(langType);
 
 					// Java 파일이고 USE_NEW_CLASS_WIZARD가 true이면 New Class Wizard 사용
 					if (chatView.shouldUseNewClassWizard() && ".java".equals(extension)) {

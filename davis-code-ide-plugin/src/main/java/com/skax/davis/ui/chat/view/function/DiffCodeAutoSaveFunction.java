@@ -96,7 +96,7 @@ public class DiffCodeAutoSaveFunction extends BrowserFunction {
 
 					} else {
 						// File exists - show compare dialog (risky to auto-save)
-						view.codeDiffExecute(editType, false, codeBlock, fileInfo, true, resourcePath);
+						DiffUtil.codeDiffExecute(editType, false, codeBlock, fileInfo, true, resourcePath);
 					}
 
 				} catch (Exception e) {

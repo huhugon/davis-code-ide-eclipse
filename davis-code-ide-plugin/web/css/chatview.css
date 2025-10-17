@@ -763,23 +763,27 @@ table tr:hover {
 .tool-status {
     margin-left: auto;
     font-size: 11px;
-    padding: 2px 6px;
+    padding: 2px 8px;
     border-radius: 3px;
+    font-weight: 600;
 }
 
-.tool-status.status-running {
-    background-color: #1f6feb;
-    color: white;
+.tool-status.status-running,
+.tool-status.running {
+    background-color: rgba(251, 191, 36, 0.2);
+    color: #fbbf24;
 }
 
-.tool-status.status-success {
-    background-color: #238636;
-    color: white;
+.tool-status.status-success,
+.tool-status.success {
+    background-color: rgba(34, 197, 94, 0.2);
+    color: #22c55e;
 }
 
-.tool-status.status-error {
-    background-color: #da3633;
-    color: white;
+.tool-status.status-error,
+.tool-status.error {
+    background-color: rgba(248, 113, 113, 0.2);
+    color: #f87171;
 }
 
 .tool-body {
@@ -1517,9 +1521,9 @@ table tr:hover {
 
 .tool-status {
     font-size: 11px;
-    padding: 2px 6px;
+    padding: 2px 8px;
     border-radius: 3px;
-    font-weight: 500;
+    font-weight: 600;
 }
 
 .tool-status.running {
@@ -1654,7 +1658,6 @@ table tr:hover {
     padding: 2px 8px;
     border-radius: 3px;
     font-weight: 600;
-    text-transform: uppercase;
 }
 
 .task-status.running {

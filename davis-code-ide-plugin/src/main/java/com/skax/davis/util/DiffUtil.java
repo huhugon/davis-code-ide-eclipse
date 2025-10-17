@@ -5,6 +5,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.Optional;
 
+import org.eclipse.compare.CompareUI;
+import org.eclipse.compare.ITypedElement;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
@@ -12,6 +14,8 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.IEditorInput;
 import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.IEditorReference;
@@ -22,6 +26,11 @@ import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.chat.view.function.FileInfo;
+import com.skax.davis.ui.diff.editor.CodeCompareEditorInput;
+import com.skax.davis.ui.diff.model.CompareEditorTask;
+import com.skax.davis.ui.diff.model.CompareItem;
+import com.skax.davis.ui.diff.model.EditableCompareItem;
+import com.skax.davis.ui.diff.model.FileBasedEditableCompareItem;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -527,14 +536,270 @@ public class DiffUtil {
 	
 	
 	
+	// Diff mode options
+	private static final int DIFF_MODE_CREATE_FILE_FIRST = 1;  // 옵션 1: 파일 먼저 생성
+	private static final int DIFF_MODE_CREATE_ON_SAVE = 2;     // 옵션 2: 저장 시 생성
+	private static final int DIFF_MODE = DIFF_MODE_CREATE_ON_SAVE;  // 현재 모드 설정
 	
-	
-	
-	
-	
-	
-	
-	
+
+	// Queue for managing compare editor operations to prevent handler conflicts
+	private static final java.util.Queue<CompareEditorTask> compareEditorQueue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+	private static volatile boolean isProcessingCompareQueue = false;
+	private static final int COMPARE_EDITOR_DELAY_MS = 100; // 0.1 seconds between operations
+
+	public static void codeDiffExecute(String editType, boolean needActiveEdit, String codeBlock, FileInfo fileInfo, boolean createNewFileIfNotExists, String resourcePath) {
+		if (fileInfo == null) {
+			
+			if(createNewFileIfNotExists && resourcePath != null && resourcePath.trim().length() > 0) {
+				if (DIFF_MODE == DIFF_MODE_CREATE_FILE_FIRST) {
+					// 옵션 1: Create actual file before diff
+					IFile newFile = DiffUtil.createFileForDiff(resourcePath);
+					if (newFile == null) {
+						// Show error if file cannot be created at the specified path
+						MessageDialog.openError(
+							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+							"파일 생성 실패",
+							"지정된 경로에 파일을 생성할 수 없습니다: " + resourcePath + "\n" +
+							"경로가 올바른지 확인해주세요."
+						);
+						return;
+					}
+					// Create FileInfo for the new file
+					fileInfo = new FileInfo(newFile, "", null);
+				} else if(DIFF_MODE == DIFF_MODE_CREATE_ON_SAVE) {
+					// 옵션 2: Create virtual file reference (file will be created on save)
+					IFile virtualFile = DiffUtil.getVirtualFileReference(resourcePath);
+					if (virtualFile == null) {
+						MessageDialog.openError(
+							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+							"경로 오류",
+							"유효하지 않은 파일 경로입니다: " + resourcePath
+						);
+						return;
+					}
+					// Create FileInfo with virtual file (not yet created)
+					fileInfo = new FileInfo(virtualFile, "", null);
+				}
+				
+			} else {
+				
+				if(needActiveEdit) {
+					MessageDialog.openInformation(
+						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+						"파일 선택 필요",
+						"비교할 파일을 에디터에 오픈하여 주세요."
+					);
+				} else {
+					// Show message dialog when no file available
+					MessageDialog.openInformation(
+						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+						"파일 선택 필요",
+						//"비교할 파일을 에디터에 열거나 탐색기에서 파일을 선택해 주세요."
+						"비교할 파일이 존재하지 않습니다."
+					);
+				}
+				
+				return;
+			}
+		}
+
+		String fileName = fileInfo.file != null ? fileInfo.file.getName() : "new_file.txt";
+		String displayPath = fileInfo.file != null ? DiffUtil.getDisplayPath(fileInfo.file) : resourcePath;
+
+		// Create compare items - make current file editable
+		// displayPath already includes [새파일] tag if file doesn't exist (from getDisplayPath)
+		// Only add "Current: " prefix for existing files
+		boolean isNewFile = (fileInfo.file == null || !fileInfo.file.exists());
+		String fileLabel = isNewFile ? displayPath : "Current: " + displayPath;
+
+		ITypedElement currentFile;
+		if (fileInfo.editor != null) {
+			// If we have an active editor, use EditableCompareItem
+			currentFile = new EditableCompareItem(fileLabel, fileInfo.content, fileInfo.editor);
+		} else {
+			// If no editor (selected from explorer), create a pseudo-editable item
+			currentFile = new FileBasedEditableCompareItem(fileLabel, fileInfo.content, fileInfo.file);
+		}
+
+		// Use the file's charset if available, otherwise fallback to project charset
+		String charset = EclipseFileUtil.getCharsetForFile(fileInfo.file);
+
+		if("dialog".equals(editType)) {
+			openSingleCompareDialog(currentFile, codeBlock, charset, displayPath);
+		//} else if("multi-dialog".equals(editType)) {
+			// Use custom multi-file diff dialog
+			//openCustomMultiDiffDialog(fileInfo, codeBlock, charset, displayPath);
+		} else if("editor".equals(editType)) {
+			// Keep editor mode using Eclipse Compare (for now)
+			CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
+			CodeCompareEditorInput compareInput = new CodeCompareEditorInput("AI 코드 비교 - " + displayPath, currentFile, newCode);
+			// Add to queue for sequential processing
+			CompareEditorTask task = new CompareEditorTask(compareInput, displayPath, editType);
+			compareEditorQueue.offer(task);
+			logger.info("Added compare editor task to queue for file: " + displayPath + " (Queue size: " + compareEditorQueue.size() + ")");
+
+			// Process the queue
+			processCompareEditorQueue();
+		}
+	}
+
+	/**
+	 * Open multi-file compare editor using Eclipse standard framework
+	 */
+	private static void openCustomMultiDiffDialog(FileInfo fileInfo, String codeBlock, String charset, String displayPath) {
+		try {
+			logger.info("[COMPARE] Starting multi-file compare for: " + displayPath);
+
+			// Create DiffItem for actual file
+			com.skax.davis.ui.diff.model.DiffItem diffItem1 = new com.skax.davis.ui.diff.model.DiffItem(
+				displayPath,
+				fileInfo.file,
+				fileInfo.content != null ? fileInfo.content : "",
+				codeBlock,
+				charset
+			);
+			logger.debug("[COMPARE] Created DiffItem 1: " + displayPath);
+
+			// TODO: TEMPORARY TEST - Create additional test items
+			com.skax.davis.ui.diff.model.DiffItem diffItem2 = new com.skax.davis.ui.diff.model.DiffItem(
+				"test/file2.txt",
+				null, // No actual file
+				"Original content of file 2\nLine 2\nLine 3",
+				"Modified content of file 2\nNew Line 2\nNew Line 3",
+				charset
+			);
+			logger.debug("[COMPARE] Created test DiffItem 2: test/file2.txt");
+
+			com.skax.davis.ui.diff.model.DiffItem diffItem3 = new com.skax.davis.ui.diff.model.DiffItem(
+				"test/file3.txt",
+				null, // No actual file
+				"Original file 3",
+				"Modified file 3 with changes",
+				charset
+			);
+			logger.debug("[COMPARE] Created test DiffItem 3: test/file3.txt");
+
+			// Create list with multiple items for testing
+			java.util.List<com.skax.davis.ui.diff.model.DiffItem> diffItems = new java.util.ArrayList<>();
+			diffItems.add(diffItem1);
+			diffItems.add(diffItem2);
+			diffItems.add(diffItem3);
+
+			logger.info("[COMPARE] Total diff items: " + diffItems.size());
+
+			// Create compare configuration
+			org.eclipse.compare.CompareConfiguration config = new org.eclipse.compare.CompareConfiguration();
+			config.setLeftEditable(true);
+			config.setRightEditable(false);
+			config.setLeftLabel("Current");
+			config.setRightLabel("AI Generated");
+			logger.debug("[COMPARE] CompareConfiguration created");
+
+			// Create and open compare dialog
+			com.skax.davis.ui.diff.editor.MultiFileCompareEditorInput input =
+				new com.skax.davis.ui.diff.editor.MultiFileCompareEditorInput(config, diffItems);
+			logger.info("[COMPARE] MultiFileCompareEditorInput created, opening compare dialog...");
+
+			// Always use dialog (works for both single and multi-file)
+			org.eclipse.compare.CompareUI.openCompareDialog(input);
+			logger.info("[COMPARE] Compare dialog opened successfully for " + diffItems.size() + " file(s)");
+		} catch (Exception e) {
+			logger.error("[COMPARE] Failed to open compare editor", e);
+			MessageDialog.openError(
+					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+					"Diff Dialog Error",
+					e.getMessage()
+			);
+			return;
+		}
+	}
+
+	/**
+	 * Fallback to Eclipse Compare dialog
+	 */
+	private static void openSingleCompareDialog(ITypedElement currentFile, String codeBlock, String charset, String displayPath) {
+		try {
+			CompareItem newCode = new CompareItem("AI Code", codeBlock, false, charset);
+			CodeCompareEditorInput compareInput = new CodeCompareEditorInput("AI 코드 비교 - " + displayPath, currentFile, newCode);
+
+			CompareUI.openCompareDialog(compareInput);
+			logger.info("Fallback: Eclipse compare dialog opened for file: " + displayPath);
+		} catch (Exception e) {
+			logger.error("Failed to open fallback compare dialog", e);
+		}
+	}
+
+	// Process the compare editor queue sequentially with delays
+	private static void processCompareEditorQueue() {
+		// If already processing, return
+		if (isProcessingCompareQueue) {
+			logger.debug("Compare editor queue is already being processed");
+			return;
+		}
+
+		// Check if queue has items
+		if (compareEditorQueue.isEmpty()) {
+			logger.debug("Compare editor queue is empty");
+			return;
+		}
+
+		isProcessingCompareQueue = true;
+
+		Display.getDefault().asyncExec(() -> {
+			CompareEditorTask task = compareEditorQueue.poll();
+			if (task == null) {
+				isProcessingCompareQueue = false;
+				return;
+			}
+
+			logger.info("Processing compare editor task for file: " + task.fileName);
+
+			try {
+				IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+
+				// Don't close existing editors - just open sequentially with delay
+				// This allows multiple compare editors to coexist
+
+				Display.getDefault().timerExec(100, () -> {
+					try {
+						// Use MATCH_NONE to force creation of new editor instance
+						// This prevents reusing existing compare editors
+						page.openEditor(task.compareInput, "org.eclipse.compare.CompareEditor",
+								true, IWorkbenchPage.MATCH_NONE);
+						logger.info("Successfully opened NEW compare editor for: " + task.fileName);
+					} catch (Exception ex) {
+						logger.error("Failed to open compare editor for: " + task.fileName, ex);
+						// Fallback to dialog
+						Display.getDefault().asyncExec(() -> {
+							CompareUI.openCompareDialog(task.compareInput);
+							logger.info("Opened compare dialog as fallback for: " + task.fileName);
+						});
+					} finally {
+						// Schedule next item processing after delay
+						Display.getDefault().timerExec(COMPARE_EDITOR_DELAY_MS, () -> {
+							isProcessingCompareQueue = false;
+							// Process next item in queue
+							if (!compareEditorQueue.isEmpty()) {
+								logger.debug("Processing next item in queue (remaining: " + compareEditorQueue.size() + ")");
+								processCompareEditorQueue();
+							}
+						});
+					}
+				});
+
+			} catch (Exception e) {
+				logger.error("Error processing compare editor task for: " + task.fileName, e);
+				// Try dialog as fallback
+				CompareUI.openCompareDialog(task.compareInput);
+
+				// Continue processing queue after delay
+				Display.getDefault().timerExec(COMPARE_EDITOR_DELAY_MS, () -> {
+					isProcessingCompareQueue = false;
+					processCompareEditorQueue();
+				});
+			}
+		});
+	}
 	
 	
 }
