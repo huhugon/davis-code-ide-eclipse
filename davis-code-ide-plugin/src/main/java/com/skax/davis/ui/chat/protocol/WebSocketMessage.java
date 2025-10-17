@@ -151,6 +151,18 @@ public class WebSocketMessage {
             builder.addData("openProjects", editorInfo.openProjects);
         }
 
+        // contextFiles 추가 (optional)
+        if (editorInfo.contextFiles != null && !editorInfo.contextFiles.isEmpty()) {
+            List<Map<String, Object>> contextFilesData = new ArrayList<>();
+            for (EditorInfoExtractor.ContextFile contextFile : editorInfo.contextFiles) {
+                Map<String, Object> fileData = new HashMap<>();
+                fileData.put("filePath", contextFile.filePath);
+                fileData.put("type", contextFile.type);
+                contextFilesData.add(fileData);
+            }
+            builder.addData("contextFiles", contextFilesData);
+        }
+
         return builder.build();
     }
 

@@ -30,8 +30,7 @@ public class GetResourceListFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		try {
 			// JSON 형태로 리소스 목록 반환
-			ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
-			List<ChatTargetResourceItem> resources = repository.getAllResources();
+			List<ChatTargetResourceItem> resources = chatView.getResourceRepository().getAllResources();
 
 			StringBuilder jsonBuilder = new StringBuilder();
 			jsonBuilder.append("[");

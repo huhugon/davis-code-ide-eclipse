@@ -18,6 +18,12 @@ import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem.ResourceType;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
+import com.skax.davis.ui.chat.view.ChatContentView;
+import com.skax.davis.ui.chat.view.ChatView;
+
+import org.eclipse.ui.IViewPart;
+import org.eclipse.ui.IWorkbenchPage;
+import org.eclipse.ui.PlatformUI;
 
 /**
  * Handler for adding editor resources to chat target repository
@@ -28,6 +34,13 @@ public class AddToChatResourceFromEditorHandler extends AbstractHandler {
 
     @Override
     public Object execute(ExecutionEvent event) throws ExecutionException {
+        // Find active ChatView
+        ChatContentView activeContentView = getActiveChatContentView();
+        if (activeContentView == null) {
+            logger.warn("No active ChatView found. Cannot add resources.");
+            return null;
+        }
+
         IEditorInput editorInput = HandlerUtil.getActiveEditorInput(event);
 
         if (editorInput instanceof IFileEditorInput) {
@@ -55,7 +68,7 @@ public class AddToChatResourceFromEditorHandler extends AbstractHandler {
                 logger.warn("Could not extract text selection from editor", e);
             }
 
-            addResourceToChat(file, selectionStart, selectionEnd);
+            addResourceToChat(activeContentView, file, selectionStart, selectionEnd);
         } else {
             logger.warn("Could not extract file resource from editor input: {}", editorInput);
         }
@@ -63,11 +76,29 @@ public class AddToChatResourceFromEditorHandler extends AbstractHandler {
         return null;
     }
 
-    private void addResourceToChat(IResource resource, Integer selectionStart, Integer selectionEnd) {
+    /**
+     * Get the active ChatContentView
+     */
+    private ChatContentView getActiveChatContentView() {
+        try {
+            IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+            IViewPart viewPart = page.findView(ChatView.ID);
+
+            if (viewPart instanceof ChatView) {
+                ChatView chatView = (ChatView) viewPart;
+                return chatView.getActiveContentView();
+            }
+        } catch (Exception e) {
+            logger.error("Error finding active ChatView", e);
+        }
+        return null;
+    }
+
+    private void addResourceToChat(ChatContentView contentView, IResource resource, Integer selectionStart, Integer selectionEnd) {
         try {
             ChatTargetResourceItem item = createResourceItem(resource, selectionStart, selectionEnd);
             if (item != null) {
-                ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
+                ChatTargetResourceRepository repository = contentView.getResourceRepository();
                 repository.addResource(item);
                 String selectionInfo = (selectionStart != null && selectionEnd != null)
                     ? String.format(" (selection: %d-%d)", selectionStart, selectionEnd)

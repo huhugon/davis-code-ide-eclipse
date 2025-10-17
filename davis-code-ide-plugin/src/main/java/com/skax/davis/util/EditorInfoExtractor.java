@@ -64,14 +64,31 @@ public class EditorInfoExtractor {
         }
     }
 
+    public static class ContextFile {
+        public String filePath;
+        public String type;  // "file" or "dir"
+
+        public ContextFile(String filePath, String type) {
+            this.filePath = filePath;
+            this.type = type != null ? type : "file";
+        }
+
+        @Override
+        public String toString() {
+            return "ContextFile{filePath='" + filePath + "', type='" + type + "'}";
+        }
+    }
+
     public static class EditorInfo {
         public ActiveEditor activeEditor;
         public List<OpenEditor> openEditors;
+        public List<ContextFile> contextFiles;
         public String activeProject;
         public List<String> openProjects;
 
         public EditorInfo() {
             this.openEditors = new ArrayList<>();
+            this.contextFiles = new ArrayList<>();
             this.openProjects = new ArrayList<>();
         }
 
@@ -162,12 +179,20 @@ public class EditorInfoExtractor {
 
     /**
      * currentSelectedResource를 이용해 activeProject 설정하고 openProjects 추출
+     * @param currentSelectedResource 현재 선택된 리소스
+     * @param activeEditorEnabled activeEditor 기능 활성화 여부
      */
-    public static EditorInfo extractEditorInfoWithCurrentResource(org.eclipse.core.resources.IResource currentSelectedResource) {
+    public static EditorInfo extractEditorInfoWithCurrentResource(org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled) {
         EditorInfo info = extractEditorInfo();
 
         try {
-            // currentSelectedResource에서 activeProject 추출
+            // activeEditorEnabled가 false이면 activeEditor 정보 제거
+            if (!activeEditorEnabled) {
+                logger.debug("activeEditorEnabled is false, removing activeEditor info");
+                info.activeEditor = null;
+            }
+
+            // currentSelectedResource에서 activeProject 추출 (activeEditor와 독립적)
             if (currentSelectedResource != null && currentSelectedResource.getProject() != null) {
                 info.activeProject = currentSelectedResource.getProject().getName();
             }
@@ -177,6 +202,15 @@ public class EditorInfoExtractor {
         }
 
         return info;
+    }
+
+    /**
+     * currentSelectedResource를 이용해 activeProject 설정하고 openProjects 추출 (하위 호환용)
+     * @deprecated Use {@link #extractEditorInfoWithCurrentResource(IResource, boolean)} instead
+     */
+    @Deprecated
+    public static EditorInfo extractEditorInfoWithCurrentResource(org.eclipse.core.resources.IResource currentSelectedResource) {
+        return extractEditorInfoWithCurrentResource(currentSelectedResource, currentSelectedResource != null);
     }
 
     /**

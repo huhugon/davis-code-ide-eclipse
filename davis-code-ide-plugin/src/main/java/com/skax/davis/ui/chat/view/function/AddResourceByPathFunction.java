@@ -9,6 +9,7 @@ import org.eclipse.swt.widgets.Display;
 
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -19,9 +20,11 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class AddResourceByPathFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(AddResourceByPathFunction.class);
+	private final ChatContentView view;
 
-	public AddResourceByPathFunction(Browser browser, String name) {
+	public AddResourceByPathFunction(Browser browser, String name, ChatContentView view) {
 		super(browser, name);
+		this.view = view;
 	}
 
 	@Override
@@ -57,7 +60,7 @@ public class AddResourceByPathFunction extends BrowserFunction {
 							);
 
 							// Add to repository
-							ChatTargetResourceRepository.getInstance().addResource(resourceItem);
+							view.getResourceRepository().addResource(resourceItem);
 							logger.debug("Added file resource from path: " + resourcePath);
 
 						} else if (resource instanceof org.eclipse.core.resources.IFolder) {
@@ -75,7 +78,7 @@ public class AddResourceByPathFunction extends BrowserFunction {
 							);
 
 							// Add to repository
-							ChatTargetResourceRepository.getInstance().addResource(resourceItem);
+							view.getResourceRepository().addResource(resourceItem);
 							logger.debug("Added folder resource from path: " + resourcePath);
 						} else {
 							logger.warn("Resource type not supported: " + resourcePath);

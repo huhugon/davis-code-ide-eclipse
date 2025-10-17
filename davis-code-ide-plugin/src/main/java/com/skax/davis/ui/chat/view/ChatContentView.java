@@ -20,7 +20,10 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IAdaptable;
+import org.eclipse.jdt.core.IJavaElement;
 import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.jface.util.LocalSelectionTransfer;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.jface.viewers.StructuredSelection;
@@ -30,6 +33,10 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.dnd.Clipboard;
+import org.eclipse.swt.dnd.DND;
+import org.eclipse.swt.dnd.DropTarget;
+import org.eclipse.swt.dnd.DropTargetAdapter;
+import org.eclipse.swt.dnd.DropTargetEvent;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.events.TraverseEvent;
@@ -54,6 +61,7 @@ import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.part.FileEditorInput;
+import org.eclipse.ui.part.ResourceTransfer;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
@@ -90,7 +98,7 @@ import com.skax.davis.util.StringEscapeUtil;
  * This class was refactored from the original ChatView to support tabbed interface.
  * It contains all the chat functionality but is no longer a ViewPart itself.
  */
-public class ChatContentView implements ChatEventListener, ResourceSelectionManager.ResourceSelectionListener {
+public class ChatContentView implements ChatEventListener, ResourceSelectionManager.ResourceSelectionListener, ChatTargetResourceRepositoryListener {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
 
@@ -149,8 +157,15 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 	private IPartListener partListener;
 
+	// Track current active editor and its selection listener
+	private ITextEditor currentActiveEditor;
+	private org.eclipse.jface.viewers.ISelectionChangedListener currentSelectionListener;
+
 	// Resource selection manager for tracking current selection
 	private ResourceSelectionManager resourceSelectionManager;
+
+	// Chat target resource repository (per-tab instance)
+	private ChatTargetResourceRepository resourceRepository;
 
 	private String chatSessionId = UUID.randomUUID().toString();
 
@@ -162,7 +177,16 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	public ChatContentView(Composite parent, ChatView parentView) {
 		this.parentView = parentView;
 		this.composite = parent;
+		this.resourceRepository = new ChatTargetResourceRepository();
 		logger.debug("ChatContentView constructor called");
+	}
+
+	/**
+	 * Get the resource repository for this tab
+	 * @return the ChatTargetResourceRepository instance
+	 */
+	public ChatTargetResourceRepository getResourceRepository() {
+		return resourceRepository;
 	}
 
 	// Composite to hold all UI components
@@ -286,7 +310,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		}
 
 		// Setup resource repository listener
-		//ChatTargetResourceRepository.getInstance().addListener(this);
+		resourceRepository.addListener(this);
 
 		// Setup resource selection listener
 		// ResourceSelectionManager는 StartUp.earlyStartup()에서 이미 시작됨
@@ -294,6 +318,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			this.resourceSelectionManager.addListener(this);
 		}
 
+		// Setup part listener for active editor tracking
+		setupPartListener();
 
 		// 기존 selection listener 로직은 ResourceSelectionManager가 담당
 
@@ -329,34 +355,47 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			partListener = new IPartListener() {
 				@Override
 				public void partActivated(IWorkbenchPart part) {
+					logger.debug("partActivated: {} (class: {})",
+						part.getTitle(), part.getClass().getSimpleName());
 					updateLastSelectedFileFromEditor(part);
 				}
 
 				@Override
 				public void partOpened(IWorkbenchPart part) {
+					logger.debug("partOpened: {} (class: {})",
+						part.getTitle(), part.getClass().getSimpleName());
 					updateLastSelectedFileFromEditor(part);
 				}
 
 				@Override
 				public void partBroughtToTop(IWorkbenchPart part) {
+					logger.debug("partBroughtToTop: {} (class: {})",
+						part.getTitle(), part.getClass().getSimpleName());
 					updateLastSelectedFileFromEditor(part);
 				}
 
 				@Override
 				public void partClosed(IWorkbenchPart part) {
-					// If the closed part was the current lastSelectedFile, clear it
-					/*
-					if (part instanceof ITextEditor && lastSelectedFile != null) {
-						ITextEditor textEditor = (ITextEditor) part;
-						if (textEditor.getEditorInput() instanceof FileEditorInput) {
-							FileEditorInput fileInput = (FileEditorInput) textEditor.getEditorInput();
-							if (lastSelectedFile.equals(fileInput.getFile())) {
-								lastSelectedFile = null;
-								logger.debug("Cleared lastSelectedFile as editor was closed");
+					// When an editor is closed, check if there's still an active editor
+					if (part instanceof ITextEditor) {
+						// Update display based on current active editor
+						try {
+							IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+							if (page != null) {
+								IEditorPart activeEditor = page.getActiveEditor();
+								if (activeEditor instanceof ITextEditor) {
+									// Another editor is active, update to it
+									updateLastSelectedFileFromEditor(activeEditor);
+								} else {
+									// No text editor is active, clear display
+									clearActiveEditorDisplay();
+									logger.debug("Cleared active editor display as no text editor is active");
+								}
 							}
+						} catch (Exception e) {
+							logger.error("Failed to update display after editor closed", e);
 						}
 					}
-					*/
 				}
 
 				@Override
@@ -369,9 +408,13 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			page.addPartListener(partListener);
 
 			// Initialize with current active editor if available
-			IWorkbenchPart activePart = page.getActivePart();
-			if (activePart != null) {
-				updateLastSelectedFileFromEditor(activePart);
+			// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
+			IEditorPart activeEditor = page.getActiveEditor();
+			if (activeEditor instanceof ITextEditor) {
+				updateLastSelectedFileFromEditor(activeEditor);
+				logger.debug("Initialized with active editor: {}", activeEditor.getTitle());
+			} else {
+				logger.debug("No text editor active during initialization");
 			}
 
 		} catch (Exception e) {
@@ -474,19 +517,203 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	}
 
 	private void updateLastSelectedFileFromEditor(IWorkbenchPart part) {
-		/*
+		// Only update if part is a text editor
 		if (part instanceof ITextEditor) {
 			ITextEditor textEditor = (ITextEditor) part;
 			if (textEditor.getEditorInput() instanceof FileEditorInput) {
 				FileEditorInput fileInput = (FileEditorInput) textEditor.getEditorInput();
 				IFile file = fileInput.getFile();
 
-				// Note: lastSelectedFile is now managed by ResourceSelectionManager
-				// This method tracks active editor changes for ChatView-specific functionality
-				logger.debug("Active editor changed to: " + file.getName());
+				// Register selection listener for this editor if it's a new editor
+				registerSelectionListener(textEditor, file);
+
+				// Update JavaScript display
+				updateActiveEditorDisplay(file, textEditor);
+
+				logger.debug("Active editor changed to: {}", file.getName());
+			}
+		} else {
+			logger.debug("Part is not ITextEditor ({}), ignoring", part.getClass().getSimpleName());
+		}
+		// If not a text editor (e.g., ChatView, other views), do nothing
+		// Clear only happens when editor is explicitly closed (in partClosed)
+	}
+
+	/**
+	 * Register selection listener for the given editor
+	 */
+	private void registerSelectionListener(ITextEditor textEditor, IFile file) {
+		// If same editor, no need to re-register
+		if (currentActiveEditor == textEditor) {
+			return;
+		}
+
+		// Remove listener from previous editor
+		removeSelectionListener();
+
+		// Register listener for new editor
+		try {
+			org.eclipse.jface.viewers.ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
+			if (selectionProvider != null) {
+				currentSelectionListener = new org.eclipse.jface.viewers.ISelectionChangedListener() {
+					@Override
+					public void selectionChanged(org.eclipse.jface.viewers.SelectionChangedEvent event) {
+						// Update display when selection changes
+						updateActiveEditorDisplay(file, textEditor);
+						logger.debug("Selection changed in: {}", file.getName());
+					}
+				};
+				selectionProvider.addSelectionChangedListener(currentSelectionListener);
+				currentActiveEditor = textEditor;
+				logger.debug("Registered selection listener for: {}", file.getName());
+			}
+		} catch (Exception e) {
+			logger.error("Failed to register selection listener", e);
+		}
+	}
+
+	/**
+	 * Remove selection listener from current active editor
+	 */
+	private void removeSelectionListener() {
+		if (currentActiveEditor != null && currentSelectionListener != null) {
+			try {
+				org.eclipse.jface.viewers.ISelectionProvider selectionProvider =
+					currentActiveEditor.getSelectionProvider();
+				if (selectionProvider != null) {
+					selectionProvider.removeSelectionChangedListener(currentSelectionListener);
+					logger.debug("Removed selection listener from previous editor");
+				}
+			} catch (Exception e) {
+				logger.debug("Failed to remove selection listener (editor may be disposed): {}", e.getMessage());
+			}
+			currentActiveEditor = null;
+			currentSelectionListener = null;
+		}
+	}
+
+	private void updateActiveEditorDisplay(IFile file, ITextEditor textEditor) {
+		// Only update if this is the active tab
+		if (!isActiveTab()) {
+			return;
+		}
+
+		if (browser != null && !browser.isDisposed()) {
+			Display.getDefault().asyncExec(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					try {
+						String fileName = file.getName();
+						String filePath = file.getFullPath().toString();
+
+						// Try to get selection info
+						org.eclipse.jface.text.ITextSelection selection = null;
+						try {
+							org.eclipse.jface.viewers.ISelection sel = textEditor.getSelectionProvider().getSelection();
+							if (sel instanceof org.eclipse.jface.text.ITextSelection) {
+								selection = (org.eclipse.jface.text.ITextSelection) sel;
+							}
+						} catch (Exception e) {
+							// Selection not available
+						}
+
+						String jsCall;
+						if (selection != null && selection.getLength() > 0) {
+							int start = selection.getOffset();
+							int end = start + selection.getLength();
+							jsCall = String.format("updateSelectedResource('%s', '%s', %d, %d);",
+								StringEscapeUtil.escapeJavaScript(fileName),
+								StringEscapeUtil.escapeJavaScript(filePath),
+								start, end);
+						} else {
+							jsCall = String.format("updateSelectedResource('%s', '%s', null, null);",
+								StringEscapeUtil.escapeJavaScript(fileName),
+								StringEscapeUtil.escapeJavaScript(filePath));
+						}
+
+						browser.execute(jsCall);
+					} catch (Exception e) {
+						logger.error("Failed to update active editor display", e);
+					}
+				}
+			});
+		}
+	}
+
+	private void clearActiveEditorDisplay() {
+		// Only update if this is the active tab
+		if (!isActiveTab()) {
+			logger.debug("Not active tab, skip clear");
+			return;
+		}
+
+		logger.debug("Clearing active editor display");
+		if (browser != null && !browser.isDisposed()) {
+			Display.getDefault().asyncExec(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					try {
+						browser.execute("clearSelectedResource();");
+					} catch (Exception e) {
+						logger.error("Failed to clear active editor display", e);
+					}
+				}
+			});
+		}
+	}
+
+	private boolean isActiveEditorEnabled() {
+		if (browser != null && !browser.isDisposed()) {
+			try {
+				Object result = browser.evaluate("return activeEditorEnabled;");
+				logger.debug("JavaScript activeEditorEnabled value: {} (type: {})",
+					result, result != null ? result.getClass().getSimpleName() : "null");
+				if (result instanceof Boolean) {
+					boolean enabled = (Boolean) result;
+					logger.debug("Returning activeEditorEnabled: {}", enabled);
+					return enabled;
+				}
+			} catch (Exception e) {
+				logger.error("Failed to get activeEditorEnabled state", e);
 			}
 		}
-		*/
+		logger.debug("Defaulting to enabled (browser not available)");
+		return true; // Default to enabled
+	}
+
+	/**
+	 * Check if this ChatContentView is the currently active tab
+	 */
+	private boolean isActiveTab() {
+		if (parentView == null) {
+			return true; // If no parent, assume active
+		}
+		ChatContentView activeView = parentView.getActiveContentView();
+		return activeView == this;
+	}
+
+	/**
+	 * Called when this tab becomes active
+	 * Updates the active editor display
+	 */
+	public void onTabActivated() {
+		// Update active editor display when tab is activated
+		try {
+			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+			if (window != null) {
+				IWorkbenchPage page = window.getActivePage();
+				if (page != null) {
+					// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
+					IEditorPart activeEditor = page.getActiveEditor();
+					if (activeEditor instanceof ITextEditor) {
+						updateLastSelectedFileFromEditor(activeEditor);
+						logger.debug("Tab activated, updated with active editor: {}", activeEditor.getTitle());
+					} else {
+						logger.debug("Tab activated, but no text editor active");
+					}
+				}
+			}
+		} catch (Exception e) {
+			logger.error("Failed to update active editor on tab activation", e);
+		}
 	}
 
 	/*
@@ -541,8 +768,10 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		// Create input text area
 		this.inputArea = new Text(inputContainer, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL);
-		this.inputArea.setMessage("메시지를 입력하세요...");
 		this.inputArea.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+
+		// Setup drag and drop support for input area
+		setupInputDropTarget(this.inputArea);
 
 		// Add message history context menu
 		createMessageHistoryMenu(this.inputArea);
@@ -623,6 +852,258 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		});
 	}
 
+	/**
+	 * Setup drag and drop support for input text area
+	 * @param inputText the input text widget
+	 */
+	private void setupInputDropTarget(Text inputText) {
+		// Create drop target with COPY operation
+		DropTarget dropTarget = new DropTarget(inputText, DND.DROP_COPY | DND.DROP_DEFAULT);
+
+		// Define transfer types (what can be dropped)
+		Transfer[] transfers = new Transfer[] {
+			LocalSelectionTransfer.getTransfer(),  // Eclipse explorer selections
+			ResourceTransfer.getInstance()          // Direct resource transfers
+		};
+		dropTarget.setTransfer(transfers);
+
+		// Store original background color for visual feedback
+		final org.eclipse.swt.graphics.Color originalBackground = inputText.getBackground();
+		final org.eclipse.swt.graphics.Color dropHighlight = new org.eclipse.swt.graphics.Color(
+			Display.getCurrent(), 45, 51, 59  // Slightly lighter background (#2d333b)
+		);
+
+		// Add drop listener
+		dropTarget.addDropListener(new DropTargetAdapter() {
+			@Override
+			public void dragEnter(DropTargetEvent event) {
+				// Set operation to COPY by default
+				if (event.detail == DND.DROP_DEFAULT) {
+					event.detail = DND.DROP_COPY;
+				}
+
+				// Validate drop data
+				if (event.detail != DND.DROP_COPY) {
+					event.detail = DND.DROP_NONE;
+					return;
+				}
+
+				// Visual feedback: highlight input area
+				inputText.setBackground(dropHighlight);
+			}
+
+			@Override
+			public void dragOver(DropTargetEvent event) {
+				// Continue showing COPY cursor
+				event.feedback = DND.FEEDBACK_SELECT | DND.FEEDBACK_SCROLL;
+			}
+
+			@Override
+			public void dragLeave(DropTargetEvent event) {
+				// Restore original background
+				inputText.setBackground(originalBackground);
+			}
+
+			@Override
+			public void drop(DropTargetEvent event) {
+				// Restore original background
+				inputText.setBackground(originalBackground);
+
+				// Process dropped data
+				if (event.data == null) {
+					event.detail = DND.DROP_NONE;
+					return;
+				}
+
+				processDroppedData(event.data);
+			}
+
+			@Override
+			public void dropAccept(DropTargetEvent event) {
+				// Final validation before drop
+			}
+		});
+
+		// Register color for disposal
+		inputText.addDisposeListener(e -> {
+			if (!dropHighlight.isDisposed()) {
+				dropHighlight.dispose();
+			}
+		});
+	}
+
+	/**
+	 * Process dropped data and add resources to chat
+	 * @param data the dropped data
+	 */
+	private void processDroppedData(Object data) {
+		int addedCount = 0;
+		int skippedCount = 0;
+
+		// Handle LocalSelectionTransfer (from Eclipse explorers)
+		if (data instanceof IStructuredSelection) {
+			IStructuredSelection selection = (IStructuredSelection) data;
+
+			for (Object element : selection.toArray()) {
+				IResource resource = extractResource(element);
+
+				if (resource != null && isResourceSupported(resource)) {
+					boolean added = addResourceToChat(resource);
+					if (added) {
+						addedCount++;
+					} else {
+						skippedCount++;
+					}
+				} else {
+					skippedCount++;
+				}
+			}
+		}
+		// Handle ResourceTransfer (direct resource array)
+		else if (data instanceof IResource[]) {
+			IResource[] resources = (IResource[]) data;
+
+			for (IResource resource : resources) {
+				if (resource != null && isResourceSupported(resource)) {
+					boolean added = addResourceToChat(resource);
+					if (added) {
+						addedCount++;
+					} else {
+						skippedCount++;
+					}
+				} else {
+					skippedCount++;
+				}
+			}
+		}
+
+		// Log summary
+		if (addedCount > 0 || skippedCount > 0) {
+			logger.debug("Drag & Drop summary - Added: {}, Skipped: {}", addedCount, skippedCount);
+		}
+	}
+
+	/**
+	 * Extract IResource from various object types
+	 * @param element the element to extract from
+	 * @return IResource or null
+	 */
+	private IResource extractResource(Object element) {
+		if (element == null) {
+			return null;
+		}
+
+		// Direct IResource
+		if (element instanceof IResource) {
+			return (IResource) element;
+		}
+
+		// IAdaptable (most Eclipse objects)
+		if (element instanceof IAdaptable) {
+			IAdaptable adaptable = (IAdaptable) element;
+
+			// Try to adapt to IResource
+			IResource resource = adaptable.getAdapter(IResource.class);
+			if (resource != null) {
+				return resource;
+			}
+
+			// Try to adapt to IJavaElement, then get resource
+			IJavaElement javaElement = adaptable.getAdapter(IJavaElement.class);
+			if (javaElement != null) {
+				try {
+					return javaElement.getCorrespondingResource();
+				} catch (Exception e) {
+					logger.warn("Failed to get resource from IJavaElement", e);
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Check if resource is supported (exclude projects)
+	 * Reuses logic from ResourceSelectionPropertyValidator
+	 * @param resource the resource to check
+	 * @return true if supported
+	 */
+	private boolean isResourceSupported(IResource resource) {
+		if (resource == null) {
+			return false;
+		}
+
+		// Exclude projects
+		if (resource instanceof IProject) {
+			return false;
+		}
+
+		// Files and folders are supported
+		return true;
+	}
+
+	/**
+	 * Add resource to chat target repository
+	 * Reuses logic from AddToChatResourceHandler
+	 * @param resource the resource to add
+	 * @return true if added, false if skipped
+	 */
+	private boolean addResourceToChat(IResource resource) {
+		try {
+			ChatTargetResourceItem item = createResourceItemFromResource(resource);
+			if (item != null) {
+				// Check if resource already exists
+				if (resourceRepository.containsResource(item.getAbsolutePath())) {
+					logger.debug("Resource already exists (drag & drop), skipping: {}", item.getDisplayName());
+					return false;
+				}
+
+				resourceRepository.addResource(item);
+				logger.debug("Added resource via drag & drop: {}", item.getDisplayName());
+				return true;
+			}
+		} catch (Exception e) {
+			logger.error("Error adding resource via drag & drop", e);
+		}
+		return false;
+	}
+
+	/**
+	 * Create ChatTargetResourceItem from IResource
+	 * Reuses logic from AddToChatResourceHandler
+	 * @param resource the resource
+	 * @return ChatTargetResourceItem or null
+	 */
+	private ChatTargetResourceItem createResourceItemFromResource(IResource resource) {
+		if (resource == null) {
+			return null;
+		}
+
+		// Skip projects
+		if (resource instanceof IProject) {
+			logger.debug("Skipping project resource: {}", resource.getName());
+			return null;
+		}
+
+		String name = resource.getName();
+		String relativePath = resource.getProjectRelativePath().toString();
+		String absolutePath = resource.getLocation().toString();
+		IProject project = resource.getProject();
+
+		ChatTargetResourceItem.ResourceType type;
+		if (resource instanceof IFile) {
+			type = ChatTargetResourceItem.ResourceType.FILE;
+		} else if (resource instanceof IFolder) {
+			type = ChatTargetResourceItem.ResourceType.DIRECTORY;
+		} else {
+			// For unknown resource types
+			logger.warn("Unknown resource type, treating as directory: {}", resource.getClass().getName());
+			type = ChatTargetResourceItem.ResourceType.DIRECTORY;
+		}
+
+		return new ChatTargetResourceItem(name, relativePath, absolutePath, project, type);
+	}
+
 	/*
 	private void showLoadingMessage() {
 		SwtUtils.invokeOnDisplayThreadAsync(() -> {
@@ -668,9 +1149,19 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				this.setInputEnabled(false);
 			}, this.inputArea);
 
+			// Check activeEditorEnabled from JavaScript
+			boolean activeEditorEnabled = isActiveEditorEnabled();
+			logger.debug("activeEditorEnabled state: {}", activeEditorEnabled);
+
 			// Generate reqId first
-			IResource currentResource = this.resourceSelectionManager != null ?
-				this.resourceSelectionManager.getCurrentSelectedResource() : null;
+			IResource currentResource = null;
+			if (activeEditorEnabled && this.resourceSelectionManager != null) {
+				currentResource = this.resourceSelectionManager.getCurrentSelectedResource();
+				logger.debug("Using current resource: {}",
+					currentResource != null ? currentResource.getName() : "null");
+			} else {
+				logger.debug("activeEditorEnabled is false, not using current resource");
+			}
 
 			// IMPORTANT: Add user message to chat BEFORE sending to websocket
 			// This ensures user message appears before AI response even if response is very fast
@@ -683,7 +1174,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
-			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource);
+			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository);
 			this.currentReqId = reqId;
 		}
 	}
@@ -794,7 +1285,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		}
 
 		// Remove resource repository listener
-		//ChatTargetResourceRepository.getInstance().removeListener(this);
+		resourceRepository.removeListener(this);
 
 		// Remove resource selection listener
 		if (this.resourceSelectionManager != null) {
@@ -811,6 +1302,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				logger.error("Failed to remove part listener", e);
 			}
 		}
+
+		// Remove selection listener from current active editor
+		removeSelectionListener();
 
 		// Dispose composite and all children
 		if (this.composite != null && !this.composite.isDisposed()) {
@@ -997,6 +1491,13 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		viewConnectionStatus();
 
+		// Initialize active editor display with delay to ensure JavaScript is ready
+		Display.getDefault().timerExec(200, () -> {
+			if (browser != null && !browser.isDisposed()) {
+				initializeActiveEditorDisplay();
+			}
+		});
+
 		/***************************************************
 		 * 메시지 테스트
 		 ***************************************************/
@@ -1006,6 +1507,27 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			new ViewDebug(this, websocketManager).checkView();
 		}
 
+	}
+
+	private void initializeActiveEditorDisplay() {
+		try {
+			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+			if (window != null) {
+				IWorkbenchPage page = window.getActivePage();
+				if (page != null) {
+					// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
+					IEditorPart activeEditor = page.getActiveEditor();
+					if (activeEditor instanceof ITextEditor) {
+						updateLastSelectedFileFromEditor(activeEditor);
+						logger.debug("Initialized display with active editor: {}", activeEditor.getTitle());
+					} else {
+						logger.debug("No text editor active during display initialization");
+					}
+				}
+			}
+		} catch (Exception e) {
+			logger.error("Failed to initialize active editor display", e);
+		}
 	}
 	
 	@Override
@@ -1807,7 +2329,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 	// Resource Management
 	public String getResourceListAsJson() {
-		List<ChatTargetResourceItem> resources = ChatTargetResourceRepository.getInstance().getAllResources();
+		List<ChatTargetResourceItem> resources = resourceRepository.getAllResources();
 		StringBuilder json = new StringBuilder();
 		json.append("[");
 		for (int i = 0; i < resources.size(); i++) {
@@ -1824,11 +2346,11 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	}
 
 	public void removeResourceByPath(String resourcePath) {
-		ChatTargetResourceRepository.getInstance().removeResourceByPath(resourcePath);
+		resourceRepository.removeResourceByPath(resourcePath);
 	}
 
 	public void clearAllResources() {
-		ChatTargetResourceRepository.getInstance().clearAllResources();
+		resourceRepository.clearAllResources();
 	}
 
 	// File Wizard Support
@@ -3150,6 +3672,52 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	/**
 	 * Browser function to load a specific chat session
 	 */
+
+	// ChatTargetResourceRepositoryListener implementation
+	@Override
+	public void onResourceAdded(ChatTargetResourceItem resource) {
+		Display.getDefault().asyncExec(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				try {
+					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");
+					browser.execute("if (typeof refreshResourcePopupIfOpen === 'function') { refreshResourcePopupIfOpen(); }");
+					logger.debug("Resource added notification sent to browser: {}", resource.getDisplayName());
+				} catch (Exception e) {
+					logger.error("Failed to notify browser of resource addition", e);
+				}
+			}
+		});
+	}
+
+	@Override
+	public void onResourceRemoved(ChatTargetResourceItem resource) {
+		Display.getDefault().asyncExec(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				try {
+					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");
+					browser.execute("if (typeof refreshResourcePopupIfOpen === 'function') { refreshResourcePopupIfOpen(); }");
+					logger.debug("Resource removed notification sent to browser: {}", resource.getDisplayName());
+				} catch (Exception e) {
+					logger.error("Failed to notify browser of resource removal", e);
+				}
+			}
+		});
+	}
+
+	@Override
+	public void onResourcesCleared() {
+		Display.getDefault().asyncExec(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				try {
+					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");
+					browser.execute("if (typeof closeResourcePopup === 'function') { closeResourcePopup(); }");
+					logger.debug("All resources cleared notification sent to browser and popup closed");
+				} catch (Exception e) {
+					logger.error("Failed to notify browser of resources cleared", e);
+				}
+			}
+		});
+	}
 
 	/**
 	 * Chat session data structure

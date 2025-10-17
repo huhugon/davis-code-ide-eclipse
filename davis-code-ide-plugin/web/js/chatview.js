@@ -1279,6 +1279,10 @@ document.addEventListener('DOMContentLoaded', function() {
 // 리소스 관리 팝업 관련 전역 변수
 var currentResources = [];
 
+// Active editor 관련 전역 변수
+var activeEditorEnabled = true; // 기본 on 상태
+var currentEditorInfo = null; // { fileName, filePath, selectionStart, selectionEnd }
+
 // 리소스 관리 팝업 함수들
 function showResourcePopup() {
     document.getElementById('resourceOverlay').style.display = 'block';
@@ -1316,13 +1320,22 @@ function renderResourceList() {
     var listContainer = document.getElementById('resourceList');
     var clearAllBtn = document.getElementById('clearAllBtn');
 
-    clearAllBtn.disabled = currentResources.length === 0;
+    if (clearAllBtn) {
+        clearAllBtn.disabled = currentResources.length === 0;
+    }
 
     // 파일 버튼 상태 업데이트
     updateFileButtonState();
 
     if (currentResources.length === 0) {
-        listContainer.innerHTML = '<div class="empty-state">등록된 리소스가 없습니다.</div>';
+        if (listContainer) {
+            listContainer.innerHTML = '<div class="empty-state">등록된 리소스가 없습니다.</div>';
+        }
+        return;
+    }
+
+    if (!listContainer) {
+        console.error('listContainer is null!');
         return;
     }
 
@@ -1489,6 +1502,8 @@ function clearAllResources() {
                 alert('전체 삭제에 실패했습니다.');
             } else {
                 console.debug('Resources cleared successfully');
+                // Close popup after clearing
+                closeResourcePopup();
             }
         } catch (error) {
             console.error('Failed to clear all resources:', error);
@@ -1543,12 +1558,35 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // Functions to handle selected resource display
-function updateSelectedResource(resourceName, resourcePath) {
+function updateSelectedResource(resourceName, resourcePath, selectionStart, selectionEnd) {
     var selectedResourceElement = document.getElementById('selected-resource');
     if (selectedResourceElement) {
-        selectedResourceElement.textContent = resourceName;
-        selectedResourceElement.title = '클릭: 에디터에서 열기 | 더블클릭: 리소스 목록에 추가 - ' + resourcePath;
+        // 에디터 정보 저장
+        currentEditorInfo = {
+            fileName: resourceName,
+            filePath: resourcePath,
+            selectionStart: selectionStart,
+            selectionEnd: selectionEnd
+        };
+
+        // 표시 텍스트 생성
+        var displayText = resourceName;
+        if (selectionStart !== undefined && selectionEnd !== undefined && selectionStart !== null && selectionEnd !== null) {
+            displayText = resourceName + ':' + selectionStart + ':' + selectionEnd;
+        }
+
+        selectedResourceElement.textContent = displayText;
+        selectedResourceElement.title = '클릭: 토글 (on/off) | 더블클릭: 리소스 목록에 추가 - ' + resourcePath;
         selectedResourceElement.classList.add('visible');
+
+        // 토글 상태 반영
+        if (activeEditorEnabled) {
+            selectedResourceElement.classList.remove('disabled');
+            selectedResourceElement.classList.add('enabled');
+        } else {
+            selectedResourceElement.classList.remove('enabled');
+            selectedResourceElement.classList.add('disabled');
+        }
 
         // Remove existing listeners if any
         selectedResourceElement.onclick = null;
@@ -1556,7 +1594,7 @@ function updateSelectedResource(resourceName, resourcePath) {
 
         var clickTimer = null;
 
-        // Single click handler - open in editor (with delay to distinguish from double click)
+        // Single click handler - toggle on/off
         selectedResourceElement.onclick = function() {
             if (clickTimer !== null) {
                 // This is part of a double click, ignore single click
@@ -1564,7 +1602,7 @@ function updateSelectedResource(resourceName, resourcePath) {
             }
 
             clickTimer = setTimeout(function() {
-                openResourceInEditor(resourcePath);
+                toggleActiveEditor();
                 clickTimer = null;
             }, 300); // 300ms delay to check for double click
         };
@@ -1578,7 +1616,7 @@ function updateSelectedResource(resourceName, resourcePath) {
             addSelectedResourceToList(resourcePath);
         };
 
-        console.debug('Updated selected resource display:', resourceName);
+        console.debug('Updated selected resource display:', displayText, 'enabled:', activeEditorEnabled);
     }
 }
 
@@ -1587,9 +1625,32 @@ function clearSelectedResource() {
     if (selectedResourceElement) {
         selectedResourceElement.textContent = '';
         selectedResourceElement.title = '';
-        selectedResourceElement.classList.remove('visible');
+        selectedResourceElement.classList.remove('visible', 'enabled', 'disabled');
         selectedResourceElement.onclick = null;
-        console.debug('Cleared selected resource display');
+        selectedResourceElement.ondblclick = null;
+
+        // 상태 초기화 - activeEditorEnabled는 유지 (이전 토글 상태 보존)
+        // activeEditorEnabled = true;  // 제거: 토글 상태를 항상 유지
+        currentEditorInfo = null;
+
+        console.debug('Cleared selected resource display (toggle state preserved)');
+    }
+}
+
+function toggleActiveEditor() {
+    activeEditorEnabled = !activeEditorEnabled;
+    var selectedResourceElement = document.getElementById('selected-resource');
+
+    if (selectedResourceElement) {
+        if (activeEditorEnabled) {
+            selectedResourceElement.classList.remove('disabled');
+            selectedResourceElement.classList.add('enabled');
+            console.debug('Active editor enabled');
+        } else {
+            selectedResourceElement.classList.remove('enabled');
+            selectedResourceElement.classList.add('disabled');
+            console.debug('Active editor disabled');
+        }
     }
 }
 

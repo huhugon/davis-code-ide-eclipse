@@ -15,7 +15,8 @@ Require-Bundle: org.eclipse.swt,
  org.eclipse.compare,
  org.eclipse.ui.ide,
  org.eclipse.jdt.core,
- org.eclipse.jdt.ui
+ org.eclipse.jdt.ui,
+ org.eclipse.core.expressions
 Automatic-Module-Name: com.skax.daviscode.ui
 Bundle-ActivationPolicy: lazy
 Bundle-Activator: com.skax.davis.ui.DavisCodeUI

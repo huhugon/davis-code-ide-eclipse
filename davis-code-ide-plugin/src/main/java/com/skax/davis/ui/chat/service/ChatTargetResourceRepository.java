@@ -10,26 +10,19 @@ import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 
 /**
- * Singleton repository for managing chat target resources
+ * Repository for managing chat target resources.
+ * Each ChatContentView instance has its own repository.
  */
 public class ChatTargetResourceRepository {
 
     private static final Logger logger = LoggerFactory.getLogger(ChatTargetResourceRepository.class);
-    private static ChatTargetResourceRepository instance;
 
     private final List<ChatTargetResourceItem> resources;
     private final List<ChatTargetResourceRepositoryListener> listeners;
 
-    private ChatTargetResourceRepository() {
+    public ChatTargetResourceRepository() {
         this.resources = new CopyOnWriteArrayList<>();
         this.listeners = new CopyOnWriteArrayList<>();
-    }
-
-    public static synchronized ChatTargetResourceRepository getInstance() {
-        if (instance == null) {
-            instance = new ChatTargetResourceRepository();
-        }
-        return instance;
     }
 
     /**

@@ -17,6 +17,12 @@ import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem.ResourceType;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
+import com.skax.davis.ui.chat.view.ChatContentView;
+import com.skax.davis.ui.chat.view.ChatView;
+
+import org.eclipse.ui.IViewPart;
+import org.eclipse.ui.IWorkbenchPage;
+import org.eclipse.ui.PlatformUI;
 
 /**
  * Handler for adding resources to chat target repository
@@ -27,6 +33,13 @@ public class AddToChatResourceHandler extends AbstractHandler {
 
     @Override
     public Object execute(ExecutionEvent event) throws ExecutionException {
+        // Find active ChatView
+        ChatContentView activeContentView = getActiveChatContentView();
+        if (activeContentView == null) {
+            logger.warn("No active ChatView found. Cannot add resources.");
+            return null;
+        }
+
         ISelection selection = HandlerUtil.getCurrentSelection(event);
 
         if (!(selection instanceof IStructuredSelection)) {
@@ -47,7 +60,7 @@ public class AddToChatResourceHandler extends AbstractHandler {
             }
 
             if (resource != null) {
-                boolean added = addResourceToChat(resource);
+                boolean added = addResourceToChat(activeContentView, resource);
                 if (added) {
                     addedCount++;
                 } else {
@@ -67,11 +80,29 @@ public class AddToChatResourceHandler extends AbstractHandler {
         return null;
     }
 
-    private boolean addResourceToChat(IResource resource) {
+    /**
+     * Get the active ChatContentView
+     */
+    private ChatContentView getActiveChatContentView() {
+        try {
+            IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+            IViewPart viewPart = page.findView(ChatView.ID);
+
+            if (viewPart instanceof ChatView) {
+                ChatView chatView = (ChatView) viewPart;
+                return chatView.getActiveContentView();
+            }
+        } catch (Exception e) {
+            logger.error("Error finding active ChatView", e);
+        }
+        return null;
+    }
+
+    private boolean addResourceToChat(ChatContentView contentView, IResource resource) {
         try {
             ChatTargetResourceItem item = createResourceItem(resource);
             if (item != null) {
-                ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
+                ChatTargetResourceRepository repository = contentView.getResourceRepository();
 
                 // Check if resource already exists
                 if (repository.containsResource(item.getAbsolutePath())) {

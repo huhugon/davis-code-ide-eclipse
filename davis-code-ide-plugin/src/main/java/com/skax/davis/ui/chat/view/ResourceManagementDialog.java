@@ -49,9 +49,9 @@ public class ResourceManagementDialog extends Dialog implements ChatTargetResour
 
     private final ChatTargetResourceRepository repository;
 
-    public ResourceManagementDialog(Shell parentShell) {
+    public ResourceManagementDialog(Shell parentShell, ChatTargetResourceRepository repository) {
         super(parentShell);
-        this.repository = ChatTargetResourceRepository.getInstance();
+        this.repository = repository;
         this.repository.addListener(this);
     }
 

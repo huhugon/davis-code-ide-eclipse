@@ -31,15 +31,14 @@ public class RemoveResourceFunction extends BrowserFunction {
 			if (arguments.length > 0 && arguments[0] instanceof String) {
 				String resourceJson = (String) arguments[0];
 				// 간단한 JSON 파싱 대신 absolutePath로 리소스 찾기
-				ChatTargetResourceRepository repository = ChatTargetResourceRepository.getInstance();
-				List<ChatTargetResourceItem> resources = repository.getAllResources();
+				List<ChatTargetResourceItem> resources = chatView.getResourceRepository().getAllResources();
 
 				// JSON에서 absolutePath 추출
 				String absolutePath = extractJsonValue(resourceJson, "absolutePath");
 
 				for (ChatTargetResourceItem item : resources) {
 					if (item.getAbsolutePath().equals(absolutePath)) {
-						repository.removeResource(item);
+						chatView.getResourceRepository().removeResource(item);
 						logger.debug("Removed resource: {}", absolutePath);
 						return true;
 					}

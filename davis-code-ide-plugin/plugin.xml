@@ -12,6 +12,7 @@
             class="com.skax.davis.ui.chat.view.ChatView"
             icon="icons/chat/icon_logo_daviscode.png"
             id="com.skax.davis.ui.chat.view.ChatView"
+            inject="true"
             name="DAVIS Code">
       </view>
       <view
@@ -74,6 +75,125 @@
             </command>
          </menu>
       </menuContribution>
+      <!-- Generic Explorer popup menu -->
+      <menuContribution
+            locationURI="popup:org.eclipse.ui.popup.any?after=additions">
+         <menu
+               id="com.skax.davis.ui.popup.davis.any"
+               label="DAVIS-C">
+            <command
+                  commandId="com.skax.davis.ui.commands.AddToChatResource"
+                  label="리소스 지정">
+               <visibleWhen
+                     checkEnabled="false">
+                  <with variable="selection">
+                     <iterate
+                           ifEmpty="false"
+                           operator="and">
+                        <test
+                              property="com.skax.davis.ui.isSupportedResource"
+                              value="true">
+                        </test>
+                     </iterate>
+                  </with>
+               </visibleWhen>
+            </command>
+         </menu>
+      </menuContribution>
+      <!-- Text Editor popup menu -->
+      <menuContribution
+            locationURI="popup:#TextEditorContext?endof=additions">
+         <menu
+               id="com.skax.davis.ui.popup.davis.texteditor"
+               label="DAVIS-C">
+            <command
+                  commandId="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
+                  label="리소스 지정">
+               <visibleWhen
+                     checkEnabled="false">
+                  <with
+                        variable="activeEditorInput">
+                     <adapt
+                           type="org.eclipse.core.resources.IResource">
+                     </adapt>
+                  </with>
+               </visibleWhen>
+            </command>
+         </menu>
+      </menuContribution>
+      <!-- Java Editor popup menu -->
+      <menuContribution
+            locationURI="popup:#CompilationUnitEditorContext?endof=additions">
+         <menu
+               id="com.skax.davis.ui.popup.davis.javaeditor"
+               label="DAVIS-C">
+            <command
+                  commandId="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
+                  label="리소스 지정">
+               <visibleWhen
+                     checkEnabled="false">
+                  <with
+                        variable="activeEditorInput">
+                     <adapt
+                           type="org.eclipse.core.resources.IResource">
+                     </adapt>
+                  </with>
+               </visibleWhen>
+            </command>
+         </menu>
+      </menuContribution>
+      <!-- Generic Editor popup menu -->
+      <menuContribution
+            locationURI="popup:org.eclipse.ui.genericeditor.GenericEditorContext?endof=additions">
+         <menu
+               id="com.skax.davis.ui.popup.davis.generateditor"
+               label="DAVIS-C">
+            <command
+                  commandId="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
+                  label="리소스 지정">
+               <visibleWhen
+                     checkEnabled="false">
+                  <with
+                        variable="activeEditorInput">
+                     <adapt
+                           type="org.eclipse.core.resources.IResource">
+                     </adapt>
+                  </with>
+               </visibleWhen>
+            </command>
+         </menu>
+      </menuContribution>
+      <!-- Editor ruler context menu -->
+      <menuContribution
+            locationURI="popup:#RulerContext?endof=additions">
+         <menu
+               id="com.skax.davis.ui.popup.davis.ruler"
+               label="DAVIS-C">
+            <command
+                  commandId="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
+                  label="리소스 지정">
+               <visibleWhen
+                     checkEnabled="false">
+                  <with
+                        variable="activeEditorInput">
+                     <adapt
+                           type="org.eclipse.core.resources.IResource">
+                     </adapt>
+                  </with>
+               </visibleWhen>
+            </command>
+         </menu>
+      </menuContribution>
+   </extension>
+   <extension
+         point="org.eclipse.core.expressions.propertyTesters">
+      <propertyTester
+            class="com.skax.davis.ui.expressions.ResourceSelectionPropertyValidator"
+            id="com.skax.davis.ui.expressions.selectionTester"
+            namespace="com.skax.davis.ui"
+            properties="isSupportedResource"
+            type="java.lang.Object">
+      </propertyTester>
    </extension>
    <extension
          point="org.eclipse.ui.handlers">
@@ -133,6 +253,16 @@
             category="com.skax.davis.ui.command"
             id="com.skax.davis.ui.commands.OpenChatView"
             name="채팅창 열기">
+      </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.AddToChatResource"
+            name="DAVIS-C > 리소스 지정">
+      </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
+            name="DAVIS-C > 리소스 지정 (에디터)">
       </command>
       <command
             category="com.skax.davis.ui.command"

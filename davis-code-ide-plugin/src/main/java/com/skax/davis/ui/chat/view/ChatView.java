@@ -295,6 +295,7 @@ public class ChatView extends ViewPart {
 			if (activeView != null) {
 				activeView.refreshLayout();
 				activeView.setFocus();
+				activeView.onTabActivated(); // Update active editor display
 				logger.debug("Tab selected, index: {}", index);
 			}
 		}

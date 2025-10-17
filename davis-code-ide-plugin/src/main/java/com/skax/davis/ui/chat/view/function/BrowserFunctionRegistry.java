@@ -35,11 +35,11 @@ public class BrowserFunctionRegistry {
 		new RetryConnectionFunction(browser, "davisRetryConnection", view);
 
 		// Resource management functions
-		new AddResourceByPathFunction(browser, "addResourceByPath");
+		new AddResourceByPathFunction(browser, "addResourceByPath", view);
 		new OpenResourceManagementFunction(browser, "davisOpenResourceManagement", view);
 		new GetResourceListFunction(browser, "getResourceList", view);
 		new RemoveResourceFunction(browser, "removeResource", view);
-		new ClearAllResourceListFunction(browser, "clearAllResourceList");
+		new ClearAllResourceListFunction(browser, "clearAllResourceList", view);
 
 		// File operation functions
 		new OpenFileInEditorFunction(browser, "openFileInEditor");

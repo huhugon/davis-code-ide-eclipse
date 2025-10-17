@@ -32,14 +32,18 @@
 				<li>💡 코드 리뷰나 최적화</li>
 			</ul>
 			<p>무엇을 도와드릴지 말씀해 주세요!</p>
+			<div style="margin-top: 20px; padding: 10px; background: rgba(251, 191, 36, 0.1); border-left: 3px solid #fbbf24; border-radius: 4px;">
+				<p style="margin: 0; color: #fbbf24; font-weight: bold;">💡 Tip</p>
+				<p style="margin: 5px 0 0 0;">파일이나 폴더를 입력창에 <strong>드래그 앤 드롭</strong>하여 리소스를 추가할 수 있습니다.</p>
+			</div>
 		</div>
 	</div>
 
 	<div id="status-area">
 		<span id="connection-status">● 연결 확인 중...</span>
 		<div id="button-group">
-			<!--<span id="selected-resource" class="selected-resource"></span>--><!-- TODO: linkact2: 주석 해제 -->
-			<!--<button id="file-btn" title="리소스">📁</button>--><!-- TODO: linkact2: 주석 해제 -->
+			<span id="selected-resource" class="selected-resource"></span>
+			<button id="file-btn" title="컨텍스트 리소스">📁</button>
 			<button id="cancel-btn" title="스트림 취소" style="display: none;">취소</button>
 			<button id="send-btn" title="메시지 전송">전송</button>
 		</div>
@@ -49,7 +53,7 @@
 	<div id="resourceOverlay" class="resource-overlay">
 		<div class="resource-popup">
 			<div class="popup-header">
-				<h3 class="popup-title">리소스</h3>
+				<h3 class="popup-title">컨텍스트 리소스</h3>
 				<div class="header-actions">
 					<button class="clear-all-btn" id="clearAllBtn" onclick="clearAllResources()" title="전체 삭제">🗑️</button>
 					<button class="close-btn" onclick="closeResourcePopup()" title="닫기">&times;</button>

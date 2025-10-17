@@ -215,15 +215,36 @@ public class ChatWebSocketManager {
         return chatRequest.getReqId();
     }
 
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource) {
-        // currentSelectedResource를 활용한 에디터 정보 추출
-        EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
+        // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
+        EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
+
+        // 리소스 목록 추가
+        java.util.List<com.skax.davis.ui.chat.model.ChatTargetResourceItem> resources = repository.getAllResources();
+        for (com.skax.davis.ui.chat.model.ChatTargetResourceItem resource : resources) {
+            String type = resource.getType() == com.skax.davis.ui.chat.model.ChatTargetResourceItem.ResourceType.FILE ? "file" : "dir";
+            editorInfo.contextFiles.add(new EditorInfoExtractor.ContextFile(resource.getAbsolutePath(), type));
+        }
 
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, editorInfo);
         String rawMessage = MessageFactory.serialize(chatRequest);
         sendMessageDirect(rawMessage);
+
+        // 전송 완료 후 리소스 목록 clear
+        repository.clearAllResources();
+        logger.debug("Context files sent and cleared: {} files", resources.size());
+
         return chatRequest.getReqId();
+    }
+
+    /**
+     * Send chat message with current resource (하위 호환용)
+     * @deprecated Use {@link #sendChatMessageWithCurrentResource(String, org.eclipse.core.resources.IResource, boolean, ChatTargetResourceRepository)} instead
+     */
+    @Deprecated
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource) {
+        throw new UnsupportedOperationException("This deprecated method requires repository parameter. Use sendChatMessageWithCurrentResource(query, resource, boolean, repository) instead.");
     }
 
     public void sendWebSocketMessage(WebSocketMessage message) {
