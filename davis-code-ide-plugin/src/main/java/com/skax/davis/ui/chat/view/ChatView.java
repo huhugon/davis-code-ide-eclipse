@@ -46,7 +46,7 @@ public class ChatView extends ViewPart {
 
 	// Global message input history shared across all tabs
 	private static final int MAX_HISTORY_SIZE = 5;
-	private List<String> messageHistory = new ArrayList<>();
+	private List<String> recentRequestMessage = new ArrayList<>();
 
 	// Resources for tab styling
 	private Color darkBackground;
@@ -69,14 +69,14 @@ public class ChatView extends ViewPart {
 		// Restore message history from memento
 		if (memento != null) {
 			for (int i = 0; i < MAX_HISTORY_SIZE; i++) {
-				String message = memento.getString("messageHistory_" + i);
+				String message = memento.getString("recentRequestMessage_" + i);
 				if (message != null) {
-					messageHistory.add(message);
+					recentRequestMessage.add(message);
 				} else {
 					break; // No more history items
 				}
 			}
-			logger.debug("Restored {} message history items", messageHistory.size());
+			logger.debug("Restored {} message history items", recentRequestMessage.size());
 		}
 
 		logger.debug("ChatView init with memento");
@@ -523,10 +523,10 @@ public class ChatView extends ViewPart {
 		memento.putInteger("activeTabIndex", 0);		// 고정값 : 재실행 시 tab복원하지 않음.
 
 		// Save global message history
-		for (int i = 0; i < messageHistory.size() && i < MAX_HISTORY_SIZE; i++) {
-			memento.putString("messageHistory_" + i, messageHistory.get(i));
+		for (int i = 0; i < recentRequestMessage.size() && i < MAX_HISTORY_SIZE; i++) {
+			memento.putString("recentRequestMessage_" + i, recentRequestMessage.get(i));
 		}
-		logger.debug("Saved {} message history items", messageHistory.size());
+		logger.debug("Saved {} message history items", recentRequestMessage.size());
 
 		// Save each tab's state
 		for (int i = 0; i < contentViews.size(); i++) {
@@ -596,20 +596,20 @@ public class ChatView extends ViewPart {
 	 * Add message to global history (shared across all tabs)
 	 * @param message the message to add
 	 */
-	public void addToMessageHistory(String message) {
+	public void addToRecentRequestMessage(String message) {
 		if (message == null || message.trim().isEmpty()) {
 			return;
 		}
 
 		// Remove if already exists to avoid duplicates
-		messageHistory.remove(message);
+		recentRequestMessage.remove(message);
 
 		// Add to the beginning
-		messageHistory.add(0, message);
+		recentRequestMessage.add(0, message);
 
 		// Keep only the most recent MAX_HISTORY_SIZE messages
-		if (messageHistory.size() > MAX_HISTORY_SIZE) {
-			messageHistory.remove(messageHistory.size() - 1);
+		if (recentRequestMessage.size() > MAX_HISTORY_SIZE) {
+			recentRequestMessage.remove(recentRequestMessage.size() - 1);
 		}
 	}
 
@@ -618,7 +618,7 @@ public class ChatView extends ViewPart {
 	 * @return the message history list
 	 */
 	public List<String> getMessageHistory() {
-		return messageHistory;
+		return recentRequestMessage;
 	}
 
 	/**
@@ -627,11 +627,11 @@ public class ChatView extends ViewPart {
 	 */
 	public String getMessageHistoryAsJson() {
 		StringBuilder json = new StringBuilder("[");
-		for (int i = 0; i < messageHistory.size(); i++) {
+		for (int i = 0; i < recentRequestMessage.size(); i++) {
 			if (i > 0) {
 				json.append(",");
 			}
-			String escaped = StringEscapeUtil.escapeJson(messageHistory.get(i));
+			String escaped = StringEscapeUtil.escapeJson(recentRequestMessage.get(i));
 			json.append("\"").append(escaped).append("\"");
 		}
 		json.append("]");
