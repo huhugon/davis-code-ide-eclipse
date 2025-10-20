@@ -1096,7 +1096,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	public void handleSendMessage(String message) {
 		if (this.websocketManager != null) {
 			// Add message to history
-			addToMessageHistory(message);
+			addToRecentRequestMessage(message);
 
 			this.isProcessingMessage = true;  // 메시지 처리 시작
 
@@ -1139,9 +1139,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	/**
 	 * Add message to global history (delegated to ChatView)
 	 */
-	private void addToMessageHistory(String message) {
+	private void addToRecentRequestMessage(String message) {
 		if (parentView != null) {
-			parentView.addToMessageHistory(message);
+			parentView.addToRecentRequestMessage(message);
 		}
 	}
 
