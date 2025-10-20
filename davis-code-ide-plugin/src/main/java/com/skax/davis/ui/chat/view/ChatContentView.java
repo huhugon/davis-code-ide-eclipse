@@ -145,7 +145,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	// Chat target resource repository (per-tab instance)
 	private ChatTargetResourceRepository resourceRepository;
 
-	private String chatSessionId = UUID.randomUUID().toString();
+	private String chatSessionId = "0bd6b8a3-fae3-41d4-8ec3-54c09c77fa2f";	//UUID.randomUUID().toString();
 
 	/**
 	 * Constructor for ChatContentView
@@ -577,7 +577,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		}
 
 		if (browser != null && !browser.isDisposed()) {
-			Display.getDefault().asyncExec(() -> {
+			Display.getDefault().syncExec(() -> {
 				if (browser != null && !browser.isDisposed()) {
 					try {
 						String fileName = file.getName();
@@ -626,7 +626,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		logger.debug("Clearing active editor display");
 		if (browser != null && !browser.isDisposed()) {
-			Display.getDefault().asyncExec(() -> {
+			Display.getDefault().syncExec(() -> {
 				if (browser != null && !browser.isDisposed()) {
 					try {
 						browser.execute("clearSelectedResource();");
@@ -1063,28 +1063,28 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 	/*
 	private void showLoadingMessage() {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			this.browser.execute("showStatus('로딩 중...');");
 		}, this.browser);
 	}
 	*/
 	
 	private void showWelcomeMessage() {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			this.browser.execute("showWelcomeMessage();");
 		}, this.browser);
 	}
 	
 	
 	private void hideWelcomeMessage() {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			this.browser.execute("hideWelcomeMessage();");
 		}, this.browser);
 	}
 
 	/*
 	private void showChatInterface() {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			this.browser.execute("showChatInterface();");
 		}, this.browser);
 	}
@@ -1101,7 +1101,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			this.isProcessingMessage = true;  // 메시지 처리 시작
 
 			// Clear input
-			SwtUtils.invokeOnDisplayThreadAsync(() -> {
+			SwtUtils.invokeOnDisplayThread(() -> {
 				this.inputArea.setText("");
 				this.setInputEnabled(false);
 			}, this.inputArea);
@@ -1176,7 +1176,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		// Parse markdown for user message (usually simple text, but might have inline code)
 		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
 
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			// Hide welcome message when user sends first message
 			this.browser.execute("hideWelcomeMessage();");
 			this.browser.execute("appendMessage('" + messageId + "', 'user');");
@@ -1188,7 +1188,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		// Parse markdown for AI message (can contain code blocks, formatting, etc.)
 		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
 
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			this.browser.execute("appendMessage('" + messageId + "', 'assistant');");
 			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 		}, this.browser);
@@ -1198,7 +1198,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		this.isInputEnabled = enabled;
 
 		// Enable/disable both SWT input area and HTML send button together
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
 				this.inputArea.setEnabled(enabled);
 			}
@@ -1212,7 +1212,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		}, this.inputArea);
 
 		// 두 번째 비동기 작업 - 전송 버튼 활성화
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
 				logger.debug("Send button enabled: " + enabled);
@@ -1411,7 +1411,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 					// 연결 확인 중 메시지 표시
 					String message = String.format("Agent 연결 확인 중... (%d/5)", retryCount + 1);
-					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					SwtUtils.invokeOnDisplayThread(() -> {
 						this.browser.execute(String.format("showConnectionCheckingMessage('%s');", message));
 					}, this.browser);
 
@@ -1426,7 +1426,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					onConnectionStatusChanged(false);
 
 					// Show connection failed overlay
-					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					SwtUtils.invokeOnDisplayThread(() -> {
 						this.browser.execute("showConnectionFailedOverlay('Agent에 연결할 수 없습니다. Agent 상태를 확인해주세요.');");
 					}, this.browser);
 				}
@@ -1437,7 +1437,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				onConnectionStatusChanged(true);
 
 				// 연결 성공 시 확인 중 메시지 숨기기
-				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideConnectionCheckingMessage();");
 				}, this.browser);
 			}
@@ -1446,6 +1446,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	
 	private void initViewAfterBrowserLoaded() {
 
+		// test:linkact
+		//loadChatSession(chatSessionId);
+		
 		viewConnectionStatus();
 
 		// Initialize active editor display with delay to ensure JavaScript is ready
@@ -1490,10 +1493,19 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
 		switch (chatResponse.getType()) {
+			case ChatResponse.Type.CHAT_REQUEST:
+				// 사용자 메시지 복원 (히스토리 복원 시)
+				String userMessage = chatResponse.getMessage();
+				if (userMessage != null) {
+					String messageId = UUID.randomUUID().toString();
+					appendUserMessageSync(messageId, userMessage);
+				}
+				break;
+
 			case ChatResponse.Type.STREAM_START:
 				// Reset thinking state and hide thinking status
 				isThinking = false;
-				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
 					// Enable auto-scroll when stream starts
 					this.browser.execute("if (typeof autoScrollEnabled !== 'undefined') { autoScrollEnabled = true; console.debug('Auto-scroll enabled (stream start)'); }");
@@ -1516,38 +1528,27 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				}
 				break;
 
+			case ChatResponse.Type.THINKING_START:
+				// Start thinking mode
+				isThinking = true;
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("showThinkingStatus();");
+				}, this.browser);
+				break;
+
+			case ChatResponse.Type.THINKING_END:
+				// End thinking mode
+				isThinking = false;
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("hideThinkingStatus();");
+				}, this.browser);
+				break;
+
 			case ChatResponse.Type.CHAT_MESSAGE:
 				// Append new chunk to AI message with optimized processing
+				// Note: Thinking mode chunks are already filtered out by MessageFactory
 				if (this.currentReqId != null && chatResponse.getMessage() != null) {
 					String newChunk = chatResponse.getMessage();
-
-					// message가 <think>, <thinking>인 경우는 message처리를 수행하지 않고, "생각중..." 상태를 보여줌.
-					// message가 </think>, </thinking>인 경우는 message처리를 수행하지 않고, "생각중..." 상태를 제거함.
-
-					// Handle thinking tags - check for start/end tags
-					if (newChunk.contains("<think>") || newChunk.contains("<thinking>")) {
-						// Start thinking mode
-						isThinking = true;
-						SwtUtils.invokeOnDisplayThreadAsync(() -> {
-							this.browser.execute("showThinkingStatus();");
-						}, this.browser);
-						return; // Skip processing this chunk
-					}
-
-					if (newChunk.contains("</think>") || newChunk.contains("</thinking>")) {
-						// End thinking mode
-						isThinking = false;
-						SwtUtils.invokeOnDisplayThreadAsync(() -> {
-							this.browser.execute("hideThinkingStatus();");
-						}, this.browser);
-						return; // Skip processing this chunk
-					}
-
-					// If we're in thinking mode, skip all message processing
-					if (isThinking) {
-						//logger.debug("Skipping message during thinking mode: {}", newChunk);
-						return;
-					}
 
 					this.currentAiMessage.append(newChunk);
 
@@ -1566,7 +1567,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 						newChunk.contains("```") || newChunk.contains("\n\n") || newChunk.length() > 50;
 
 					if (shouldUpdate) {
-						SwtUtils.invokeOnDisplayThreadAsync(() -> {
+						SwtUtils.invokeOnDisplayThread(() -> {
 							String fullMessage = this.currentAiMessage.toString();
 							// Parse markdown for the accumulated message with streaming support
 							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
@@ -1581,7 +1582,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			case ChatResponse.Type.STREAM_END:
 				// Reset thinking state and hide thinking status
 				isThinking = false;
-				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
 
@@ -1596,14 +1597,14 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 				// Final render to ensure code blocks are properly formatted
 				if (this.currentReqId != null && this.currentAiMessage.length() > 0) {
-					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					SwtUtils.invokeOnDisplayThread(() -> {
 						String finalMessage = this.currentAiMessage.toString();
 						// Final markdown parsing for complete message
 						String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
 						this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 					}, this.browser);
 				} else {
-					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					SwtUtils.invokeOnDisplayThread(() -> {
 						this.browser.execute("debouncedScroll();");
 					}, this.browser);	
 				}
@@ -1615,7 +1616,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			case ChatResponse.Type.ERROR:
 				// Reset thinking state and hide thinking status
 				isThinking = false;
-				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
 
@@ -1638,7 +1639,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					NotifyMessage notifyMessage = notifyBuilder.build();
 
 					// Add additional error message as a hidden section
-					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					SwtUtils.invokeOnDisplayThread(() -> {
 						String notifyJson = notifyMessage.toJson();
 						String additionalJson = StringEscapeUtil.escapeJavaScript(additionalErrorMessage);
 						String escapedNotifyJson = StringEscapeUtil.escapeJavaScript(notifyJson);
@@ -1707,7 +1708,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					// Add tool start as inline element in the target message
 					final String finalTargetReplyTo = targetReplyTo;
 					final String finalToolCallId = toolCallId;
-					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+					SwtUtils.invokeOnDisplayThread(() -> {
 						String toolStartScript = String.format(
 							"addInlineToolStart('%s', '%s', '%s', '%s');",
 							finalTargetReplyTo + "_ai",
@@ -1762,7 +1763,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 						final String finalResult = resultString;
 						final boolean finalSuccess = isSuccess;
 
-						SwtUtils.invokeOnDisplayThreadAsync(() -> {
+						SwtUtils.invokeOnDisplayThread(() -> {
 							String toolEndScript = String.format(
 								"updateInlineToolResult('%s', '%s', '%s', %b);",
 								storedReplyTO + "_ai",
@@ -1793,7 +1794,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 								final String finalResult = resultString;
 								final boolean finalSuccess = isSuccess;
 
-								SwtUtils.invokeOnDisplayThreadAsync(() -> {
+								SwtUtils.invokeOnDisplayThread(() -> {
 									String toolEndScript = String.format(
 										"updateInlineToolResult('%s', '%s', '%s', %b);",
 										storedReplyTo + "_ai",
@@ -1855,7 +1856,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				final String finalTaskStartMessage = taskStartMessage;
 				final String finalTaskDescription = taskDescription;
 				final String finalTaskParamsJson = taskParamsJson;
-				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+				SwtUtils.invokeOnDisplayThread(() -> {
 					String taskStartScript = String.format(
 						"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
 						finalTaskTargetReplyTo + "_ai",
@@ -1904,7 +1905,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				final Boolean finalTaskSuccess = taskSuccess != null ? taskSuccess : true;
 				final String finalTaskError = taskError;
 				final Double finalDuration = duration;
-				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+				SwtUtils.invokeOnDisplayThread(() -> {
 					String taskEndScript = String.format(
 						"updateInlineAgentTask('%s', '%s', '%s', '%s', %s, %b, %s, %s);",
 						finalTaskEndTargetReplyTo + "_ai",
@@ -1959,7 +1960,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				final String finalCodeDiffId = codeDiffId;
 				final String finalFilePath = filePath;
 				final String finalModifiedCode = modifiedCode;
-				SwtUtils.invokeOnDisplayThreadAsync(() -> {
+				SwtUtils.invokeOnDisplayThread(() -> {
 					String codeDiffScript = String.format(
 						"addInlineCodeDiff('%s', '%s', '%s', '%s');",
 						finalTargetReplyTO + "_ai",
@@ -2017,8 +2018,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	
 	@Override
 	public void onInitAfterConnected() {
-		// SwtUtils.invokeOnDisplayThreadAsync(() -> {
-		Display.getDefault().asyncExec(() -> {
+		// SwtUtils.invokeOnDisplayThread(() -> {
+		Display.getDefault().syncExec(() -> {
 			try {
 				logger.debug("asyncExec ::: initCommAfterConnected() execute...");
 				initCommAfterConnected();
@@ -2033,7 +2034,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	@Override
 	public void onConnectionStatusChanged(boolean isConnected) {
 		
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			String status = isConnected ? "● 연결됨" : "● 연결 끊김";
 			String color = isConnected ? "#3fb950" : "#f85149";
 			this.browser.execute("document.getElementById('connection-status').textContent = '" + status + "';");
@@ -2068,7 +2069,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	@Override
 	public void onReconnectFailed(int attemptCount) {
 		logger.error("All reconnection attempts failed after {} tries", attemptCount);
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			// Check if overlay already exists (manual retry case)
 			String jsCheck = "document.querySelector('.connection-failed-overlay') ? 'exists' : 'none'";
 
@@ -2089,7 +2090,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 	// Methods for new message types
 	public void appendNotifyMessage(NotifyMessage notifyMessage) {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			String json = notifyMessage.toJson();
 			String escapedJson = StringEscapeUtil.escapeJavaScript(json);
 			String jsCall = "appendNotifyMessage('" + escapedJson + "');";
@@ -2117,20 +2118,20 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	}
 
 	public void appendToolMessage(ToolMessage toolMessage) {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			String json = toolMessage.toJson();
 			this.browser.execute("appendToolMessage(" + json + ");");
 		}, this.browser);
 	}
 
 	public void updateToolStatus(String toolId, ToolMessage.Status status) {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			this.browser.execute("updateToolStatus('" + toolId + "', '" + status.getValue() + "');");
 		}, this.browser);
 	}
 
 	public void addToolSection(String toolId, String label, Object content, ToolMessage.SectionType type) {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			String sectionJson = "{"
 				+ "\"label\":\"" + StringEscapeUtil.escapeJavaScript(label) + "\","
 				+ "\"content\":\"" + StringEscapeUtil.escapeJavaScript(content.toString()) + "\","
@@ -2305,14 +2306,33 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	}
 
 
+	/**
+	 * 저장된 세션 히스토리 복원
+	 *
+	 * @param sessionId 복원할 세션 ID
+	 */
 	public void loadChatSession(String sessionId) {
-		// TODO: Implement chat session loading logic
 		logger.info("Loading chat session: {}", sessionId);
-		// This would typically:
-		// 1. Clear current chat
-		// 2. Load session data from storage
-		// 3. Restore messages to UI
-		// 4. Restore session state
+
+		Display.getDefault().syncExec(() -> {
+			try {
+				// 1. 화면 클리어
+				executeJavaScript("clearChat()");
+
+				// 2. 히스토리 복원 - ChatWebSocketManager를 통해 복원
+				if (websocketManager != null) {
+					websocketManager.replayHistory(sessionId);
+					logger.info("Chat session loaded successfully: {}", sessionId);
+				} else {
+					logger.error("WebSocket manager is null, cannot load session");
+				}
+
+			} catch (Exception e) {
+				logger.error("Failed to load chat session: {}", sessionId, e);
+				executeJavaScript("showNotification('히스토리 복원 실패: " +
+					StringEscapeUtil.escapeJavaScript(e.getMessage()) + "', 'error')");
+			}
+		});
 	}
 
 	
@@ -2347,7 +2367,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		this.cancelButtonTimerActive = true;
 
 		// Schedule to show cancel button after CANCEL_BUTTON_DELAY (20 seconds)
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			// Double-check timer is still active before scheduling
 			if (this.cancelButtonTimerActive && this.cancelButtonTimer != null) {
 				Display.getDefault().timerExec((int) CANCEL_BUTTON_DELAY, this.cancelButtonTimer);
@@ -2369,7 +2389,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 			// Cancel the timer by removing it from the display queue
 			// This is safe even if the timer already executed
-			SwtUtils.invokeOnDisplayThreadAsync(() -> {
+			SwtUtils.invokeOnDisplayThread(() -> {
 				try {
 					Display.getDefault().timerExec(-1, timerToCancel);
 				} catch (Exception e) {
@@ -2384,7 +2404,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	 * Show cancel button in status area
 	 */
 	private void showCancelButton() {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("showCancelButton();");
 			}
@@ -2395,7 +2415,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	 * Hide cancel button from status area
 	 */
 	public void hideCancelButton() {
-		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("hideCancelButton();");
 			}
@@ -2572,7 +2592,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	// ChatTargetResourceRepositoryListener implementation
 	@Override
 	public void onResourceAdded(ChatTargetResourceItem resource) {
-		Display.getDefault().asyncExec(() -> {
+		Display.getDefault().syncExec(() -> {
 			if (browser != null && !browser.isDisposed()) {
 				try {
 					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");
@@ -2587,7 +2607,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 	@Override
 	public void onResourceRemoved(ChatTargetResourceItem resource) {
-		Display.getDefault().asyncExec(() -> {
+		Display.getDefault().syncExec(() -> {
 			if (browser != null && !browser.isDisposed()) {
 				try {
 					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");
@@ -2602,7 +2622,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 	@Override
 	public void onResourcesCleared() {
-		Display.getDefault().asyncExec(() -> {
+		Display.getDefault().syncExec(() -> {
 			if (browser != null && !browser.isDisposed()) {
 				try {
 					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");

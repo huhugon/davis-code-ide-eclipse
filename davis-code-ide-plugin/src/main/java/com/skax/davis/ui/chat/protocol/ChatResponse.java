@@ -261,6 +261,7 @@ public class ChatResponse {
 	}
 
 	public static class Type {
+        public static final String CHAT_REQUEST = "chat_request";
         public static final String CHAT_MESSAGE = "chat_message";
         public static final String STREAM_START = "stream_start";
         public static final String STREAM_END = "stream_end";
@@ -270,6 +271,10 @@ public class ChatResponse {
         public static final String CODE_DIFF = "code_diff";
         public static final String AGENT_TASK_START = "agent_task_start";
         public static final String AGENT_TASK_END = "agent_task_end";
+
+        // Think 상태 표시용
+        public static final String THINKING_START = "thinking_start";
+        public static final String THINKING_END = "thinking_end";
     }
     
 }

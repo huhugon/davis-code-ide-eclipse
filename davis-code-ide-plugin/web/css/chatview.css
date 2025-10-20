@@ -290,7 +290,7 @@ body {
 .codeBlockButtons {
     position: absolute;
     top: 12px;
-    right: 12px;
+    right: 24px;
     display: flex;
     gap: 6px;
     background-color: rgba(45, 51, 59, 0.9);
@@ -1323,7 +1323,7 @@ table tr:hover {
 
 .code-diff-code {
     margin: 0;
-    padding: 0;
+    padding: 12px;
     background-color: #0d1117;
     color: #f0f0f0;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
@@ -1334,12 +1334,13 @@ table tr:hover {
     border: 1px solid #21262d;
     border-radius: 4px;
     max-height: 400px;
-    overflow: auto;
+    overflow-x: auto;
+    overflow-y: auto;
 }
 
 .code-diff-code code {
-    display: block;
-    padding: 12px;
+    display: inline;
+    padding: 0;
     background: transparent;
     white-space: pre;
     word-wrap: normal;

@@ -860,6 +860,7 @@ function appendCodeDiffBubble(newContent, resourcePath) {
     }
 }
 
+/*
 // Render code diff bubble [DEPRECATED]
 function renderCodeDiffBubble(data) {
     var content = document.getElementById('content');
@@ -898,6 +899,7 @@ function renderCodeDiffBubble(data) {
     messageDiv.innerHTML = html;
     content.appendChild(messageDiv);
 }
+*/
 
 // Toggle code diff accordion [DEPRECATED]
 function toggleCodeDiffAccordion(messageId) {
@@ -1805,7 +1807,13 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
         '</div>' +
         '<div class="code-diff-content" id="code-diff-content-' + codeDiffId + '">' +
             '<div class="code-diff-resource">Resource: ' + escapeHtml(resourcePath) + '</div>' +
-            '<pre class="code-diff-code"><code class="code-diff-highlight' + languageClass + '">' + escapeHtml(newContent) + '</code></pre>' +
+            '<div class="codeBlock">' +
+                '<div class="codeBlockButtons">' +
+                    '<button onclick="event.stopPropagation(); davisCopyCodeById(\'' + codeDiffId + '\')">Copy</button>' +
+                    '<button onclick="event.stopPropagation(); davisInsertCodeById(\'' + codeDiffId + '\')">Insert</button>' +
+                '</div>' +
+                '<pre class="code-diff-code"><code class="code-diff-highlight' + languageClass + '">' + escapeHtml(newContent) + '</code></pre>' +
+            '</div>' +
         '</div>' +
     '</div>';
 
@@ -2193,6 +2201,26 @@ function extractLanguageFromCodeBlock(pre) {
 
     console.debug('No language information found, will use .source extension');
     return null;
+}
+
+// Copy code by code diff ID
+function davisCopyCodeById(codeDiffId) {
+    var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
+    if (codeDiffData && codeDiffData.newContent) {
+        davisCopyCode(codeDiffData.newContent);
+    } else {
+        console.error('Code diff data not found for ID:', codeDiffId);
+    }
+}
+
+// Insert code by code diff ID
+function davisInsertCodeById(codeDiffId) {
+    var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
+    if (codeDiffData && codeDiffData.newContent) {
+        davisInsertCode(codeDiffData.newContent);
+    } else {
+        console.error('Code diff data not found for ID:', codeDiffId);
+    }
 }
 
 // Get file extension from language

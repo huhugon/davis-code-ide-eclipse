@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
+import com.skax.davis.ui.chat.session.ChatHistoryManager;
 import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
@@ -27,6 +28,8 @@ import com.skax.davis.util.EditorInfoExtractor;
 public class ChatWebSocketManager {
 
 	private final boolean TRACE_DATA = true;	// flag 4 send/recv raw message logging
+	private final boolean TRACE_DATA_SYSOUT = false;	// flag 4 send/recv raw message logging
+	
 
     // Legacy singleton instance for backward compatibility
     @Deprecated
@@ -57,6 +60,12 @@ public class ChatWebSocketManager {
     private boolean autoReconnectOnSend = true;
     private boolean isManualRetry = false;
 
+    // Chat history manager
+    private ChatHistoryManager historyManager = null;
+
+    // 히스토리 복원 중인지 플래그 (복원 중에는 record 안 함)
+    private boolean isRestoringHistory = false;
+
     private static final Logger logger = LoggerFactory.getLogger(ChatWebSocketManager.class);
 
     /**
@@ -66,6 +75,8 @@ public class ChatWebSocketManager {
     public ChatWebSocketManager(String chatSessionId) {
         // Use chatSessionId as CSID
         this.csid = chatSessionId;
+        // Initialize history manager
+        this.historyManager = new ChatHistoryManager(chatSessionId);
         logger.info("ChatWebSocketManager initialized for session: {}", csid);
     }
 
@@ -127,6 +138,7 @@ public class ChatWebSocketManager {
                 public void onMessage(String message) {
 //                	logger.debug("receiveMessage: {}", message);
                     if(TRACE_DATA) logger.debug("[rawRecvMessage] {}", message);
+                    if(TRACE_DATA_SYSOUT) System.out.println("[rawRecvMessage] " + message);
                     receiveMessage(message);
                 }
 
@@ -180,11 +192,55 @@ public class ChatWebSocketManager {
         }
     }
 
+    /**
+     * 히스토리 복원 - WebSocketMessage를 읽어서 ChatResponse로 변환하여 리스너에 전달
+     *
+     * @param sessionId 복원할 세션 ID
+     */
+    public void replayHistory(String sessionId) {
+        logger.info("Replaying history for session: {}", sessionId);
+
+        // 히스토리 복원 시작 - record 방지 플래그 설정
+        isRestoringHistory = true;
+
+        try {
+            ChatHistoryManager.replay(sessionId, wsMessage -> {
+                try {
+                    // WebSocketMessage를 ChatResponse로 변환
+                    ChatResponse response = MessageFactory.toLegacyChatResponse(wsMessage);
+
+                    // null이 아니면 리스너에게 전달 (UI 스레드에서 순차적으로 실행)
+                    if (response != null) {
+                        logger.debug("[REPLAY] type={}, message={}", response.getType(),
+                            response.getMessage() != null && response.getMessage().length() > 50
+                                ? response.getMessage().substring(0, 50) + "..."
+                                : response.getMessage());
+
+                        // syncExec으로 변경하여 순서 보장
+                        Display.getDefault().syncExec(() -> {
+                            for (ChatEventListener listener : listeners) {
+                                listener.onMessageReceived(response);
+                            }
+                        });
+                    } else {
+                        logger.debug("[REPLAY] Skipped (null response) for message type: {}", wsMessage.getMessageType());
+                    }
+                } catch (Exception e) {
+                    logger.error("Failed to replay message: {}", wsMessage, e);
+                }
+            });
+        } finally {
+            // 히스토리 복원 완료 - 플래그 해제
+            isRestoringHistory = false;
+            logger.info("History replay completed for session: {}", sessionId);
+        }
+    }
+
     public void disconnect() {
         if (client != null && client.isOpen()) {
             client.close();
         }
-        
+
         isConnected = false;
         isReconnecting = false;
         scheduler.shutdownNow();  // 중단
@@ -210,6 +266,12 @@ public class ChatWebSocketManager {
 
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, editorInfo);
+
+        // 히스토리 저장 (사용자 메시지)
+        if (historyManager != null) {
+            historyManager.record(chatRequest);
+        }
+
         String rawMessage = MessageFactory.serialize(chatRequest);
         sendMessageDirect(rawMessage);
         return chatRequest.getReqId();
@@ -228,6 +290,12 @@ public class ChatWebSocketManager {
 
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, editorInfo);
+
+        // 히스토리 저장 (사용자 메시지)
+        if (historyManager != null) {
+            historyManager.record(chatRequest);
+        }
+
         String rawMessage = MessageFactory.serialize(chatRequest);
         sendMessageDirect(rawMessage);
 
@@ -256,6 +324,7 @@ public class ChatWebSocketManager {
         if (client != null && client.isOpen()) {
             //logger.info("메시지 전송: {}", rawMessage);
             if(TRACE_DATA) logger.debug("[rawSendMessage] {}", rawMessage);
+            if(TRACE_DATA_SYSOUT) System.out.println("[rawSendMessage] " + rawMessage);
             client.send(rawMessage);
         }
     }
@@ -316,6 +385,13 @@ public class ChatWebSocketManager {
         try {
             // Parse as WebSocketMessage and convert to legacy ChatResponse for compatibility
             WebSocketMessage wsMessage = MessageFactory.parse(message);
+
+            // 히스토리 저장 (WebSocketMessage 원본 저장)
+            // 단, 히스토리 복원 중에는 저장하지 않음 (중복 방지)
+            if (historyManager != null && !isRestoringHistory) {
+                historyManager.record(wsMessage);
+            }
+
             response = MessageFactory.toLegacyChatResponse(wsMessage);
 
             // Track reqId for responses

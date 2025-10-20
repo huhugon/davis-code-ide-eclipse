@@ -7,11 +7,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.skax.davis.util.EditorInfoExtractor;
 
 /**
  * New WebSocket message structure according to updated specification
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class WebSocketMessage {
 
     private String kind;        // chat|workspace|system|ui

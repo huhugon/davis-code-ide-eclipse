@@ -14,6 +14,12 @@ public class MessageFactory {
     private static final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
+     * Thread-safe thinking 상태 관리
+     * 각 WebSocket 연결은 보통 별도 스레드에서 처리되므로 ThreadLocal 사용
+     */
+    private static final ThreadLocal<Boolean> isThinkingMode = ThreadLocal.withInitial(() -> false);
+
+    /**
      * Parse JSON string to WebSocketMessage
      */
     public static WebSocketMessage parse(String jsonString) {
@@ -38,12 +44,20 @@ public class MessageFactory {
 
     /**
      * Convert new WebSocketMessage to legacy ChatResponse for backward compatibility
+     *
+     * @param message WebSocket message to convert
+     * @return ChatResponse or null if message should be filtered (e.g., thinking mode chunks)
      */
     public static ChatResponse toLegacyChatResponse(WebSocketMessage message) {
         String messageType = message.getMessageType();
         ChatResponse response = null;
 
         switch (messageType) {
+            case "chat/chat_request":
+                // 사용자 메시지 복원용
+                response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
+                break;
+
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
                 break;
@@ -96,7 +110,25 @@ public class MessageFactory {
         String messageType = message.getDataString("messageType");
 
         if ("text".equals(messageType)) {
-            return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
+            String textMessage = message.getDataString("message");
+
+            // Think 태그 감지 - THINKING_START/END ChatResponse 생성 및 상태 관리
+            if (textMessage != null) {
+                if (textMessage.contains("<think>") || textMessage.contains("<thinking>")) {
+                    isThinkingMode.set(true);
+                    return new ChatResponse(ChatResponse.Type.THINKING_START, "");
+                } else if (textMessage.contains("</think>") || textMessage.contains("</thinking>")) {
+                    isThinkingMode.set(false);
+                    return new ChatResponse(ChatResponse.Type.THINKING_END, "");
+                }
+            }
+
+            // Thinking 모드 중이면 null 반환 (중간 chunk 필터링)
+            if (isThinkingMode.get()) {
+                return null;
+            }
+
+            return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
 
         } else if ("tool_call".equals(messageType)) {
             ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, message.getDataString("message"));
