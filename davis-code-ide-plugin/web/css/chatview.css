@@ -19,6 +19,10 @@ body {
     line-height: 1.4;
     display: flex;
     flex-direction: column;
+    /* GPU acceleration for smoother rendering and to prevent artifacts on resize */
+    transform: translateZ(0);
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
 }
 
 #header {

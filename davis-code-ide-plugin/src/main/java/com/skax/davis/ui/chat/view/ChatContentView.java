@@ -145,7 +145,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	// Chat target resource repository (per-tab instance)
 	private ChatTargetResourceRepository resourceRepository;
 
-	private String chatSessionId = "0bd6b8a3-fae3-41d4-8ec3-54c09c77fa2f";	//UUID.randomUUID().toString();
+	private String chatSessionId = UUID.randomUUID().toString();	//"0bd6b8a3-fae3-41d4-8ec3-54c09c77fa2q";	//UUID.randomUUID().toString();
 
 	/**
 	 * Constructor for ChatContentView
@@ -255,6 +255,19 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		// Create browser with engine selection
 		this.browser = createBrowser(browserContainer);
+
+		// Add ControlListener to browserContainer for real-time resize synchronization
+		browserContainer.addControlListener(new org.eclipse.swt.events.ControlAdapter() {
+			@Override
+			public void controlResized(org.eclipse.swt.events.ControlEvent e) {
+				if (browser != null && !browser.isDisposed()) {
+					org.eclipse.swt.graphics.Rectangle bounds = browserContainer.getClientArea();
+					browser.setBounds(bounds);
+					browser.redraw();
+					logger.debug("Browser resized via ControlListener: {}", bounds);
+				}
+			}
+		});
 
 		// Disable right-click context menu and keyboard shortcuts
 		setupBrowserRestrictions();
@@ -414,7 +427,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		// Production mode: Try Edge (Chromium) first
 		try {
-			Browser browser = new Browser(parent, SWT.EDGE);
+			Browser browser = new Browser(parent, SWT.NONE);
 			logger.info("Production mode: Using Chromium Edge browser engine (SWT.EDGE)");
 			return browser;
 		} catch (org.eclipse.swt.SWTError e) {
@@ -2021,12 +2034,12 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		// SwtUtils.invokeOnDisplayThread(() -> {
 		Display.getDefault().syncExec(() -> {
 			try {
-				logger.debug("asyncExec ::: initCommAfterConnected() execute...");
+				logger.debug("syncExec ::: initCommAfterConnected() execute...");
 				initCommAfterConnected();
-				logger.debug("asyncExec ::: initCommAfterConnected() executed...");
+				logger.debug("syncExec ::: initCommAfterConnected() executed...");
 
 			} catch (Exception e) {
-				logger.error("asyncExec ::: initCommAfterConnected()", e);
+				logger.error("syncExec ::: initCommAfterConnected()", e);
 			}
 		});
 	}
