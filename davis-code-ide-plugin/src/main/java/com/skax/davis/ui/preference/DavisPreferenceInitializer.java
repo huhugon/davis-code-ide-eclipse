@@ -16,5 +16,6 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		store.setDefault(DavisPreferenceConstants.DAVIS_RUNTIME_URI, "localhost:8000");
 		store.setDefault(DavisPreferenceConstants.DAVIS_API_KEY, "**********");
 		store.setDefault(DavisPreferenceConstants.DEBUG_LOG_ENABLED, false);
+		store.setDefault(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED, false);
 	}
 }

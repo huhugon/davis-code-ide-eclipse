@@ -1475,9 +1475,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		 * 메시지 테스트
 		 ***************************************************/
 		if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
-			hideWelcomeMessage();
-			appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
-			new ViewDebug(this, websocketManager).checkView();
+			//hideWelcomeMessage();
+			//appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
+			//new ViewDebug(this, websocketManager).checkView();
 		}
 
 	}

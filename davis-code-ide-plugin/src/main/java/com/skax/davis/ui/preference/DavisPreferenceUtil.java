@@ -12,12 +12,25 @@ public class DavisPreferenceUtil {
 	private static IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
 
 	/*
-	 * Check if MCP server is configured
+	 * Check if DAVIS runtime is configured
 	 * @param serverName Server name
 	 * @return true if configured, false otherwise
 	 */
-	public static String getRuntimeUri(String serverName) {
+	public static String getRuntimeUri() {
 		return store.getString(DavisPreferenceConstants.DAVIS_RUNTIME_URI);
 	}
+
+	public static boolean isDebugLogEnabled() {
+		return store.getBoolean(DavisPreferenceConstants.DEBUG_LOG_ENABLED);
+	}
+
+	public static boolean isRuntimeIfLogEnabled() {
+		return store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED);
+	}
+	
+	public static boolean isRuntimeIfLogSysoutEnabled() {
+		return store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
+	}
+	
 
 }

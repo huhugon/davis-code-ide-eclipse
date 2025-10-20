@@ -45,6 +45,8 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	
 	@Override
 	public void start(BundleContext context) throws Exception {
+		super.start(context);
+
 		logger.info("Start DavisCode UI plugin...");
 
 		// 개발 모드 여부 초기화 (getInstance() 호출 시 자동 초기화됨)
@@ -56,9 +58,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 		// Initialize new registry for managing multiple WebSocket connections
 		this.websocketManagerRegistry = ChatWebSocketManagerRegistry.getInstance();
-
-		// Legacy singleton manager - kept for backward compatibility
-		this.websocketManager = ChatWebSocketManager.getInstance();
 
 		// ChatView HTML 템플릿 캐시 초기화 (운영 모드에서만 실행됨)
 		ChatViewHtmlLoader.initializeCache();
@@ -109,14 +108,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		return websocketManagerRegistry;
 	}
 
-	/**
-	 * Legacy method - kept for backward compatibility
-	 * @deprecated Use getWebsocketManagerRegistry() instead
-	 */
-	@Deprecated
-	public ChatWebSocketManager getWebsocketManager() {
-		return websocketManager;
-	}
 
 	public ResourceSelectionManager getResourceSelectionManager() {
 		return resourceSelectionManager;

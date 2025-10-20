@@ -5,11 +5,14 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.util.ProjectChangeMonitor;
 
 /**
  * Registry for managing multiple ChatWebSocketManager instances.
  * Each chat tab (ChatContentView) has its own WebSocket connection
  * identified by chatSessionId.
+ *
+ * Also manages registration of ProjectEventListeners to ProjectChangeMonitor.
  */
 public class ChatWebSocketManagerRegistry {
 
@@ -17,9 +20,12 @@ public class ChatWebSocketManagerRegistry {
 
 	private static ChatWebSocketManagerRegistry instance;
 	private Map<String, ChatWebSocketManager> managers = new ConcurrentHashMap<>();
+	private ProjectChangeMonitor projectChangeMonitor;
 
 	private ChatWebSocketManagerRegistry() {
 		logger.info("ChatWebSocketManagerRegistry initialized");
+		// Get singleton ProjectChangeMonitor instance
+		this.projectChangeMonitor = ProjectChangeMonitor.getInstance();
 	}
 
 	public static synchronized ChatWebSocketManagerRegistry getInstance() {
@@ -37,7 +43,13 @@ public class ChatWebSocketManagerRegistry {
 	public ChatWebSocketManager getOrCreate(String chatSessionId) {
 		return managers.computeIfAbsent(chatSessionId, id -> {
 			logger.info("Creating new ChatWebSocketManager for session: {}", id);
-			return new ChatWebSocketManager(id);
+			ChatWebSocketManager manager = new ChatWebSocketManager(id);
+
+			// Register ProjectEventListener to ProjectChangeMonitor
+			projectChangeMonitor.addProjectEventListener(manager.getProjectEventListener());
+			logger.info("ProjectEventListener registered for session: {}", id);
+
+			return manager;
 		});
 	}
 
@@ -58,6 +70,12 @@ public class ChatWebSocketManagerRegistry {
 		ChatWebSocketManager manager = managers.remove(chatSessionId);
 		if (manager != null) {
 			logger.info("Removing and disconnecting ChatWebSocketManager for session: {}", chatSessionId);
+
+			// Unregister ProjectEventListener from ProjectChangeMonitor
+			projectChangeMonitor.removeProjectEventListener(manager.getProjectEventListener());
+			logger.info("ProjectEventListener unregistered for session: {}", chatSessionId);
+
+			// Disconnect WebSocket
 			manager.disconnect();
 		}
 	}
@@ -86,12 +104,17 @@ public class ChatWebSocketManagerRegistry {
 		logger.info("Disposing all ChatWebSocketManager instances ({})", managers.size());
 		managers.values().forEach(manager -> {
 			try {
+				// Unregister ProjectEventListener
+				projectChangeMonitor.removeProjectEventListener(manager.getProjectEventListener());
+
+				// Disconnect WebSocket
 				manager.disconnect();
 			} catch (Exception e) {
-				logger.error("Error disconnecting manager", e);
+				logger.error("Error disposing manager", e);
 			}
 		});
 		managers.clear();
+		logger.info("All ChatWebSocketManager instances disposed and listeners unregistered");
 	}
 
 	/**

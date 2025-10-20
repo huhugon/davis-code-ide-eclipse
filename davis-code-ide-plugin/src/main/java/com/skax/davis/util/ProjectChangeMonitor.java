@@ -5,21 +5,32 @@ import org.eclipse.jdt.core.ElementChangedEvent;
 import org.eclipse.jdt.core.IElementChangedListener;
 import org.eclipse.jdt.core.IJavaElementDelta;
 import org.eclipse.jdt.core.JavaCore;
-import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
- * 프로젝트 변경사항 모니터링 사용 예제
+ * 프로젝트 변경사항 모니터링
+ * Observer 패턴을 사용하여 여러 WebSocketManager에게 이벤트 전파
  */
 public class ProjectChangeMonitor {
 
     private static final Logger logger = LoggerFactory.getLogger(ProjectChangeMonitor.class);
 
+    /**
+     * 프로젝트 변경 이벤트를 수신하는 리스너 인터페이스
+     */
+    public interface ProjectEventListener {
+        void onProjectAdded(IProject project);
+        void onProjectUpdated(IProject project);
+        void onProjectRemoved(IProject project);
+    }
+
     private ProjectChangeListener listener;
     private boolean isMonitoring = false;
-    private ChatWebSocketManager webSocketManager;
     private ClasspathChangedListener classpathListener;
+
+    // 프로젝트 이벤트를 구독하는 리스너들
+    private java.util.Set<ProjectEventListener> projectEventListeners = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     // 중복 이벤트 방지를 위한 최근 처리된 프로젝트 추적
     private java.util.Set<String> recentlyProcessedProjects = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -27,8 +38,23 @@ public class ProjectChangeMonitor {
 
     public ProjectChangeMonitor() {
         this.listener = ProjectChangeListener.getInstance();
-        this.webSocketManager = ChatWebSocketManager.getInstance();
         this.classpathListener = new ClasspathChangedListener();
+    }
+
+    /**
+     * 프로젝트 이벤트 리스너 등록
+     */
+    public void addProjectEventListener(ProjectEventListener listener) {
+        projectEventListeners.add(listener);
+        logger.debug("ProjectEventListener registered. Total listeners: {}", projectEventListeners.size());
+    }
+
+    /**
+     * 프로젝트 이벤트 리스너 해제
+     */
+    public void removeProjectEventListener(ProjectEventListener listener) {
+        projectEventListeners.remove(listener);
+        logger.debug("ProjectEventListener unregistered. Total listeners: {}", projectEventListeners.size());
     }
 
     /**
@@ -312,50 +338,44 @@ public class ProjectChangeMonitor {
     }
 
     /**
-     * WebSocket을 통해 project added 메시지 전송
+     * 등록된 모든 리스너에게 project added 이벤트 전파
      */
     private void sendProjectAddedMessage(IProject project) {
-        if (webSocketManager != null && webSocketManager.isConnected()) {
+        logger.debug("📤 Broadcasting project added event to {} listeners", projectEventListeners.size());
+        for (ProjectEventListener listener : projectEventListeners) {
             try {
-                String reqId = webSocketManager.sendProjectAdded(project);
-                logger.debug("📤 Project added message sent, reqId: " + reqId);
+                listener.onProjectAdded(project);
             } catch (Exception e) {
-                logger.debug("❌ Failed to send project added message: " + e.getMessage());
+                logger.error("❌ Failed to notify listener of project added: " + e.getMessage(), e);
             }
-        } else {
-            logger.debug("⚠️ WebSocket not connected, skipping project added message");
         }
     }
 
     /**
-     * WebSocket을 통해 project updated 메시지 전송
+     * 등록된 모든 리스너에게 project updated 이벤트 전파
      */
     private void sendProjectUpdatedMessage(IProject project) {
-        if (webSocketManager != null && webSocketManager.isConnected()) {
+        logger.debug("📤 Broadcasting project updated event to {} listeners", projectEventListeners.size());
+        for (ProjectEventListener listener : projectEventListeners) {
             try {
-                String reqId = webSocketManager.sendProjectUpdated(project);
-                logger.debug("📤 Project updated message sent, reqId: " + reqId);
+                listener.onProjectUpdated(project);
             } catch (Exception e) {
-                logger.debug("❌ Failed to send project updated message: " + e.getMessage());
+                logger.error("❌ Failed to notify listener of project updated: " + e.getMessage(), e);
             }
-        } else {
-            logger.debug("⚠️ WebSocket not connected, skipping project updated message");
         }
     }
 
     /**
-     * WebSocket을 통해 project removed 메시지 전송
+     * 등록된 모든 리스너에게 project removed 이벤트 전파
      */
     private void sendProjectRemovedMessage(IProject project) {
-        if (webSocketManager != null && webSocketManager.isConnected()) {
+        logger.debug("📤 Broadcasting project removed event to {} listeners", projectEventListeners.size());
+        for (ProjectEventListener listener : projectEventListeners) {
             try {
-                String reqId = webSocketManager.sendProjectRemoved(project);
-                logger.debug("📤 Project removed message sent, reqId: " + reqId);
+                listener.onProjectRemoved(project);
             } catch (Exception e) {
-                logger.debug("❌ Failed to send project removed message: " + e.getMessage());
+                logger.error("❌ Failed to notify listener of project removed: " + e.getMessage(), e);
             }
-        } else {
-            logger.debug("⚠️ WebSocket not connected, skipping project removed message");
         }
     }
 

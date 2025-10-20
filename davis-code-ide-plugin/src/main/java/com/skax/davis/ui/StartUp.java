@@ -36,7 +36,7 @@ public class StartUp implements IStartup {
 			}
 		});
 		
-		ChatWebSocketManager websocketManager = ChatWebSocketManager.getInstance();
+		//ChatWebSocketManager websocketManager = ChatWebSocketManager.getInstance();
 		//websocketManager.connect();
 
 	}

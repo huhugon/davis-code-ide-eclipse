@@ -3,17 +3,20 @@ package com.skax.davis.ui.chat.service;
 import java.net.URI;
 import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.jface.preference.IPreferenceStore;
+import org.eclipse.jface.util.IPropertyChangeListener;
+import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.widgets.Display;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
@@ -22,13 +25,15 @@ import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.EditorInfoExtractor;
+import com.skax.davis.util.ProjectChangeMonitor;
 
-public class ChatWebSocketManager {
+public class ChatWebSocketManager implements IPropertyChangeListener {
 
-	private final boolean TRACE_DATA = true;	// flag 4 send/recv raw message logging
-	private final boolean TRACE_DATA_SYSOUT = false;	// flag 4 send/recv raw message logging
+	//private final boolean TRACE_DATA = true;	// flag 4 send/recv raw message logging
+	//private final boolean TRACE_DATA_SYSOUT = false;	// flag 4 send/recv raw message logging
 	
 
     // Legacy singleton instance for backward compatibility
@@ -68,6 +73,13 @@ public class ChatWebSocketManager {
 
     private static final Logger logger = LoggerFactory.getLogger(ChatWebSocketManager.class);
 
+    private boolean isRuntimeIfLogEnabled = false;
+    private boolean isRuntimeIfLogSysoutEnabled = false;
+    private boolean listenerRegistered = false;
+
+    // ProjectChangeMonitor listener for project events
+    private ProjectChangeMonitor.ProjectEventListener projectEventListener;
+
     /**
      * Constructor for instance-based usage (recommended)
      * @param chatSessionId unique identifier for this chat session
@@ -77,33 +89,64 @@ public class ChatWebSocketManager {
         this.csid = chatSessionId;
         // Initialize history manager
         this.historyManager = new ChatHistoryManager(chatSessionId);
+        initializeRuntimeIfLogEnabledState();
+
+        // Create project event listener (will be registered by Registry)
+        this.projectEventListener = new ProjectEventListenerImpl();
+
         logger.info("ChatWebSocketManager initialized for session: {}", csid);
     }
 
     /**
-     * Legacy constructor for backward compatibility
-     * @deprecated Use ChatWebSocketManagerRegistry.getOrCreate(chatSessionId) instead
+     * ProjectEventListener 구현체 - 프로젝트 변경 이벤트를 WebSocket으로 전송
      */
-    @Deprecated
-    private ChatWebSocketManager() {
-        // Generate CSID once during plugin initialization
-        csid = UUID.randomUUID().toString();
-        logger.info("ChatWebSocketManager initialized with generated CSID: {} (legacy mode)", csid);
+    private class ProjectEventListenerImpl implements ProjectChangeMonitor.ProjectEventListener {
+
+        @Override
+        public void onProjectAdded(IProject project) {
+            if (isConnected()) {
+                try {
+                    String reqId = sendProjectAdded(project);
+                    logger.debug("📤 [Session: {}] Project added message sent, reqId: {}", csid, reqId);
+                } catch (Exception e) {
+                    logger.error("❌ [Session: {}] Failed to send project added message: {}", csid, e.getMessage(), e);
+                }
+            }
+        }
+
+        @Override
+        public void onProjectUpdated(IProject project) {
+            if (isConnected()) {
+                try {
+                    String reqId = sendProjectUpdated(project);
+                    logger.debug("📤 [Session: {}] Project updated message sent, reqId: {}", csid, reqId);
+                } catch (Exception e) {
+                    logger.error("❌ [Session: {}] Failed to send project updated message: {}", csid, e.getMessage(), e);
+                }
+            }
+        }
+
+        @Override
+        public void onProjectRemoved(IProject project) {
+            if (isConnected()) {
+                try {
+                    String reqId = sendProjectRemoved(project);
+                    logger.debug("📤 [Session: {}] Project removed message sent, reqId: {}", csid, reqId);
+                } catch (Exception e) {
+                    logger.error("❌ [Session: {}] Failed to send project removed message: {}", csid, e.getMessage(), e);
+                }
+            }
+        }
     }
 
     /**
-     * Legacy singleton accessor for backward compatibility
-     * @deprecated Use ChatWebSocketManagerRegistry.getOrCreate(chatSessionId) instead
+     * Get the ProjectEventListener instance for registration
+     * @return the ProjectEventListener instance
      */
-    @Deprecated
-    public static synchronized ChatWebSocketManager getInstance() {
-        if (instance == null) {
-            instance = new ChatWebSocketManager();
-        }
-        logger.warn("Using deprecated singleton getInstance(). Please use ChatWebSocketManagerRegistry instead.");
-        return instance;
+    public ProjectChangeMonitor.ProjectEventListener getProjectEventListener() {
+        return projectEventListener;
     }
-
+    
     public void connect() {
         if (client != null && client.isOpen()) {
             return;
@@ -113,7 +156,7 @@ public class ChatWebSocketManager {
             // Generate or reuse CSID for this plugin instance
             String currentCsid = getOrCreateCSID();
 
-            String prepServerUri = DavisPreferenceUtil.getRuntimeUri(currentCsid);
+            String prepServerUri = DavisPreferenceUtil.getRuntimeUri();
             if(prepServerUri == null) prepServerUri = "localhost:8000";
             String serverUri = SERVER_URL_PREFIX + prepServerUri + SERVER_URL_SUFFIX;
 
@@ -136,9 +179,9 @@ public class ChatWebSocketManager {
 
                 @Override
                 public void onMessage(String message) {
-//                	logger.debug("receiveMessage: {}", message);
-                    if(TRACE_DATA) logger.debug("[rawRecvMessage] {}", message);
-                    if(TRACE_DATA_SYSOUT) System.out.println("[rawRecvMessage] " + message);
+                    if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
+                    if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
+                	
                     receiveMessage(message);
                 }
 
@@ -322,9 +365,8 @@ public class ChatWebSocketManager {
 
     private void sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
-            //logger.info("메시지 전송: {}", rawMessage);
-            if(TRACE_DATA) logger.debug("[rawSendMessage] {}", rawMessage);
-            if(TRACE_DATA_SYSOUT) System.out.println("[rawSendMessage] " + rawMessage);
+            if(isRuntimeIfLogEnabled) logger.debug("[rawSendMessage >>>] {}", rawMessage);
+            if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawSendMessage >>>] " + rawMessage);
             client.send(rawMessage);
         }
     }
@@ -602,6 +644,58 @@ public class ChatWebSocketManager {
         }
     }
     
+    /**
+     * Runtime I/F log enabled 상태 초기화 및 리스너 등록
+     */
+    private void initializeRuntimeIfLogEnabledState() {
+        try {
+            IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+            this.isRuntimeIfLogEnabled = DavisPreferenceUtil.isRuntimeIfLogEnabled();
+            this.isRuntimeIfLogSysoutEnabled = DavisPreferenceUtil.isRuntimeIfLogSysoutEnabled();
+            
+            if (!listenerRegistered) {
+                store.addPropertyChangeListener(this);
+                listenerRegistered = true;
+            }
+        } catch (Exception e) {
+            this.isRuntimeIfLogEnabled = false;
+            this.isRuntimeIfLogSysoutEnabled = false;
+        }
+    }
     
+    @Override
+    public void propertyChange(PropertyChangeEvent event) {
+        if (DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED.equals(event.getProperty())) {
+            Object newValue = event.getNewValue();
+            if (newValue instanceof Boolean) {
+                this.isRuntimeIfLogEnabled = (Boolean) newValue;
+            } else if (newValue instanceof String) {
+                this.isRuntimeIfLogEnabled = Boolean.parseBoolean((String) newValue);
+            } else {
+                // fallback: 예상치 못한 타입의 경우 PreferenceStore에서 직접 읽기
+                try {
+                    IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+                    this.isRuntimeIfLogEnabled = store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED);
+                } catch (Exception e) {
+                    this.isRuntimeIfLogEnabled = false;
+                }
+            }
+        } else if (DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED.equals(event.getProperty())) {
+            Object newValue = event.getNewValue();
+            if (newValue instanceof Boolean) {
+                this.isRuntimeIfLogSysoutEnabled = (Boolean) newValue;
+            } else if (newValue instanceof String) {
+                this.isRuntimeIfLogSysoutEnabled = Boolean.parseBoolean((String) newValue);
+            } else {
+                // fallback: 예상치 못한 타입의 경우 PreferenceStore에서 직접 읽기
+                try {
+                    IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+                    this.isRuntimeIfLogSysoutEnabled = store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
+                } catch (Exception e) {
+                    this.isRuntimeIfLogSysoutEnabled = false;
+                }
+            }
+        }
+    }
     
 }

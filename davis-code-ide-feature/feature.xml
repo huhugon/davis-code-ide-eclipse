@@ -2,7 +2,7 @@
 <feature
       id="com.skax.davis.feature"
       label="DAVIS Code"
-      version="1.0.0.qualifier"
+      version="2.0.0.qualifier"
       provider-name="SKAX"
       plugin="com.skax.davis.ui"
       image="feature.png">
@@ -22,9 +22,6 @@
 
    <plugin
          id="com.skax.davis.ui"
-         download-size="0"
-         install-size="0"
-         version="0.0.0"
-         unpack="false"/>
+         version="0.0.0"/>
 
 </feature>

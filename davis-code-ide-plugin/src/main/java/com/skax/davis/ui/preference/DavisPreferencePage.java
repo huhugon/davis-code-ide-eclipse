@@ -3,7 +3,6 @@ package com.skax.davis.ui.preference;
 import org.eclipse.jface.preference.BooleanFieldEditor;
 import org.eclipse.jface.preference.FieldEditorPreferencePage;
 import org.eclipse.jface.preference.StringFieldEditor;
-import org.eclipse.swt.widgets.Composite;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
@@ -21,15 +20,27 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	@Override
 	public void createFieldEditors() {
-
 		// Runtime 서비스 URL
 		addField(new StringFieldEditor(DavisPreferenceConstants.DAVIS_RUNTIME_URI, "런타임 URL:", getFieldEditorParent()));
-		
+
 		// Debug 로그 활성화 체크박스
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.DEBUG_LOG_ENABLED,
-				"Debug 레벨 로그 기록",
+				"Debug로그 기록",
 				getFieldEditorParent()));
+		
+		// Debug 로그 활성화 체크박스
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED,
+				"Runtime-I/F로그 기록 (Debug로그 기록이 활성화된 경우만 해당)",
+				getFieldEditorParent()));
+
+		// Debug 로그 활성화 체크박스
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED,
+				"Runtime-I/F로그 기록 (Sysout) - 미사용",
+				getFieldEditorParent()));
+		
 
 		/*
 

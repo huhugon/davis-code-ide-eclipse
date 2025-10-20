@@ -3,7 +3,7 @@ Bundle-ManifestVersion: 2
 Bundle-Name: DAVIS Code
 Bundle-SymbolicName: com.skax.davis.ui;singleton:=true
 Bundle-Vendor: SKAX
-Bundle-Version: 1.0.0.qualifier
+Bundle-Version: 2.0.0.qualifier
 Require-Bundle: org.eclipse.swt,
  org.eclipse.jface,
  org.eclipse.core.runtime,
@@ -46,6 +46,5 @@ Bundle-ClassPath: .,
  lib/flexmark/annotations-24.0.1.jar,
  lib/flexmark/jsoup-1.15.4.jar,
  lib/org.eclipse.jgit-6.10.0.202406032230-r.jar,
- lib/javaewah-1.2.3.jar,
- lib/slf4j-api-1.7.36.jar
-Bundle-RequiredExecutionEnvironment: JavaSE-11
+ lib/javaewah-1.2.3.jar
+ Bundle-RequiredExecutionEnvironment: JavaSE-11

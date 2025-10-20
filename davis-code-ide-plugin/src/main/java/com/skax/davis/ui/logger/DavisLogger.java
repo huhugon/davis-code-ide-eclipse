@@ -11,6 +11,7 @@ import org.osgi.framework.FrameworkUtil;
 
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 
 /**
  * DAVIS Code 통합 로거
@@ -150,7 +151,7 @@ public class DavisLogger implements Logger, IPropertyChangeListener {
     private void initializeDebugState() {
         try {
             IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-            this.debugEnabled = store.getBoolean(DavisPreferenceConstants.DEBUG_LOG_ENABLED);
+            this.debugEnabled = DavisPreferenceUtil.isDebugLogEnabled();
 
             if (!listenerRegistered) {
                 store.addPropertyChangeListener(this);

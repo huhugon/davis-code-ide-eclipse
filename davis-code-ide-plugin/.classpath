@@ -43,6 +43,5 @@
 	<classpathentry kind="lib" path="lib/jackson-databind-2.17.2.jar"/>
 	<classpathentry kind="lib" path="lib/org.eclipse.jgit-6.10.0.202406032230-r.jar"/>
 	<classpathentry kind="lib" path="lib/javaewah-1.2.3.jar"/>
-	<classpathentry kind="lib" path="lib/slf4j-api-1.7.36.jar"/>
 	<classpathentry kind="output" path="bin"/>
 </classpath>
