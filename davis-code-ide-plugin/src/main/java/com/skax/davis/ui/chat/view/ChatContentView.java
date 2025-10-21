@@ -59,9 +59,9 @@ import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.storage.NitriteUsageExamples;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
-import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -145,7 +145,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	// Chat target resource repository (per-tab instance)
 	private ChatTargetResourceRepository resourceRepository;
 
-	private String chatSessionId = UUID.randomUUID().toString();	//"0bd6b8a3-fae3-41d4-8ec3-54c09c77fa2q";	//UUID.randomUUID().toString();
+	private String chatSessionId = UUID.randomUUID().toString();	//"c8b6e326-00be-430d-8fc7-57f304c6955b";	//UUID.randomUUID().toString();
 
 	/**
 	 * Constructor for ChatContentView
@@ -414,26 +414,10 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	}
 
 	/**
-	 * Create browser with optimal engine selection
-	 * - Development mode: Always use IE11 (for consistency)
-	 * - Production mode: Try Edge (Chromium) first, fallback to IE11
+	 * Create browser
 	 */
 	private Browser createBrowser(Composite parent) {
-		// Development mode: Force IE11 for consistency
-		if (DevelopmentMode.getInstance().isInDevelopmentMode()) {
-			logger.info("Development mode: Using IE11 browser engine (SWT.NONE)");
-			return new Browser(parent, SWT.NONE);
-		}
-
-		// Production mode: Try Edge (Chromium) first
-		try {
-			Browser browser = new Browser(parent, SWT.NONE);
-			logger.info("Production mode: Using Chromium Edge browser engine (SWT.EDGE)");
-			return browser;
-		} catch (org.eclipse.swt.SWTError e) {
-			logger.warn("Edge engine not available ({}), falling back to IE11", e.getMessage());
-			return new Browser(parent, SWT.NONE);
-		}
+		return new Browser(parent, SWT.NONE);
 	}
 
 	/**
@@ -1462,6 +1446,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		// test:linkact
 		//loadChatSession(chatSessionId);
 		
+		//NitriteUsageExamples.runAllExamples();
+		
 		viewConnectionStatus();
 
 		// Initialize active editor display with delay to ensure JavaScript is ready
@@ -1478,8 +1464,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			//hideWelcomeMessage();
 			//appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
 			//new ViewDebug(this, websocketManager).checkView();
+			
 		}
-
 	}
 
 	private void initializeActiveEditorDisplay() {

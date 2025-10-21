@@ -46,5 +46,9 @@ Bundle-ClassPath: .,
  lib/flexmark/annotations-24.0.1.jar,
  lib/flexmark/jsoup-1.15.4.jar,
  lib/org.eclipse.jgit-6.10.0.202406032230-r.jar,
- lib/javaewah-1.2.3.jar
+ lib/javaewah-1.2.3.jar,
+ lib/nitrite-4.3.1.jar,
+ lib/nitrite-mvstore-adapter-4.3.1.jar,
+ lib/h2-mvstore-2.2.224.jar,
+ lib/reactive-streams-1.0.4.jar
  Bundle-RequiredExecutionEnvironment: JavaSE-11

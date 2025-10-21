@@ -1,9 +1,11 @@
 package com.skax.davis.ui.chat.session;
 
 import java.io.BufferedWriter;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -40,10 +42,10 @@ import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 public class ChatHistoryManager {
 
     private static final Logger logger = LoggerFactory.getLogger(ChatHistoryManager.class);
-    private static final String HISTORY_DIR = ".metadata/.plugins/com.skax.davis/history";
+    private static final String HISTORY_DIR = "history";
     private static final String FORMAT_VERSION = "2.0";
     private static final String META_FORMAT = "[[[SEQ:%d|TYPE:%s%s]]]";
-    private static final Pattern META_PATTERN = Pattern.compile("\\[\\[\\[SEQ:(\\d+)\\|TYPE:(.*?)(\\|.*?)?\\]\\]\\]");
+    //private static final Pattern META_PATTERN = Pattern.compile("\\[\\[\\[SEQ:(\\d+)\\|TYPE:(.*?)(\\|.*?)?\\]\\]\\]");
     private static final ObjectMapper objectMapper;
 
     private static final boolean DO_HISTORY_RECORD = false;
@@ -79,8 +81,11 @@ public class ChatHistoryManager {
 
     private Path getHistoryFilePath(String sessionId) {
         try {
-            Path workspaceRoot = ResourcesPlugin.getWorkspace().getRoot().getLocation().toFile().toPath();
-            Path historyDir = workspaceRoot.resolve(HISTORY_DIR);
+        	
+        	String userHome = System.getProperty("user.home");
+            String davisDir = userHome + File.separator + ".davis-code";
+
+            Path historyDir = Path.of(davisDir, HISTORY_DIR);
             Files.createDirectories(historyDir);
             return historyDir.resolve(sessionId + ".history");
         } catch (IOException e) {
