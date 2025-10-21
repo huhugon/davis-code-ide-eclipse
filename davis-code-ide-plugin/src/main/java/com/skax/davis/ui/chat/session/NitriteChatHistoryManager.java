@@ -66,7 +66,7 @@ public class NitriteChatHistoryManager implements IChatHistoryManager {
      */
     public NitriteChatHistoryManager(String sessionId) {
         this.sessionId = sessionId;
-        initDatabase();
+        if(ChatHistoryManagerFactory.DO_HISTORY_RECORD) initDatabase();
         // timestamp로 정렬하므로 SEQ 복원 불필요
     }
 

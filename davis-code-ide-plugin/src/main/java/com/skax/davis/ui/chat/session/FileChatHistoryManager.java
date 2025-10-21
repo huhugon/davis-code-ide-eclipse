@@ -62,7 +62,7 @@ public class FileChatHistoryManager implements IChatHistoryManager {
     public FileChatHistoryManager(String chatSessionId) {
         this.chatSessionId = chatSessionId;
         this.historyFilePath = getHistoryFilePath(chatSessionId);
-        initializeWriter();
+        if(ChatHistoryManagerFactory.DO_HISTORY_RECORD) initializeWriter();
     }
 
     private Path getHistoryFilePath(String sessionId) {
@@ -81,6 +81,7 @@ public class FileChatHistoryManager implements IChatHistoryManager {
     }
 
     private void initializeWriter() {
+    	
         try {
             boolean isNewFile = !Files.exists(historyFilePath);
 

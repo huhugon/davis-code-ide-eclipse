@@ -1460,10 +1460,10 @@ function deleteResource(index) {
             var resourceJson = JSON.stringify(resource);
             var success = removeResource(resourceJson);
             if (success) {
-                // 즉시 UI 업데이트
-                currentResources.splice(index, 1);
-                renderResourceList();
-                console.debug('Resource deleted successfully and UI updated');
+                // Backend will notify via onResourceRemoved callback
+                // which calls refreshResourcePopupIfOpen() -> loadResources() -> renderResourceList()
+                // DO NOT manipulate currentResources array directly to avoid index mismatch
+                console.debug('Resource delete request sent to backend');
             } else {
                 alert('리소스 삭제에 실패했습니다.');
             }

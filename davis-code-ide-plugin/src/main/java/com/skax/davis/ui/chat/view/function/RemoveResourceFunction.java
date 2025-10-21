@@ -39,7 +39,7 @@ public class RemoveResourceFunction extends BrowserFunction {
 				for (ChatTargetResourceItem item : resources) {
 					if (item.getAbsolutePath().equals(absolutePath)) {
 						chatView.getResourceRepository().removeResource(item);
-						logger.debug("Removed resource: {}", absolutePath);
+						// Repository already logs the removal, no need for duplicate log
 						return true;
 					}
 				}

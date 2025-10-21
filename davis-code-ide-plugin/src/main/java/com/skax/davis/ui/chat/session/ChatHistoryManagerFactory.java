@@ -12,7 +12,7 @@ public class ChatHistoryManagerFactory {
      * - true: Database (Nitrite) 사용
      * - false: File 사용 (기본값)
      */
-    private static final boolean USE_DATABASE_STORAGE = true;
+    private static final boolean USE_DATABASE_STORAGE = false;
     public static final boolean DO_HISTORY_RECORD = false;
 
     /**
