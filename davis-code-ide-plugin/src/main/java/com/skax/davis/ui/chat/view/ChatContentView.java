@@ -59,7 +59,6 @@ import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
-import com.skax.davis.ui.chat.storage.NitriteUsageExamples;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.listener.ChatEventListener;
