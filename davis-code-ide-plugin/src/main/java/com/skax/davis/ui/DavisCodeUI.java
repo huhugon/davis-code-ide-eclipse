@@ -98,6 +98,13 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			logger.warn("❌ Failed to stop project change monitoring: " + e.getMessage());
 		}
 
+		// 싱글턴 해제 (재시작/업데이트 시 플러그인 고착 방지)
+		DAVISCODE_UI_PLUGIN = null;
+
+		// 부모 클래스의 stop 호출 (OSGi 정리)
+		super.stop(context);
+
+		logger.info("✅ DavisCode UI plugin stopped successfully");
 	}
 
 	/**

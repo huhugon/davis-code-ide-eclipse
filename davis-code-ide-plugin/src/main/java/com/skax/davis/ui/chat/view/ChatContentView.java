@@ -135,8 +135,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	private IPartListener partListener;
 
 	// Track current active editor and its selection listener
-	private ITextEditor currentActiveEditor;
-	private org.eclipse.jface.viewers.ISelectionChangedListener currentSelectionListener;
+	// volatile for thread-safe access from multiple threads (UI thread, dispose, etc.)
+	private volatile ITextEditor currentActiveEditor;
+	private volatile org.eclipse.jface.viewers.ISelectionChangedListener currentSelectionListener;
 
 	// Resource selection manager for tracking current selection
 	private ResourceSelectionManager resourceSelectionManager;
@@ -263,7 +264,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					org.eclipse.swt.graphics.Rectangle bounds = browserContainer.getClientArea();
 					browser.setBounds(bounds);
 					browser.redraw();
-					logger.debug("Browser resized via ControlListener: {}", bounds);
+					//logger.debug("Browser resized via ControlListener: {}", bounds);
 				}
 			}
 		});
@@ -366,8 +367,14 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 				@Override
 				public void partClosed(IWorkbenchPart part) {
-					// When an editor is closed, check if there's still an active editor
+					// When an editor is closed, check if it's the current tracked editor
 					if (part instanceof ITextEditor) {
+						// If the closed editor is the one we're tracking, remove its listener
+						if (part == currentActiveEditor) {
+							removeSelectionListener();
+							logger.debug("Removed selection listener from closed editor: {}", part.getTitle());
+						}
+
 						// Update display based on current active editor
 						try {
 							IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
@@ -515,8 +522,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 	/**
 	 * Register selection listener for the given editor
+	 * Synchronized to prevent concurrent access during editor switching and disposal
 	 */
-	private void registerSelectionListener(ITextEditor textEditor, IFile file) {
+	private synchronized void registerSelectionListener(ITextEditor textEditor, IFile file) {
 		// If same editor, no need to re-register
 		if (currentActiveEditor == textEditor) {
 			return;
@@ -548,8 +556,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 	/**
 	 * Remove selection listener from current active editor
+	 * Synchronized to prevent concurrent access during editor switching and disposal
 	 */
-	private void removeSelectionListener() {
+	private synchronized void removeSelectionListener() {
 		if (currentActiveEditor != null && currentSelectionListener != null) {
 			try {
 				org.eclipse.jface.viewers.ISelectionProvider selectionProvider =
@@ -566,6 +575,12 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		}
 	}
 
+	/**
+	 * Call js function to handle selected-resource display
+	 * 
+	 * @param file
+	 * @param textEditor
+	 */
 	private void updateActiveEditorDisplay(IFile file, ITextEditor textEditor) {
 		// Only update if this is the active tab
 		if (!isActiveTab()) {
@@ -1245,6 +1260,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			this.resourceSelectionManager.removeListener(this);
 		}
 
+		// Remove selection listener from current active editor (BEFORE removing part listener)
+		removeSelectionListener();
+
 		// Remove part listener
 		if (partListener != null) {
 			try {
@@ -1255,9 +1273,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				logger.error("Failed to remove part listener", e);
 			}
 		}
-
-		// Remove selection listener from current active editor
-		removeSelectionListener();
 
 		// Dispose composite and all children
 		if (this.composite != null && !this.composite.isDisposed()) {
@@ -1444,8 +1459,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		// test:linkact
 		//loadChatSession(chatSessionId);
-		
-		//NitriteUsageExamples.runAllExamples();
 		
 		viewConnectionStatus();
 
@@ -1642,10 +1655,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 						String additionalJson = StringEscapeUtil.escapeJavaScript(additionalErrorMessage);
 						String escapedNotifyJson = StringEscapeUtil.escapeJavaScript(notifyJson);
 						String jsCall = "appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + additionalJson + "');";
-
-						//System.out.println("DEBUG: JavaScript call (with details): " + jsCall);
-						//System.out.println("DEBUG: Original notifyJson: " + notifyJson);
-						//System.out.println("DEBUG: additionalErrorMessage: " + additionalErrorMessage);
 
 						this.browser.execute(jsCall);
 					}, this.browser);
@@ -2093,10 +2102,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			String escapedJson = StringEscapeUtil.escapeJavaScript(json);
 			String jsCall = "appendNotifyMessage('" + escapedJson + "');";
 
-			//System.out.println("DEBUG: JavaScript call: " + jsCall);
-			//System.out.println("DEBUG: Original JSON: " + json);
-			//System.out.println("DEBUG: Escaped JSON: " + escapedJson);
-
 			this.browser.execute(jsCall);
 		}, this.browser);
 	}
@@ -2320,6 +2325,10 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				// 2. 히스토리 복원 - ChatWebSocketManager를 통해 복원
 				if (websocketManager != null) {
 					websocketManager.replayHistory(sessionId);
+
+					// 3. 히스토리 복원 완료 후 코드블럭 재처리 (하이라이팅 + 버튼 추가)
+					executeJavaScript("renderCode()");
+
 					logger.info("Chat session loaded successfully: {}", sessionId);
 				} else {
 					logger.error("WebSocket manager is null, cannot load session");

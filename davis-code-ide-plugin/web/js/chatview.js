@@ -1292,7 +1292,7 @@ function showResourcePopup() {
 }
 
 function closeResourcePopup() {
-    console.debug('=== closeResourcePopup function called ===');
+    //console.debug('=== closeResourcePopup function called ===');
     document.getElementById('resourceOverlay').style.display = 'none';
 }
 
@@ -1559,7 +1559,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
-// Functions to handle selected resource display
+// Functions to handle selected-resource display
 function updateSelectedResource(resourceName, resourcePath, selectionStart, selectionEnd) {
     var selectedResourceElement = document.getElementById('selected-resource');
     if (selectedResourceElement) {

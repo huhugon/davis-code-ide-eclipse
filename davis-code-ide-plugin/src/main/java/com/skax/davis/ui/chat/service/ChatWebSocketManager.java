@@ -20,7 +20,8 @@ import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
-import com.skax.davis.ui.chat.session.ChatHistoryManager;
+import com.skax.davis.ui.chat.session.IChatHistoryManager;
+import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
@@ -30,7 +31,7 @@ import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.ProjectChangeMonitor;
 
-public class ChatWebSocketManager implements IPropertyChangeListener {
+public class ChatWebSocketManager implements IPropertyChangeListener, AutoCloseable {
 
 	//private final boolean TRACE_DATA = true;	// flag 4 send/recv raw message logging
 	//private final boolean TRACE_DATA_SYSOUT = false;	// flag 4 send/recv raw message logging
@@ -66,7 +67,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener {
     private boolean isManualRetry = false;
 
     // Chat history manager
-    private ChatHistoryManager historyManager = null;
+    private IChatHistoryManager historyManager = null;
 
     // 히스토리 복원 중인지 플래그 (복원 중에는 record 안 함)
     private boolean isRestoringHistory = false;
@@ -88,7 +89,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener {
         // Use chatSessionId as CSID
         this.csid = chatSessionId;
         // Initialize history manager
-        this.historyManager = new ChatHistoryManager(chatSessionId);
+        this.historyManager = ChatHistoryManagerFactory.create(chatSessionId);
         initializeRuntimeIfLogEnabledState();
 
         // Create project event listener (will be registered by Registry)
@@ -245,9 +246,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener {
 
         // 히스토리 복원 시작 - record 방지 플래그 설정
         isRestoringHistory = true;
+        IChatHistoryManager tempManager = null;
 
         try {
-            ChatHistoryManager.replay(sessionId, wsMessage -> {
+            // 지정된 세션의 히스토리 매니저 생성 후 replay
+            tempManager = ChatHistoryManagerFactory.create(sessionId);
+            tempManager.replay(wsMessage -> {
                 try {
                     // WebSocketMessage를 ChatResponse로 변환
                     ChatResponse response = MessageFactory.toLegacyChatResponse(wsMessage);
@@ -273,17 +277,61 @@ public class ChatWebSocketManager implements IPropertyChangeListener {
                 }
             });
         } finally {
+            // 임시 매니저 리소스 정리 (파일 핸들 누수 방지)
+            if (tempManager != null) {
+                try {
+                    tempManager.close();
+                    logger.debug("Temp history manager closed for session: {}", sessionId);
+                } catch (Exception e) {
+                    logger.error("Failed to close temp history manager", e);
+                }
+            }
+
             // 히스토리 복원 완료 - 플래그 해제
             isRestoringHistory = false;
             logger.info("History replay completed for session: {}", sessionId);
         }
     }
 
+    /**
+     * AutoCloseable 구현 - try-with-resources 지원
+     */
+    @Override
+    public void close() {
+        disconnect();
+    }
+
     public void disconnect() {
+        // 1. WebSocket 종료
         if (client != null && client.isOpen()) {
             client.close();
         }
 
+        // 2. HistoryManager 종료 (멱등성 보장)
+        if (historyManager != null) {
+            try {
+                historyManager.close();
+                logger.debug("History manager closed for session: {}", csid);
+            } catch (Exception e) {
+                logger.error("Failed to close history manager for session: {}", csid, e);
+            } finally {
+                historyManager = null; // 중복 close 방지
+            }
+        }
+
+        // 3. Preference 리스너 해제
+        if (listenerRegistered) {
+            try {
+                IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+                store.removePropertyChangeListener(this);
+                listenerRegistered = false;
+                logger.debug("Preference listener removed for session: {}", csid);
+            } catch (Exception e) {
+                logger.error("Failed to remove preference listener for session: {}", csid, e);
+            }
+        }
+
+        // 4. 기타 리소스 정리
         isConnected = false;
         isReconnecting = false;
         scheduler.shutdownNow();  // 중단

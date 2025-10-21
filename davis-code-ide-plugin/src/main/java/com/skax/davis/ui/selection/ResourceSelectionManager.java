@@ -10,6 +10,7 @@ import org.eclipse.jdt.core.ICompilationUnit;
 import org.eclipse.jdt.core.IJavaElement;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.ISelectionListener;
 import org.eclipse.ui.ISelectionService;
 import org.eclipse.ui.IWorkbenchWindow;
@@ -36,6 +37,11 @@ public class ResourceSelectionManager {
     private Set<ResourceSelectionListener> listeners = new LinkedHashSet<>();
 
     private boolean isStarted = false;
+
+    // 워크벤치 초기화 재시도 관련
+    private static final int MAX_RETRY_COUNT = 10;
+    private static final int RETRY_DELAY_MS = 500;
+    private int retryCount = 0;
 
     private ResourceSelectionManager() {
         // Private constructor for singleton
@@ -71,7 +77,21 @@ public class ResourceSelectionManager {
             // Selection service에 리스너 등록
             IWorkbenchWindow activeWindow = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
             if (activeWindow == null) {
-                logger.warn("No active workbench window available yet. ResourceSelectionManager start deferred.");
+                // 워크벤치가 아직 준비되지 않았으면 재시도
+                if (retryCount < MAX_RETRY_COUNT) {
+                    retryCount++;
+                    logger.warn("No active workbench window available yet. Retrying ({}/{})...",
+                              retryCount, MAX_RETRY_COUNT);
+
+                    // Display.timerExec를 사용하여 비동기 재시도
+                    Display.getDefault().timerExec(RETRY_DELAY_MS, () -> {
+                        start();
+                    });
+                } else {
+                    logger.error("Failed to start ResourceSelectionManager after {} retries. " +
+                               "Workbench window not available.", MAX_RETRY_COUNT);
+                    retryCount = 0; // 재시도 카운터 초기화
+                }
                 return;
             }
 
@@ -87,6 +107,7 @@ public class ResourceSelectionManager {
             }
 
             isStarted = true;
+            retryCount = 0; // 재시도 카운터 초기화
             logger.debug("ResourceSelectionManager started successfully");
 
         } catch (Exception e) {

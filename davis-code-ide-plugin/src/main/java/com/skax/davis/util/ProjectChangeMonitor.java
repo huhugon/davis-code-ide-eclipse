@@ -35,10 +35,19 @@ public class ProjectChangeMonitor {
     // 중복 이벤트 방지를 위한 최근 처리된 프로젝트 추적
     private java.util.Set<String> recentlyProcessedProjects = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    // 공유 스케줄러 (이벤트마다 새로 생성하지 않고 재사용)
+    private java.util.concurrent.ScheduledExecutorService sharedScheduler;
+
 
     public ProjectChangeMonitor() {
         this.listener = ProjectChangeListener.getInstance();
         this.classpathListener = new ClasspathChangedListener();
+        // 공유 스케줄러 초기화 (단일 스레드로 가볍게 운영)
+        this.sharedScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "ProjectChangeMonitor-Scheduler");
+            t.setDaemon(true); // 데몬 스레드로 설정하여 JVM 종료 방해 방지
+            return t;
+        });
     }
 
     /**
@@ -84,6 +93,22 @@ public class ProjectChangeMonitor {
 
             isMonitoring = false;
             logger.debug("Project monitoring stopped (including classpath changes)");
+        }
+
+        // 공유 스케줄러 정리
+        if (sharedScheduler != null && !sharedScheduler.isShutdown()) {
+            sharedScheduler.shutdown();
+            try {
+                // 최대 5초 대기 후 강제 종료
+                if (!sharedScheduler.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    sharedScheduler.shutdownNow();
+                    logger.warn("Shared scheduler forcefully shut down");
+                }
+            } catch (InterruptedException e) {
+                sharedScheduler.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+            logger.debug("Shared scheduler stopped");
         }
     }
 
@@ -324,17 +349,18 @@ public class ProjectChangeMonitor {
 
     /**
      * 프로젝트를 처리된 것으로 마킹하고, 500ms 후 자동으로 제거
+     * 공유 스케줄러를 사용하여 경량 스케줄링 구현 (매번 스레드 생성 방지)
      */
     private void markAsProcessed(String projectKey) {
         recentlyProcessedProjects.add(projectKey);
 
-        // 500ms 후에 자동으로 제거하여 메모리 누수 방지
-        java.util.concurrent.ScheduledExecutorService scheduler =
-            java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
-        scheduler.schedule(() -> {
-            recentlyProcessedProjects.remove(projectKey);
-            scheduler.shutdown();
-        }, 500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        // 공유 스케줄러를 사용하여 500ms 후에 자동으로 제거
+        // 단일 공유 스케줄러 재사용으로 스레드 생성 오버헤드 제거
+        if (sharedScheduler != null && !sharedScheduler.isShutdown()) {
+            sharedScheduler.schedule(() -> {
+                recentlyProcessedProjects.remove(projectKey);
+            }, 500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
     }
 
     /**

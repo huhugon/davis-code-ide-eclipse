@@ -5,30 +5,22 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-import org.eclipse.core.resources.ResourcesPlugin;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 
 /**
- * 채팅 히스토리 관리 - WebSocketMessage 원본 기반 저장/복원
+ * 파일 기반 채팅 히스토리 관리 - WebSocketMessage 원본 기반 저장/복원
  *
  * 특징:
  * - WebSocketMessage 원본 JSON을 저장 (ChatResponse 변환 전)
@@ -39,16 +31,13 @@ import com.skax.davis.ui.chat.protocol.WebSocketMessage;
  * [[[SEQ:1|TYPE:chat/stream_start|reply_to:xxx|stream_id:yyy]]]
  * {원본 WebSocketMessage JSON}
  */
-public class ChatHistoryManager {
+public class FileChatHistoryManager implements IChatHistoryManager {
 
-    private static final Logger logger = LoggerFactory.getLogger(ChatHistoryManager.class);
+    private static final Logger logger = LoggerFactory.getLogger(FileChatHistoryManager.class);
     private static final String HISTORY_DIR = "history";
     private static final String FORMAT_VERSION = "2.0";
-    private static final String META_FORMAT = "[[[SEQ:%d|TYPE:%s%s]]]";
-    //private static final Pattern META_PATTERN = Pattern.compile("\\[\\[\\[SEQ:(\\d+)\\|TYPE:(.*?)(\\|.*?)?\\]\\]\\]");
+    private static final String META_FORMAT = "[[[TS:%d|SEQ:%d|TYPE:%s%s]]]";
     private static final ObjectMapper objectMapper;
-
-    private static final boolean DO_HISTORY_RECORD = false;
     
     
     static {
@@ -61,8 +50,8 @@ public class ChatHistoryManager {
     private Path historyFilePath;
     private BufferedWriter writer;
 
-    // 순서 관리
-    private int sequenceNumber = 0;
+    // 순서 보장용 (timestamp만으로는 같은 ms 내 순서 보장 안 됨)
+    private int sequence = 0;
 
     // TEXT CHUNK 병합용
     private StringBuilder textChunkBuffer = new StringBuilder();
@@ -70,10 +59,7 @@ public class ChatHistoryManager {
     private String currentReplyTo;
     private String currentStreamId;
 
-    // 중복 stream_id 방지용
-    private Set<String> recordedStreamIds = new HashSet<>();
-
-    public ChatHistoryManager(String chatSessionId) {
+    public FileChatHistoryManager(String chatSessionId) {
         this.chatSessionId = chatSessionId;
         this.historyFilePath = getHistoryFilePath(chatSessionId);
         initializeWriter();
@@ -106,10 +92,8 @@ public class ChatHistoryManager {
 
             if (isNewFile) {
                 writeHeader();
-            } else {
-                // 기존 파일에서 시퀀스 번호와 stream_id 목록 복원
-                loadExistingData();
             }
+            // APPEND 모드로 순서는 자동 보장됨 - loadExistingData() 불필요
 
         } catch (IOException e) {
             logger.error("Failed to initialize history writer", e);
@@ -129,44 +113,6 @@ public class ChatHistoryManager {
     }
 
     /**
-     * 기존 히스토리 파일에서 데이터 복원
-     * - 마지막 시퀀스 번호
-     * - 이미 저장된 stream_id 목록 (중복 방지용)
-     */
-    private void loadExistingData() {
-        try {
-            List<String> lines = Files.readAllLines(historyFilePath);
-            int maxSeq = 0;
-
-            for (String line : lines) {
-                if (line.startsWith("[[[SEQ:")) {
-                    // 시퀀스 번호 추출
-                    Matcher seqMatcher = Pattern.compile("SEQ:(\\d+)").matcher(line);
-                    if (seqMatcher.find()) {
-                        int seq = Integer.parseInt(seqMatcher.group(1));
-                        maxSeq = Math.max(maxSeq, seq);
-                    }
-
-                    // stream_id 추출
-                    Matcher streamMatcher = Pattern.compile("stream_id:([^\\]]+)").matcher(line);
-                    if (streamMatcher.find()) {
-                        String streamId = streamMatcher.group(1);
-                        recordedStreamIds.add(streamId);
-                    }
-                }
-            }
-
-            sequenceNumber = maxSeq;
-            logger.debug("Loaded existing data: seq={}, stream_ids={}", maxSeq, recordedStreamIds.size());
-
-        } catch (Exception e) {
-            logger.warn("Failed to load existing data, starting from 0", e);
-            sequenceNumber = 0;
-            recordedStreamIds.clear();
-        }
-    }
-
-    /**
      * WebSocketMessage 저장 (원본 기반)
      * TEXT CHUNK는 자동 병합
      *
@@ -178,7 +124,7 @@ public class ChatHistoryManager {
     public synchronized void record(WebSocketMessage message) {
         try {
         	
-        	if(!DO_HISTORY_RECORD) return;
+        	if(!ChatHistoryManagerFactory.DO_HISTORY_RECORD) return;
         	
             String messageType = message.getMessageType();
 
@@ -259,37 +205,18 @@ public class ChatHistoryManager {
     }
 
     private void handleStreamStart(WebSocketMessage message) throws IOException {
-        // 중복 stream_id 체크
-        String streamId = message.getStreamId();
-        if (streamId != null && recordedStreamIds.contains(streamId)) {
-            logger.debug("Skipping duplicate stream: {}", streamId);
-            // 중복 스트림이므로 currentStreamId를 null로 설정하여 후속 chunk들도 skip
-            currentStreamId = null;
-            return;
-        }
-
         // 이전 스트림의 누적 TEXT CHUNK가 있으면 먼저 저장
         flushTextChunkBuffer();
 
         currentReplyTo = message.getReplyTo();
-        currentStreamId = streamId;
+        currentStreamId = message.getStreamId();
         textChunkBuffer.setLength(0);
         isAccumulatingTextChunks = true;
-
-        // stream_id 기록
-        if (streamId != null) {
-            recordedStreamIds.add(streamId);
-        }
 
         writeMessage(message);
     }
 
     private void handleStreamChunk(WebSocketMessage message) throws IOException {
-        // 중복 스트림이면 skip
-        if (currentStreamId == null) {
-            return;
-        }
-
         String chunkType = message.getDataString("messageType");
 
         if ("text".equals(chunkType)) {
@@ -307,11 +234,6 @@ public class ChatHistoryManager {
     }
 
     private void handleStreamEnd(WebSocketMessage message) throws IOException {
-        // 중복 스트림이면 skip
-        if (currentStreamId == null) {
-            return;
-        }
-
         // 마지막 누적 TEXT CHUNK 저장
         flushTextChunkBuffer();
 
@@ -350,9 +272,10 @@ public class ChatHistoryManager {
 
     /**
      * WebSocketMessage를 파일에 저장
+     * timestamp + sequence로 unique하고 순서 보장되는 ID 생성
      */
     private void writeMessage(WebSocketMessage message) throws IOException {
-        sequenceNumber++;
+        long timestamp = System.currentTimeMillis();
 
         // 메타정보 생성
         StringBuilder metaStr = new StringBuilder();
@@ -363,8 +286,8 @@ public class ChatHistoryManager {
             metaStr.append("|stream_id:").append(message.getStreamId());
         }
 
-        // 메타라인 작성
-        String metaLine = String.format(META_FORMAT, sequenceNumber, message.getMessageType(), metaStr.toString());
+        // 메타라인 작성 (TS + SEQ)
+        String metaLine = String.format(META_FORMAT, timestamp, sequence, message.getMessageType(), metaStr.toString());
         writer.write(metaLine);
         writer.newLine();
 
@@ -374,59 +297,65 @@ public class ChatHistoryManager {
         writer.newLine();
         writer.flush();
 
-        logger.debug("Recorded: seq={} type={}", sequenceNumber, message.getMessageType());
+        logger.debug("Recorded: ts={} seq={} type={}", timestamp, sequence, message.getMessageType());
+        sequence++;
     }
 
     /**
-     * 히스토리 복원 - WebSocketMessage를 ChatResponse로 변환하여 전달
+     * 히스토리 복원 - WebSocketMessage를 ChatResponse로 변환하여 전달 (최적화: 스트리밍 방식)
+     * Files.readAllLines() 대신 BufferedReader 사용으로 대용량 히스토리 파일 처리
      */
-    public static void replay(String sessionId, Consumer<WebSocketMessage> handler) {
+    @Override
+    public void replay(Consumer<WebSocketMessage> handler) {
         try {
-            ChatHistoryManager temp = new ChatHistoryManager(sessionId);
-            Path historyFile = temp.historyFilePath;
-
-            if (!Files.exists(historyFile)) {
-                logger.warn("History file not found: {}", sessionId);
+            if (!Files.exists(historyFilePath)) {
+                logger.warn("History file not found: {}", chatSessionId);
                 return;
             }
 
-            List<String> lines = Files.readAllLines(historyFile);
             int count = 0;
 
-            for (int i = 0; i < lines.size(); i++) {
-                String line = lines.get(i);
+            try (java.io.BufferedReader reader = Files.newBufferedReader(historyFilePath)) {
+                String line;
+                int lineNumber = 0;
 
-                // 헤더 라인 스킵
-                if (line.startsWith("[[[FORMAT_VERSION") ||
-                    line.startsWith("[[[SESSION_ID") ||
-                    line.startsWith("[[[CREATED_AT")) {
-                    continue;
-                }
+                while ((line = reader.readLine()) != null) {
+                    lineNumber++;
 
-                // SEQ 라인 파싱
-                if (line.startsWith("[[[SEQ:")) {
-                    if (i + 1 < lines.size()) {
-                        String jsonLine = lines.get(++i);
+                    // 헤더 라인 스킵
+                    if (line.startsWith("[[[FORMAT_VERSION") ||
+                        line.startsWith("[[[SESSION_ID") ||
+                        line.startsWith("[[[CREATED_AT")) {
+                        continue;
+                    }
 
-                        try {
-                            WebSocketMessage message = objectMapper.readValue(jsonLine, WebSocketMessage.class);
+                    // TS 라인 파싱 (하위 호환성: SEQ도 지원)
+                    if (line.startsWith("[[[TS:") || line.startsWith("[[[SEQ:")) {
+                        // 다음 라인이 JSON 데이터
+                        String jsonLine = reader.readLine();
+                        lineNumber++;
 
-                            // 혹시 모를 불필요한 메시지 skip (방어 코드)
-                            if (!shouldSkipMessageForReplay(message.getMessageType())) {
-                                handler.accept(message);
-                                count++;
+                        if (jsonLine != null) {
+                            try {
+                                WebSocketMessage message = objectMapper.readValue(jsonLine, WebSocketMessage.class);
+
+                                // 혹시 모를 불필요한 메시지 skip (방어 코드)
+                                if (!shouldSkipMessageForReplay(message.getMessageType())) {
+                                    handler.accept(message);
+                                    count++;
+                                }
+                            } catch (Exception e) {
+                                logger.error("Failed to parse message at line {}: {}", lineNumber, jsonLine, e);
                             }
-                        } catch (Exception e) {
-                            logger.error("Failed to parse message at line {}: {}", i, jsonLine, e);
                         }
                     }
                 }
             }
 
-            logger.info("History restored: {} messages from session {}", count, sessionId);
+            logger.info("History restored: {} messages from session {}", count, chatSessionId);
 
         } catch (Exception e) {
-            logger.error("Failed to replay history for session: {}", sessionId, e);
+            logger.error("Failed to replay history for session: {}", chatSessionId, e);
         }
     }
 
