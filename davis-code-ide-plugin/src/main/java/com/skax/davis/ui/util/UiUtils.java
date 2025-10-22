@@ -50,17 +50,18 @@ public class UiUtils {
 		IWorkbenchWindow window = workbench.getActiveWorkbenchWindow();
 		return window != null ? window.getActivePage() : null;
 	}
-
+	/*
 	public static @Nullable IFile getCurrentFile() {
 		IWorkbenchPage page = getActivePage();
 		return page == null ? null : getFileFromEditorPart(page.getActiveEditor());
 	}
-
+	*/
 	public static @Nullable IEditorPart getActiveEditor() {
 		IWorkbenchPage page = getActivePage();
 		return page == null ? null : page.getActiveEditor();
 	}
 
+	/*
 	public static @Nullable IFile getFileFromEditorPart(IEditorPart editor) {
 		if (editor == null) {
 			return null;
@@ -80,7 +81,8 @@ public class UiUtils {
 			}
 		}
 	}
-
+	*/
+	
 	public static @Nullable IFile getFileFromTextEditor(ITextEditor editor) {
 		IEditorInput input = editor.getEditorInput();
 		if (input instanceof IFileEditorInput) {
