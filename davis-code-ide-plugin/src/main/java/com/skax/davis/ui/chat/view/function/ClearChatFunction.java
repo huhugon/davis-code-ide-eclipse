@@ -4,14 +4,23 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 
+import com.skax.davis.ui.chat.facade.ChatViewFacade;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * BrowserFunction to handle clearing chat and starting a new conversation.
- * This function clears the chat UI, disconnects the WebSocket, clears the session,
- * and reconnects to start a fresh conversation.
+ *
+ * <p>This function has been refactored (v2.0.0) to use ChatViewFacade,
+ * which encapsulates the complex orchestration logic for clearing chat
+ * and reconnecting with a fresh session.</p>
+ *
+ * <p>Before refactoring, this class contained 25+ lines of orchestration logic.
+ * After refactoring, it delegates to a single facade method, making it a thin adapter.</p>
+ *
+ * @since 1.0.0
+ * @see ChatViewFacade#clearChatAndReconnect()
  */
 public class ClearChatFunction extends BrowserFunction {
 
@@ -27,32 +36,7 @@ public class ClearChatFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		Display.getDefault().asyncExec(() -> {
 			try {
-				// Clear chat state immediately
-				chatView.clearCurrentAiMessage();
-				chatView.clearCurrentReqId();
-
-				// Clear input field
-				chatView.clearInputArea();
-
-				// Clear browser chat content immediately
-				chatView.executeJavaScript("clearChat();");
-				chatView.executeJavaScript("showWelcomeMessage();");
-
-				// Disconnect existing WebSocket and clear session
-				chatView.disconnectWebSocket();
-				chatView.clearWebSocketSession(); // Clear session for new conversation
-				logger.info("WebSocket disconnected and session cleared for chat clear");
-
-				// Reset connection status
-				chatView.onConnectionStatusChanged(false);
-
-				// Wait for disconnect to complete before reconnecting
-				Display.getDefault().timerExec(500, () -> {
-					chatView.connectWebSocket();
-					logger.info("WebSocket reconnecting after chat clear");
-				});
-
-				logger.info("Chat cleared and WebSocket reconnection scheduled");
+				chatView.getChatViewFacade().clearChatAndReconnect();
 			} catch (Exception e) {
 				logger.error("Error clearing chat", e);
 			}

@@ -4,14 +4,19 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 
+import com.skax.davis.ui.chat.facade.ChatViewFacade;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * BrowserFunction to handle clearing chat while keeping the current session.
- * This function clears the chat UI but maintains the session ID when reconnecting,
- * allowing the conversation to continue in the same context.
+ *
+ * <p>This function has been refactored (v2.0.0) to use ChatViewFacade,
+ * which encapsulates the logic for clearing chat UI while preserving the session.</p>
+ *
+ * @since 1.0.0
+ * @see ChatViewFacade#clearChatKeepSession()
  */
 public class ClearChatKeepSessionFunction extends BrowserFunction {
 
@@ -27,32 +32,7 @@ public class ClearChatKeepSessionFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		Display.getDefault().asyncExec(() -> {
 			try {
-				// Clear chat state but keep session ID
-				chatView.clearCurrentAiMessage();
-				chatView.clearCurrentReqId();
-
-				// Clear input field
-				chatView.clearInputArea();
-
-				// Clear browser chat content immediately
-				chatView.executeJavaScript("clearChat();");
-				chatView.executeJavaScript("showWelcomeMessage();");
-
-				// Reset connection status
-				chatView.onConnectionStatusChanged(false);
-
-				// Disconnect and wait before reconnecting with existing session
-				chatView.disconnectWebSocket();
-				// Note: No clearSession() call - keep existing session ID
-				logger.info("WebSocket disconnected, will reconnect with existing session");
-
-				// Wait for disconnect to complete before reconnecting
-				Display.getDefault().timerExec(500, () -> {
-					chatView.connectWebSocket();
-					logger.info("WebSocket reconnecting with existing session after chat clear");
-				});
-
-				logger.info("Chat cleared with existing session, reconnection scheduled");
+				chatView.getChatViewFacade().clearChatKeepSession();
 			} catch (Exception e) {
 				logger.error("Error clearing chat with keep session", e);
 			}

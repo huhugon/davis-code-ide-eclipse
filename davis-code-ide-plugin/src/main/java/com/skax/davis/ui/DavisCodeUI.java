@@ -3,7 +3,6 @@ package com.skax.davis.ui;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
-import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
@@ -19,10 +18,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	private static DavisCodeUI DAVISCODE_UI_PLUGIN;
 
 	//private ChatServiceManager chatServiceManager;
-
-	// Legacy singleton manager - kept for backward compatibility
-	@Deprecated
-	private ChatWebSocketManager websocketManager;
 
 	// New registry for managing multiple WebSocket managers (one per tab)
 	private ChatWebSocketManagerRegistry websocketManagerRegistry;

@@ -397,15 +397,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return chatRequest.getReqId();
     }
 
-    /**
-     * Send chat message with current resource (하위 호환용)
-     * @deprecated Use {@link #sendChatMessageWithCurrentResource(String, org.eclipse.core.resources.IResource, boolean, ChatTargetResourceRepository)} instead
-     */
-    @Deprecated
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource) {
-        throw new UnsupportedOperationException("This deprecated method requires repository parameter. Use sendChatMessageWithCurrentResource(query, resource, boolean, repository) instead.");
-    }
-
     public void sendWebSocketMessage(WebSocketMessage message) {
         String rawMessage = MessageFactory.serialize(message);
         sendMessageDirect(rawMessage);

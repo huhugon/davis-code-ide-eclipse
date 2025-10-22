@@ -3,13 +3,19 @@ package com.skax.davis.ui.chat.view.function;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 
+import com.skax.davis.ui.chat.facade.ChatViewFacade;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * BrowserFunction to load a specific chat session.
- * This function takes a session ID and loads the corresponding chat session.
+ *
+ * <p>This function has been refactored (v2.0.0) to use ChatViewFacade,
+ * which encapsulates the session loading logic.</p>
+ *
+ * @since 1.0.0
+ * @see ChatViewFacade#loadChatSession(String)
  */
 public class LoadChatSessionFunction extends BrowserFunction {
 
@@ -27,8 +33,7 @@ public class LoadChatSessionFunction extends BrowserFunction {
 			String sessionId = (String) arguments[0];
 			logger.debug("LoadChatSessionFunction called with sessionId: {}", sessionId);
 
-			// Load the session through ChatView
-			chatView.loadChatSession(sessionId);
+			chatView.getChatViewFacade().loadChatSession(sessionId);
 			return null;
 		}
 

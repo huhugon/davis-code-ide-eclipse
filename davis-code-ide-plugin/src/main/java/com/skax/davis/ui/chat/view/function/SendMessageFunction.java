@@ -4,13 +4,19 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 
+import com.skax.davis.ui.chat.facade.ChatViewFacade;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * BrowserFunction to handle sending messages from the browser UI.
- * This function is triggered when the user clicks the send button in the status area.
+ *
+ * <p>This function has been refactored (v2.0.0) to use ChatViewFacade
+ * for validating and preparing the message before sending.</p>
+ *
+ * @since 1.0.0
+ * @see ChatViewFacade#prepareMessageToSend()
  */
 public class SendMessageFunction extends BrowserFunction {
 
@@ -26,16 +32,12 @@ public class SendMessageFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		Display.getDefault().asyncExec(() -> {
 			try {
-				// Get message from SWT input area
-				String message = chatView.getInputAreaText();
+				String message = chatView.getChatViewFacade().prepareMessageToSend();
 
-				if (!message.isEmpty() && chatView.isInputEnabled()) {
-					// Clear SWT input area
-					chatView.clearInputArea();
-
-					// Handle the message
+				// Send the message if valid
+				if (message != null) {
 					chatView.handleSendMessage(message);
-					logger.debug("Message sent from status area button: " + message);
+					logger.debug("Message sent: length={}", message.length());
 				}
 			} catch (Exception e) {
 				logger.error("Error sending message from status area button", e);

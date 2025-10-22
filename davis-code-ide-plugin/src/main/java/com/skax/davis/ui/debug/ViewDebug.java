@@ -242,8 +242,69 @@ public class ViewDebug {
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
 		"}";
 		this.websocketManager.testMessage(streamChunkMessage_msg1);
-		
-		
+
+
+		// Markdown link test 1 - Single link
+		String markdownLinkMessage1 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n자세한 내용은 [위키백과](https://ko.wikipedia.org/wiki/%EB%B2%84%EB%B8%94_%EC%A0%95%EB%A0%AC)를 참고하세요.\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(markdownLinkMessage1);
+
+		try {
+			Thread.sleep(500);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+
+		// Markdown link test 2 - Multiple links
+		String markdownLinkMessage2 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n참고 자료:\\n- [Eclipse 공식 문서](https://www.eclipse.org/documentation/)\\n- [Java API 문서](https://docs.oracle.com/en/java/)\\n- [GitHub Repository](https://github.com/)\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(markdownLinkMessage2);
+
+		try {
+			Thread.sleep(500);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+
+		// Markdown link test 3 - Mixed content with links
+		String markdownLinkMessage3 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n더 많은 정보는 [Google](https://www.google.com)에서 검색하거나, [Stack Overflow](https://stackoverflow.com)를 활용하세요. 또한 [Mozilla Developer Network](https://developer.mozilla.org)도 좋은 리소스입니다.\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(markdownLinkMessage3);
+
+		try {
+			Thread.sleep(500);
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+
+
 		// stream_chunk test codeblock2
 		String streamChunkMessage_codeblock2 = "{\n" +
 		"  \"kind\": \"chat\",\n" +

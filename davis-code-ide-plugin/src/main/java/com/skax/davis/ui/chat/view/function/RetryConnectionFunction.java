@@ -4,6 +4,7 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 
+import com.skax.davis.ui.chat.facade.ChatViewFacade;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -11,7 +12,12 @@ import com.skax.davis.util.StringEscapeUtil;
 
 /**
  * BrowserFunction to handle manual retry connection from the connection failed overlay.
- * This function allows users to manually attempt reconnection to the WebSocket server.
+ *
+ * <p>This function has been refactored (v2.0.0) to use ChatViewFacade,
+ * which encapsulates the retry connection logic.</p>
+ *
+ * @since 1.0.0
+ * @see ChatViewFacade#retryConnection()
  */
 public class RetryConnectionFunction extends BrowserFunction {
 
@@ -27,18 +33,8 @@ public class RetryConnectionFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		Display.getDefault().asyncExec(() -> {
 			try {
-				// Reset reconnection attempts to allow retry
-				chatView.resetWebSocketReconnectAttempts();
-
-				// Attempt connection
-				if (!chatView.isWebSocketConnected()) {
-					chatView.connectWebSocketManually();
-					logger.info("Manual reconnection attempt initiated from overlay");
-				} else {
-					// Already connected, hide overlay
-					this.getBrowser().execute("hideConnectionFailedOverlay();");
-					logger.info("Connection already established, hiding overlay");
-				}
+				chatView.getChatViewFacade().retryConnection();
+				logger.info("Manual reconnection attempt initiated from overlay");
 			} catch (Exception e) {
 				logger.error("Error during manual reconnection attempt", e);
 				// Show error in overlay
@@ -48,4 +44,5 @@ public class RetryConnectionFunction extends BrowserFunction {
 		});
 		return null;
 	}
+
 }

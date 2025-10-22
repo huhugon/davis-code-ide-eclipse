@@ -7,6 +7,7 @@ import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.PlatformUI;
 
+import com.skax.davis.ui.chat.facade.ChatViewFacade;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -15,8 +16,12 @@ import com.skax.davis.util.EclipseFileUtil;
 
 /**
  * BrowserFunction to handle New File creation wizard.
- * This function opens either the New File Wizard or New Class Wizard depending on
- * the file type and configuration settings.
+ *
+ * <p>This function has been refactored (v2.0.0) to use ChatViewFacade
+ * for determining which wizard to show.</p>
+ *
+ * @since 1.0.0
+ * @see ChatViewFacade#showFileWizard(String, String, String)
  */
 public class ShowNewFileWizardFunction extends BrowserFunction {
 
@@ -48,15 +53,7 @@ public class ShowNewFileWizardFunction extends BrowserFunction {
 					// Determine file extension from language or use .source as fallback
 					String extension = CodeFileUtil.getExtensionFromLanguage(langType);
 
-					// Java 파일이고 USE_NEW_CLASS_WIZARD가 true이면 New Class Wizard 사용
-					if (chatView.shouldUseNewClassWizard() && ".java".equals(extension)) {
-						chatView.showNewClassWizard(codeContent, charset);
-						return;
-					}
-
-					// 기존 방식: New File Wizard 사용
-					// Create a custom new file wizard that can access the created file
-					chatView.showCustomNewFileWizard(codeContent, charset, extension);
+					chatView.getChatViewFacade().showFileWizard(codeContent, charset, extension);
 
 				} catch (Exception e) {
 					logger.error("Error showing new file wizard", e);
@@ -70,4 +67,5 @@ public class ShowNewFileWizardFunction extends BrowserFunction {
 		}
 		return null;
 	}
+
 }

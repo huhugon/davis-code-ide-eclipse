@@ -19,7 +19,10 @@ import org.eclipse.jface.window.Window;
 import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
+import org.eclipse.swt.browser.LocationAdapter;
+import org.eclipse.swt.browser.LocationEvent;
 import org.eclipse.swt.custom.SashForm;
+import org.eclipse.swt.program.Program;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.DropTarget;
@@ -51,6 +54,11 @@ import org.eclipse.ui.part.ResourceTransfer;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.facade.ChatBrowserOperations;
+import com.skax.davis.ui.chat.facade.ChatResourceOperations;
+import com.skax.davis.ui.chat.facade.ChatUIOperations;
+import com.skax.davis.ui.chat.facade.ChatViewFacade;
+import com.skax.davis.ui.chat.facade.WebSocketFacade;
 import com.skax.davis.ui.chat.markdown.FlexmarkParser;
 import com.skax.davis.ui.chat.message.NotifyMessage;
 import com.skax.davis.ui.chat.message.ToolMessage;
@@ -59,8 +67,10 @@ import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
+import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -79,8 +89,18 @@ import com.skax.davis.util.StringEscapeUtil;
  * ChatContentView represents a single chat tab content.
  * This class was refactored from the original ChatView to support tabbed interface.
  * It contains all the chat functionality but is no longer a ViewPart itself.
+ *
+ * <p>Refactoring Note (v2.0.0): This class now implements ChatUIOperations and
+ * ChatBrowserOperations interfaces to support the Facade pattern, improving
+ * testability and reducing coupling with BrowserFunction classes.</p>
  */
-public class ChatContentView implements ChatEventListener, ResourceSelectionManager.ResourceSelectionListener, ChatTargetResourceRepositoryListener {
+public class ChatContentView implements
+		ChatEventListener,
+		ResourceSelectionManager.ResourceSelectionListener,
+		ChatTargetResourceRepositoryListener,
+		ChatUIOperations,
+		ChatBrowserOperations,
+		ChatResourceOperations {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
 
@@ -105,18 +125,16 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	// Service components (keep existing)
 	private ChatWebSocketManager websocketManager = null;
 
-	// State management
-	private String currentReqId = null;
-	private String currentStreamId = null;
+	// Facade components (v2.0.0 refactoring)
+	private ChatStateManager stateManager = null;
+	private WebSocketFacade webSocketFacade = null;
+	private ChatViewFacade chatViewFacade = null;
+
+	// State management is now handled by ChatStateManager (v2.0.0)
 	private Runnable cancelButtonTimer = null;
 	private boolean cancelButtonTimerActive = false;
-	private boolean isInputEnabled = true;
 	private boolean isProcessingMessage = false;  // 메시지 처리 중 플래그
-	private boolean isThinking = false;  // AI 생각 중 상태 플래그
-	private StringBuilder currentAiMessage = new StringBuilder();
 	private long lastUpdateTime = 0;
-	private long streamStartTime = 0;
-	private static final long STREAM_TIMEOUT = 30000; // 30초 타임아웃
 	private static final long CANCEL_BUTTON_DELAY = 20000; // 20초 후 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
@@ -227,6 +245,42 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	}
 
 	/**
+	 * Gets the ChatViewFacade for high-level operations.
+	 *
+	 * @return the chat view facade
+	 * @since 2.0.0
+	 */
+	public ChatViewFacade getChatViewFacade() {
+		return chatViewFacade;
+	}
+
+	/**
+	 * Initialize Facade components for improved architecture.
+	 * This method sets up the State Manager, WebSocket Facade, and View Facade.
+	 *
+	 * @since 2.0.0
+	 */
+	private void initializeFacades() {
+		// Initialize State Manager
+		this.stateManager = new ChatStateManager();
+		logger.debug("ChatStateManager initialized");
+
+		// Initialize WebSocket Facade
+		this.webSocketFacade = new WebSocketFacade(this.websocketManager);
+		logger.debug("WebSocketFacade initialized");
+
+		// Initialize View Facade
+		this.chatViewFacade = new ChatViewFacade(
+			this.stateManager,
+			this.webSocketFacade,
+			this, // ChatUIOperations
+			this  // ChatBrowserOperations
+		);
+		logger.debug("ChatViewFacade initialized");
+		logger.debug("Facade initialization complete");
+	}
+
+	/**
 	 * Create the UI control for this chat content view
 	 * This replaces the ViewPart's createPartControl method
 	 */
@@ -238,6 +292,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		this.websocketManager = DavisCodeUI.getPlugin()
 			.getWebsocketManagerRegistry()
 			.getOrCreate(this.chatSessionId);
+
+		// Initialize Facade components (v2.0.0 refactoring)
+		initializeFacades();
 
 		this.resourceSelectionManager = DavisCodeUI.getPlugin().getResourceSelectionManager();
 
@@ -271,6 +328,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		// Disable right-click context menu and keyboard shortcuts
 		setupBrowserRestrictions();
+		setupExternalLinkHandler();
 		setupBrowserInitJob();
 
 		// Initialize browser content and functions
@@ -495,6 +553,44 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		});
 
 		logger.info("Browser init job registered.");
+	}
+
+	/**
+	 * Setup external link handler to open links in external browser.
+	 * Prevents internal browser navigation for http/https links.
+	 */
+	private void setupExternalLinkHandler() {
+		browser.addLocationListener(new LocationAdapter() {
+			@Override
+			public void changing(LocationEvent event) {
+				String url = event.location;
+
+				// Check if the URL is an external link (http or https)
+				if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+					// Prevent internal navigation
+					event.doit = false;
+
+					// Open in external browser
+					try {
+						Program.launch(url);
+						logger.debug("Opening external link in browser: {}", url);
+					} catch (Exception e) {
+						logger.error("Failed to open external link: {}", url, e);
+						// Fallback: show error message to user
+						Display.getDefault().asyncExec(() -> {
+							MessageDialog.openError(
+								browser.getShell(),
+								"Link Open Error",
+								"Failed to open link in external browser: " + url
+							);
+						});
+					}
+				}
+				// Allow internal navigation for non-http(s) URLs (about:blank, file://, etc.)
+			}
+		});
+
+		logger.info("External link handler setup completed");
 	}
 
 	private void updateLastSelectedFileFromEditor(IWorkbenchPart part) {
@@ -750,7 +846,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			public void keyTraversed(TraverseEvent e) {
 				if (e.detail == SWT.TRAVERSE_RETURN && (e.stateMask & SWT.MODIFIER_MASK) == 0) {
 					String text = inputArea.getText().trim();
-					if (!text.isEmpty() && isInputEnabled) {
+					if (!text.isEmpty() && ChatContentView.this.stateManager.isInputEnabled()) {
 						handleSendMessage(text);
 					}
 				}
@@ -1135,7 +1231,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			// This ensures user message appears before AI response even if response is very fast
 			// Using a temporary reqId that will be used for the actual websocket message
 			String tempReqId = java.util.UUID.randomUUID().toString();
-			this.currentReqId = tempReqId;
+			this.stateManager.setCurrentReqId(tempReqId);
 
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
@@ -1143,7 +1239,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
 			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository);
-			this.currentReqId = reqId;
+			this.stateManager.setCurrentReqId(reqId);
 		}
 	}
 
@@ -1206,7 +1302,10 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	}
 
 	private void setInputEnabled(boolean enabled) {
-		this.isInputEnabled = enabled;
+		// Update state manager
+		if (stateManager != null) {
+			stateManager.setInputEnabled(enabled);
+		}
 
 		// Enable/disable both SWT input area and HTML send button together
 		SwtUtils.invokeOnDisplayThread(() -> {
@@ -1473,9 +1572,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		 * 메시지 테스트
 		 ***************************************************/
 		if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
-			//hideWelcomeMessage();
-			//appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
-			//new ViewDebug(this, websocketManager).checkView();
+			hideWelcomeMessage();
+			appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
+			new ViewDebug(this, websocketManager).checkView();
 			
 		}
 	}
@@ -1515,7 +1614,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 			case ChatResponse.Type.STREAM_START:
 				// Reset thinking state and hide thinking status
-				isThinking = false;
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
 					// Enable auto-scroll when stream starts
@@ -1525,14 +1623,13 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				// Start new AI message and reset message buffer
 				String streamReplyTo = chatResponse.getReplyTo();
 				if (streamReplyTo != null) {
-					this.currentAiMessage.setLength(0); // Clear previous message
+					this.stateManager.clearCurrentAiMessage(); // Clear previous message
 					appendAiMessage(streamReplyTo + "_ai", "");
-					this.streamStartTime = System.currentTimeMillis(); // 스트리밍 시작 시간 기록
 					this.lastUpdateTime = 0; // Reset update time for immediate first update
 
 					// Store current streamId and replyTo for cancellation
-					this.currentStreamId = chatResponse.getStreamId();
-					this.currentReqId = streamReplyTo; // Store replyTo as currentReqId
+					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
+					this.stateManager.setCurrentReqId(streamReplyTo); // Store replyTo as currentReqId
 
 					// Schedule cancel button to appear after 20 seconds
 					scheduleCancelButton();
@@ -1541,7 +1638,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 			case ChatResponse.Type.THINKING_START:
 				// Start thinking mode
-				isThinking = true;
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("showThinkingStatus();");
 				}, this.browser);
@@ -1549,7 +1645,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 			case ChatResponse.Type.THINKING_END:
 				// End thinking mode
-				isThinking = false;
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
@@ -1558,10 +1653,10 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			case ChatResponse.Type.CHAT_MESSAGE:
 				// Append new chunk to AI message with optimized processing
 				// Note: Thinking mode chunks are already filtered out by MessageFactory
-				if (this.currentReqId != null && chatResponse.getMessage() != null) {
+				if (this.stateManager.getCurrentReqId() != null && chatResponse.getMessage() != null) {
 					String newChunk = chatResponse.getMessage();
 
-					this.currentAiMessage.append(newChunk);
+					this.stateManager.getCurrentAiMessage().append(newChunk);
 
 					// Optimized: Update immediately for first few chunks, then throttle
 					long currentTime = System.currentTimeMillis();
@@ -1573,16 +1668,16 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					// 3. 100ms has passed since last update
 					// 4. Significant content changes (code blocks, paragraphs, long chunks)
 					boolean shouldUpdate = lastUpdateTime == 0 ||
-						(this.currentAiMessage.length() < 100 && timeSinceLastUpdate > 50) ||
+						(this.stateManager.getCurrentAiMessage().length() < 100 && timeSinceLastUpdate > 50) ||
 						timeSinceLastUpdate > 100 ||
 						newChunk.contains("```") || newChunk.contains("\n\n") || newChunk.length() > 50;
 
 					if (shouldUpdate) {
 						SwtUtils.invokeOnDisplayThread(() -> {
-							String fullMessage = this.currentAiMessage.toString();
+							String fullMessage = this.stateManager.getCurrentAiMessage().toString();
 							// Parse markdown for the accumulated message with streaming support
 							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
-							this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 						}, this.browser);
 
 						lastUpdateTime = currentTime;
@@ -1592,14 +1687,13 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 			case ChatResponse.Type.STREAM_END:
 				// Reset thinking state and hide thinking status
-				isThinking = false;
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
 
 				// Cancel timer, clear streamId and hide cancel button
 				cancelButtonTimerCancel();
-				this.currentStreamId = null;
+				this.stateManager.clearCurrentStreamId();
 				hideCancelButton();
 
 				// Re-enable input and finalize message
@@ -1607,12 +1701,12 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
 				// Final render to ensure code blocks are properly formatted
-				if (this.currentReqId != null && this.currentAiMessage.length() > 0) {
+				if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
 					SwtUtils.invokeOnDisplayThread(() -> {
-						String finalMessage = this.currentAiMessage.toString();
+						String finalMessage = this.stateManager.getCurrentAiMessage().toString();
 						// Final markdown parsing for complete message
 						String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
-						this.browser.execute("updateMessageContent('" + this.currentReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+						this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 					}, this.browser);
 				} else {
 					SwtUtils.invokeOnDisplayThread(() -> {
@@ -1626,7 +1720,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 			case ChatResponse.Type.ERROR:
 				// Reset thinking state and hide thinking status
-				isThinking = false;
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
@@ -1695,7 +1788,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				}
 				// Fallback to currentReqId if replyTo mapping not found
 				if (targetReplyTo == null) {
-					targetReplyTo = this.currentReqId;
+					targetReplyTo = this.stateManager.getCurrentReqId();
 					logger.debug("📍 Using fallback targetReplyTo: {}", targetReplyTo);
 				}
 
@@ -1704,8 +1797,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 					// This will be converted to HTML comment after markdown parsing
 					// Add newlines to ensure marker is on its own line for proper markdown parsing
 					String marker = "\n\nXMARKERXTOOL:" + toolCallId + "XENDX\n\n";
-					if (this.currentAiMessage != null) {
-						this.currentAiMessage.append(marker);
+					if (this.stateManager.getCurrentAiMessage() != null) {
+						this.stateManager.getCurrentAiMessage().append(marker);
 						logger.debug("📌 Inserted tool placeholder: {}", marker);
 					}
 
@@ -1842,14 +1935,14 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				}
 
 				// Determine target message
-				String taskTargetReplyTo = taskReplyTo != null ? taskReplyTo : this.currentReqId;
+				String taskTargetReplyTo = taskReplyTo != null ? taskReplyTo : this.stateManager.getCurrentReqId();
 
 				// Insert placeholder marker in current message for agent task position
 				// This will be converted to HTML comment after markdown parsing
 				// Add newlines to ensure marker is on its own line for proper markdown parsing
 				String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
-				if (this.currentAiMessage != null) {
-					this.currentAiMessage.append(taskMarker);
+				if (this.stateManager.getCurrentAiMessage() != null) {
+					this.stateManager.getCurrentAiMessage().append(taskMarker);
 					logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
 				}
 
@@ -1898,7 +1991,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				}
 
 				// Determine target message
-				String taskEndTargetReplyTo = taskReplyToEnd != null ? taskReplyToEnd : this.currentReqId;
+				String taskEndTargetReplyTo = taskReplyToEnd != null ? taskReplyToEnd : this.stateManager.getCurrentReqId();
 
 				// Convert result to JSON string
 				String taskResultJson = taskResult != null ? JsonUtil.toJsonString(taskResult) : null;
@@ -1930,8 +2023,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				break;
 
 			case ChatResponse.Type.CODE_DIFF:
-				// CODE_DIFF는 스트림 중간에 발생하므로 thinking 상태 유지
-				// isThinking, isProcessingMessage 상태 변경 안 함
 
 				// Get code diff data (new field names)
 				String filePath = chatResponse.getFilePath();
@@ -1939,7 +2030,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				String originalCode = chatResponse.getOriginalCode();
 				String diff = chatResponse.getDiff();
 				String codeDiffReplyTo = chatResponse.getReplyTo();
-				String codeDiffTargetReplyTo = codeDiffReplyTo != null ? codeDiffReplyTo : currentStreamId;
+				String codeDiffTargetReplyTo = codeDiffReplyTo != null ? codeDiffReplyTo : this.stateManager.getCurrentStreamId();
 
 				logger.debug("🔍 Processing CODE_DIFF: filePath={}, modifiedCodeLength={}, replyTo={}",
 					filePath, modifiedCode != null ? modifiedCode.length() : 0, codeDiffReplyTo);
@@ -1957,8 +2048,8 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 				// This will be converted to HTML comment after markdown parsing
 				// Add newlines to ensure marker is on its own line for proper markdown parsing
 				String marker = "\n\nXMARKERXCODE_DIFF:" + codeDiffId + "XENDX\n\n";
-				if (this.currentAiMessage != null) {
-					this.currentAiMessage.append(marker);
+				if (this.stateManager.getCurrentAiMessage() != null) {
+					this.stateManager.getCurrentAiMessage().append(marker);
 					logger.debug("📌 Inserted code diff placeholder: {}", marker);
 				}
 
@@ -1997,11 +2088,10 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		// Reset message processing state
 		this.isProcessingMessage = false;
-		this.isThinking = false;
 
 		// Clear current stream state
-		this.currentStreamId = null;
-		this.currentAiMessage.setLength(0);
+		this.stateManager.clearCurrentStreamId();
+		this.stateManager.clearCurrentAiMessage();
 
 		// Enable input
 		setInputEnabled(true);
@@ -2017,7 +2107,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 
 		// Reset timing variables
 		this.lastUpdateTime = 0;
-		this.streamStartTime = 0;
 
 		logger.debug("UI state reset completed for reconnection");
 	}
@@ -2146,76 +2235,91 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	
 
 	//////////////////////////////////////////////////////
-	// WebSocket Management
+	// WebSocket Management (delegated to WebSocketFacade since v2.0.0)
 	//////////////////////////////////////////////////////
-	
+
 	public ChatWebSocketManager getWebSocketManager() {
 		return websocketManager;
 	}
 
 	public void disconnectWebSocket() {
-		if (websocketManager != null) {
+		if (webSocketFacade != null) {
+			webSocketFacade.disconnect();
+		} else if (websocketManager != null) {
 			websocketManager.disconnect();
 		}
 	}
 
 	public void connectWebSocket() {
-		if (websocketManager != null) {
+		if (webSocketFacade != null) {
+			webSocketFacade.connect();
+		} else if (websocketManager != null) {
 			websocketManager.connect();
 		}
 	}
 
 	public void connectWebSocketManually() {
-		if (websocketManager != null) {
+		if (webSocketFacade != null) {
+			webSocketFacade.connectManually();
+		} else if (websocketManager != null) {
 			websocketManager.connectManually();
 		}
 	}
 
 	public void clearWebSocketSession() {
-		if (websocketManager != null) {
+		if (webSocketFacade != null) {
+			webSocketFacade.clearSession();
+		} else if (websocketManager != null) {
 			websocketManager.clearSession();
 		}
 	}
 
 	public boolean isWebSocketConnected() {
+		if (webSocketFacade != null) {
+			return webSocketFacade.isConnected();
+		}
 		return websocketManager != null && websocketManager.isConnected();
 	}
 
 	public void resetWebSocketReconnectAttempts() {
-		if (websocketManager != null) {
+		if (webSocketFacade != null) {
+			webSocketFacade.resetReconnectAttempts();
+		} else if (websocketManager != null) {
 			websocketManager.resetReconnectAttempts();
 		}
 	}
 
 	public void sendStreamCancel(String streamId) {
-		if (websocketManager != null) {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendStreamCancel(streamId);
+		} else if (websocketManager != null) {
 			websocketManager.sendStreamCancel(streamId);
 		}
 	}
 
-	// State Management
+	// State Management (delegated to ChatStateManager since v2.0.0)
 	public StringBuilder getCurrentAiMessage() {
-		return currentAiMessage;
+		return stateManager.getCurrentAiMessage();
 	}
 
 	public void clearCurrentAiMessage() {
-		currentAiMessage = new StringBuilder();
+		stateManager.clearCurrentAiMessage();
 	}
 
 	public String getCurrentReqId() {
-		return currentReqId;
+		return stateManager.getCurrentReqId();
 	}
 
 	public void clearCurrentReqId() {
-		currentReqId = null;
+		stateManager.clearCurrentReqId();
 	}
 
 	public String getCurrentStreamId() {
-		return currentStreamId;
+		return stateManager.getCurrentStreamId();
 	}
 
 	public void clearCurrentStreamId() {
-		currentStreamId = null;
+		stateManager.clearCurrentStreamId();
 	}
 
 	// Browser Management
@@ -2223,6 +2327,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		return browser;
 	}
 
+	@Override
 	public void executeJavaScript(String script) {
 		if (browser != null && !browser.isDisposed()) {
 			browser.execute(script);
@@ -2234,12 +2339,14 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		return inputArea;
 	}
 
+	@Override
 	public void clearInputArea() {
 		if (inputArea != null && !inputArea.isDisposed()) {
 			inputArea.setText("");
 		}
 	}
 
+	@Override
 	public String getInputAreaText() {
 		if (inputArea != null && !inputArea.isDisposed()) {
 			return inputArea.getText();
@@ -2247,8 +2354,9 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		return "";
 	}
 
+	@Override
 	public boolean isInputEnabled() {
-		return isInputEnabled;
+		return stateManager.isInputEnabled();
 	}
 
 	// Resource Management
@@ -2278,6 +2386,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	}
 
 	// File Wizard Support
+	@Override
 	public boolean shouldUseNewClassWizard() {
 		return USE_NEW_CLASS_WIZARD;
 	}
@@ -2343,14 +2452,14 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	 * Schedule cancel button to appear after delay
 	 */
 	private void scheduleCancelButton() {
-		if (this.currentStreamId == null) {
+		if (this.stateManager.getCurrentStreamId() == null) {
 			return;
 		}
 
 		// Cancel any existing timer first
 		cancelButtonTimerCancel();
 
-		final String streamIdAtSchedule = this.currentStreamId;
+		final String streamIdAtSchedule = this.stateManager.getCurrentStreamId();
 
 		// Create new timer task
 		this.cancelButtonTimer = () -> {
@@ -2358,7 +2467,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			this.cancelButtonTimerActive = false;
 
 			// Only show if still the same stream and not finished
-			if (streamIdAtSchedule != null && streamIdAtSchedule.equals(this.currentStreamId)) {
+			if (streamIdAtSchedule != null && streamIdAtSchedule.equals(this.stateManager.getCurrentStreamId())) {
 				showCancelButton();
 			}
 			// Clear timer reference after execution
@@ -2380,6 +2489,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	/**
 	 * Cancel the scheduled cancel button timer
 	 */
+	@Override
 	public void cancelButtonTimerCancel() {
 		// Mark timer as inactive first
 		this.cancelButtonTimerActive = false;
@@ -2416,6 +2526,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	/**
 	 * Hide cancel button from status area
 	 */
+	@Override
 	public void hideCancelButton() {
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
@@ -2451,6 +2562,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	 * Show New Class Wizard for Java files
 	 * (Used when USE_NEW_CLASS_WIZARD is true)
 	 */
+	@Override
 	public void showNewClassWizard(String codeContent, String charset) {
 		logger.info("Opening New Class Wizard for Java file (USE_NEW_CLASS_WIZARD=true)");
 
@@ -2538,6 +2650,7 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 	/**
 	 * Public method to show Custom New File Wizard
 	 */
+	@Override
 	public void showCustomNewFileWizard(String codeContent, String charset, String extension) {
 		CustomNewFileWizard wizard = new CustomNewFileWizard(codeContent, charset, extension, this);
 		wizard.init(PlatformUI.getWorkbench(), getCurrentSelection());
