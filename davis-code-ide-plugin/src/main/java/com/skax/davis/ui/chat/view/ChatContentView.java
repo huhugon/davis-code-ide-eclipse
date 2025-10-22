@@ -2251,11 +2251,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 		return isInputEnabled;
 	}
 
-	
-	
-	
-	
-	
 	// Resource Management
 	public String getResourceListAsJson() {
 		List<ChatTargetResourceItem> resources = resourceRepository.getAllResources();
@@ -2428,14 +2423,6 @@ public class ChatContentView implements ChatEventListener, ResourceSelectionMana
 			}
 		}, this.browser);
 	}
-
-	/**
-	 * Browser function to handle cancel button click
-	 */
-
-	/**
-	 * Browser function to handle New File creation wizard
-	 */
 
 	/**
 	 * Show fallback dialog when automatic file content writing fails
