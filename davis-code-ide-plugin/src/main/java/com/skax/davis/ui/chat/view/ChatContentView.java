@@ -1556,8 +1556,8 @@ public class ChatContentView implements
 	
 	private void initViewAfterBrowserLoaded() {
 
-		// test:linkact
-		//loadChatSession(chatSessionId);
+		// test: local history
+		//loadChatSessionLocalHistory(chatSessionId);
 		
 		viewConnectionStatus();
 
@@ -1572,9 +1572,9 @@ public class ChatContentView implements
 		 * 메시지 테스트
 		 ***************************************************/
 		if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
-			hideWelcomeMessage();
-			appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
-			new ViewDebug(this, websocketManager).checkView();
+			//hideWelcomeMessage();
+			//appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
+			//new ViewDebug(this, websocketManager).checkView();
 			
 		}
 	}
@@ -2418,7 +2418,7 @@ public class ChatContentView implements
 	 *
 	 * @param sessionId 복원할 세션 ID
 	 */
-	public void loadChatSession(String sessionId) {
+	public void loadChatSessionLocalHistory(String sessionId) {
 		logger.info("Loading chat session: {}", sessionId);
 
 		Display.getDefault().syncExec(() -> {

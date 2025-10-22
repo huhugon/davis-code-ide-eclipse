@@ -47,7 +47,6 @@ public class BrowserFunctionRegistry {
 
 		// Chat history functions
 		new GetChatHistoryFunction(browser, "getChatHistory", view);
-		new LoadChatSessionFunction(browser, "loadChatSession", view);
 
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");

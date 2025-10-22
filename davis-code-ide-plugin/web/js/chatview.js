@@ -119,6 +119,10 @@ var renderCodeTimeout = null;
 var scrollTimeout = null;
 var lastProcessedMessageElement = null;
 
+// Message update debounce variables
+var messageUpdateTimers = {};
+var pendingMessageUpdates = {};
+
 // Auto-scroll control variables
 var autoScrollEnabled = true;  // 자동 스크롤 활성화 상태
 var userScrolling = false;     // 사용자가 스크롤 중인지 여부
@@ -257,13 +261,26 @@ function appendMessage(messageId, role) {
 }
 
 function setMessageHtml(messageId, messageHtml) {
-    var messageElement = document.getElementById('message-' + messageId);
-    if (messageElement) {
-        messageElement.innerHTML = messageHtml;
-        lastProcessedMessageElement = messageElement;
-        debouncedRenderCode();
-        smoothScrollToBottom();
+    // 대기 중인 업데이트 저장
+    pendingMessageUpdates[messageId] = messageHtml;
+
+    // 기존 타이머 취소
+    if (messageUpdateTimers[messageId]) {
+        clearTimeout(messageUpdateTimers[messageId]);
     }
+
+    // 200ms 후 업데이트 (chunk가 계속 오면 계속 연기됨)
+    messageUpdateTimers[messageId] = setTimeout(function() {
+        var messageElement = document.getElementById('message-' + messageId);
+        if (messageElement) {
+            messageElement.innerHTML = pendingMessageUpdates[messageId];
+            lastProcessedMessageElement = messageElement;
+            debouncedRenderCode();
+            smoothScrollToBottom();
+        }
+        delete messageUpdateTimers[messageId];
+        delete pendingMessageUpdates[messageId];
+    }, 200);
 }
 
 function appendMessageChunk(messageId, chunk) {

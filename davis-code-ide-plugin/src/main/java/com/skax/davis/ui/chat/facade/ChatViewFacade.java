@@ -256,35 +256,6 @@ public class ChatViewFacade {
 		}
 	}
 
-	/**
-	 * Loads a chat session by ID.
-	 *
-	 * <p>This operation:</p>
-	 * <ol>
-	 *   <li>Clears the browser chat UI</li>
-	 *   <li>Replays the history through WebSocket manager</li>
-	 *   <li>Re-renders code blocks</li>
-	 * </ol>
-	 *
-	 * <p>Used by: LoadChatSessionFunction</p>
-	 *
-	 * @param sessionId the session ID to load
-	 */
-	public void loadChatSession(String sessionId) {
-		logger.info("Loading chat session: {}", sessionId);
-
-		// Clear current chat UI
-		browserOperations.executeJavaScript("clearChat()");
-
-		// Replay history
-		webSocketFacade.replayHistory(sessionId);
-
-		// Re-render code blocks
-		browserOperations.executeJavaScript("renderCode()");
-
-		logger.info("Chat session loaded: {}", sessionId);
-	}
-
 	// Getters for direct access when needed
 
 	/**

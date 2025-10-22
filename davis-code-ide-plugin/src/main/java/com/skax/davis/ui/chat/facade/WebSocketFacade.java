@@ -130,19 +130,6 @@ public class WebSocketFacade {
 		}
 	}
 
-	/**
-	 * Replays chat history for a specific session.
-	 *
-	 * @param sessionId the session ID to replay
-	 */
-	public void replayHistory(String sessionId) {
-		if (manager != null) {
-			manager.replayHistory(sessionId);
-			logger.debug("Replaying history for session: {}", sessionId);
-		} else {
-			logger.warn("Cannot replay history: WebSocket manager is null");
-		}
-	}
 
 	// High-level orchestration methods
 

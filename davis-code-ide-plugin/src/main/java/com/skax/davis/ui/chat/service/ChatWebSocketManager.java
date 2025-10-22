@@ -89,7 +89,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // Use chatSessionId as CSID
         this.csid = chatSessionId;
         // Initialize history manager
-        this.historyManager = ChatHistoryManagerFactory.create(chatSessionId);
+        //this.historyManager = ChatHistoryManagerFactory.create(chatSessionId);
         initializeRuntimeIfLogEnabledState();
 
         // Create project event listener (will be registered by Registry)
