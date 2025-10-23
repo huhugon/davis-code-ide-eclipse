@@ -1,10 +1,14 @@
 package com.skax.davis.ui.chat.protocol;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.util.EditorInfoExtractor;
+import com.skax.davis.util.PluginUniqueId;
 
 /**
  * Factory for WebSocket message serialization/deserialization
@@ -48,7 +52,7 @@ public class MessageFactory {
      * @param message WebSocket message to convert
      * @return ChatResponse or null if message should be filtered (e.g., thinking mode chunks)
      */
-    public static ChatResponse toLegacyChatResponse(WebSocketMessage message) {
+    public static ChatResponse toLegacyChatResponse(ChatWebSocketManager websocketManager, WebSocketMessage message) {
         String messageType = message.getMessageType();
         ChatResponse response = null;
 
@@ -56,30 +60,38 @@ public class MessageFactory {
             case "chat/chat_request":
                 // 사용자 메시지 복원용
                 response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
+                response.setChatId(message.getChatId());
                 break;
-
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
                 break;
-
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
                 break;
-
             case "chat/stream_chunk":
                 response = convertStreamChunk(message);
                 break;
-
             case "chat/error":
+            case "chat_history/error":
             case "workspace/error":
             case "system/error":
                 response = convertError(message);
                 break;
             case "system/connected":
             case "system/disconnected":
+            	// do-nothing
+            	break;
             case "workspace/workspace_state":
+           		response = convertWorkspaceState(message);
+            	break;
+            case "chat_history/chat_history_list":
+            case "chat_history/chat_history_add":
+            case "chat_history/chat_history_remove":
+           		response = convertHistoryData(message);
+            	break;
             case "workspace/ack":
             case "chat/ack":
+            case "chat_history/ack":
             	// do-nothing...
             	break;
             default:
@@ -106,6 +118,38 @@ public class MessageFactory {
         return response;
     }
 
+    private static ChatResponse convertWorkspaceState(WebSocketMessage message) {
+        
+        if(ChatResponse.Type.WORKSPACE_STATE.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setState(message.getDataString("state"));
+            return response;
+        } else {
+            return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of workspace state");
+        }
+    }
+    
+    private static ChatResponse convertHistoryData(WebSocketMessage message) {
+        
+        if(ChatResponse.Type.CHAT_HISTORY_LIST.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setData(message.getData());
+            return response;
+        } else if(ChatResponse.Type.CHAT_HISTORY_ADD.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setChatId(message.getDataString("chat_id"));
+            return response;
+        } else if(ChatResponse.Type.CHAT_HISTORY_REMOVE.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setChatId(message.getDataString("chat_id"));
+        	response.setState(message.getDataString("state"));
+            return response;
+        } else {
+            return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of history data");
+        }
+    }
+    
+    	
     private static ChatResponse convertStreamChunk(WebSocketMessage message) {
         String messageType = message.getDataString("messageType");
 
@@ -223,17 +267,10 @@ public class MessageFactory {
     }
 
     /**
-     * Create chat request message
-     */
-    public static WebSocketMessage createChatRequest(String query) {
-        return WebSocketMessage.createChatRequest(query);
-    }
-
-    /**
      * Create chat request message with editor info
      */
-    public static WebSocketMessage createChatRequestWithEditorInfo(String query, EditorInfoExtractor.EditorInfo editorInfo) {
-        return WebSocketMessage.createChatRequestWithEditorInfo(query, editorInfo);
+    public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo) {
+        return WebSocketMessage.createChatRequestWithEditorInfo(query, chatId, editorInfo);
     }
 
     /**
@@ -250,11 +287,11 @@ public class MessageFactory {
         return WebSocketMessage.builder()
             .kind(MessageKind.CHAT)
             .action(ChatAction.STREAM_CANCEL)
-            .reqId(UUID.randomUUID().toString())
+            .reqId(PluginUniqueId.createReqId())
             .streamId(streamId)
             .build();
     }
-
+    
     /**
      * Create UI action message
      */
@@ -265,10 +302,64 @@ public class MessageFactory {
             .data(data)
             .build();
     }
+    
+    /**
+     * Create history list request message
+     */
+    public static WebSocketMessage createChatHistoryList() {
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_LIST)
+                .reqId(PluginUniqueId.createReqId())
+                .build();
+    }
 
+    /**
+     * Create history add request message
+     */
+    public static WebSocketMessage createChatHistoryAdd() {
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_ADD)
+                .reqId(PluginUniqueId.createReqId())
+                .build();
+    }
+    
+    
+    /**
+     * Create history remove request message
+     */
+    public static WebSocketMessage createChatHistoryRemove(String chatSessionId) {
+    	Map<String, Object> data = new HashMap<>() {{
+    		put("chat_id", chatSessionId);	
+    	}};
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_REMOVE)
+                .reqId(PluginUniqueId.createReqId())
+                .data(data)
+                .build();
+    }
+    
+    /**
+     * Create history load request message
+     */
+    public static WebSocketMessage createChatHistoryLoad(String chatSessionId) {
+    	Map<String, Object> data = new HashMap<>() {{
+    		put("chat_id", chatSessionId);	
+    	}};
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_LOAD)
+                .reqId(PluginUniqueId.createReqId())
+                .data(data)
+                .build();
+    }
+    
+    
     // Exception classes
     public static class MessageParseException extends RuntimeException {
-        public MessageParseException(String message, Throwable cause) {
+		public MessageParseException(String message, Throwable cause) {
             super(message, cause);
         }
     }

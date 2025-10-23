@@ -130,6 +130,60 @@ public class WebSocketFacade {
 		}
 	}
 
+	/**
+	 * Sends a history list message.
+	 *
+	 */
+	public void sendChatHistoryList() {
+		if (manager != null) {
+			manager.sendChatHistoryList();
+			logger.info("Chat Session list request sent");
+		} else {
+			logger.warn("Cannot send Chat Session list request : WebSocket manager is null");
+		}
+	}
+	
+	/**
+	 * Sends a history add message.
+	 *
+	 */
+	public void sendChatHistoryAdd() {
+		if (manager != null) {
+			manager.sendChatHistoryAdd();
+			logger.info("New Chat Session request sent");
+		} else {
+			logger.warn("Cannot send New Chat Session request : WebSocket manager is null");
+		}
+	}
+	
+	/**
+	 * Sends a history remove message.
+	 *
+	 * @param chatSessionId the ID of the chat session to remove
+	 */
+	public void sendChatHistoryRemove(String chatSessionId) {
+		if (manager != null) {
+			manager.sendChatHistoryRemove(chatSessionId);
+			logger.info("Remove Chat Session request sent");
+		} else {
+			logger.warn("Cannot send remove Chat Session request : WebSocket manager is null");
+		}
+	}
+	
+	/**
+	 * Sends a history load message.
+	 *
+	 * @param chatSessionId the ID of the chat session to load
+	 */
+	public void sendChatHistoryLoad(String chatSessionId) {
+		if (manager != null) {
+			manager.sendChatHistoryLoad(chatSessionId);
+			logger.info("Load Chat Session request sent");
+		} else {
+			logger.warn("Cannot send load Chat Session request : WebSocket manager is null");
+		}
+	}
+	
 
 	// High-level orchestration methods
 

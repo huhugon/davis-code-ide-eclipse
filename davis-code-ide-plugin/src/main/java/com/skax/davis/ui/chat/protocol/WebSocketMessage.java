@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.skax.davis.util.EditorInfoExtractor;
+import com.skax.davis.util.PluginUniqueId;
 
 /**
  * New WebSocket message structure according to updated specification
@@ -24,7 +25,9 @@ public class WebSocketMessage {
     private String timestamp;   // ISO8601 timestamp
     private Map<String, Object> data;  // payload data
 
-    public WebSocketMessage() {
+    private String chatId;       // request UUID (client to server)
+    
+	public WebSocketMessage() {
         this.data = new HashMap<>();
     }
 
@@ -82,6 +85,11 @@ public class WebSocketMessage {
             message.data.put(key, value);
             return this;
         }
+        
+        public Builder chatId(String chatId) {
+        	message.chatId = chatId;
+        	return this;
+        }
 
         public WebSocketMessage build() {
             if (message.timestamp == null) {
@@ -91,25 +99,59 @@ public class WebSocketMessage {
         }
     }
 
-    // Static factory methods for common message types
+ // Static factory methods for common message types
     public static WebSocketMessage createRequest(String kind, String action, String query) {
         return builder()
             .kind(kind)
             .action(action)
-            .reqId(UUID.randomUUID().toString())
+            .reqId(PluginUniqueId.createReqId())
             .addData("query", query)
             .build();
     }
-
+    
+    // Static factory methods for common message types
+    public static WebSocketMessage createRequest(String kind, String action, String query, String chatId) {
+        return builder()
+            .kind(kind)
+            .action(action)
+            .reqId(PluginUniqueId.createReqId())
+            .chatId(chatId)
+            .addData("query", query)
+            .build();
+    }
+    
+    
+    // Static factory methods for common message types
+    public static WebSocketMessage createCHatHistoryAdd(String kind, String action) {
+        return builder()
+            .kind(kind)
+            .action(action)
+            .reqId(PluginUniqueId.createReqId())
+            .build();
+    }
+    
+    
+    // Static factory methods for common message types
+    public static WebSocketMessage createCHatHistoryAdd(String kind, String action, String chatId) {
+        return builder()
+            .kind(kind)
+            .action(action)
+            .reqId(PluginUniqueId.createReqId())
+            .chatId(chatId)
+            .build();
+    }
+    
+    
     public static WebSocketMessage createChatRequest(String query) {
         return createRequest(MessageKind.CHAT, ChatAction.CHAT_REQUEST, query);
     }
 
-    public static WebSocketMessage createChatRequestWithEditorInfo(String query, EditorInfoExtractor.EditorInfo editorInfo) {
+    public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo) {
         Builder builder = builder()
             .kind(MessageKind.CHAT)
             .action(ChatAction.CHAT_REQUEST)
-            .reqId(UUID.randomUUID().toString())
+            .reqId(PluginUniqueId.createReqId())
+            .chatId(chatId)
             .addData("query", query);
 
         // activeEditor 추가 (optional)
@@ -172,7 +214,7 @@ public class WebSocketMessage {
         return builder()
             .kind(MessageKind.WORKSPACE)
             .action(WorkspaceAction.WORKSPACE_SYNC)
-            .reqId(UUID.randomUUID().toString())
+            .reqId(PluginUniqueId.createReqId())
             .data(workspaceData)
             .build();
     }
@@ -251,6 +293,14 @@ public class WebSocketMessage {
         data.put(key, value);
     }
 
+    public String getChatId() {
+		return chatId;
+	}
+
+	public void setChatId(String chatId) {
+		this.chatId = chatId;
+	}
+    
     // Helper method to generate message type string for legacy compatibility
     public String getMessageType() {
         return kind + "/" + action;

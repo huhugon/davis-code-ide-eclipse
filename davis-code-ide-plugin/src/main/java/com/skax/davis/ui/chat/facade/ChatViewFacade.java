@@ -77,7 +77,6 @@ public class ChatViewFacade {
 
 		// Clear browser UI
 		browserOperations.executeJavaScript("clearChat();");
-		browserOperations.executeJavaScript("showWelcomeMessage();");
 
 		// Disconnect and clear session
 		webSocketFacade.disconnect();
@@ -89,6 +88,7 @@ public class ChatViewFacade {
 
 		// Schedule reconnection after short delay
 		Display.getDefault().timerExec(500, () -> {
+			browserOperations.executeJavaScript("showWelcomeMessage();");
 			webSocketFacade.connect();
 			logger.info("WebSocket reconnecting after chat clear");
 		});
@@ -108,7 +108,7 @@ public class ChatViewFacade {
 	 *
 	 * <p>Used by: ClearChatKeepSessionFunction</p>
 	 */
-	public void clearChatKeepSession() {
+	public void clearChatKeepSession(String id) {
 		logger.info("Clearing chat UI but keeping session");
 
 		// Clear state
@@ -119,19 +119,24 @@ public class ChatViewFacade {
 
 		// Clear browser UI
 		browserOperations.executeJavaScript("clearChat();");
-		browserOperations.executeJavaScript("showWelcomeMessage();");
+		
+		webSocketFacade.sendChatHistoryLoad(id);
 
-		// Update UI status (without clearing session)
-		uiOperations.onConnectionStatusChanged(false);
-
-		// Disconnect temporarily
-		webSocketFacade.disconnect();
-
-		// Schedule reconnection
-		Display.getDefault().timerExec(500, () -> {
-			webSocketFacade.connect();
-			logger.info("WebSocket reconnecting (session preserved)");
-		});
+	}
+	
+	/**
+	 * remove chat session
+	 *
+	 * <p>This operation:</p>
+	 * <ol>
+	 *   <li>remove chat session</li>
+	 * </ol>
+	 *
+	 * <p>Used by: ClearChatKeepSessionFunction</p>
+	 */
+	public void removeChatSession(String id) {
+		logger.info("Remove chat session");
+		webSocketFacade.sendChatHistoryRemove(id);
 	}
 
 	/**

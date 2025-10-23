@@ -51,6 +51,10 @@ body {
     color: #8b949e;
     font-size: 12px;
     margin-left: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 300px;
 }
 
 #header-actions {
@@ -1775,6 +1779,7 @@ table tr:hover {
     /* IE11 호환: flex 대신 명시적 높이 */
     height: 100%;
     overflow-y: auto;
+    overflow-x: hidden;
     padding: 8px;
 }
 
@@ -1786,13 +1791,20 @@ table tr:hover {
     background: #1a202c;
     border-radius: 8px;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background 0.2s;
     gap: 12px;
 }
 
 .history-item:hover {
-    background: #2d3748;
-    transform: translateX(-2px);
+    background: #4a5568;
+}
+
+.history-item:hover .history-title {
+    color: #ffffff;
+}
+
+.history-item:hover .history-date {
+    color: #cbd5e0;
 }
 
 .history-icon {
@@ -1803,6 +1815,7 @@ table tr:hover {
 .history-info {
     flex: 1;
     min-width: 0;
+    cursor: pointer;
 }
 
 .history-title {
@@ -1818,6 +1831,24 @@ table tr:hover {
 .history-date {
     font-size: 11px;
     color: #a0aec0;
+}
+
+.history-delete-btn {
+    background: transparent;
+    border: none;
+    color: #718096;
+    font-size: 16px;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 4px;
+    transition: all 0.2s;
+    flex-shrink: 0;
+}
+
+.history-delete-btn:hover {
+    background: #e53e3e;
+    color: white;
+    transform: scale(1.1);
 }
 
 /* Empty state for history list */

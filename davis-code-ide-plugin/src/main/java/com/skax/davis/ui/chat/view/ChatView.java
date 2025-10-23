@@ -617,7 +617,7 @@ public class ChatView extends ViewPart {
 	 * Get the global message history
 	 * @return the message history list
 	 */
-	public List<String> getMessageHistory() {
+	public List<String> getRecentRequestMessage() {
 		return recentRequestMessage;
 	}
 
@@ -625,7 +625,7 @@ public class ChatView extends ViewPart {
 	 * Get message history as JSON array string
 	 * @return JSON array string
 	 */
-	public String getMessageHistoryAsJson() {
+	public String getRecentRequestMessageAsJson() {
 		StringBuilder json = new StringBuilder("[");
 		for (int i = 0; i < recentRequestMessage.size(); i++) {
 			if (i > 0) {

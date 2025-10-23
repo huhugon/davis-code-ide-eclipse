@@ -27,6 +27,7 @@ public class BrowserFunctionRegistry {
 		// Chat control functions
 		new ClearChatFunction(browser, "davisClearChat", view);
 		new ClearChatKeepSessionFunction(browser, "davisClearChatKeepSession", view);
+		new RemoveChatSessionFunction(browser, "davisRemoveChatSession", view);
 		new SendMessageFunction(browser, "davisSendMessage", view);
 		new CancelStreamFunction(browser, "davisCancelStream", view);
 

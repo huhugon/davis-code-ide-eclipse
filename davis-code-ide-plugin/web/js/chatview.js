@@ -191,7 +191,7 @@ function showConnectionFailedOverlay(message) {
         '</div>' +
         '<div class="error-message">' + message + '</div>' +
         '<div class="overlay-actions">' +
-            '<button onclick="handleRetryConnection();" class="retry-btn">재연결</button>' +
+            '<!--<button onclick="handleRetryConnection();" class="retry-btn">재연결</button>-->' +
             '<button onclick="hideConnectionFailedOverlay(); davisClearChat();" class="new-chat-btn">새 채팅 시작</button>' +
             '<!--<button onclick="hideConnectionFailedOverlay(); davisOpenSettings();" class="settings-btn">설정</button>--><!-- TODO: linkact: 주석 해제 -->' +
         '</div>' +
@@ -224,6 +224,7 @@ function hideConnectionFailedOverlay() {
     var existingOverlay = content.querySelector('.connection-failed-overlay');
     if (existingOverlay) {
         existingOverlay.parentNode.removeChild(existingOverlay);
+		setNewChatEnabled(true);
     }
 }
 
@@ -686,8 +687,8 @@ function getNotifyIcon(type) {
 
 // Append notify message
 function appendNotifyMessage(notifyData) {
-    console.log('DEBUG: appendNotifyMessage called with:', notifyData);
-    console.log('DEBUG: typeof notifyData:', typeof notifyData);
+    console.debug('DEBUG: appendNotifyMessage called with:', notifyData);
+    console.debug('DEBUG: typeof notifyData:', typeof notifyData);
 
     // Handle both simple string and complex object
     var data;
@@ -785,13 +786,13 @@ function handleNotifyAction(notifyId, action) {
 
 // Append notify message with additional details (for error messages)
 function appendNotifyMessageWithDetails(notifyJsonString, additionalDetails) {
-    console.log('DEBUG: appendNotifyMessageWithDetails called');
-    console.log('DEBUG: notifyJsonString:', notifyJsonString);
-    console.log('DEBUG: additionalDetails:', additionalDetails);
+    console.debug('DEBUG: appendNotifyMessageWithDetails called');
+    console.debug('DEBUG: notifyJsonString:', notifyJsonString);
+    console.debug('DEBUG: additionalDetails:', additionalDetails);
 
     try {
         var data = JSON.parse(notifyJsonString);
-        console.log('DEBUG: Parsed notify data:', data);
+        console.debug('DEBUG: Parsed notify data:', data);
 
         // Store in message store
         mapSet(messageStore.notify, data.id, data);
@@ -1182,8 +1183,6 @@ document.addEventListener('DOMContentLoaded', function() {
     var newChatKeepSessionBtn = document.getElementById('new-chat-keep-session-btn');
     if (newChatKeepSessionBtn) {
         newChatKeepSessionBtn.onclick = function() {
-            clearChat();
-            showWelcomeMessage();
             davisClearChatKeepSession(); // Call Java method to clear chat but keep session
         };
     }
@@ -2278,14 +2277,46 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// Send button enable/disable function
+// Send button enable/disable function (also controls new chat and history buttons)
 function setSendButtonEnabled(enabled) {
     var sendBtn = document.getElementById('send-btn');
     if (sendBtn) {
         sendBtn.disabled = !enabled;
         console.debug('Send button enabled:', enabled);
     }
+
+    var newChatBtn = document.getElementById('new-chat-btn');
+    if (newChatBtn) {
+        newChatBtn.disabled = !enabled;
+        console.debug('New chat button enabled:', enabled);
+    }
+
+    var historyBtn = document.getElementById('history-btn');
+    if (historyBtn) {
+        historyBtn.disabled = !enabled;
+        console.debug('History button enabled:', enabled);
+    }
 }
+
+
+// Send button enable/disable function (also controls new chat and history buttons)
+function setNewChatEnabled(enabled) {
+    var newChatBtn = document.getElementById('new-chat-btn');
+    if (newChatBtn) {
+        newChatBtn.disabled = !enabled;
+        console.debug('New chat button enabled:', enabled);
+    }
+}
+
+// Show/hide history button
+function setHistoryButtonVisible(visible) {
+    var historyBtn = document.getElementById('history-btn');
+    if (historyBtn) {
+        historyBtn.style.display = visible ? '' : 'none';
+        console.debug('History button visible:', visible);
+    }
+}
+
 
 // Browser restrictions function
 function disableBrowserRestrictions() {
@@ -2597,18 +2628,21 @@ function closeHistoryPopup() {
 }
 
 function loadChatHistory() {
+	getChatHistory();
+}
+
+function loadChatHistoryReturn(historyListJson) {
     try {
-        var historyJson = getChatHistory();
-        console.info('★★★ Chat history JSON:', historyJson);
-        console.info('★★★ Type of historyJson:', typeof historyJson);
+        console.debug('★★★ Chat history JSON:', historyListJson);
+        console.debug('★★★ Type of historyListJson:', typeof historyListJson);
 
         var sessions = [];
-        if (historyJson && historyJson !== 'undefined' && historyJson !== '[]') {
-            sessions = JSON.parse(historyJson) || [];
-            console.info('★★★ Parsed sessions:', sessions);
-            console.info('★★★ Sessions length:', sessions.length);
+        if (historyListJson && historyListJson !== 'undefined' && historyListJson !== '[]') {
+            sessions = JSON.parse(historyListJson) || [];
+            console.debug('★★★ Parsed sessions:', sessions);
+            console.debug('★★★ Sessions length:', sessions.length);
         } else {
-            console.info('★★★ No history data or empty array');
+            console.debug('★★★ No history data or empty array');
         }
 
         renderChatHistoryList(sessions);
@@ -2636,16 +2670,21 @@ function renderChatHistoryList(sessions) {
 
     console.info('★★★ Rendering', sessions.length, 'sessions');
     var html = sessions.map(function(session) {
-        var date = new Date(session.timestamp);
+        // Support both field naming conventions: chat_id/id, created_at/timestamp
+        var sessionId = session.chat_id || session.id;
+        var sessionTitle = session.title || 'Untitled';
+        var timestamp = session.created_at || session.updated_at || session.timestamp;
+        var date = new Date(timestamp);
         var dateStr = formatDate(date);
-        console.info('★★★ Rendering session:', session.id, session.title, dateStr);
+        console.info('★★★ Rendering session:', sessionId, sessionTitle, dateStr);
 
-        return '<div class="history-item" onclick="handleSessionClick(\'' + escapeHtml(session.id) + '\')">' +
+        return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
             '<div class="history-icon">💬</div>' +
-            '<div class="history-info">' +
-                '<div class="history-title">' + escapeHtml(session.title) + '</div>' +
+            '<div class="history-info" onclick="handleSessionClick(\'' + escapeHtml(sessionId) + '\', \'' + escapeHtml(sessionTitle) + '\')">' +
+                '<div class="history-title">' + escapeHtml(sessionTitle) + '</div>' +
                 '<div class="history-date">' + dateStr + '</div>' +
             '</div>' +
+            '<button class="history-delete-btn" onclick="event.stopPropagation(); handleSessionDelete(\'' + escapeHtml(sessionId) + '\');" title="삭제">🗑️</button>' +
         '</div>';
     }).join('');
 
@@ -2675,25 +2714,57 @@ function formatDate(date) {
     }
 }
 
-function handleSessionClick(sessionId) {
-    console.info('Session clicked:', sessionId);
+function handleSessionClick(sessionId, sessionTitle) {
+    console.info('Session clicked:', sessionId, sessionTitle);
+
+    // Update subtitle with session title
+    var subtitleElement = document.getElementById('subtitle');
+    if (subtitleElement) {
+        subtitleElement.textContent = sessionTitle || '새 채팅';
+        console.debug('Subtitle updated to:', sessionTitle);
+    }
 
     // Close popup first
     closeHistoryPopup();
 
-    // Then show alert
-    alert('세션 로드: ' + sessionId);
-
-    // Call Java function to load session
-    if (typeof loadChatSession === 'function') {
+    // Call Java function to clear chat and reconnect with session
+    if (typeof davisClearChatKeepSession === 'function') {
         try {
-            var result = loadChatSession(sessionId);
-            console.debug('Load session result:', result);
+            davisClearChatKeepSession(sessionId);
+            console.debug('Clear chat and keep session:', sessionId);
         } catch (error) {
-            console.error('Failed to load session:', error);
+            console.error('Failed to clear chat and keep session:', error);
         }
     } else {
-        console.error('loadChatSession function not available');
+        console.error('davisClearChatKeepSession function not available');
+    }
+}
+
+function handleSessionDelete(sessionId) {
+    console.info('Session delete clicked:', sessionId);
+
+    // Confirm deletion
+    if (!confirm('이 채팅 세션을 삭제하시겠습니까?')) {
+        return;
+    }
+
+    // Remove from UI first (IE11 compatible)
+    var itemElement = document.getElementById('history-item-' + sessionId);
+    if (itemElement && itemElement.parentNode) {
+        itemElement.parentNode.removeChild(itemElement);
+        console.debug('Removed session from UI:', sessionId);
+    }
+
+    // Call Java function to delete session
+    if (typeof davisRemoveChatSession === 'function') {
+        try {
+            davisRemoveChatSession(sessionId);
+            console.debug('Remove chat session:', sessionId);
+        } catch (error) {
+            console.error('Failed to remove chat session:', error);
+        }
+    } else {
+        console.error('davisRemoveChatSession function not available');
     }
 }
 

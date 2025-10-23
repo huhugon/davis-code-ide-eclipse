@@ -17,6 +17,8 @@ public class MessageKind {
     /** UI domain - for browser function interactions */
     public static final String UI = "ui";
 
+	public static final String CHAT_HISTORY = "chat_history";
+
     private MessageKind() {
         // Utility class - prevent instantiation
     }

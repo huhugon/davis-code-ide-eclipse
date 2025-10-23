@@ -30,13 +30,17 @@ public class ClearChatKeepSessionFunction extends BrowserFunction {
 
 	@Override
 	public Object function(Object[] arguments) {
-		Display.getDefault().asyncExec(() -> {
-			try {
-				chatView.getChatViewFacade().clearChatKeepSession();
-			} catch (Exception e) {
-				logger.error("Error clearing chat with keep session", e);
-			}
-		});
+		if (arguments.length >= 1 && arguments[0] instanceof String) {
+			String id = (String) arguments[0];
+			
+			Display.getDefault().asyncExec(() -> {
+				try {
+					chatView.getChatViewFacade().clearChatKeepSession(id);
+				} catch (Exception e) {
+					logger.error("Error clearing chat with keep session", e);
+				}
+			});
+		}
 		return null;
 	}
 }

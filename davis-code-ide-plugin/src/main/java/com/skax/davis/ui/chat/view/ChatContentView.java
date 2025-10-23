@@ -22,7 +22,6 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.LocationAdapter;
 import org.eclipse.swt.browser.LocationEvent;
 import org.eclipse.swt.custom.SashForm;
-import org.eclipse.swt.program.Program;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.DropTarget;
@@ -35,6 +34,7 @@ import org.eclipse.swt.events.TraverseListener;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.program.Program;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Menu;
@@ -70,7 +70,6 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
-import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -82,6 +81,7 @@ import com.skax.davis.util.CodeFileUtil;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.DiffUtil;
 import com.skax.davis.util.JsonUtil;
+import com.skax.davis.util.PluginUniqueId;
 import com.skax.davis.util.StringEscapeUtil;
 
 
@@ -140,10 +140,6 @@ public class ChatContentView implements
 	// Message input history is now managed globally by ChatView
 	// (removed local messageHistory field)
 
-	// Chat session history
-	private static final int MAX_SESSION_HISTORY_SIZE = 10;
-	private java.util.List<ChatSession> chatSessions = new java.util.ArrayList<>();
-
 	// Tool message tracking
 	private java.util.Map<String, String> toolMessageIds = new java.util.HashMap<>();
 
@@ -163,8 +159,10 @@ public class ChatContentView implements
 	// Chat target resource repository (per-tab instance)
 	private ChatTargetResourceRepository resourceRepository;
 
-	private String chatSessionId = UUID.randomUUID().toString();	//"c8b6e326-00be-430d-8fc7-57f304c6955b";	//UUID.randomUUID().toString();
-
+	private String csid = PluginUniqueId.getInstance().getId();
+	private String chatSessionId = "";
+	private boolean isChatSessionReady = false;
+	
 	/**
 	 * Constructor for ChatContentView
 	 * @param parent the parent Composite
@@ -194,33 +192,9 @@ public class ChatContentView implements
 	 */
 	public void restoreState(IMemento memento) {
 		logger.debug("ChatContentView restoreState from memento..");
-
-		// Message history is now managed globally by ChatView
-		// (removed local messageHistory restoration)
-
 		if (memento != null) {
-			// Restore chat session history from memento
-			for (int i = 0; i < MAX_SESSION_HISTORY_SIZE; i++) {
-				String sessionId = memento.getString("sessionId_" + i);
-				String sessionTitle = memento.getString("sessionTitle_" + i);
-				String sessionTimestamp = memento.getString("sessionTimestamp_" + i);
 
-				if (sessionId != null && sessionTitle != null && sessionTimestamp != null) {
-					try {
-						chatSessions.add(new ChatSession(sessionId, sessionTitle, Long.parseLong(sessionTimestamp)));
-					} catch (NumberFormatException e) {
-						logger.warn("Failed to parse session timestamp: {}", sessionTimestamp);
-					}
-				} else {
-					break; // No more session items
-				}
-			}
-			logger.debug("Restored {} chat session items", chatSessions.size());
-		}
-
-		// Initialize test sessions if empty
-		if (chatSessions.isEmpty()) {
-			initializeTestChatSessions();
+		
 		}
 	}
 
@@ -230,18 +204,6 @@ public class ChatContentView implements
 	 */
 	public void saveState(IMemento memento) {
 		logger.debug("ChatContentView saveState to memento..");
-
-		// Message history is now managed globally by ChatView
-		// (removed local messageHistory saving)
-
-		// Save chat session history to memento
-		for (int i = 0; i < chatSessions.size() && i < MAX_SESSION_HISTORY_SIZE; i++) {
-			ChatSession session = chatSessions.get(i);
-			memento.putString("sessionId_" + i, session.getId());
-			memento.putString("sessionTitle_" + i, session.getTitle());
-			memento.putString("sessionTimestamp_" + i, String.valueOf(session.getTimestamp()));
-		}
-		logger.debug("Saved {} chat session items", chatSessions.size());
 	}
 
 	/**
@@ -285,13 +247,13 @@ public class ChatContentView implements
 	 * This replaces the ViewPart's createPartControl method
 	 */
 	public void createControl() {
-		logger.debug("ChatContentView createControl for session: {}", chatSessionId);
+		logger.debug("ChatContentView createControl");
 
 		// Initialize service managers
 		// Get or create a WebSocket manager for this specific chat session
 		this.websocketManager = DavisCodeUI.getPlugin()
 			.getWebsocketManagerRegistry()
-			.getOrCreate(this.chatSessionId);
+			.getOrCreate(this.csid);
 
 		// Initialize Facade components (v2.0.0 refactoring)
 		initializeFacades();
@@ -374,11 +336,6 @@ public class ChatContentView implements
 
 		// Note: We don't immediately handle auth status here to avoid overriding welcome message
 		// Auth status changes will be handled through listener callbacks
-
-		// Initialize test chat sessions if empty (in case init() is not called)
-		if (chatSessions.isEmpty()) {
-			initializeTestChatSessions();
-		}
 	}
 
 	/*
@@ -837,8 +794,8 @@ public class ChatContentView implements
 		// Setup drag and drop support for input area
 		setupInputDropTarget(this.inputArea);
 
-		// Add message history context menu
-		createMessageHistoryMenu(this.inputArea);
+		// Add recent req msg context menu
+		createRecentRequestMessageMenu(this.inputArea);
 
 		// Add key listener for Enter to send
 		this.inputArea.addTraverseListener(new TraverseListener() {
@@ -857,9 +814,9 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Create message history context menu for input area
+	 * Create recent req msg context menu for input area
 	 */
-	private void createMessageHistoryMenu(Text inputText) {
+	private void createRecentRequestMessageMenu(Text inputText) {
 		Menu contextMenu = new Menu(inputText);
 		inputText.setMenu(contextMenu);
 
@@ -872,11 +829,11 @@ public class ChatContentView implements
 					item.dispose();
 				}
 
-				// Get global message history from ChatView
-				List<String> history = (parentView != null) ? parentView.getMessageHistory() : new java.util.ArrayList<>();
+				// Get global recent msg from ChatView
+				List<String> recentReqMsg = (parentView != null) ? parentView.getRecentRequestMessage() : new java.util.ArrayList<>();
 
 				// Add message history items
-				if (history.isEmpty()) {
+				if (recentReqMsg.isEmpty()) {
 					MenuItem noHistoryItem = new MenuItem(contextMenu, SWT.NONE);
 					noHistoryItem.setText("히스토리 없음");
 					noHistoryItem.setEnabled(false);
@@ -889,7 +846,7 @@ public class ChatContentView implements
 					new MenuItem(contextMenu, SWT.SEPARATOR);
 
 					// Add history items
-					for (String message : history) {
+					for (String message : recentReqMsg) {
 						MenuItem historyItem = new MenuItem(contextMenu, SWT.NONE);
 						String displayText = message.length() > 50 ?
 							message.substring(0, 47) + "..." : message;
@@ -1202,7 +1159,7 @@ public class ChatContentView implements
 
 	public void handleSendMessage(String message) {
 		if (this.websocketManager != null) {
-			// Add message to history
+			// Add message to recent area
 			addToRecentRequestMessage(message);
 
 			this.isProcessingMessage = true;  // 메시지 처리 시작
@@ -1230,7 +1187,7 @@ public class ChatContentView implements
 			// IMPORTANT: Add user message to chat BEFORE sending to websocket
 			// This ensures user message appears before AI response even if response is very fast
 			// Using a temporary reqId that will be used for the actual websocket message
-			String tempReqId = java.util.UUID.randomUUID().toString();
+			String tempReqId = PluginUniqueId.createReqId();
 			this.stateManager.setCurrentReqId(tempReqId);
 
 			// Add user message immediately (synchronously) to ensure proper ordering
@@ -1244,22 +1201,12 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Add message to global history (delegated to ChatView)
+	 * Add message to global recent msg area (delegated to ChatView)
 	 */
 	private void addToRecentRequestMessage(String message) {
 		if (parentView != null) {
 			parentView.addToRecentRequestMessage(message);
 		}
-	}
-
-	/**
-	 * Get message history for JavaScript (delegated to ChatView)
-	 */
-	private String getMessageHistoryAsJson() {
-		if (parentView != null) {
-			return parentView.getMessageHistoryAsJson();
-		}
-		return "[]";
 	}
 
 	/**
@@ -1307,7 +1254,7 @@ public class ChatContentView implements
 			stateManager.setInputEnabled(enabled);
 		}
 
-		// Enable/disable both SWT input area and HTML send button together
+		// Enable/disable SWT input area, send button, new chat button, and history button together
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
 				this.inputArea.setEnabled(enabled);
@@ -1321,11 +1268,11 @@ public class ChatContentView implements
 
 		}, this.inputArea);
 
-		// 두 번째 비동기 작업 - 전송 버튼 활성화
+		// 두 번째 비동기 작업 - UI 버튼들 활성화 (전송, 새 채팅, 히스토리)
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
-				logger.debug("Send button enabled: " + enabled);
+				logger.debug("UI buttons enabled: " + enabled);
 			}
 		}, this.browser);
 	}
@@ -1334,7 +1281,7 @@ public class ChatContentView implements
 	 * Dispose resources when this tab is closed
 	 */
 	public void dispose() {
-		logger.debug("ChatContentView dispose for session: {}", chatSessionId);
+		logger.debug("ChatContentView dispose for session: {}", this.csid);
 
 		// Remove listener from websocket manager
 		if (this.websocketManager != null) {
@@ -1345,8 +1292,8 @@ public class ChatContentView implements
 		try {
 			DavisCodeUI.getPlugin()
 				.getWebsocketManagerRegistry()
-				.remove(this.chatSessionId);
-			logger.debug("WebSocket manager removed from registry for session: {}", chatSessionId);
+				.remove(this.csid);
+			logger.debug("WebSocket manager removed from registry for session: {}", this.csid);
 		} catch (Exception e) {
 			logger.error("Failed to remove WebSocket manager from registry", e);
 		}
@@ -1495,6 +1442,17 @@ public class ChatContentView implements
 		 * 초기 전송 정보 (NEW SPEC)
 		 ***************************************************/
 
+		// server workspace-sync, history-add 후에 input activate
+		if(DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+			setInputEnabled(false);
+			// 서버 세션을 사용하지 않을 때는 history 버튼 보이기
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute("setHistoryButtonVisible(true);");
+				}
+			}, this.browser);
+		}
+		
 		// Workspace sync
 		String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 		logger.info("Sent workspace sync with reqId: {}", workspaceSyncReqId);
@@ -1604,10 +1562,17 @@ public class ChatContentView implements
 	public void onMessageReceived(ChatResponse chatResponse) {
 		switch (chatResponse.getType()) {
 			case ChatResponse.Type.CHAT_REQUEST:
+				String sessionReqChatId = chatResponse.getChatId();
+				if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
+					this.chatSessionId = sessionReqChatId;
+					this.websocketManager.setChatSessionId(sessionReqChatId);
+					this.isChatSessionReady = true;	
+				}
+				
 				// 사용자 메시지 복원 (히스토리 복원 시)
 				String userMessage = chatResponse.getMessage();
 				if (userMessage != null) {
-					String messageId = UUID.randomUUID().toString();
+					String messageId = PluginUniqueId.createReqId();	// TODO : 받은 걸로 써야 하나????/
 					appendUserMessageSync(messageId, userMessage);
 				}
 				break;
@@ -2076,7 +2041,76 @@ public class ChatContentView implements
 				logger.debug("💾 Stored code diff tracking: {} -> {}", trackingKey, codeDiffMessageIds.get(trackingKey));
 
 				break;
-			
+
+			case ChatResponse.Type.WORKSPACE_STATE:
+				String workspaceState = chatResponse.getState();
+				logger.info("🔍 workspace sync state : {}", workspaceState);
+				if(DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+					if("ready".equals(workspaceState)) sendChatHistoryAdd();
+				}
+				break;
+				
+			case ChatResponse.Type.CHAT_HISTORY_LIST:
+				Map<String, Object> data = chatResponse.getData();
+				logger.info("🔍 list chat session : {}", data);
+
+				// Send chat history list to JavaScript
+				if (data != null) {
+					try {
+						// Extract sessions array from data (check multiple possible keys)
+						Object sessionsData = data.containsKey("chats") ? data.get("chats") :
+						                      data.containsKey("sessions") ? data.get("sessions") :
+						                      data.containsKey("histories") ? data.get("histories") : data;
+
+						// Convert to JSON string
+						String historyListJson = JsonUtil.toJsonString(sessionsData);
+
+						if (historyListJson != null) {
+							// Pass JSON object directly to JavaScript (no string escaping needed)
+							String jsCall = String.format(
+								"loadChatHistoryReturn(JSON.stringify(%s));",
+								historyListJson
+							);
+
+							SwtUtils.invokeOnDisplayThread(() -> {
+								if (this.browser != null && !this.browser.isDisposed()) {
+									this.browser.execute(jsCall);
+									logger.debug("Chat history list sent to JavaScript: {} items",
+										sessionsData instanceof java.util.List ? ((java.util.List<?>) sessionsData).size() : "unknown");
+								}
+							}, this.browser);
+						} else {
+							logger.warn("Failed to convert chat history data to JSON");
+						}
+					} catch (Exception e) {
+						logger.error("Failed to send chat history list to JavaScript", e);
+					}
+				} else {
+					logger.warn("Chat history data is null");
+				}
+
+				break;
+		
+			case ChatResponse.Type.CHAT_HISTORY_ADD:
+				String chatId = chatResponse.getChatId();
+				this.chatSessionId = chatId;
+				this.websocketManager.setChatSessionId(chatSessionId);
+				this.isChatSessionReady = true;
+				
+				setInputEnabled(true);
+				logger.info("🔍 new chat session started (chat_history_add) : {}", chatId);
+				sendChatHistoryList();
+				break;
+
+			case ChatResponse.Type.CHAT_HISTORY_REMOVE:
+				String chatRemoveId = chatResponse.getChatId();
+				String chatRemoveState = chatResponse.getState();
+				logger.info("🔍 remove chat session: {} - {}", chatRemoveId, chatRemoveState);
+				if("ready".equals(chatRemoveState)) {
+					// TODO : remove popup chat list...  --> call할때 지우고 시작함.
+				}
+				break;
+
 		}
 	}
 
@@ -2094,7 +2128,7 @@ public class ChatContentView implements
 		this.stateManager.clearCurrentAiMessage();
 
 		// Enable input
-		setInputEnabled(true);
+		if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) setInputEnabled(true);
 
 		// Hide any thinking status
 		this.browser.execute("hideThinkingStatus();");
@@ -2149,7 +2183,7 @@ public class ChatContentView implements
 		// Enable/disable input based on connection status
 		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
 		if (!isProcessingMessage) {
-			setInputEnabled(isConnected);
+			if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) setInputEnabled(isConnected);
 			logger.debug("Input enabled: {} due to connection status change", isConnected);
 		} else {
 			logger.debug("Skipping input status change during message processing. Connected: {}", isConnected);
@@ -2297,6 +2331,44 @@ public class ChatContentView implements
 		}
 	}
 
+	public void sendChatHistoryList() {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendChatHistoryList();
+		} else if (websocketManager != null) {
+			websocketManager.sendChatHistoryList();
+		}
+	}
+	
+	public void sendChatHistoryAdd() {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendChatHistoryAdd();
+		} else if (websocketManager != null) {
+			websocketManager.sendChatHistoryAdd();
+		}
+	}
+
+	public void sendChatHistoryRemove(String id) {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendChatHistoryRemove(id);
+		} else if (websocketManager != null) {
+			websocketManager.sendChatHistoryRemove(id);
+		}
+	}
+	
+	
+	public void sendChatHistoryLoad(String id) {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendChatHistoryLoad(id);
+		} else if (websocketManager != null) {
+			websocketManager.sendChatHistoryLoad(id);
+		}
+
+		this.chatSessionId = id;
+		this.websocketManager.setChatSessionId(id);
+		this.isChatSessionReady = true;
+		
+	}
+
 	// State Management (delegated to ChatStateManager since v2.0.0)
 	public StringBuilder getCurrentAiMessage() {
 		return stateManager.getCurrentAiMessage();
@@ -2390,28 +2462,6 @@ public class ChatContentView implements
 	public boolean shouldUseNewClassWizard() {
 		return USE_NEW_CLASS_WIZARD;
 	}
-
-	// Chat Session Management
-	public List<ChatSession> getChatSessions() {
-		return chatSessions;
-	}
-
-	public String getChatSessionsAsJson() {
-		StringBuilder json = new StringBuilder();
-		json.append("[");
-		for (int i = 0; i < chatSessions.size(); i++) {
-			ChatSession session = chatSessions.get(i);
-			if (i > 0) json.append(",");
-			json.append("{");
-			json.append("\"id\":\"").append(StringEscapeUtil.escapeJson(session.getId())).append("\",");
-			json.append("\"title\":\"").append(StringEscapeUtil.escapeJson(session.getTitle())).append("\",");
-			json.append("\"timestamp\":").append(session.getTimestamp());
-			json.append("}");
-		}
-		json.append("]");
-		return json.toString();
-	}
-
 
 	/**
 	 * 저장된 세션 히스토리 복원
@@ -2672,28 +2722,6 @@ public class ChatContentView implements
 		}
 	}
 	
-
-	
-	
-	/**
-	 * Initialize test chat sessions (temporary hardcoded data for testing)
-	 */
-	private void initializeTestChatSessions() {
-		if (chatSessions.isEmpty()) {
-			long now = System.currentTimeMillis();
-			chatSessions.add(new ChatSession("session-001", "안녕하세요 인사하기", now - 3600000)); // 1 hour ago
-			chatSessions.add(new ChatSession("session-002", "New Chat", now - 7200000)); // 2 hours ago
-			chatSessions.add(new ChatSession("session-003", "New Chat", now - 86400000)); // 1 day ago
-			chatSessions.add(new ChatSession("session-004", "코드 리뷰나 최적화", now - 172800000)); // 2 days ago
-			logger.info("★★★ Initialized {} test chat sessions", chatSessions.size());
-		} else {
-			logger.info("★★★ Chat sessions already exist: {} items", chatSessions.size());
-		}
-	}
-
-	
-	
-	
 	
 	
 	// ChatTargetResourceRepositoryListener implementation
@@ -2767,6 +2795,11 @@ public class ChatContentView implements
 		public long getTimestamp() {
 			return timestamp;
 		}
+	}
+
+	public String getChatSessionsAsJson() {
+		// TODO Auto-generated method stub
+		return null;
 	}
 
 }

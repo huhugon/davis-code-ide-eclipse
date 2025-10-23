@@ -10,7 +10,7 @@ import com.skax.davis.util.ProjectChangeMonitor;
 /**
  * Registry for managing multiple ChatWebSocketManager instances.
  * Each chat tab (ChatContentView) has its own WebSocket connection
- * identified by chatSessionId.
+ * identified by csid.
  *
  * Also manages registration of ProjectEventListeners to ProjectChangeMonitor.
  */
@@ -36,12 +36,12 @@ public class ChatWebSocketManagerRegistry {
 	}
 
 	/**
-	 * Get or create a ChatWebSocketManager for the given chat session ID
-	 * @param chatSessionId unique identifier for the chat session
-	 * @return ChatWebSocketManager instance for this session
+	 * Get or create a ChatWebSocketManager for the given chat connection ID
+	 * @param csid unique identifier for the chat connection
+	 * @return ChatWebSocketManager instance for this connection
 	 */
-	public ChatWebSocketManager getOrCreate(String chatSessionId) {
-		return managers.computeIfAbsent(chatSessionId, id -> {
+	public ChatWebSocketManager getOrCreate(String csid) {
+		return managers.computeIfAbsent(csid, id -> {
 			logger.info("Creating new ChatWebSocketManager for session: {}", id);
 			ChatWebSocketManager manager = new ChatWebSocketManager(id);
 
@@ -55,25 +55,25 @@ public class ChatWebSocketManagerRegistry {
 
 	/**
 	 * Get an existing ChatWebSocketManager for the given chat session ID
-	 * @param chatSessionId unique identifier for the chat session
+	 * @param csid unique identifier for the chat session
 	 * @return ChatWebSocketManager instance or null if not found
 	 */
-	public ChatWebSocketManager get(String chatSessionId) {
-		return managers.get(chatSessionId);
+	public ChatWebSocketManager get(String csid) {
+		return managers.get(csid);
 	}
 
 	/**
 	 * Remove and disconnect a ChatWebSocketManager for the given chat session ID
-	 * @param chatSessionId unique identifier for the chat session
+	 * @param csid unique identifier for the chat session
 	 */
-	public void remove(String chatSessionId) {
-		ChatWebSocketManager manager = managers.remove(chatSessionId);
+	public void remove(String csid) {
+		ChatWebSocketManager manager = managers.remove(csid);
 		if (manager != null) {
-			logger.info("Removing and disconnecting ChatWebSocketManager for session: {}", chatSessionId);
+			logger.info("Removing and disconnecting ChatWebSocketManager for connection: {}", csid);
 
 			// Unregister ProjectEventListener from ProjectChangeMonitor
 			projectChangeMonitor.removeProjectEventListener(manager.getProjectEventListener());
-			logger.info("ProjectEventListener unregistered for session: {}", chatSessionId);
+			logger.info("ProjectEventListener unregistered for connection: {}", csid);
 
 			// Disconnect WebSocket
 			manager.disconnect();
@@ -82,11 +82,11 @@ public class ChatWebSocketManagerRegistry {
 
 	/**
 	 * Check if a manager exists for the given chat session ID
-	 * @param chatSessionId unique identifier for the chat session
+	 * @param csid unique identifier for the chat connection
 	 * @return true if manager exists
 	 */
-	public boolean contains(String chatSessionId) {
-		return managers.containsKey(chatSessionId);
+	public boolean contains(String csid) {
+		return managers.containsKey(csid);
 	}
 
 	/**

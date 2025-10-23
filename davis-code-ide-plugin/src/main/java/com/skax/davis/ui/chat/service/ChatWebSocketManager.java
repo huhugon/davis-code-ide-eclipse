@@ -38,8 +38,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	
 
     // Legacy singleton instance for backward compatibility
-    @Deprecated
-    private static ChatWebSocketManager instance = null;
 	private static ObjectMapper objectMapper = new ObjectMapper();
     private static String SERVER_URL_PREFIX = "ws://";
     private static String SERVER_URL_SUFFIX = "/ws?csid=";
@@ -80,14 +78,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     // ProjectChangeMonitor listener for project events
     private ProjectChangeMonitor.ProjectEventListener projectEventListener;
+    
+	private String chatSessionId = "";
 
     /**
      * Constructor for instance-based usage (recommended)
-     * @param chatSessionId unique identifier for this chat session
+     * @param csid unique identifier for this chat connection
      */
-    public ChatWebSocketManager(String chatSessionId) {
+    public ChatWebSocketManager(String csid) {
         // Use chatSessionId as CSID
-        this.csid = chatSessionId;
+        this.csid = csid;
         // Initialize history manager
         //this.historyManager = ChatHistoryManagerFactory.create(chatSessionId);
         initializeRuntimeIfLogEnabledState();
@@ -254,7 +254,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             tempManager.replay(wsMessage -> {
                 try {
                     // WebSocketMessage를 ChatResponse로 변환
-                    ChatResponse response = MessageFactory.toLegacyChatResponse(wsMessage);
+                    ChatResponse response = MessageFactory.toLegacyChatResponse(ChatWebSocketManager.this, wsMessage);
 
                     // null이 아니면 리스너에게 전달 (UI 스레드에서 순차적으로 실행)
                     if (response != null) {
@@ -356,12 +356,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfo();
 
         // 에디터 정보를 포함한 chat request 생성
-        WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, editorInfo);
+        WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
-        // 히스토리 저장 (사용자 메시지)
-        if (historyManager != null) {
-            historyManager.record(chatRequest);
+        if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+        	// 히스토리 저장 (사용자 메시지)
+        	if (historyManager != null) {
+        		historyManager.record(chatRequest);
+        	}
         }
+        
 
         String rawMessage = MessageFactory.serialize(chatRequest);
         sendMessageDirect(rawMessage);
@@ -380,11 +383,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
 
         // 에디터 정보를 포함한 chat request 생성
-        WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, editorInfo);
+        WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
-        // 히스토리 저장 (사용자 메시지)
-        if (historyManager != null) {
-            historyManager.record(chatRequest);
+        if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+        	// 히스토리 저장 (사용자 메시지)
+        	if (historyManager != null) {
+        		historyManager.record(chatRequest);
+        	}
         }
 
         String rawMessage = MessageFactory.serialize(chatRequest);
@@ -467,13 +472,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             // Parse as WebSocketMessage and convert to legacy ChatResponse for compatibility
             WebSocketMessage wsMessage = MessageFactory.parse(message);
 
-            // 히스토리 저장 (WebSocketMessage 원본 저장)
-            // 단, 히스토리 복원 중에는 저장하지 않음 (중복 방지)
-            if (historyManager != null && !isRestoringHistory) {
-                historyManager.record(wsMessage);
+            if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+            	// 히스토리 저장 (WebSocketMessage 원본 저장)
+            	// 단, 히스토리 복원 중에는 저장하지 않음 (중복 방지)
+            	if (historyManager != null && !isRestoringHistory) {
+            		historyManager.record(wsMessage);
+            	}
             }
+            
 
-            response = MessageFactory.toLegacyChatResponse(wsMessage);
+            response = MessageFactory.toLegacyChatResponse(this, wsMessage);
 
             // Track reqId for responses
             if (wsMessage.getReplyTo() != null) {
@@ -643,6 +651,41 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         sendWebSocketMessage(message);
         return message.getReqId();
     }
+
+    
+    /**
+     * Send history list message
+     */
+    public void sendChatHistoryList() {
+        WebSocketMessage message = MessageFactory.createChatHistoryList();
+        sendWebSocketMessage(message);
+    }
+    
+    /**
+     * Send history add message
+     */
+    public void sendChatHistoryAdd() {
+        WebSocketMessage message = MessageFactory.createChatHistoryAdd();
+        sendWebSocketMessage(message);
+    }
+
+    /**
+     * Send history remove message
+     */
+    public void sendChatHistoryRemove(String chatSessionId) {
+        WebSocketMessage message = MessageFactory.createChatHistoryRemove(chatSessionId);
+        sendWebSocketMessage(message);
+    }
+    
+    /**
+     * Send history load message
+     */
+    public void sendChatHistoryLoad(String chatSessionId) {
+        WebSocketMessage message = MessageFactory.createChatHistoryLoad(chatSessionId);
+        sendWebSocketMessage(message);
+    }
+    
+    
     
     /**************************************************************
     *
@@ -736,5 +779,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             }
         }
     }
+
+	public void setChatSessionId(String chatSessionId) {
+		this.chatSessionId  = chatSessionId;
+	}
     
 }

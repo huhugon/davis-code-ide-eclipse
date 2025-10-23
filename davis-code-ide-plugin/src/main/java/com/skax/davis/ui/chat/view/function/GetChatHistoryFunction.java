@@ -24,14 +24,14 @@ public class GetChatHistoryFunction extends BrowserFunction {
 	@Override
 	public Object function(Object[] arguments) {
 		try {
-			// Get chat sessions from ChatView and build JSON
-			String json = chatView.getChatSessionsAsJson();
-			logger.info("Returning chat history JSON");
-			return json;
+			// Async call chat sessions from ChatContentView
+			chatView.sendChatHistoryList();
+			logger.info("Called chat history JSON");
+			return null;
 
 		} catch (Exception e) {
-			logger.error("Error getting chat history", e);
-			return "[]";
+			logger.error("Error calling chat history", e);
+			return null;
 		}
 	}
 }

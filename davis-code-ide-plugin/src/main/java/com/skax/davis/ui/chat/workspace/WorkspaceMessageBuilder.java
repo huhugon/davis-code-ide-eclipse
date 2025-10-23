@@ -15,6 +15,7 @@ import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.protocol.WorkspaceAction;
+import com.skax.davis.util.PluginUniqueId;
 import com.skax.davis.util.ProjectInfoExtractor;
 
 /**
@@ -44,7 +45,7 @@ public class WorkspaceMessageBuilder {
         return WebSocketMessage.builder()
             .kind(MessageKind.WORKSPACE)
             .action(WorkspaceAction.WORKSPACE_SYNC)
-            .reqId(UUID.randomUUID().toString())
+            .reqId(PluginUniqueId.createReqId())
             .data(data)
             .build();
     }
@@ -68,7 +69,7 @@ public class WorkspaceMessageBuilder {
         return WebSocketMessage.builder()
             .kind(MessageKind.WORKSPACE)
             .action(WorkspaceAction.PROJECT_ADD)
-            .reqId(UUID.randomUUID().toString())
+            .reqId(PluginUniqueId.createReqId())
             .data(data)
             .build();
     }
@@ -92,7 +93,7 @@ public class WorkspaceMessageBuilder {
         return WebSocketMessage.builder()
             .kind(MessageKind.WORKSPACE)
             .action(WorkspaceAction.PROJECT_UPDATED)
-            .reqId(UUID.randomUUID().toString())
+            .reqId(PluginUniqueId.createReqId())
             .data(data)
             .build();
     }
@@ -116,7 +117,7 @@ public class WorkspaceMessageBuilder {
         return WebSocketMessage.builder()
             .kind(MessageKind.WORKSPACE)
             .action(WorkspaceAction.PROJECT_REMOVED)
-            .reqId(UUID.randomUUID().toString())
+            .reqId(PluginUniqueId.createReqId())
             .data(data)
             .build();
     }

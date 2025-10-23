@@ -1,5 +1,7 @@
 package com.skax.davis.ui.chat.protocol;
 
+import java.util.Map;
+
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class ChatResponse {
@@ -55,6 +57,20 @@ public class ChatResponse {
     private String task_error;
     @JsonProperty("duration")
     private Double duration;
+
+    // workspace state / history state
+    @JsonProperty("state")
+    private String state;
+    
+	// chat history
+    @JsonProperty("chat_id")
+    private String chat_id;
+    
+    
+    // data object (wildcard)
+    @JsonProperty("data")
+    private  Map<String, Object> data;
+
 
 	// 기본 생성자 (Jackson 역직렬화용)
 	public ChatResponse() {
@@ -260,6 +276,30 @@ public class ChatResponse {
 		this.stream_id = stream_id;
 	}
 
+	public String getChatId() {
+		return chat_id;
+	}
+
+	public void setChatId(String chat_id) {
+		this.chat_id = chat_id;
+	}
+	
+    public String getState() {
+		return state;
+	}
+
+	public void setState(String state) {
+		this.state = state;
+	}
+	
+	public Map<String, Object> getData() {
+		return data;
+	}
+
+	public void setData(Map<String, Object> data) {
+		this.data = data;
+	}
+	
 	public static class Type {
         public static final String CHAT_REQUEST = "chat_request";
         public static final String CHAT_MESSAGE = "chat_message";
@@ -275,6 +315,14 @@ public class ChatResponse {
         // Think 상태 표시용
         public static final String THINKING_START = "thinking_start";
         public static final String THINKING_END = "thinking_end";
+        
+        // workspace state
+        public static final String WORKSPACE_STATE = "workspace_state";
+        
+        // chat history
+        public static final String CHAT_HISTORY_LIST = "chat_history_list";
+        public static final String CHAT_HISTORY_ADD = "chat_history_add";
+        public static final String CHAT_HISTORY_REMOVE = "chat_history_remove";
     }
     
 }
