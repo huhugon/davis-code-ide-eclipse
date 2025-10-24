@@ -31,6 +31,13 @@ public class DavisPreferenceUtil {
 	public static boolean isRuntimeIfLogSysoutEnabled() {
 		return store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
 	}
-	
+
+	/**
+	 * Check if server-side chat session management is enabled
+	 * @return true if server session is enabled, false otherwise (default: false)
+	 */
+	public static boolean isUseServerSession() {
+		return store.getBoolean(DavisPreferenceConstants.USE_SERVER_SESSION);
+	}
 
 }

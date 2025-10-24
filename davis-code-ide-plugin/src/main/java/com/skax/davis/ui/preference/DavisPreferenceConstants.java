@@ -7,5 +7,6 @@ public class DavisPreferenceConstants {
 	public static final String DEBUG_LOG_ENABLED = "davis.debug.log.enabled";
 	public static final String RUNTIME_IF_LOG_ENABLED = "runtime.if.log.enabled";
 	public static final String RUNTIME_IF_LOG_SYSOUT_ENABLED = "runtime.if.log.sysout.enabled";
-	
+	public static final String USE_SERVER_SESSION = "davis.use.server.session";
+
 }

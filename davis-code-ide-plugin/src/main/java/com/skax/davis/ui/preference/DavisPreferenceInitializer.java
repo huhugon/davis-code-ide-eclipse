@@ -17,5 +17,6 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		store.setDefault(DavisPreferenceConstants.DAVIS_API_KEY, "**********");
 		store.setDefault(DavisPreferenceConstants.DEBUG_LOG_ENABLED, false);
 		store.setDefault(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED, false);
+		store.setDefault(DavisPreferenceConstants.USE_SERVER_SESSION, false);
 	}
 }

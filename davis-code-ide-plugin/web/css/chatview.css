@@ -624,102 +624,114 @@ table tr:hover {
 .chat-bubble.notify {
     width: 100%;
     max-width: 100%;
-    margin: 8px 0;
-    padding: 12px 16px;
-    border-radius: 8px;
-    border-left: 4px solid;
+    margin: 6px 0;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border-left: 3px solid;
     display: flex;
-    align-items: flex-start;
-    gap: 10px;
+    align-items: center;
+    gap: 14px;
 }
 
 .chat-bubble.notify.info {
-    background-color: #1e3a5f;
+    background-color: rgba(88, 166, 255, 0.15);
     border-left-color: #58a6ff;
 }
 
 .chat-bubble.notify.warning {
-    background-color: #5d4e37;
+    background-color: rgba(243, 156, 18, 0.15);
     border-left-color: #f39c12;
 }
 
 .chat-bubble.notify.error {
-    background-color: #3a3a3a;
-    border-left-color: #d1a3a0;
+    background-color: rgba(255, 200, 87, 0.2);
+    border-left-color: #ffc857;
 }
 
 .chat-bubble.notify.success {
-    background-color: #1e4620;
+    background-color: rgba(63, 185, 80, 0.15);
     border-left-color: #3fb950;
 }
 
 .notify-icon {
-    font-size: 18px;
+    font-size: 16px;
     flex-shrink: 0;
+    line-height: 1;
+    margin-right: 8px;
+}
+
+.chat-bubble.notify.error .notify-icon {
+    color: #ffc857;
+    font-weight: bold;
+    font-size: 18px;
 }
 
 .notify-content {
     flex: 1;
+    min-width: 0;
 }
 
 .notify-title {
     font-weight: 600;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
     color: #f0f6fc;
+    font-size: 12px;
 }
 
 .notify-message {
     color: #adbac7;
-    line-height: 1.5;
+    line-height: 1.4;
+    font-size: 12px;
+    word-break: break-word;
 }
 
 .notify-actions {
-    margin-top: 8px;
+    margin-top: 6px;
     display: flex;
-    gap: 8px;
+    gap: 6px;
 }
 
 .notify-actions button {
-    background-color: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 4px;
-    color: #adbac7;
-    padding: 4px 8px;
+    background-color: transparent;
+    border: none;
+    border-radius: 3px;
+    color: #58a6ff;
+    padding: 2px 6px;
     font-size: 11px;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: all 0.15s ease;
+    text-decoration: underline;
 }
 
 .notify-actions button:hover {
-    background-color: rgba(255, 255, 255, 0.15);
-    border-color: rgba(255, 255, 255, 0.3);
-    color: #f0f6fc;
+    background-color: rgba(88, 166, 255, 0.1);
+    color: #79c0ff;
 }
 
 .notify-details {
-    margin-top: 12px;
-    padding-top: 12px;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .details-label {
-    font-size: 12px;
+    font-size: 11px;
     color: #8b949e;
-    margin-bottom: 8px;
+    margin-bottom: 4px;
     font-weight: 500;
 }
 
 .details-content {
-    background-color: #161b22;
-    border: 1px solid #30363d;
-    border-radius: 6px;
-    padding: 12px;
-    font-size: 12px;
+    background-color: rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 4px;
+    padding: 8px;
+    font-size: 11px;
     line-height: 1.4;
-    color: #e6edf3;
+    color: #8b949e;
     white-space: pre-wrap;
     word-break: break-word;
-    max-height: 200px;
+    max-height: 150px;
     overflow-y: auto;
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
 }
@@ -1849,6 +1861,55 @@ table tr:hover {
     background: #e53e3e;
     color: white;
     transform: scale(1.1);
+}
+
+/* Inline confirmation for delete */
+.history-item.deleting {
+    background: #2d3748;
+    border: 1px solid #e53e3e;
+}
+
+.history-item.deleting .history-info {
+    opacity: 0.5;
+}
+
+.history-delete-actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.history-confirm-btn,
+.history-cancel-btn {
+    background: transparent;
+    border: 1px solid;
+    color: white;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 4px 12px;
+    border-radius: 4px;
+    transition: all 0.2s;
+    font-weight: 500;
+}
+
+.history-confirm-btn {
+    border-color: #e53e3e;
+    color: #e53e3e;
+}
+
+.history-confirm-btn:hover {
+    background: #e53e3e;
+    color: white;
+}
+
+.history-cancel-btn {
+    border-color: #718096;
+    color: #718096;
+}
+
+.history-cancel-btn:hover {
+    background: #718096;
+    color: white;
 }
 
 /* Empty state for history list */

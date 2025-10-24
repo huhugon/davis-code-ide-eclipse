@@ -73,6 +73,7 @@ import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
 import com.skax.davis.ui.wizard.CustomNewClassWizard;
@@ -1443,7 +1444,7 @@ public class ChatContentView implements
 		 ***************************************************/
 
 		// server workspace-sync, history-add 후에 input activate
-		if(DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+		if(DavisPreferenceUtil.isUseServerSession()) {
 			setInputEnabled(false);
 			// 서버 세션을 사용하지 않을 때는 history 버튼 보이기
 			SwtUtils.invokeOnDisplayThread(() -> {
@@ -1562,6 +1563,9 @@ public class ChatContentView implements
 	public void onMessageReceived(ChatResponse chatResponse) {
 		switch (chatResponse.getType()) {
 			case ChatResponse.Type.CHAT_REQUEST:
+				
+				setInputEnabled(false);
+				
 				String sessionReqChatId = chatResponse.getChatId();
 				if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
 					this.chatSessionId = sessionReqChatId;
@@ -1578,6 +1582,9 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.STREAM_START:
+				
+				setInputEnabled(false);
+				
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -1701,7 +1708,7 @@ public class ChatContentView implements
 					// Create error notification with additional details as accordion
 					NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
 						.type(NotifyMessage.Type.ERROR)
-						.title("오류 발생")
+						.title("Error")
 						.message(errorMessage)
 						.addAction("상세 보기", "toggle_details");
 
@@ -1718,7 +1725,7 @@ public class ChatContentView implements
 					}, this.browser);
 				} else {
 					// Simple error notification without additional details
-					appendNotifyMessage(NotifyMessage.Type.ERROR, "오류 발생", errorMessage);
+					appendNotifyMessage(NotifyMessage.Type.ERROR, "Error", errorMessage);
 				}
 
 				// Reset update time tracking
@@ -2045,7 +2052,7 @@ public class ChatContentView implements
 			case ChatResponse.Type.WORKSPACE_STATE:
 				String workspaceState = chatResponse.getState();
 				logger.info("🔍 workspace sync state : {}", workspaceState);
-				if(DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+				if(DavisPreferenceUtil.isUseServerSession()) {
 					if("ready".equals(workspaceState)) sendChatHistoryAdd();
 				}
 				break;
@@ -2053,6 +2060,7 @@ public class ChatContentView implements
 			case ChatResponse.Type.CHAT_HISTORY_LIST:
 				Map<String, Object> data = chatResponse.getData();
 				logger.info("🔍 list chat session : {}", data);
+				logger.info("🔍 Current chatSessionId for filtering: {}", this.chatSessionId);
 
 				// Send chat history list to JavaScript
 				if (data != null) {
@@ -2062,8 +2070,18 @@ public class ChatContentView implements
 						                      data.containsKey("sessions") ? data.get("sessions") :
 						                      data.containsKey("histories") ? data.get("histories") : data;
 
+						logger.info("🔍 Sessions data type: {}, content: {}",
+							sessionsData != null ? sessionsData.getClass().getName() : "null", sessionsData);
+
+						// Filter out current session from the list
+						Object filteredSessionsData = filterCurrentSession(sessionsData, this.chatSessionId);
+
+						logger.info("🔍 Filtered sessions count - Before: {}, After: {}",
+							sessionsData instanceof java.util.List ? ((java.util.List<?>) sessionsData).size() : "unknown",
+							filteredSessionsData instanceof java.util.List ? ((java.util.List<?>) filteredSessionsData).size() : "unknown");
+
 						// Convert to JSON string
-						String historyListJson = JsonUtil.toJsonString(sessionsData);
+						String historyListJson = JsonUtil.toJsonString(filteredSessionsData);
 
 						if (historyListJson != null) {
 							// Pass JSON object directly to JavaScript (no string escaping needed)
@@ -2076,7 +2094,7 @@ public class ChatContentView implements
 								if (this.browser != null && !this.browser.isDisposed()) {
 									this.browser.execute(jsCall);
 									logger.debug("Chat history list sent to JavaScript: {} items",
-										sessionsData instanceof java.util.List ? ((java.util.List<?>) sessionsData).size() : "unknown");
+										filteredSessionsData instanceof java.util.List ? ((java.util.List<?>) filteredSessionsData).size() : "unknown");
 								}
 							}, this.browser);
 						} else {
@@ -2096,9 +2114,18 @@ public class ChatContentView implements
 				this.chatSessionId = chatId;
 				this.websocketManager.setChatSessionId(chatSessionId);
 				this.isChatSessionReady = true;
-				
+
 				setInputEnabled(true);
 				logger.info("🔍 new chat session started (chat_history_add) : {}", chatId);
+
+				// Reset subtitle to "새 채팅" when new chat session starts
+				SwtUtils.invokeOnDisplayThread(() -> {
+					if (this.browser != null && !this.browser.isDisposed()) {
+						this.browser.execute("var subtitleElement = document.getElementById('subtitle'); if (subtitleElement) { subtitleElement.textContent = '새 채팅'; }");
+						logger.debug("Subtitle reset to '새 채팅' for new chat session");
+					}
+				}, this.browser);
+
 				sendChatHistoryList();
 				break;
 
@@ -2128,7 +2155,7 @@ public class ChatContentView implements
 		this.stateManager.clearCurrentAiMessage();
 
 		// Enable input
-		if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) setInputEnabled(true);
+		if(!DavisPreferenceUtil.isUseServerSession()) setInputEnabled(true);
 
 		// Hide any thinking status
 		this.browser.execute("hideThinkingStatus();");
@@ -2183,7 +2210,7 @@ public class ChatContentView implements
 		// Enable/disable input based on connection status
 		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
 		if (!isProcessingMessage) {
-			if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) setInputEnabled(isConnected);
+			if(!DavisPreferenceUtil.isUseServerSession()) setInputEnabled(isConnected);
 			logger.debug("Input enabled: {} due to connection status change", isConnected);
 		} else {
 			logger.debug("Skipping input status change during message processing. Connected: {}", isConnected);
@@ -2795,6 +2822,81 @@ public class ChatContentView implements
 		public long getTimestamp() {
 			return timestamp;
 		}
+	}
+
+	/**
+	 * Filters out the current session from the sessions list.
+	 *
+	 * @param sessionsData the original sessions data (List or other)
+	 * @param currentSessionId the current session ID to filter out
+	 * @return filtered sessions data with current session removed
+	 */
+	private Object filterCurrentSession(Object sessionsData, String currentSessionId) {
+		// If current session ID is null or empty, return original data
+		if (currentSessionId == null || currentSessionId.trim().isEmpty()) {
+			logger.info("🔍 filterCurrentSession: currentSessionId is null or empty, returning original data");
+			return sessionsData;
+		}
+
+		// If sessionsData is not a List, return it as is
+		if (!(sessionsData instanceof java.util.List)) {
+			logger.info("🔍 filterCurrentSession: sessionsData is not a List, returning as is");
+			return sessionsData;
+		}
+
+		@SuppressWarnings("unchecked")
+		java.util.List<Object> sessionsList = (java.util.List<Object>) sessionsData;
+
+		logger.info("🔍 filterCurrentSession: Processing {} sessions, currentSessionId: {}",
+			sessionsList.size(), currentSessionId);
+
+		// Filter out the current session
+		java.util.List<Object> filteredList = new java.util.ArrayList<>();
+		for (Object session : sessionsList) {
+			if (session instanceof java.util.Map) {
+				@SuppressWarnings("unchecked")
+				java.util.Map<String, Object> sessionMap = (java.util.Map<String, Object>) session;
+
+				// Check various possible ID field names
+				String sessionId = getSessionId(sessionMap);
+
+				logger.info("🔍 filterCurrentSession: Found sessionId '{}' in map with keys: {}",
+					sessionId, sessionMap.keySet());
+
+				// Only add if it's not the current session
+				if (sessionId == null || !sessionId.equals(currentSessionId)) {
+					filteredList.add(session);
+				} else {
+					logger.info("🔍 filterCurrentSession: ✅ Filtered out current session: {}", currentSessionId);
+				}
+			} else {
+				// If not a Map, include it (shouldn't happen, but be safe)
+				logger.warn("🔍 filterCurrentSession: Session is not a Map: {}", session.getClass());
+				filteredList.add(session);
+			}
+		}
+
+		return filteredList;
+	}
+
+	/**
+	 * Extracts session ID from a session map by checking common field names.
+	 *
+	 * @param sessionMap the session data map
+	 * @return the session ID, or null if not found
+	 */
+	private String getSessionId(java.util.Map<String, Object> sessionMap) {
+		// Check common field names for session ID
+		String[] possibleIdFields = {"id", "chatId", "sessionId", "chat_id", "session_id"};
+
+		for (String field : possibleIdFields) {
+			Object value = sessionMap.get(field);
+			if (value != null) {
+				return value.toString();
+			}
+		}
+
+		return null;
 	}
 
 	public String getChatSessionsAsJson() {

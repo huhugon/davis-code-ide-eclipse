@@ -26,9 +26,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 	private static final Logger logger = LoggerFactory.getLogger(DavisCodeUI.class);
 
-	
-	public static final boolean USE_SERVER_CHAT_SESSION = true;
-	
 	public DavisCodeUI() {
 		DAVISCODE_UI_PLUGIN = this;
 	}

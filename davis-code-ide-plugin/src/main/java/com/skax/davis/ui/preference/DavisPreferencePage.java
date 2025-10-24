@@ -40,7 +40,12 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED,
 				"Runtime-I/F로그 기록 (Sysout) - 미사용",
 				getFieldEditorParent()));
-		
+
+		// Server session 사용 여부 체크박스
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.USE_SERVER_SESSION,
+				"채팅 히스토리 목록/재연결 기능 (채팅 히스토리 관리 기능이 적용된 Runtime버전 필요)",
+				getFieldEditorParent()));
 
 		/*
 

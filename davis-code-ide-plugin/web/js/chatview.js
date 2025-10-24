@@ -679,7 +679,7 @@ function getNotifyIcon(type) {
     var icons = {
         info: 'ℹ️',
         warning: '⚠️',
-        error: '❌',
+        error: '⊗',
         success: '✅'
     };
     return icons[type] || icons.info;
@@ -2740,13 +2740,49 @@ function handleSessionClick(sessionId, sessionTitle) {
     }
 }
 
+/**
+ * Show inline confirmation buttons when delete is clicked
+ */
 function handleSessionDelete(sessionId) {
     console.info('Session delete clicked:', sessionId);
 
-    // Confirm deletion
-    if (!confirm('이 채팅 세션을 삭제하시겠습니까?')) {
+    var itemElement = document.getElementById('history-item-' + sessionId);
+    if (!itemElement) {
+        console.error('Item element not found:', sessionId);
         return;
     }
+
+    // Check if already in deleting state
+    if (itemElement.className.indexOf('deleting') !== -1) {
+        console.debug('Already in deleting state, ignoring');
+        return;
+    }
+
+    // Add deleting class for styling
+    itemElement.className = itemElement.className + ' deleting';
+
+    // Find and hide the delete button
+    var deleteBtn = itemElement.querySelector('.history-delete-btn');
+    if (deleteBtn) {
+        deleteBtn.style.display = 'none';
+    }
+
+    // Create confirmation buttons container
+    var actionsDiv = document.createElement('div');
+    actionsDiv.className = 'history-delete-actions';
+    actionsDiv.innerHTML =
+        '<button class="history-confirm-btn" onclick="event.stopPropagation(); confirmSessionDelete(\'' + escapeHtml(sessionId) + '\');">확인</button>' +
+        '<button class="history-cancel-btn" onclick="event.stopPropagation(); cancelSessionDelete(\'' + escapeHtml(sessionId) + '\');">취소</button>';
+
+    // Append confirmation buttons
+    itemElement.appendChild(actionsDiv);
+}
+
+/**
+ * Confirm and execute deletion
+ */
+function confirmSessionDelete(sessionId) {
+    console.info('Session delete confirmed:', sessionId);
 
     // Remove from UI first (IE11 compatible)
     var itemElement = document.getElementById('history-item-' + sessionId);
@@ -2765,6 +2801,34 @@ function handleSessionDelete(sessionId) {
         }
     } else {
         console.error('davisRemoveChatSession function not available');
+    }
+}
+
+/**
+ * Cancel deletion and restore original state
+ */
+function cancelSessionDelete(sessionId) {
+    console.info('Session delete cancelled:', sessionId);
+
+    var itemElement = document.getElementById('history-item-' + sessionId);
+    if (!itemElement) {
+        console.error('Item element not found:', sessionId);
+        return;
+    }
+
+    // Remove deleting class
+    itemElement.className = itemElement.className.replace(' deleting', '').replace('deleting', '');
+
+    // Remove confirmation buttons
+    var actionsDiv = itemElement.querySelector('.history-delete-actions');
+    if (actionsDiv && actionsDiv.parentNode) {
+        actionsDiv.parentNode.removeChild(actionsDiv);
+    }
+
+    // Show the delete button again
+    var deleteBtn = itemElement.querySelector('.history-delete-btn');
+    if (deleteBtn) {
+        deleteBtn.style.display = '';
     }
 }
 

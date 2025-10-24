@@ -358,13 +358,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
-        if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+        if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
         	if (historyManager != null) {
         		historyManager.record(chatRequest);
         	}
         }
-        
 
         String rawMessage = MessageFactory.serialize(chatRequest);
         sendMessageDirect(rawMessage);
@@ -385,7 +384,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
-        if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+        if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
         	if (historyManager != null) {
         		historyManager.record(chatRequest);
@@ -472,14 +471,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             // Parse as WebSocketMessage and convert to legacy ChatResponse for compatibility
             WebSocketMessage wsMessage = MessageFactory.parse(message);
 
-            if(!DavisCodeUI.USE_SERVER_CHAT_SESSION) {
+            if(!DavisPreferenceUtil.isUseServerSession()) {
             	// 히스토리 저장 (WebSocketMessage 원본 저장)
             	// 단, 히스토리 복원 중에는 저장하지 않음 (중복 방지)
             	if (historyManager != null && !isRestoringHistory) {
             		historyManager.record(wsMessage);
             	}
             }
-            
 
             response = MessageFactory.toLegacyChatResponse(this, wsMessage);
 
