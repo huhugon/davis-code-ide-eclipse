@@ -58,8 +58,10 @@ public class AddToChatResourceFromEditorHandler extends AbstractHandler {
                     if (selection instanceof ITextSelection) {
                         ITextSelection textSelection = (ITextSelection) selection;
                         if (textSelection.getLength() > 0) {
-                            selectionStart = textSelection.getOffset();
-                            selectionEnd = textSelection.getOffset() + textSelection.getLength();
+                            //selectionStart = textSelection.getOffset();
+                            //selectionEnd = textSelection.getOffset() + textSelection.getLength();
+                            selectionStart = textSelection.getStartLine()+1;
+                            selectionEnd = textSelection.getEndLine()+1;
                             logger.debug("Text selection found: start={}, end={}", selectionStart, selectionEnd);
                         }
                     }

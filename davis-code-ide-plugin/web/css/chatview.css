@@ -294,7 +294,7 @@ body {
 .text-block {
     /* Transparent wrapper - no visual styling */
     display: block;
-	border: 1px solid rgba(255, 193, 7, 0.5);
+	/*border: 1px solid rgba(255, 193, 7, 0.5);*/
 }
 
 .text-block.incomplete {

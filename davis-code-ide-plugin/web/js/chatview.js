@@ -126,6 +126,8 @@ var FEATURE_FLAGS = {
 var renderCodeTimeout = null;
 var scrollTimeout = null;
 var lastProcessedMessageElement = null; // [DEPRECATED] No longer used - kept for backward compatibility
+var updateParagraphCodeTimeout = null; // Debounce for code rendering in updateLastParagraph
+var lastScrollTime = 0; // For throttle + debounce hybrid scroll
 
 // Message update debounce variables
 var messageUpdateTimers = {};
@@ -404,6 +406,7 @@ function completeParagraph(messageId) {
     if (incompleteBlock) {
         // Mark current block as complete (finalize it)
         incompleteBlock.classList.remove('incomplete');
+        incompleteBlock.classList.add('complete');
         console.debug('✅ Paragraph completed, total blocks:', messageElement.querySelectorAll('.text-block').length);
 
         // Process code blocks in the completed block immediately
@@ -417,6 +420,8 @@ function completeParagraph(messageId) {
  * Update the last incomplete paragraph (Incremental mode)
  * Called when streaming chunks within the same paragraph
  * Markers (AGENT_TASK, TOOL, CODE_DIFF) are handled separately via append*Incremental functions
+ *
+ * Uses morphdom for efficient DOM diffing to eliminate flickering
  */
 function updateLastParagraph(messageId, paragraphHtml) {
     var messageElement = document.getElementById('message-' + messageId);
@@ -428,8 +433,33 @@ function updateLastParagraph(messageId, paragraphHtml) {
     var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
 
     if (incompleteBlock) {
-        // Update existing incomplete block
-        incompleteBlock.innerHTML = paragraphHtml;
+        // Use morphdom to update existing incomplete block
+        // This preserves DOM nodes (including highlighted code) and only updates changes
+        var tempDiv = document.createElement('div');
+        tempDiv.className = 'text-block incomplete';
+        tempDiv.innerHTML = paragraphHtml;
+
+        // morphdom with IE11-compatible syntax
+        if (typeof morphdom !== 'undefined') {
+            morphdom(incompleteBlock, tempDiv, {
+                childrenOnly: true,
+                onBeforeElUpdated: function(fromEl, toEl) {
+                    // Preserve already-highlighted code blocks if content is identical
+                    if (fromEl.tagName === 'CODE' &&
+                        fromEl.classList.contains('highlighted') &&
+                        fromEl.textContent === toEl.textContent) {
+                        return false; // Skip update - preserve highlighted element
+                    }
+                    return true; // Allow update
+                }
+            });
+        } else {
+            // Fallback to innerHTML if morphdom not loaded
+            incompleteBlock.innerHTML = paragraphHtml;
+        }
+
+        // Apply code highlighting only to new/changed elements
+        renderCodeForElement(incompleteBlock);
     } else {
         // First paragraph - create new block
         var newBlock = document.createElement('div');
@@ -437,10 +467,11 @@ function updateLastParagraph(messageId, paragraphHtml) {
         newBlock.innerHTML = paragraphHtml;
         messageElement.appendChild(newBlock);
         incompleteBlock = newBlock;
+
+        // Immediately apply code highlighting
+        renderCodeForElement(incompleteBlock);
     }
 
-    // Process code blocks in the incomplete block immediately
-    renderCodeForElement(incompleteBlock);
     debouncedScroll();
 }
 
@@ -517,6 +548,8 @@ function completeParagraphSilent(messageId) {
     var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
     if (incompleteBlock) {
         incompleteBlock.classList.remove('incomplete');
+        incompleteBlock.classList.add('complete');
+        renderCodeForElement(incompleteBlock);
     }
 }
 
@@ -644,14 +677,32 @@ function debouncedRenderCode() {
     }, 350);
 }
 
-// Debounced scroll function
+// Debounced scroll function (throttle + debounce hybrid)
 function debouncedScroll() {
-    if (scrollTimeout) {
-        clearTimeout(scrollTimeout);
-    }
-    scrollTimeout = setTimeout(function() {
+    var currentTime = Date.now();
+    var timeSinceLastScroll = currentTime - lastScrollTime;
+
+    // Throttle: 최소 150ms마다 스크롤 보장 (빠른 청크에도 스크롤)
+    if (timeSinceLastScroll >= 150) {
+        lastScrollTime = currentTime;
         smoothScrollToBottom();
-    }, 100);
+
+        // 타이머 취소 (이미 스크롤했으므로)
+        if (scrollTimeout) {
+            clearTimeout(scrollTimeout);
+            scrollTimeout = null;
+        }
+    } else {
+        // Debounce: 100ms 후 스크롤 (느린 청크)
+        if (scrollTimeout) {
+            clearTimeout(scrollTimeout);
+        }
+        scrollTimeout = setTimeout(function() {
+            lastScrollTime = Date.now();
+            smoothScrollToBottom();
+            scrollTimeout = null;
+        }, 100);
+    }
 }
 
 // [DEPRECATED] Incremental code rendering - use renderCodeForElement() instead

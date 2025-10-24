@@ -141,8 +141,10 @@ public class EditorInfoExtractor {
                         if (selectionProvider != null && selectionProvider.getSelection() instanceof ITextSelection) {
                             ITextSelection textSelection = (ITextSelection) selectionProvider.getSelection();
                             info.activeEditor.selection = new Selection(
-                                textSelection.getOffset(),
-                                textSelection.getOffset() + textSelection.getLength()
+                                //textSelection.getOffset(),
+                                //textSelection.getOffset() + textSelection.getLength()
+                            	textSelection.getStartLine()+1,
+                                textSelection.getEndLine()+1
                             );
                         }
                     }

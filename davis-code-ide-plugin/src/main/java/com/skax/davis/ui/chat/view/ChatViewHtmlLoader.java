@@ -148,8 +148,9 @@ public class ChatViewHtmlLoader {
 
 	private static String getJsContent() {
 		String highlightJs = loadResourceFile("web/js/highlight-9.18.5.min.js");
+		String morphdomJs = loadResourceFile("web/js/morphdom.min.js");
 		String customJs = loadResourceFile("web/js/chatview.js");
-		return highlightJs + "\n" + customJs;
+		return highlightJs + "\n" + morphdomJs + "\n" + customJs;
 	}
 
 	/**

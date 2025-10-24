@@ -111,6 +111,16 @@ public class ChatContentView implements
 	private static final boolean AUTO_DIFF_AI_ASSISTED_CODE = false;
 
 	/**
+	 * Incremental rendering mode feature flag
+	 *
+	 * - true: 단락 단위 독립 DOM 구조, 컨테이너 즉시 생성 (마커 없음)
+	 * - false: Legacy 모드 - 전체 innerHTML 업데이트, 마커 방식
+	 *
+	 * Default: false (하위 호환성)
+	 */
+	private static final boolean USE_INCREMENTAL_RENDERING = true;
+
+	/**
 	 * New File 생성 시 Java 파일에 대해 New Class Wizard 사용 여부
 	 * - true: Java 파일은 New Class Wizard 사용 (CompilationUnit 생성)
 	 * - false: Java 파일도 기존 New File Wizard 사용 (일반 텍스트 파일)
@@ -136,6 +146,9 @@ public class ChatContentView implements
 	private boolean cancelButtonTimerActive = false;
 	private boolean isProcessingMessage = false;  // 메시지 처리 중 플래그
 	private long lastUpdateTime = 0;
+
+	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
+	private int lastConfirmedPosition = 0;
 	private static final long CANCEL_BUTTON_DELAY = 20000; // 20초 후 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
@@ -661,8 +674,10 @@ public class ChatContentView implements
 
 						String jsCall;
 						if (selection != null && selection.getLength() > 0) {
-							int start = selection.getOffset();
-							int end = start + selection.getLength();
+							//int start = selection.getOffset();
+							//int end = start + selection.getLength();
+							int start = selection.getStartLine()+1;
+							int end = selection.getEndLine()+1;
 							jsCall = String.format("updateSelectedResource('%s', '%s', %d, %d);",
 								StringEscapeUtil.escapeJavaScript(fileName),
 								StringEscapeUtil.escapeJavaScript(filePath),
@@ -1563,7 +1578,6 @@ public class ChatContentView implements
 	public void onMessageReceived(ChatResponse chatResponse) {
 		switch (chatResponse.getType()) {
 			case ChatResponse.Type.CHAT_REQUEST:
-				
 				setInputEnabled(false);
 				
 				String sessionReqChatId = chatResponse.getChatId();
@@ -1572,6 +1586,8 @@ public class ChatContentView implements
 					this.websocketManager.setChatSessionId(sessionReqChatId);
 					this.isChatSessionReady = true;	
 				}
+				
+				// 취소 타이머 비활성화 (history load)
 				
 				// 사용자 메시지 복원 (히스토리 복원 시)
 				String userMessage = chatResponse.getMessage();
@@ -1598,6 +1614,7 @@ public class ChatContentView implements
 					this.stateManager.clearCurrentAiMessage(); // Clear previous message
 					appendAiMessage(streamReplyTo + "_ai", "");
 					this.lastUpdateTime = 0; // Reset update time for immediate first update
+					this.lastConfirmedPosition = 0; // Reset confirmed position for incremental rendering
 
 					// Store current streamId and replyTo for cancellation
 					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
@@ -1637,19 +1654,33 @@ public class ChatContentView implements
 					// Update if:
 					// 1. First update (lastUpdateTime == 0)
 					// 2. Less than 3 updates in first second (for smooth start)
-					// 3. 100ms has passed since last update
+					// 3. Interval has passed since last update
 					// 4. Significant content changes (code blocks, paragraphs, long chunks)
+					// 5. Incremental mode: adaptive interval for long paragraphs
+					long currentParagraphLength = this.stateManager.getCurrentAiMessage().length() - lastConfirmedPosition;
+					long updateInterval = USE_INCREMENTAL_RENDERING && currentParagraphLength > 1000
+						? 200  // 긴 단락은 200ms 간격으로 느리게
+						: 100; // 일반적으로 100ms
+
 					boolean shouldUpdate = lastUpdateTime == 0 ||
 						(this.stateManager.getCurrentAiMessage().length() < 100 && timeSinceLastUpdate > 50) ||
-						timeSinceLastUpdate > 100 ||
+						timeSinceLastUpdate > updateInterval ||
 						newChunk.contains("```") || newChunk.contains("\n\n") || newChunk.length() > 50;
 
 					if (shouldUpdate) {
 						SwtUtils.invokeOnDisplayThread(() -> {
 							String fullMessage = this.stateManager.getCurrentAiMessage().toString();
-							// Parse markdown for the accumulated message with streaming support
-							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
-							this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+
+							if (USE_INCREMENTAL_RENDERING) {
+								// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱
+								String newText = fullMessage.substring(lastConfirmedPosition);
+								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
+								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							} else {
+								// Legacy 모드: 전체 메시지 업데이트
+								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
+								this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							}
 						}, this.browser);
 
 						lastUpdateTime = currentTime;
@@ -1676,14 +1707,24 @@ public class ChatContentView implements
 				if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
 					SwtUtils.invokeOnDisplayThread(() -> {
 						String finalMessage = this.stateManager.getCurrentAiMessage().toString();
-						// Final markdown parsing for complete message
-						String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
-						this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+
+						if (USE_INCREMENTAL_RENDERING) {
+							// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
+							String newText = finalMessage.substring(lastConfirmedPosition);
+							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
+							this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
+							this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
+						} else {
+							// Legacy 모드: 전체 최종 렌더링
+							String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
+							this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+						}
 					}, this.browser);
 				} else {
 					SwtUtils.invokeOnDisplayThread(() -> {
 						this.browser.execute("debouncedScroll();");
-					}, this.browser);	
+					}, this.browser);
 				}
 				
 				// Reset update time tracking
@@ -1765,32 +1806,53 @@ public class ChatContentView implements
 				}
 
 				if ("start".equalsIgnoreCase(status)) {
-					// Insert placeholder marker in current message for tool position
-					// This will be converted to HTML comment after markdown parsing
-					// Add newlines to ensure marker is on its own line for proper markdown parsing
-					String marker = "\n\nXMARKERXTOOL:" + toolCallId + "XENDX\n\n";
-					if (this.stateManager.getCurrentAiMessage() != null) {
-						this.stateManager.getCurrentAiMessage().append(marker);
-						logger.debug("📌 Inserted tool placeholder: {}", marker);
-					}
-
 					// Use the generated or existing toolCallId
 					String displayToolId = toolCallId;
 
 					// Add tool start as inline element in the target message
 					final String finalTargetReplyTo = targetReplyTo;
 					final String finalToolCallId = toolCallId;
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String toolStartScript = String.format(
-							"addInlineToolStart('%s', '%s', '%s', '%s');",
-							finalTargetReplyTo + "_ai",
-							StringEscapeUtil.escapeJavaScript(finalToolCallId),
-							StringEscapeUtil.escapeJavaScript(toolName),
-							StringEscapeUtil.escapeJavaScript(query)
-						);
-						logger.debug("🔧 Executing tool start script: {}", toolStartScript);
-						this.browser.execute(toolStartScript);
-					}, this.browser);
+					final String finalToolName = toolName;
+					final String finalQuery = query;
+
+					if (USE_INCREMENTAL_RENDERING) {
+						// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+						this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String script = String.format(
+								"appendToolStartIncremental('%s', '%s', '%s', '%s');",
+								finalTargetReplyTo + "_ai",
+								StringEscapeUtil.escapeJavaScript(finalToolCallId),
+								StringEscapeUtil.escapeJavaScript(finalToolName),
+								StringEscapeUtil.escapeJavaScript(finalQuery)
+							);
+							logger.debug("🔧 Executing tool incremental script: {}", script);
+							this.browser.execute(script);
+						}, this.browser);
+					} else {
+						// Legacy 모드: 마커 삽입
+						// Insert placeholder marker in current message for tool position
+						// This will be converted to HTML comment after markdown parsing
+						// Add newlines to ensure marker is on its own line for proper markdown parsing
+						String marker = "\n\nXMARKERXTOOL:" + toolCallId + "XENDX\n\n";
+						if (this.stateManager.getCurrentAiMessage() != null) {
+							this.stateManager.getCurrentAiMessage().append(marker);
+							logger.debug("📌 Inserted tool placeholder: {}", marker);
+						}
+
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String toolStartScript = String.format(
+								"addInlineToolStart('%s', '%s', '%s', '%s');",
+								finalTargetReplyTo + "_ai",
+								StringEscapeUtil.escapeJavaScript(finalToolCallId),
+								StringEscapeUtil.escapeJavaScript(finalToolName),
+								StringEscapeUtil.escapeJavaScript(finalQuery)
+							);
+							logger.debug("🔧 Executing tool start script: {}", toolStartScript);
+							this.browser.execute(toolStartScript);
+						}, this.browser);
+					}
 
 					// Store the tool call ID for later updates, including replyTo context
 					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
@@ -1909,15 +1971,6 @@ public class ChatContentView implements
 				// Determine target message
 				String taskTargetReplyTo = taskReplyTo != null ? taskReplyTo : this.stateManager.getCurrentReqId();
 
-				// Insert placeholder marker in current message for agent task position
-				// This will be converted to HTML comment after markdown parsing
-				// Add newlines to ensure marker is on its own line for proper markdown parsing
-				String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
-				if (this.stateManager.getCurrentAiMessage() != null) {
-					this.stateManager.getCurrentAiMessage().append(taskMarker);
-					logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
-				}
-
 				// Convert taskParams to JSON string
 				String taskParamsJson = taskParams != null ? JsonUtil.toJsonString(taskParams) : null;
 
@@ -1928,19 +1981,49 @@ public class ChatContentView implements
 				final String finalTaskStartMessage = taskStartMessage;
 				final String finalTaskDescription = taskDescription;
 				final String finalTaskParamsJson = taskParamsJson;
-				SwtUtils.invokeOnDisplayThread(() -> {
-					String taskStartScript = String.format(
-						"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
-						finalTaskTargetReplyTo + "_ai",
-						StringEscapeUtil.escapeJavaScript(finalTaskId),
-						StringEscapeUtil.escapeJavaScript(finalAgentName),
-						StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
-						StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
-						finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
-					);
-					logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
-					this.browser.execute(taskStartScript);
-				}, this.browser);
+
+				if (USE_INCREMENTAL_RENDERING) {
+					// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String script = String.format(
+							"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
+							finalTaskTargetReplyTo + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalTaskId),
+							StringEscapeUtil.escapeJavaScript(finalAgentName),
+							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+							StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+							finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
+						);
+						logger.debug("🤖 Executing agent task incremental script: {}", script);
+						this.browser.execute(script);
+					}, this.browser);
+				} else {
+					// Legacy 모드: 마커 삽입
+					// Insert placeholder marker in current message for agent task position
+					// This will be converted to HTML comment after markdown parsing
+					// Add newlines to ensure marker is on its own line for proper markdown parsing
+					String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
+					if (this.stateManager.getCurrentAiMessage() != null) {
+						this.stateManager.getCurrentAiMessage().append(taskMarker);
+						logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
+					}
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String taskStartScript = String.format(
+							"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
+							finalTaskTargetReplyTo + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalTaskId),
+							StringEscapeUtil.escapeJavaScript(finalAgentName),
+							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+							StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+							finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
+						);
+						logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
+						this.browser.execute(taskStartScript);
+					}, this.browser);
+				}
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_END:
@@ -2016,35 +2099,54 @@ public class ChatContentView implements
 				// Generate unique code diff ID
 				String codeDiffId = UUID.randomUUID().toString();
 
-				// Insert placeholder marker in current message for code diff position
-				// This will be converted to HTML comment after markdown parsing
-				// Add newlines to ensure marker is on its own line for proper markdown parsing
-				String marker = "\n\nXMARKERXCODE_DIFF:" + codeDiffId + "XENDX\n\n";
-				if (this.stateManager.getCurrentAiMessage() != null) {
-					this.stateManager.getCurrentAiMessage().append(marker);
-					logger.debug("📌 Inserted code diff placeholder: {}", marker);
-				}
-
 				// Add inline code diff in the target message
 				final String finalTargetReplyTO = codeDiffTargetReplyTo;
 				final String finalCodeDiffId = codeDiffId;
 				final String finalFilePath = filePath;
 				final String finalModifiedCode = modifiedCode;
-				SwtUtils.invokeOnDisplayThread(() -> {
-					String codeDiffScript = String.format(
-						"addInlineCodeDiff('%s', '%s', '%s', '%s');",
-						finalTargetReplyTO + "_ai",
-						StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
-						StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
-						StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : "")
-					);
-					logger.debug("🔍 Executing code diff script: {}", codeDiffScript);
-					this.browser.execute(codeDiffScript);
-				}, this.browser);
+
+				if (USE_INCREMENTAL_RENDERING) {
+					// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String script = String.format(
+							"appendCodeDiffIncremental('%s', '%s', '%s', '%s');",
+							finalTargetReplyTO + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
+							StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
+							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : "")
+						);
+						logger.debug("🔍 Executing code diff incremental script: {}", script);
+						this.browser.execute(script);
+					}, this.browser);
+				} else {
+					// Legacy 모드: 마커 삽입
+					// Insert placeholder marker in current message for code diff position
+					// This will be converted to HTML comment after markdown parsing
+					// Add newlines to ensure marker is on its own line for proper markdown parsing
+					String marker = "\n\nXMARKERXCODE_DIFF:" + codeDiffId + "XENDX\n\n";
+					if (this.stateManager.getCurrentAiMessage() != null) {
+						this.stateManager.getCurrentAiMessage().append(marker);
+						logger.debug("📌 Inserted code diff placeholder: {}", marker);
+					}
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String codeDiffScript = String.format(
+							"addInlineCodeDiff('%s', '%s', '%s', '%s');",
+							finalTargetReplyTO + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
+							StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
+							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : "")
+						);
+						logger.debug("🔍 Executing code diff script: {}", codeDiffScript);
+						this.browser.execute(codeDiffScript);
+					}, this.browser);
+				}
 
 				// Store the code diff ID for later reference
 				String trackingKey = (codeDiffReplyTo != null ? codeDiffReplyTo + ":" : "") + codeDiffId;
-				codeDiffMessageIds.put(trackingKey, finalCodeDiffId + ":" + codeDiffTargetReplyTo);
+				codeDiffMessageIds.put(trackingKey, finalCodeDiffId + ":" + finalTargetReplyTO);
 				logger.debug("💾 Stored code diff tracking: {} -> {}", trackingKey, codeDiffMessageIds.get(trackingKey));
 
 				break;
@@ -2394,6 +2496,8 @@ public class ChatContentView implements
 		this.chatSessionId = id;
 		this.websocketManager.setChatSessionId(id);
 		this.isChatSessionReady = true;
+		
+		
 		
 	}
 

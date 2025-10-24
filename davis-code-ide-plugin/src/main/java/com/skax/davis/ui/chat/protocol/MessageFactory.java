@@ -158,10 +158,10 @@ public class MessageFactory {
 
             // Think 태그 감지 - THINKING_START/END ChatResponse 생성 및 상태 관리
             if (textMessage != null) {
-                if (textMessage.contains("<think>") || textMessage.contains("<thinking>")) {
+                if (textMessage.equals("<think>") || textMessage.equals("<thinking>")) {
                     isThinkingMode.set(true);
                     return new ChatResponse(ChatResponse.Type.THINKING_START, "");
-                } else if (textMessage.contains("</think>") || textMessage.contains("</thinking>")) {
+                } else if (textMessage.equals("</think>") || textMessage.equals("</thinking>")) {
                     isThinkingMode.set(false);
                     return new ChatResponse(ChatResponse.Type.THINKING_END, "");
                 }
@@ -172,6 +172,14 @@ public class MessageFactory {
                 return null;
             }
 
+            // 구문 내에 <think>...</think>, <thinking>...</thinking>이 포함되어 있으면 제거 처리
+            if(textMessage.length() > 15 && textMessage.indexOf("<think") > -1) {
+            	// (?s)는 DOTALL 모드로 .이 개행 문자도 매칭하도록 함
+            	textMessage = textMessage.replaceAll("(?s)<think>.*?</think>", "");
+            	textMessage = textMessage.replaceAll("(?s)<thinking>.*?</thinking>", "");
+            	textMessage = textMessage.trim(); // 앞뒤 공백 제거
+            }
+            
             return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
 
         } else if ("tool_call".equals(messageType)) {
