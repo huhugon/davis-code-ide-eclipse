@@ -2084,10 +2084,11 @@ public class ChatContentView implements
 						String historyListJson = JsonUtil.toJsonString(filteredSessionsData);
 
 						if (historyListJson != null) {
-							// Pass JSON object directly to JavaScript (no string escaping needed)
+							// Escape JSON string for JavaScript string literal
+							// JavaScript will receive it as a string and JSON.parse() it
 							String jsCall = String.format(
-								"loadChatHistoryReturn(JSON.stringify(%s));",
-								historyListJson
+								"loadChatHistoryReturn('%s');",
+								StringEscapeUtil.escapeJavaScript(historyListJson)
 							);
 
 							SwtUtils.invokeOnDisplayThread(() -> {

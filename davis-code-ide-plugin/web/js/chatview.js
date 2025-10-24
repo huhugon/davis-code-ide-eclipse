@@ -114,10 +114,18 @@ if (!Element.prototype.matches) {
     console.info('Global error handlers initialized');
 })();
 
+// Feature Flags
+var FEATURE_FLAGS = {
+    // Incremental message update: only update last incomplete text block
+    // true: New incremental update (optimized, less DOM redraw)
+    // false: Legacy full update (existing behavior)
+    INCREMENTAL_MESSAGE_UPDATE: false  // Default: false (legacy mode)
+};
+
 // Performance optimization variables
 var renderCodeTimeout = null;
 var scrollTimeout = null;
-var lastProcessedMessageElement = null;
+var lastProcessedMessageElement = null; // [DEPRECATED] No longer used - kept for backward compatibility
 
 // Message update debounce variables
 var messageUpdateTimers = {};
@@ -275,8 +283,7 @@ function setMessageHtml(messageId, messageHtml) {
         var messageElement = document.getElementById('message-' + messageId);
         if (messageElement) {
             messageElement.innerHTML = pendingMessageUpdates[messageId];
-            lastProcessedMessageElement = messageElement;
-            debouncedRenderCode();
+            renderCodeForElement(messageElement);
             smoothScrollToBottom();
         }
         delete messageUpdateTimers[messageId];
@@ -292,16 +299,35 @@ function appendMessageChunk(messageId, chunk) {
         var newContent = currentContent + chunk;
         messageElement.textContent = newContent;
 
-        // Store reference for incremental processing
-        lastProcessedMessageElement = messageElement;
-
-        // Debounced rendering to avoid excessive processing
-        debouncedRenderCode();
+        // Process code blocks immediately
+        renderCodeForElement(messageElement);
         debouncedScroll();
     }
 }
 
+/**
+ * Set feature flag (called from Java side)
+ */
+function setFeatureFlag(flagName, enabled) {
+    if (FEATURE_FLAGS.hasOwnProperty(flagName)) {
+        FEATURE_FLAGS[flagName] = enabled;
+        console.log('Feature flag set: ' + flagName + ' = ' + enabled);
+    }
+}
+
+/**
+ * Update message content - legacy entry point (for backward compatibility)
+ * In incremental mode, Java will call completeParagraph/updateLastParagraph directly
+ */
 function updateMessageContent(messageId, htmlContent) {
+    updateMessageContentLegacy(messageId, htmlContent);
+}
+
+/**
+ * Legacy full update implementation (original behavior)
+ * Updates entire message innerHTML - causes full DOM redraw
+ */
+function updateMessageContentLegacy(messageId, htmlContent) {
     var messageElement = document.getElementById('message-' + messageId);
     if (messageElement) {
         // Extract tool containers with their marker positions
@@ -352,11 +378,159 @@ function updateMessageContent(messageId, htmlContent) {
         // Replace agent task markers with actual agent task containers
         replaceAgentTaskMarkers(messageElement, agentTaskContainers);
 
-        console.debug('✅ Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
+        console.debug('✅ [Legacy] Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
 
-        lastProcessedMessageElement = messageElement;
-        debouncedRenderCode();
-        // Note: Scroll will be handled by renderCodeIncremental() after code highlighting completes
+        // Process code blocks immediately (no debounce)
+        renderCodeForElement(messageElement);
+        debouncedScroll();
+    }
+}
+
+/**
+ * Complete current paragraph (Incremental mode)
+ * Called when a paragraph boundary is detected (double newline, marker, etc.)
+ * Simply marks the current incomplete block as complete.
+ * The next updateLastParagraph() will create a new incomplete block automatically.
+ */
+function completeParagraph(messageId) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    console.debug('🔄 [Incremental] Complete paragraph for message:', messageId);
+
+    // Find current incomplete block
+    var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+
+    if (incompleteBlock) {
+        // Mark current block as complete (finalize it)
+        incompleteBlock.classList.remove('incomplete');
+        console.debug('✅ Paragraph completed, total blocks:', messageElement.querySelectorAll('.text-block').length);
+
+        // Process code blocks in the completed block immediately
+        renderCodeForElement(incompleteBlock);
+    }
+
+    debouncedScroll();
+}
+
+/**
+ * Update the last incomplete paragraph (Incremental mode)
+ * Called when streaming chunks within the same paragraph
+ * Markers (AGENT_TASK, TOOL, CODE_DIFF) are handled separately via append*Incremental functions
+ */
+function updateLastParagraph(messageId, paragraphHtml) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    console.debug('📝 [Incremental] Update last paragraph for message:', messageId);
+
+    // Find current incomplete block
+    var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+
+    if (incompleteBlock) {
+        // Update existing incomplete block
+        incompleteBlock.innerHTML = paragraphHtml;
+    } else {
+        // First paragraph - create new block
+        var newBlock = document.createElement('div');
+        newBlock.className = 'text-block incomplete';
+        newBlock.innerHTML = paragraphHtml;
+        messageElement.appendChild(newBlock);
+        incompleteBlock = newBlock;
+    }
+
+    // Process code blocks in the incomplete block immediately
+    renderCodeForElement(incompleteBlock);
+    debouncedScroll();
+}
+
+// ===================================================================
+// Incremental Mode: Direct Container Append (No Markers)
+// ===================================================================
+
+/**
+ * Append Agent Task container directly (Incremental mode)
+ */
+function appendAgentTaskIncremental(messageId, taskId, agentName, message, taskDescription, taskParamsJson) {
+    console.debug('🔧 [Incremental] Append AgentTask:', taskId);
+
+    // Complete current paragraph before adding container
+    completeParagraphSilent(messageId);
+
+    // Use existing addInlineAgentTask logic
+    addInlineAgentTask(messageId, taskId, agentName, message, taskDescription, taskParamsJson);
+}
+
+/**
+ * Update Agent Task result (Incremental mode)
+ */
+function updateAgentTaskIncremental(messageId, taskId, agentName, message, resultJson, success, error, duration) {
+    console.debug('🔧 [Incremental] Update AgentTask:', taskId);
+
+    // Use existing updateInlineAgentTask logic
+    updateInlineAgentTask(messageId, taskId, agentName, message, resultJson, success, error, duration);
+}
+
+/**
+ * Append Tool Start container directly (Incremental mode)
+ */
+function appendToolStartIncremental(messageId, toolCallId, toolName, query) {
+    console.debug('🔧 [Incremental] Append Tool Start:', toolCallId);
+
+    // Complete current paragraph before adding container
+    completeParagraphSilent(messageId);
+
+    // Use existing addInlineToolStart logic
+    addInlineToolStart(messageId, toolCallId, toolName, query);
+}
+
+/**
+ * Update Tool Result (Incremental mode)
+ */
+function updateToolResultIncremental(messageId, toolCallId, result, success) {
+    console.debug('🔧 [Incremental] Update Tool Result:', toolCallId);
+
+    // Use existing updateInlineToolResult logic
+    updateInlineToolResult(messageId, toolCallId, result, success);
+}
+
+/**
+ * Append Code Diff container directly (Incremental mode)
+ */
+function appendCodeDiffIncremental(messageId, codeDiffId, newContent, resourcePath) {
+    console.debug('🔧 [Incremental] Append Code Diff:', codeDiffId);
+
+    // Complete current paragraph before adding container
+    completeParagraphSilent(messageId);
+
+    // Use existing addInlineCodeDiff logic
+    addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath);
+}
+
+/**
+ * Complete current paragraph silently (without logging, for internal use)
+ */
+function completeParagraphSilent(messageId) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+    if (incompleteBlock) {
+        incompleteBlock.classList.remove('incomplete');
+    }
+}
+
+/**
+ * Highlight code blocks within a specific element
+ */
+function highlightCodeInBlock(blockElement) {
+    if (!blockElement) return;
+
+    var codeBlocks = blockElement.querySelectorAll('pre code');
+    if (codeBlocks.length > 0 && typeof Prism !== 'undefined') {
+        codeBlocks.forEach(function(codeBlock) {
+            Prism.highlightElement(codeBlock);
+        });
     }
 }
 
@@ -426,7 +600,41 @@ function replaceCodeDiffMarkers(messageElement, codeDiffContainers) {
 	debouncedScroll();
 }
 
-// Debounced render code function to prevent excessive calls
+/**
+ * Render code blocks for a specific element (incremental, immediate processing)
+ * @param {HTMLElement} element - The element to process (message or block)
+ */
+function renderCodeForElement(element) {
+    if (!element) return;
+
+    // 1. Apply syntax highlighting to code elements
+    var codeElements = element.querySelectorAll('pre code');
+    if (codeElements.length > 0 && typeof hljs !== 'undefined') {
+        Array.prototype.forEach.call(codeElements, function(codeEl) {
+            if (!codeEl.classList.contains('highlighted')) {
+                try {
+                    hljs.highlightBlock(codeEl);
+                    codeEl.classList.add('highlighted');
+                } catch (e) {
+                    console.warn('Highlight.js highlighting failed:', e.message);
+                    codeEl.classList.add('highlighted');
+                }
+            }
+        });
+    }
+
+    // 2. Add action buttons to pre elements
+    var preElements = element.querySelectorAll('pre');
+    Array.prototype.forEach.call(preElements, function(pre) {
+        // Skip if pre already has buttons or is inside code-diff
+        if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+            return;
+        }
+        addCodeActionButtons(pre);
+    });
+}
+
+// [DEPRECATED] Debounced render code function - use renderCodeForElement() instead
 function debouncedRenderCode() {
     if (renderCodeTimeout) {
         clearTimeout(renderCodeTimeout);
@@ -446,7 +654,8 @@ function debouncedScroll() {
     }, 100);
 }
 
-// Incremental code rendering - only process new/changed elements
+// [DEPRECATED] Incremental code rendering - use renderCodeForElement() instead
+// Kept for backward compatibility only
 function renderCodeIncremental() {
     if (lastProcessedMessageElement) {
         // Only highlight code within the last processed message
@@ -505,40 +714,50 @@ function renderCodeIncremental() {
     }
 }
 
-// Full code rendering for initial page load or full refresh
+// Full code rendering for initial page load or full refresh (history replay)
 function renderCode() {
-    // Apply Highlight.js v9.18.5 syntax highlighting (IE11 compatible - ES5 only)
-    if (typeof hljs !== 'undefined') {
-        try {
-            hljs.initHighlighting();
-        } catch (e) {
-            console.warn('Highlight.js initHighlighting failed:', e.message);
-        }
+    console.debug('🔄 Full code rendering started');
+
+    // 1. Apply syntax highlighting to all code elements
+    var allCodeElements = document.querySelectorAll('pre code');
+    if (typeof hljs !== 'undefined' && allCodeElements.length > 0) {
+        Array.prototype.forEach.call(allCodeElements, function(codeEl) {
+            // Force re-highlight by removing highlighted class
+            codeEl.classList.remove('highlighted');
+            try {
+                hljs.highlightBlock(codeEl);
+                codeEl.classList.add('highlighted');
+            } catch (e) {
+                console.warn('Highlight.js highlighting failed:', e.message);
+                codeEl.classList.add('highlighted');
+            }
+        });
     }
 
-    /* [DEPRECATED - IE11 비호환으로 Highlight.js v9.18.5로 교체]
-     * Prism.js: IE11 비호환 (최신 정규식 문법 사용)
-     * Highlight.js v10+: IE11 비호환 (ES6 문법: const, let, =>, class)
-     *
-    if (typeof Prism !== 'undefined') {
-        try {
-            Prism.highlightAll();
-        } catch (e) {
-            console.warn('Prism highlightAll failed (possibly IE11 regex issue):', e.message);
-        }
-    }
-    */
-
-    // Add code action buttons to all code blocks
-    // Exclude code-diff-code (inline code diff 내부 pre)
+    // 2. Add code action buttons to all code blocks (force recreation)
     var allPres = document.querySelectorAll('pre');
     Array.prototype.forEach.call(allPres, function(pre) {
-        // Skip if pre already has buttons or is inside code-diff
-        if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+        // Skip code-diff internal pre
+        if (pre.classList.contains('code-diff-code')) {
             return;
         }
+
+        // Remove existing buttons if any
+        var existingButtons = pre.querySelector('.codeBlockButtons');
+        if (existingButtons) {
+            var codeBlock = pre.closest('.codeBlock');
+            if (codeBlock && codeBlock.parentNode) {
+                // Extract pre from codeBlock wrapper
+                codeBlock.parentNode.insertBefore(pre, codeBlock);
+                codeBlock.parentNode.removeChild(codeBlock);
+            }
+        }
+
+        // Add buttons
         addCodeActionButtons(pre);
     });
+
+    console.debug('✅ Full code rendering completed:', allPres.length, 'code blocks processed');
 }
 
 // Extract button creation to reduce code duplication
@@ -2680,7 +2899,7 @@ function renderChatHistoryList(sessions) {
 
         return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
             '<div class="history-icon">💬</div>' +
-            '<div class="history-info" onclick="handleSessionClick(\'' + escapeHtml(sessionId) + '\', \'' + escapeHtml(sessionTitle) + '\')">' +
+            '<div class="history-info" onclick="handleSessionClick(\'' + escapeHtml(sessionId) + '\')">' +
                 '<div class="history-title">' + escapeHtml(sessionTitle) + '</div>' +
                 '<div class="history-date">' + dateStr + '</div>' +
             '</div>' +
@@ -2714,13 +2933,23 @@ function formatDate(date) {
     }
 }
 
-function handleSessionClick(sessionId, sessionTitle) {
-    console.info('Session clicked:', sessionId, sessionTitle);
+function handleSessionClick(sessionId) {
+    console.info('Session clicked:', sessionId);
+
+    // Get session title from the clicked element's HTML
+    var historyItem = document.getElementById('history-item-' + sessionId);
+    var sessionTitle = '새 채팅';
+    if (historyItem) {
+        var titleElement = historyItem.querySelector('.history-title');
+        if (titleElement) {
+            sessionTitle = titleElement.textContent;
+        }
+    }
 
     // Update subtitle with session title
     var subtitleElement = document.getElementById('subtitle');
     if (subtitleElement) {
-        subtitleElement.textContent = sessionTitle || '새 채팅';
+        subtitleElement.textContent = sessionTitle;
         console.debug('Subtitle updated to:', sessionTitle);
     }
 

@@ -290,6 +290,18 @@ body {
     max-width: 95%;
 }
 
+/* Text block wrapper for incremental updates */
+.text-block {
+    /* Transparent wrapper - no visual styling */
+    display: block;
+	border: 1px solid rgba(255, 193, 7, 0.5);
+}
+
+.text-block.incomplete {
+    /* Optional: visual indicator for streaming paragraph */
+    /* opacity: 0.95; */
+}
+
 .codeBlock {
     margin: 8px 0;
     position: relative;
