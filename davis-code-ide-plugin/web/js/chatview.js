@@ -214,7 +214,7 @@ function showConnectionFailedOverlay(message) {
         '<div class="overlay-actions">' +
             '<!--<button onclick="handleRetryConnection();" class="retry-btn">재연결</button>-->' +
             '<button onclick="hideConnectionFailedOverlay(); davisClearChat();" class="new-chat-btn">새 채팅 시작</button>' +
-            '<!--<button onclick="hideConnectionFailedOverlay(); davisOpenSettings();" class="settings-btn">설정</button>--><!-- TODO: linkact: 주석 해제 -->' +
+            '<!--<button onclick="hideConnectionFailedOverlay(); davisOpenSettings();" class="settings-btn">설정</button>-->' +
         '</div>' +
     '</div>';
 
@@ -1524,6 +1524,14 @@ document.addEventListener('DOMContentLoaded', function() {
     if (fileBtn) {
         fileBtn.onclick = function() {
             showResourcePopup(); // Show web-based resource management popup
+        };
+    }
+
+    // Add event listener for debug-dom button
+    var debugDomBtn = document.getElementById('debug-dom-btn');
+    if (debugDomBtn) {
+        debugDomBtn.onclick = function() {
+            debugPrintDomHtml();
         };
     }
 
@@ -3206,12 +3214,12 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 function debugDom(block) {
-	
+
 	// 4 debug
 	if(true) return;
-	
+
 	var html = block.innerHTML;//.substring(0, 200);
-	
+
 	if (block.innerHTML.length > 200) {
 	            html += '...';
     }
@@ -3220,4 +3228,49 @@ function debugDom(block) {
         textLength: block.textContent.length,
         preview: html
     });
+}
+
+/**
+ * Debug function to print entire DOM HTML structure
+ * Logs the complete HTML content of the chat messages container
+ */
+function debugPrintDomHtml() {
+    console.debug('========== [DEBUG] DOM HTML START ==========');
+
+    var content = document.getElementById('content');
+    if (content) {
+        var htmlContent = content.innerHTML;
+
+        console.debug('📋 [DEBUG] Content DOM:');
+        console.debug('Total length:', htmlContent.length);
+        console.debug('Total children:', content.children.length);
+        console.debug('');
+        console.debug('Full HTML:');
+        console.debug(htmlContent);
+        console.debug('');
+
+        // Also log message structure
+        var messages = content.querySelectorAll('.message');
+        console.debug('Total messages:', messages.length);
+
+        Array.prototype.forEach.call(messages, function(msg, idx) {
+            console.debug('  Message', idx + ':', msg.id, '- role:', msg.className);
+        });
+
+        // Log text-block structure
+        var textBlocks = content.querySelectorAll('.text-block');
+        console.debug('');
+        console.debug('Total text-blocks:', textBlocks.length);
+
+        Array.prototype.forEach.call(textBlocks, function(block, index) {
+            var status = block.classList.contains('complete') ? 'complete' : 'incomplete';
+            var parentMsg = block.closest('.message');
+            var msgId = parentMsg ? parentMsg.id : 'unknown';
+            console.debug('  Block', index + ':', status, '- parent:', msgId, '- length:', block.innerHTML.length);
+        });
+    } else {
+        console.error('content element not found');
+    }
+
+    console.debug('========== [DEBUG] DOM HTML END ==========');
 }
