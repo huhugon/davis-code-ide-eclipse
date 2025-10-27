@@ -114,6 +114,17 @@ if (!Element.prototype.matches) {
     console.info('Global error handlers initialized');
 })();
 
+// Prevent Ctrl + Mouse Wheel zoom
+(function() {
+    document.addEventListener('wheel', function(e) {
+        if (e.ctrlKey) {
+            e.preventDefault();
+        }
+    }, { passive: false });
+
+    console.info('Browser zoom prevention initialized');
+})();
+
 // Feature Flags
 var FEATURE_FLAGS = {
     // Incremental message update: only update last incomplete text block
@@ -409,12 +420,55 @@ function completeParagraph(messageId) {
         incompleteBlock.classList.add('complete');
         console.debug('✅ Paragraph completed, total blocks:', messageElement.querySelectorAll('.text-block').length);
 
+        // Log confirmed DOM content
+        
+		debugDom(incompleteBlock);
+
         // Process code blocks in the completed block immediately
         renderCodeForElement(incompleteBlock);
     }
 
     debouncedScroll();
 }
+
+/**
+ * Append a new complete paragraph to the message (Incremental mode - Code Block Split)
+ * Called when a code block ends with double newline (```\n\n), indicating a paragraph boundary
+ * This creates a new complete paragraph block, separate from the streaming paragraph updates
+ *
+ * @param {string} messageId - The message ID
+ * @param {string} paragraphHtml - The complete paragraph HTML content
+ */
+function appendNewParagraph(messageId, paragraphHtml) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    console.debug('📄 [Incremental] Append new complete paragraph for message:', messageId);
+
+    // Create a new complete paragraph block
+    var newParagraphBlock = document.createElement('div');
+    newParagraphBlock.className = 'text-block complete';
+    newParagraphBlock.innerHTML = paragraphHtml;
+
+    // Insert before the incomplete block if it exists, otherwise append to end
+    var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+    if (incompleteBlock) {
+        messageElement.insertBefore(newParagraphBlock, incompleteBlock);
+    } else {
+        messageElement.appendChild(newParagraphBlock);
+    }
+
+    console.debug('✅ New paragraph appended, total blocks:', messageElement.querySelectorAll('.text-block').length);
+
+    // Log confirmed DOM content
+	debugDom(newParagraphBlock);
+
+    // Process code blocks in the new paragraph immediately
+    renderCodeForElement(newParagraphBlock);
+
+    debouncedScroll();
+}
+
 
 /**
  * Update the last incomplete paragraph (Incremental mode)
@@ -3150,3 +3204,20 @@ document.addEventListener('DOMContentLoaded', function() {
         document.body.setAttribute('data-esc-handler', 'true');
     }
 });
+
+function debugDom(block) {
+	
+	// 4 debug
+	if(true) return;
+	
+	var html = block.innerHTML;//.substring(0, 200);
+	
+	if (block.innerHTML.length > 200) {
+	            html += '...';
+    }
+    console.debug('📌 [Confirmed] Paragraph DOM:', {
+        length: block.innerHTML.length,
+        textLength: block.textContent.length,
+        preview: html
+    });
+}

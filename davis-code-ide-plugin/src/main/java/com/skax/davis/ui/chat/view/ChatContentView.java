@@ -149,6 +149,10 @@ public class ChatContentView implements
 
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
+
+	// Paragraph-based rendering: 이미 렌더링된 단락 수 추적 (코드블록 종료 기반 분리)
+	private int lastRenderedParagraphCount = 0;
+
 	private static final long CANCEL_BUTTON_DELAY = 20000; // 20초 후 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
@@ -1615,6 +1619,7 @@ public class ChatContentView implements
 					appendAiMessage(streamReplyTo + "_ai", "");
 					this.lastUpdateTime = 0; // Reset update time for immediate first update
 					this.lastConfirmedPosition = 0; // Reset confirmed position for incremental rendering
+					this.lastRenderedParagraphCount = 0; // Reset paragraph count for paragraph-based rendering
 
 					// Store current streamId and replyTo for cancellation
 					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
@@ -1672,10 +1677,30 @@ public class ChatContentView implements
 							String fullMessage = this.stateManager.getCurrentAiMessage().toString();
 
 							if (USE_INCREMENTAL_RENDERING) {
-								// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱
-								String newText = fullMessage.substring(lastConfirmedPosition);
-								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+								// Paragraph-based incremental rendering
+								// 1. Parse markdown into paragraphs based on code block endings (```\n\n)
+								// 2. Render only new paragraphs incrementally
+								List<String> newParagraphsHtml = FlexmarkParser.getInstance()
+									.parseStreamingToHtmlWithParagraphs(fullMessage, lastRenderedParagraphCount);
+
+								// 3. Render each new paragraph
+								for (int i = 0; i < newParagraphsHtml.size(); i++) {
+									boolean isLast = (i == newParagraphsHtml.size() - 1);
+									String paragraphHtml = newParagraphsHtml.get(i);
+
+									if (isLast) {
+										// Last paragraph is still being streamed - update it
+										this.browser.execute("updateLastParagraph('"
+											+ this.stateManager.getCurrentReqId() + "_ai', '"
+											+ StringEscapeUtil.escapeJavaScript(paragraphHtml) + "');");
+									} else {
+										// New complete paragraph - append it
+										this.browser.execute("appendNewParagraph('"
+											+ this.stateManager.getCurrentReqId() + "_ai', '"
+											+ StringEscapeUtil.escapeJavaScript(paragraphHtml) + "');");
+										lastRenderedParagraphCount++;
+									}
+								}
 							} else {
 								// Legacy 모드: 전체 메시지 업데이트
 								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);

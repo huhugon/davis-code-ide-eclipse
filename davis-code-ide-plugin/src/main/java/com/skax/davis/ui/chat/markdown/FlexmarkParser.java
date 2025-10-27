@@ -1,6 +1,8 @@
 package com.skax.davis.ui.chat.markdown;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import com.vladsch.flexmark.ext.gfm.strikethrough.StrikethroughExtension;
@@ -208,5 +210,70 @@ public class FlexmarkParser {
                    .replace(">", "&gt;")
                    .replace("\"", "&quot;")
                    .replace("'", "&#39;");
+    }
+
+    /**
+     * 스트리밍 텍스트를 단락별로 파싱하여 HTML 리스트를 반환합니다.
+     *
+     * <p><strong>처리 순서:</strong>
+     * <ol>
+     *   <li>원본 마크다운 텍스트를 {@code ```\n\n} 패턴으로 분리 (ParagraphSplitter)</li>
+     *   <li>각 분리된 마크다운 단락을 HTML로 변환 (parseToHtml/parseStreamingToHtml)</li>
+     *   <li>변환된 HTML 리스트 반환</li>
+     * </ol>
+     *
+     * <p><strong>주의:</strong> 반드시 마크다운 상태에서 분리해야 합니다.
+     *
+     * <p><strong>증분 렌더링:</strong> {@code lastRenderedParagraphCount}를 사용하여
+     * 이미 렌더링된 단락은 건너뛰고 새로운 단락만 반환하여 성능 개선.
+     *
+     * @param markdownText 전체 누적 마크다운 텍스트 (HTML 아님!)
+     * @param lastRenderedParagraphCount 이미 렌더링된 단락 수
+     * @return 새로운 단락들의 HTML 리스트 (증분만 반환, null 아님)
+     */
+    public List<String> parseStreamingToHtmlWithParagraphs(
+        String markdownText,
+        int lastRenderedParagraphCount
+    ) {
+        if (markdownText == null || markdownText.trim().isEmpty()) {
+            logger.debug("Empty markdown text, returning empty list");
+            return new ArrayList<>();
+        }
+
+        logger.debug("Parsing streaming markdown with paragraphs: textLength={}, lastRenderedCount={}",
+            markdownText.length(), lastRenderedParagraphCount);
+
+        // 1. 마크다운 상태에서 단락 분리 (중요!)
+        ParagraphSplitter splitter = new ParagraphSplitter();
+        List<ParagraphSegment> segments = splitter.split(markdownText, true);
+
+        logger.debug("Split into {} paragraphs", segments.size());
+
+        // 2. 이미 렌더링된 단락 스킵
+        List<String> newHtmlParagraphs = new ArrayList<>();
+
+        for (int i = lastRenderedParagraphCount; i < segments.size(); i++) {
+            ParagraphSegment segment = segments.get(i);
+
+            logger.debug("Processing paragraph {}: isComplete={}, length={}",
+                i, segment.isComplete(), segment.getContent().length());
+
+            // 3. 각 마크다운 단락을 HTML로 변환
+            String markdownContent = segment.getContent();  // ← 여전히 마크다운
+            String htmlContent;
+
+            if (segment.isComplete()) {
+                // 완성된 단락: 전체 파싱
+                htmlContent = parseToHtml(markdownContent);
+            } else {
+                // 진행 중인 단락: 스트리밍 파싱 (불완전 코드블록 처리)
+                htmlContent = parseStreamingToHtml(markdownContent);
+            }
+
+            newHtmlParagraphs.add(htmlContent);
+        }
+
+        logger.debug("Returning {} new HTML paragraphs", newHtmlParagraphs.size());
+        return newHtmlParagraphs;
     }
 }
