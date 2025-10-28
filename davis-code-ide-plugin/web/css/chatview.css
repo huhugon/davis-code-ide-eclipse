@@ -613,23 +613,27 @@ table {
 
 table th,
 table td {
-    border: 1px solid #58a6ff;
+    border: 1px solid #6e7681;
     padding: 8px 12px;
     text-align: left;
 }
 
 table th {
-    background-color: #21262d;
-    color: #58a6ff;
+    background-color: #3d444d;
+    color: #e6edf3;
     font-weight: 600;
 }
 
-table tr:nth-child(even) {
-    background-color: rgba(45, 51, 59, 0.3);
+table tbody tr:nth-child(odd) {
+    background-color: rgba(30, 30, 30, 0.3);
 }
 
-table tr:hover {
-    background-color: rgba(88, 166, 255, 0.1);
+table tbody tr:nth-child(even) {
+    background-color: rgba(45, 51, 59, 0.6);
+}
+
+table tbody tr:hover {
+    background-color: rgba(110, 118, 129, 0.25);
 }
 
 /* Notify message styles */
