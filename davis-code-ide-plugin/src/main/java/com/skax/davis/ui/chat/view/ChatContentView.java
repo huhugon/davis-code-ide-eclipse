@@ -8,6 +8,8 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IWorkspaceRoot;
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IAdaptable;
 import org.eclipse.jdt.core.IJavaElement;
 import org.eclipse.jface.dialogs.MessageDialog;
@@ -531,8 +533,8 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Setup external link handler to open links in external browser.
-	 * Prevents internal browser navigation for http/https links.
+	 * Setup external link handler to open links in external browser and file paths in Eclipse editor.
+	 * Prevents internal browser navigation for http/https links and file paths.
 	 */
 	private void setupExternalLinkHandler() {
 		browser.addLocationListener(new LocationAdapter() {
@@ -560,12 +562,142 @@ public class ChatContentView implements
 							);
 						});
 					}
+					return;
 				}
-				// Allow internal navigation for non-http(s) URLs (about:blank, file://, etc.)
+
+				// Check if the URL is a file path (file:// URI, absolute path, or workspace path)
+				if (url != null && isFilePath(url)) {
+					// Prevent internal navigation
+					event.doit = false;
+
+					// Extract file path from URL
+					String filePath = extractFilePath(url);
+
+					// Try to open in Eclipse editor
+					Display.getDefault().asyncExec(() -> {
+						try {
+							openFileInEditor(filePath);
+						} catch (Exception e) {
+							logger.error("Failed to open file in editor: {}", filePath, e);
+							MessageDialog.openError(
+								browser.getShell(),
+								"File Open Error",
+								"Failed to open file in editor: " + filePath
+							);
+						}
+					});
+					return;
+				}
+
+				// Allow internal navigation for other URLs (about:blank, etc.)
 			}
 		});
 
-		logger.info("External link handler setup completed");
+		logger.info("External link and file path handler setup completed");
+	}
+
+	/**
+	 * Check if the URL is a file path.
+	 *
+	 * @param url the URL to check
+	 * @return true if it's a file path pattern
+	 */
+	private boolean isFilePath(String url) {
+		if (url == null || url.isEmpty()) {
+			return false;
+		}
+
+		// file:// URI
+		if (url.startsWith("file://") || url.startsWith("file:///")) {
+			return true;
+		}
+
+		// Windows absolute path (C:\..., D:\...)
+		if (url.matches("^[A-Za-z]:[\\\\/].*")) {
+			return true;
+		}
+
+		// Unix absolute path starting with /
+		// Exclude internal URLs like about:blank
+		if (url.startsWith("/") && !url.contains(":")) {
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Extract file path from URL or path string.
+	 * Handles file:// URIs and various path formats.
+	 *
+	 * @param url the URL or path string
+	 * @return the extracted file path
+	 */
+	private String extractFilePath(String url) {
+		if (url == null) {
+			return "";
+		}
+
+		// Handle file:// URI
+		if (url.startsWith("file:///")) {
+			url = url.substring(8); // Remove "file:///"
+			// On Windows, file:///C:/path becomes C:/path
+			// On Unix, file:///path becomes /path (which is correct)
+		} else if (url.startsWith("file://")) {
+			url = url.substring(7); // Remove "file://"
+		}
+
+		// Decode URL encoding (e.g., %20 -> space)
+		try {
+			url = java.net.URLDecoder.decode(url, "UTF-8");
+		} catch (Exception e) {
+			logger.warn("Failed to decode URL: {}", url);
+		}
+
+		// Normalize path separators
+		url = url.replace('\\', '/');
+
+		return url;
+	}
+
+	/**
+	 * Open a file in Eclipse editor.
+	 * Handles both absolute paths and workspace-relative paths.
+	 *
+	 * @param filePath the file path (absolute or workspace-relative)
+	 * @throws Exception if file cannot be opened
+	 */
+	private void openFileInEditor(String filePath) throws Exception {
+		if (filePath == null || filePath.isEmpty()) {
+			logger.warn("Empty file path provided");
+			return;
+		}
+
+		logger.debug("Attempting to open file in editor: {}", filePath);
+
+		IFile file = null;
+		IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
+
+		// Try to find file from absolute path
+		file = com.skax.davis.util.EclipseFileUtil.findFileFromAbsolutePath(filePath);
+
+		// If not found, try as workspace-relative path
+		if (file == null) {
+			IResource resource = root.findMember(filePath);
+			if (resource instanceof IFile) {
+				file = (IFile) resource;
+			}
+		}
+
+		// Open file in editor if found
+		if (file != null && file.exists()) {
+			IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+			IDE.openEditor(page, file);
+			logger.info("Successfully opened file in editor: {}", file.getFullPath());
+		} else {
+			logger.warn("File not found in workspace: {}", filePath);
+			throw new Exception("File not found in workspace: " + filePath);
+		}
 	}
 
 	private void updateLastSelectedFileFromEditor(IWorkbenchPart part) {
