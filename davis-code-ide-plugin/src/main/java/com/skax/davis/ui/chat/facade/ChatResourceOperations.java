@@ -1,5 +1,7 @@
 package com.skax.davis.ui.chat.facade;
 
+import org.eclipse.core.resources.IResource;
+
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 
 /**
@@ -37,4 +39,16 @@ public interface ChatResourceOperations {
 	 * Clears all resources.
 	 */
 	void clearAllResources();
+
+	/**
+	 * Adds a resource to the chat context.
+	 *
+	 * <p>This method is used by drag and drop handlers to add resources
+	 * that have been dropped onto the chat input area.</p>
+	 *
+	 * @param resource the resource to add
+	 * @return true if the resource was added, false if it was skipped (e.g., already exists)
+	 * @since 2.1.0
+	 */
+	boolean addResourceToChat(IResource resource);
 }

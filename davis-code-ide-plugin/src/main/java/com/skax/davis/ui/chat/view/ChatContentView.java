@@ -10,8 +10,6 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.core.runtime.IAdaptable;
-import org.eclipse.jdt.core.IJavaElement;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.util.LocalSelectionTransfer;
 import org.eclipse.jface.viewers.ISelection;
@@ -56,6 +54,9 @@ import org.eclipse.ui.part.ResourceTransfer;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.dnd.DropResult;
+import com.skax.davis.ui.chat.dnd.ITransferHandler;
+import com.skax.davis.ui.chat.dnd.TransferHandlerFactory;
 import com.skax.davis.ui.chat.facade.ChatBrowserOperations;
 import com.skax.davis.ui.chat.facade.ChatResourceOperations;
 import com.skax.davis.ui.chat.facade.ChatUIOperations;
@@ -1026,19 +1027,25 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Setup drag and drop support for input text area
+	 * Setup drag and drop support for input text area using Strategy Pattern.
+	 *
+	 * <p>This method creates a {@link TransferHandlerFactory} which manages
+	 * different transfer handlers for different types of dropped data.</p>
+	 *
+	 * <p>Refactored in v2.1.0 to use Strategy Pattern for better extensibility
+	 * and testability.</p>
+	 *
 	 * @param inputText the input text widget
 	 */
 	private void setupInputDropTarget(Text inputText) {
+		// Create transfer handler factory with this view as resource operations provider
+		TransferHandlerFactory handlerFactory = new TransferHandlerFactory(this);
+
 		// Create drop target with COPY operation
 		DropTarget dropTarget = new DropTarget(inputText, DND.DROP_COPY | DND.DROP_DEFAULT);
 
-		// Define transfer types (what can be dropped)
-		Transfer[] transfers = new Transfer[] {
-			LocalSelectionTransfer.getTransfer(),  // Eclipse explorer selections
-			ResourceTransfer.getInstance()          // Direct resource transfers
-		};
-		dropTarget.setTransfer(transfers);
+		// Set supported transfer types from factory
+		dropTarget.setTransfer(handlerFactory.getSupportedTransfers());
 
 		// Store original background color for visual feedback
 		final org.eclipse.swt.graphics.Color originalBackground = inputText.getBackground();
@@ -1046,7 +1053,7 @@ public class ChatContentView implements
 			Display.getCurrent(), 45, 51, 59  // Slightly lighter background (#2d333b)
 		);
 
-		// Add drop listener
+		// Add drop listener with strategy pattern delegation
 		dropTarget.addDropListener(new DropTargetAdapter() {
 			@Override
 			public void dragEnter(DropTargetEvent event) {
@@ -1082,13 +1089,29 @@ public class ChatContentView implements
 				// Restore original background
 				inputText.setBackground(originalBackground);
 
-				// Process dropped data
+				// Validate dropped data
 				if (event.data == null) {
 					event.detail = DND.DROP_NONE;
+					logger.warn("Drop event received with null data");
 					return;
 				}
 
-				processDroppedData(event.data);
+				// Delegate to appropriate handler using Strategy Pattern
+				handlerFactory.getHandler(event.currentDataType)
+					.ifPresentOrElse(
+						handler -> {
+							DropResult result = handler.handleTransfer(event.data);
+							if (result.hasProcessed()) {
+								logger.debug("Drop processed - Added: {}, Skipped: {}",
+									result.addedCount(), result.skippedCount());
+							}
+						},
+						() -> {
+							logger.warn("No handler found for transfer type: {}",
+								event.currentDataType.type);
+							event.detail = DND.DROP_NONE;
+						}
+					);
 			}
 
 			@Override
@@ -1106,122 +1129,15 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Process dropped data and add resources to chat
-	 * @param data the dropped data
-	 */
-	private void processDroppedData(Object data) {
-		int addedCount = 0;
-		int skippedCount = 0;
-
-		// Handle LocalSelectionTransfer (from Eclipse explorers)
-		if (data instanceof IStructuredSelection) {
-			IStructuredSelection selection = (IStructuredSelection) data;
-
-			for (Object element : selection.toArray()) {
-				IResource resource = extractResource(element);
-
-				if (resource != null && isResourceSupported(resource)) {
-					boolean added = addResourceToChat(resource);
-					if (added) {
-						addedCount++;
-					} else {
-						skippedCount++;
-					}
-				} else {
-					skippedCount++;
-				}
-			}
-		}
-		// Handle ResourceTransfer (direct resource array)
-		else if (data instanceof IResource[]) {
-			IResource[] resources = (IResource[]) data;
-
-			for (IResource resource : resources) {
-				if (resource != null && isResourceSupported(resource)) {
-					boolean added = addResourceToChat(resource);
-					if (added) {
-						addedCount++;
-					} else {
-						skippedCount++;
-					}
-				} else {
-					skippedCount++;
-				}
-			}
-		}
-
-		// Log summary
-		if (addedCount > 0 || skippedCount > 0) {
-			logger.debug("Drag & Drop summary - Added: {}, Skipped: {}", addedCount, skippedCount);
-		}
-	}
-
-	/**
-	 * Extract IResource from various object types
-	 * @param element the element to extract from
-	 * @return IResource or null
-	 */
-	private IResource extractResource(Object element) {
-		if (element == null) {
-			return null;
-		}
-
-		// Direct IResource
-		if (element instanceof IResource) {
-			return (IResource) element;
-		}
-
-		// IAdaptable (most Eclipse objects)
-		if (element instanceof IAdaptable) {
-			IAdaptable adaptable = (IAdaptable) element;
-
-			// Try to adapt to IResource
-			IResource resource = adaptable.getAdapter(IResource.class);
-			if (resource != null) {
-				return resource;
-			}
-
-			// Try to adapt to IJavaElement, then get resource
-			IJavaElement javaElement = adaptable.getAdapter(IJavaElement.class);
-			if (javaElement != null) {
-				try {
-					return javaElement.getCorrespondingResource();
-				} catch (Exception e) {
-					logger.warn("Failed to get resource from IJavaElement", e);
-				}
-			}
-		}
-
-		return null;
-	}
-
-	/**
-	 * Check if resource is supported (exclude projects)
-	 * Reuses logic from ResourceSelectionPropertyValidator
-	 * @param resource the resource to check
-	 * @return true if supported
-	 */
-	private boolean isResourceSupported(IResource resource) {
-		if (resource == null) {
-			return false;
-		}
-
-		// Exclude projects
-		if (resource instanceof IProject) {
-			return false;
-		}
-
-		// Files and folders are supported
-		return true;
-	}
-
-	/**
-	 * Add resource to chat target repository
-	 * Reuses logic from AddToChatResourceHandler
+	 * Add resource to chat target repository.
+	 *
+	 * <p>Reuses logic from AddToChatResourceHandler.</p>
+	 *
 	 * @param resource the resource to add
-	 * @return true if added, false if skipped
+	 * @return true if added, false if skipped (duplicate or error)
 	 */
-	private boolean addResourceToChat(IResource resource) {
+	@Override
+	public boolean addResourceToChat(IResource resource) {
 		try {
 			ChatTargetResourceItem item = createResourceItemFromResource(resource);
 			if (item != null) {
