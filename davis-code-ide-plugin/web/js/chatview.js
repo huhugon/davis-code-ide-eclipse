@@ -450,8 +450,18 @@ function appendNewParagraph(messageId, paragraphHtml) {
     newParagraphBlock.className = 'text-block complete';
     newParagraphBlock.innerHTML = paragraphHtml;
 
-    // Insert before the incomplete block if it exists, otherwise append to end
+    // Check if paragraph was already completed by completeParagraph (called from CODE_DIFF/AGENT_TASK/TOOL)
     var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+    var completeBlocks = messageElement.querySelectorAll('.text-block.complete');
+
+    // If 1 complete block exists and no incomplete: this paragraph was already completed
+    // Skip adding duplicate paragraph
+    if (completeBlocks.length === 1 && !incompleteBlock) {
+        console.debug('⏭️ Skipping duplicate paragraph (already completed by completeParagraph)');
+        return;
+    }
+
+    // Add the new complete block
     if (incompleteBlock) {
         messageElement.insertBefore(newParagraphBlock, incompleteBlock);
     } else {

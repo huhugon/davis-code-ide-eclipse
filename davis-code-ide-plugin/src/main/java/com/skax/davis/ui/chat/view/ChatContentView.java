@@ -1913,6 +1913,9 @@ public class ChatContentView implements
 						this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
 
 						SwtUtils.invokeOnDisplayThread(() -> {
+							// Complete current paragraph before adding tool
+							this.browser.execute("completeParagraph('" + finalTargetReplyTo + "_ai');");
+
 							String script = String.format(
 								"appendToolStartIncremental('%s', '%s', '%s', '%s');",
 								finalTargetReplyTo + "_ai",
@@ -2080,6 +2083,9 @@ public class ChatContentView implements
 					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
 
 					SwtUtils.invokeOnDisplayThread(() -> {
+						// Complete current paragraph before adding agent task
+						this.browser.execute("completeParagraph('" + finalTaskTargetReplyTo + "_ai');");
+
 						String script = String.format(
 							"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
 							finalTaskTargetReplyTo + "_ai",
@@ -2203,6 +2209,9 @@ public class ChatContentView implements
 					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
 
 					SwtUtils.invokeOnDisplayThread(() -> {
+						// Complete current paragraph before adding code diff
+						this.browser.execute("completeParagraph('" + finalTargetReplyTO + "_ai');");
+
 						String script = String.format(
 							"appendCodeDiffIncremental('%s', '%s', '%s', '%s');",
 							finalTargetReplyTO + "_ai",
