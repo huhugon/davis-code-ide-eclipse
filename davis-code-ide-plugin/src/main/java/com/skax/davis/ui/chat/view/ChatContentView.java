@@ -1629,7 +1629,7 @@ public class ChatContentView implements
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
 		switch (chatResponse.getType()) {
-			case ChatResponse.Type.CHAT_REQUEST:
+			case ChatResponse.Type.CHAT_REQUEST:	// history load 시에만 전달
 				setInputEnabled(false);
 				
 				String sessionReqChatId = chatResponse.getChatId();
@@ -1782,12 +1782,32 @@ public class ChatContentView implements
 						String finalMessage = this.stateManager.getCurrentAiMessage().toString();
 
 						if (USE_INCREMENTAL_RENDERING) {
-							// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
-							String newText = finalMessage.substring(lastConfirmedPosition);
-							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-							this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							// Incremental 모드: throttling으로 건너뛴 paragraph가 있을 수 있으므로 다시 파싱
+							List<String> remainingParagraphsHtml = FlexmarkParser.getInstance()
+								.parseStreamingToHtmlWithParagraphs(finalMessage, lastRenderedParagraphCount);
+
+							// 새로운 paragraph들을 렌더링
+							for (int i = 0; i < remainingParagraphsHtml.size(); i++) {
+								boolean isLast = (i == remainingParagraphsHtml.size() - 1);
+								String paragraphHtml = remainingParagraphsHtml.get(i);
+
+								if (isLast) {
+									// 마지막 paragraph 업데이트
+									this.browser.execute("updateLastParagraph('"
+										+ this.stateManager.getCurrentReqId() + "_ai', '"
+										+ StringEscapeUtil.escapeJavaScript(paragraphHtml) + "');");
+								} else {
+									// 완성된 paragraph 추가
+									this.browser.execute("appendNewParagraph('"
+										+ this.stateManager.getCurrentReqId() + "_ai', '"
+										+ StringEscapeUtil.escapeJavaScript(paragraphHtml) + "');");
+									lastRenderedParagraphCount++;
+								}
+							}
+
+							// 마지막 paragraph 확정
 							this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
-							this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
+							this.lastConfirmedPosition = finalMessage.length();
 						} else {
 							// Legacy 모드: 전체 최종 렌더링
 							String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
@@ -2228,7 +2248,9 @@ public class ChatContentView implements
 				String workspaceState = chatResponse.getState();
 				logger.info("🔍 workspace sync state : {}", workspaceState);
 				if(DavisPreferenceUtil.isUseServerSession()) {
-					if("ready".equals(workspaceState)) sendChatHistoryAdd();
+					if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
+						sendChatHistoryAdd();
+					}
 				}
 				break;
 				
@@ -2323,6 +2345,9 @@ public class ChatContentView implements
 	private void resetUIStateForReconnection() {
 		logger.debug("Resetting UI state for successful reconnection");
 
+		this.chatSessionId = "";
+		this.isChatSessionReady = false;
+		
 		// Reset message processing state
 		this.isProcessingMessage = false;
 
@@ -2569,9 +2594,6 @@ public class ChatContentView implements
 		this.chatSessionId = id;
 		this.websocketManager.setChatSessionId(id);
 		this.isChatSessionReady = true;
-		
-		
-		
 	}
 
 	// State Management (delegated to ChatStateManager since v2.0.0)
