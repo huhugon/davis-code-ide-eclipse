@@ -11,8 +11,12 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.jface.text.ITextSelection;
 import org.eclipse.jface.viewers.ISelection;
+import org.eclipse.jface.viewers.ISelectionChangedListener;
+import org.eclipse.jface.viewers.ISelectionProvider;
 import org.eclipse.jface.viewers.IStructuredSelection;
+import org.eclipse.jface.viewers.SelectionChangedEvent;
 import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.window.Window;
 import org.eclipse.jface.wizard.WizardDialog;
@@ -20,6 +24,8 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.LocationAdapter;
 import org.eclipse.swt.browser.LocationEvent;
+import org.eclipse.swt.browser.ProgressAdapter;
+import org.eclipse.swt.browser.ProgressEvent;
 import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.DND;
@@ -28,8 +34,18 @@ import org.eclipse.swt.dnd.DropTargetAdapter;
 import org.eclipse.swt.dnd.DropTargetEvent;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.events.ControlAdapter;
+import org.eclipse.swt.events.ControlEvent;
+import org.eclipse.swt.events.KeyEvent;
+import org.eclipse.swt.events.KeyListener;
+import org.eclipse.swt.events.MenuEvent;
+import org.eclipse.swt.events.MenuListener;
+import org.eclipse.swt.events.SelectionAdapter;
+import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.events.TraverseEvent;
 import org.eclipse.swt.events.TraverseListener;
+import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
@@ -166,7 +182,7 @@ public class ChatContentView implements
 	// Track current active editor and its selection listener
 	// volatile for thread-safe access from multiple threads (UI thread, dispose, etc.)
 	private volatile ITextEditor currentActiveEditor;
-	private volatile org.eclipse.jface.viewers.ISelectionChangedListener currentSelectionListener;
+	private volatile ISelectionChangedListener currentSelectionListener;
 
 	// Resource selection manager for tracking current selection
 	private ResourceSelectionManager resourceSelectionManager;
@@ -291,11 +307,11 @@ public class ChatContentView implements
 		this.browser = createBrowser(browserContainer);
 
 		// Add ControlListener to browserContainer for real-time resize synchronization
-		browserContainer.addControlListener(new org.eclipse.swt.events.ControlAdapter() {
+		browserContainer.addControlListener(new ControlAdapter() {
 			@Override
-			public void controlResized(org.eclipse.swt.events.ControlEvent e) {
+			public void controlResized(ControlEvent e) {
 				if (browser != null && !browser.isDisposed()) {
-					org.eclipse.swt.graphics.Rectangle bounds = browserContainer.getClientArea();
+					Rectangle bounds = browserContainer.getClientArea();
 					browser.setBounds(bounds);
 					browser.redraw();
 					//logger.debug("Browser resized via ControlListener: {}", bounds);
@@ -314,7 +330,7 @@ public class ChatContentView implements
 
 		// Create controls container
 		Composite controlsContainer = new Composite(this.sashForm, SWT.NONE);
-		controlsContainer.setBackground(new org.eclipse.swt.graphics.Color(Display.getDefault(), 45, 51, 59));
+		controlsContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));
 		GridLayout controlsLayout = new GridLayout(1, false);
 		controlsLayout.marginWidth = 5;
 		controlsLayout.marginHeight = 5;
@@ -461,9 +477,9 @@ public class ChatContentView implements
 	 */
 	private void setupBrowserRestrictions() {
 		// Method 1: Add key listener to catch keyboard shortcuts
-		browser.addKeyListener(new org.eclipse.swt.events.KeyListener() {
+		browser.addKeyListener(new KeyListener() {
 			@Override
-			public void keyPressed(org.eclipse.swt.events.KeyEvent e) {
+			public void keyPressed(KeyEvent e) {
 				// Block F5 (refresh), Ctrl+R (refresh), Ctrl+Shift+I (dev tools), etc.
 				if (e.keyCode == SWT.F5 ||
 					(e.stateMask == SWT.CTRL && e.keyCode == 'r') ||
@@ -480,7 +496,7 @@ public class ChatContentView implements
 			}
 
 			@Override
-			public void keyReleased(org.eclipse.swt.events.KeyEvent e) {
+			public void keyReleased(KeyEvent e) {
 				// Not needed for blocking
 			}
 		});
@@ -489,9 +505,9 @@ public class ChatContentView implements
 		// Right-click blocking will be handled by JavaScript injection in Method 3
 
 		// Method 3: Inject JavaScript to disable context menu and shortcuts
-		browser.addProgressListener(new org.eclipse.swt.browser.ProgressAdapter() {
+		browser.addProgressListener(new ProgressAdapter() {
 			@Override
-			public void completed(org.eclipse.swt.browser.ProgressEvent event) {
+			public void completed(ProgressEvent event) {
 				// Inject JavaScript to disable browser context menu and shortcuts
 
 				try {
@@ -513,9 +529,9 @@ public class ChatContentView implements
 	 */
 	private void setupBrowserInitJob() {
 		
-		browser.addProgressListener(new org.eclipse.swt.browser.ProgressAdapter() {
+		browser.addProgressListener(new ProgressAdapter() {
 			@Override
-			public void completed(org.eclipse.swt.browser.ProgressEvent event) {
+			public void completed(ProgressEvent event) {
 				try {
 					initViewAfterBrowserLoaded();
 				} catch (Exception ex) {
@@ -733,11 +749,11 @@ public class ChatContentView implements
 
 		// Register listener for new editor
 		try {
-			org.eclipse.jface.viewers.ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
+			ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
 			if (selectionProvider != null) {
-				currentSelectionListener = new org.eclipse.jface.viewers.ISelectionChangedListener() {
+				currentSelectionListener = new ISelectionChangedListener() {
 					@Override
-					public void selectionChanged(org.eclipse.jface.viewers.SelectionChangedEvent event) {
+					public void selectionChanged(SelectionChangedEvent event) {
 						// Update display when selection changes
 						updateActiveEditorDisplay(file, textEditor);
 						logger.debug("Selection changed in: {}", file.getName());
@@ -759,7 +775,7 @@ public class ChatContentView implements
 	private synchronized void removeSelectionListener() {
 		if (currentActiveEditor != null && currentSelectionListener != null) {
 			try {
-				org.eclipse.jface.viewers.ISelectionProvider selectionProvider =
+				ISelectionProvider selectionProvider =
 					currentActiveEditor.getSelectionProvider();
 				if (selectionProvider != null) {
 					selectionProvider.removeSelectionChangedListener(currentSelectionListener);
@@ -793,11 +809,11 @@ public class ChatContentView implements
 						String filePath = file.getFullPath().toString();
 
 						// Try to get selection info
-						org.eclipse.jface.text.ITextSelection selection = null;
+						ITextSelection selection = null;
 						try {
-							org.eclipse.jface.viewers.ISelection sel = textEditor.getSelectionProvider().getSelection();
-							if (sel instanceof org.eclipse.jface.text.ITextSelection) {
-								selection = (org.eclipse.jface.text.ITextSelection) sel;
+							ISelection sel = textEditor.getSelectionProvider().getSelection();
+							if (sel instanceof ITextSelection) {
+								selection = (ITextSelection) sel;
 							}
 						} catch (Exception e) {
 							// Selection not available
@@ -926,7 +942,7 @@ public class ChatContentView implements
 	private void createInputArea(Composite parent) {
 		// Create input container
 		Composite inputContainer = new Composite(parent, SWT.NONE);
-		inputContainer.setBackground(new org.eclipse.swt.graphics.Color(Display.getDefault(), 45, 51, 59));
+		inputContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));
 		GridLayout inputLayout = new GridLayout(2, false);
 		inputLayout.marginWidth = 0;
 		inputLayout.marginHeight = 0;
@@ -968,9 +984,9 @@ public class ChatContentView implements
 		inputText.setMenu(contextMenu);
 
 		// Add menu items when the menu is about to show
-		contextMenu.addMenuListener(new org.eclipse.swt.events.MenuListener() {
+		contextMenu.addMenuListener(new MenuListener() {
 			@Override
-			public void menuShown(org.eclipse.swt.events.MenuEvent e) {
+			public void menuShown(MenuEvent e) {
 				// Clear existing items
 				for (MenuItem item : contextMenu.getItems()) {
 					item.dispose();
@@ -1000,9 +1016,9 @@ public class ChatContentView implements
 						historyItem.setText(displayText);
 						historyItem.setToolTipText(message);
 
-						historyItem.addSelectionListener(new org.eclipse.swt.events.SelectionAdapter() {
+						historyItem.addSelectionListener(new SelectionAdapter() {
 							@Override
-							public void widgetSelected(org.eclipse.swt.events.SelectionEvent e) {
+							public void widgetSelected(SelectionEvent e) {
 								// Set the message in input area
 								inputText.setText(message);
 								inputText.setFocus();
@@ -1014,7 +1030,7 @@ public class ChatContentView implements
 			}
 
 			@Override
-			public void menuHidden(org.eclipse.swt.events.MenuEvent e) {
+			public void menuHidden(MenuEvent e) {
 				// No action needed
 			}
 		});
@@ -1042,8 +1058,8 @@ public class ChatContentView implements
 		dropTarget.setTransfer(handlerFactory.getSupportedTransfers());
 
 		// Store original background color for visual feedback
-		final org.eclipse.swt.graphics.Color originalBackground = inputText.getBackground();
-		final org.eclipse.swt.graphics.Color dropHighlight = new org.eclipse.swt.graphics.Color(
+		final Color originalBackground = inputText.getBackground();
+		final Color dropHighlight = new Color(
 			Display.getCurrent(), 45, 51, 59  // Slightly lighter background (#2d333b)
 		);
 
@@ -1405,7 +1421,7 @@ public class ChatContentView implements
 		// Force immediate layout update from parent down
 		if (this.composite != null && !this.composite.isDisposed()) {
 			// Get parent's client area to calculate proper size
-			org.eclipse.swt.graphics.Rectangle clientArea = this.composite.getClientArea();
+			Rectangle clientArea = this.composite.getClientArea();
 			logger.debug("Composite client area: {}", clientArea);
 
 			this.composite.layout(true, true);
@@ -1424,7 +1440,7 @@ public class ChatContentView implements
 		if (this.browser != null && !this.browser.isDisposed()) {
 			// Get parent's size to set browser size explicitly
 			if (this.browser.getParent() != null && !this.browser.getParent().isDisposed()) {
-				org.eclipse.swt.graphics.Rectangle parentBounds = this.browser.getParent().getClientArea();
+				Rectangle parentBounds = this.browser.getParent().getClientArea();
 				logger.debug("Parent client area: {}, Current browser bounds: {}",
 					parentBounds, this.browser.getBounds());
 
@@ -1451,7 +1467,7 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				// Second attempt to fix browser size
 				if (this.browser.getParent() != null && !this.browser.getParent().isDisposed()) {
-					org.eclipse.swt.graphics.Rectangle parentBounds = this.browser.getParent().getClientArea();
+					Rectangle parentBounds = this.browser.getParent().getClientArea();
 					this.browser.setBounds(parentBounds);
 				}
 				this.browser.redraw();
