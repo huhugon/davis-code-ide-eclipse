@@ -2164,7 +2164,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
             '</div>' +
         '</div>' +
         '<div class="code-diff-content" id="code-diff-content-' + codeDiffId + '">' +
-            '<div class="code-diff-resource">Resource: ' + escapeHtml(resourcePath) + '</div>' +
+            '<div class="code-diff-resource"><span style="color: #6e7681;">📄</span><span>' + escapeHtml(resourcePath) + '</span></div>' +
             '<div class="codeBlock">' +
                 '<div class="codeBlockButtons">' +
                     '<button onclick="event.stopPropagation(); davisCopyCodeById(\'' + codeDiffId + '\')">Copy</button>' +

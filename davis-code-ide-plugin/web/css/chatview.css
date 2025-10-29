@@ -1346,15 +1346,18 @@ table tbody tr:hover {
 }
 
 .code-diff-resource {
-    font-size: 12px;
-    color: #fde68a;
+    font-size: 11px;
+    color: #fbbf24;
     margin-bottom: 8px;
-    padding: 6px 8px;
-    background-color: rgba(251, 191, 36, 0.1);
-    border-radius: 4px;
-    border-left: 3px solid #fbbf24;
+    padding: 4px 8px;
+    background-color: transparent;
+    border-radius: 0;
+    border-left: none;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
     word-break: break-all;
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .code-diff-code {
