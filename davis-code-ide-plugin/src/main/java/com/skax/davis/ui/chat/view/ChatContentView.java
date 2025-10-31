@@ -166,7 +166,7 @@ public class ChatContentView implements
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
 
-	private static final long CANCEL_BUTTON_DELAY = 20000; // 20초 후 취소 버튼 표시
+	private static final long CANCEL_BUTTON_DELAY = 3000; // 20초 후 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
 	// (removed local messageHistory field)
