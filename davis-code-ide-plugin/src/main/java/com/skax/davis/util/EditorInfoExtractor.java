@@ -132,6 +132,8 @@ public class EditorInfoExtractor {
                     // 프로젝트 정보 설정
                     if (file.getProject() != null) {
                         info.activeEditor.project = file.getProject();
+                        // activeProject도 함께 설정
+                        info.activeProject = file.getProject().getName();
                     }
 
                     // 텍스트 선택 정보 추출
