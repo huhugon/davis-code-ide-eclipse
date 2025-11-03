@@ -129,7 +129,12 @@ public class CodeCompareEditorInput extends CompareEditorInput {
 		try {
 			// Add error handling for createContents to prevent handler conflicts
 			logger.debug("Creating compare editor contents for: {}", title);
-			return (Composite) super.createContents(parent);
+			Composite contents = (Composite) super.createContents(parent);
+
+			// Disable swap button after contents are created
+			disableSwapButton(contents);
+
+			return contents;
 		} catch (Exception e) {
 			logger.error("Error creating compare editor contents", e);
 			// Return a simple composite as fallback
@@ -368,6 +373,81 @@ public class CodeCompareEditorInput extends CompareEditorInput {
 				   getContainer().getClass().getSimpleName().toLowerCase().contains("editor");
 		} catch (Exception e) {
 			return false;
+		}
+	}
+
+	/**
+	 * Disables the "swap left and right view" button in the compare viewer toolbar.
+	 * This prevents users from swapping sides when left is editable and right is readonly.
+	 *
+	 * @param composite the root composite to search for toolbar buttons
+	 */
+	private void disableSwapButton(Composite composite) {
+		try {
+			// Use async exec to ensure UI is fully created
+			composite.getDisplay().asyncExec(() -> {
+				try {
+					findAndDisableSwapButton(composite);
+					logger.debug("Swap button disabled for: {}", title);
+
+					// Add listener to keep swap button disabled even after UI updates
+					addSwapButtonDisableListener(composite);
+				} catch (Exception e) {
+					logger.warn("Could not disable swap button: {}", e.getMessage());
+				}
+			});
+		} catch (Exception e) {
+			logger.warn("Error scheduling swap button disable: {}", e.getMessage());
+		}
+	}
+
+	/**
+	 * Adds a listener to continuously monitor and disable swap button.
+	 * This handles cases where Eclipse re-enables the button after toolbar updates.
+	 *
+	 * @param composite the root composite
+	 */
+	private void addSwapButtonDisableListener(Composite composite) {
+		// Add a timer to periodically check and disable swap button
+		final Runnable disableTask = new Runnable() {
+			@Override
+			public void run() {
+				if (!composite.isDisposed()) {
+					findAndDisableSwapButton(composite);
+					// Schedule next check in 300ms
+					composite.getDisplay().timerExec(300, this);
+				}
+			}
+		};
+
+		// Start the periodic check
+		composite.getDisplay().timerExec(300, disableTask);
+	}
+
+	/**
+	 * Recursively finds and disables swap buttons in the control tree.
+	 *
+	 * @param control the control to search
+	 */
+	private void findAndDisableSwapButton(org.eclipse.swt.widgets.Control control) {
+		if (control instanceof org.eclipse.swt.widgets.ToolBar) {
+			org.eclipse.swt.widgets.ToolBar toolbar = (org.eclipse.swt.widgets.ToolBar) control;
+			for (org.eclipse.swt.widgets.ToolItem item : toolbar.getItems()) {
+				// Check tooltip text or image to identify swap button
+				String tooltipText = item.getToolTipText();
+				if (tooltipText != null &&
+					(tooltipText.toLowerCase().contains("swap") ||
+					 tooltipText.toLowerCase().contains("exchange") ||
+					 tooltipText.toLowerCase().contains("switch"))) {
+					item.setEnabled(false);
+					logger.debug("Disabled swap button with tooltip: {}", tooltipText);
+				}
+			}
+		} else if (control instanceof Composite) {
+			Composite comp = (Composite) control;
+			for (org.eclipse.swt.widgets.Control child : comp.getChildren()) {
+				findAndDisableSwapButton(child);
+			}
 		}
 	}
 
