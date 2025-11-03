@@ -522,14 +522,14 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
             public void run() {
                 if (!composite.isDisposed()) {
                     findAndDisableSwapButton(composite);
-                    // Schedule next check in 300ms
-                    composite.getDisplay().timerExec(300, this);
+                    // Schedule next check in 100ms
+                    composite.getDisplay().timerExec(100, this);
                 }
             }
         };
 
         // Start the periodic check
-        composite.getDisplay().timerExec(300, disableTask);
+        composite.getDisplay().timerExec(100, disableTask);
     }
 
     /**
