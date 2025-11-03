@@ -142,12 +142,14 @@ public class EditorInfoExtractor {
                         ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
                         if (selectionProvider != null && selectionProvider.getSelection() instanceof ITextSelection) {
                             ITextSelection textSelection = (ITextSelection) selectionProvider.getSelection();
-                            info.activeEditor.selection = new Selection(
-                                //textSelection.getOffset(),
-                                //textSelection.getOffset() + textSelection.getLength()
-                            	textSelection.getStartLine()+1,
-                                textSelection.getEndLine()+1
-                            );
+
+                            // 실제 선택이 있을 때만 Selection 객체 생성
+                            if (textSelection.getLength() > 0) {
+                                info.activeEditor.selection = new Selection(
+                                    textSelection.getStartLine()+1,
+                                    textSelection.getEndLine()+1
+                                );
+                            }
                         }
                     }
                 }
