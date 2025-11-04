@@ -1527,6 +1527,9 @@ public class ChatContentView implements
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (this.browser != null && !this.browser.isDisposed()) {
 					this.browser.execute("setHistoryButtonVisible(true);");
+					// 현재 연결 상태에 맞게 enabled 설정
+					boolean isConnected = websocketManager != null && websocketManager.isConnected();
+					this.browser.execute("setSendButtonEnabled(" + isConnected + ");");
 				}
 			}, this.browser);
 		}
@@ -2389,7 +2392,17 @@ public class ChatContentView implements
 		// Enable/disable input based on connection status
 		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
 		if (!isProcessingMessage) {
-			if(!DavisPreferenceUtil.isUseServerSession()) setInputEnabled(isConnected);
+			if(!DavisPreferenceUtil.isUseServerSession()) {
+				setInputEnabled(isConnected);
+			} else {
+				// 서버 세션 사용 시에도 버튼들(Send, NewChat, History)은 연결 상태에 맞게 업데이트
+				SwtUtils.invokeOnDisplayThread(() -> {
+					if (this.browser != null && !this.browser.isDisposed()) {
+						this.browser.execute("setSendButtonEnabled(" + isConnected + ");");
+						logger.debug("Buttons enabled: {} due to connection status change (server session mode)", isConnected);
+					}
+				}, this.browser);
+			}
 			logger.debug("Input enabled: {} due to connection status change", isConnected);
 		} else {
 			logger.debug("Skipping input status change during message processing. Connected: {}", isConnected);
