@@ -24,6 +24,7 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.ui.PlatformUI;
 
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
+import com.skax.davis.ui.diff.editor.SwapButtonDisablerPropertyBased;
 import com.skax.davis.ui.diff.model.CompareItem;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -43,6 +44,7 @@ public class CodeCompareEditorInput extends CompareEditorInput {
 	private ITypedElement right;
 	private String title;
 	private final String uniqueId = UUID.randomUUID().toString(); // Unique ID for each instance
+	private SwapButtonDisablerPropertyBased swapButtonDisabler; // Event-driven swap button disabler
 
 	/**
 	 * Creates a unique CompareConfiguration to avoid handler conflicts.
@@ -378,76 +380,26 @@ public class CodeCompareEditorInput extends CompareEditorInput {
 
 	/**
 	 * Disables the "swap left and right view" button in the compare viewer toolbar.
-	 * This prevents users from swapping sides when left is editable and right is readonly.
+	 * Uses event-driven approach via CompareConfiguration property change listener.
 	 *
-	 * @param composite the root composite to search for toolbar buttons
+	 * <p>This method replaces the old polling-based approach (100ms timer) with an
+	 * event-driven solution that responds to CompareConfiguration property changes.</p>
+	 *
+	 * @param composite the root composite containing the compare viewer
 	 */
 	private void disableSwapButton(Composite composite) {
 		try {
-			// Use async exec to ensure UI is fully created
 			composite.getDisplay().asyncExec(() -> {
 				try {
-					findAndDisableSwapButton(composite);
-					logger.debug("Swap button disabled for: {}", title);
-
-					// Add listener to keep swap button disabled even after UI updates
-					addSwapButtonDisableListener(composite);
+					CompareConfiguration config = getCompareConfiguration();
+					swapButtonDisabler = new SwapButtonDisablerPropertyBased(composite, config);
+					logger.debug("Swap button disabler initialized for: {}", title);
 				} catch (Exception e) {
-					logger.warn("Could not disable swap button: {}", e.getMessage());
+					logger.warn("Could not initialize swap button disabler: {}", e.getMessage());
 				}
 			});
 		} catch (Exception e) {
 			logger.warn("Error scheduling swap button disable: {}", e.getMessage());
-		}
-	}
-
-	/**
-	 * Adds a listener to continuously monitor and disable swap button.
-	 * This handles cases where Eclipse re-enables the button after toolbar updates.
-	 *
-	 * @param composite the root composite
-	 */
-	private void addSwapButtonDisableListener(Composite composite) {
-		// Add a timer to periodically check and disable swap button
-		final Runnable disableTask = new Runnable() {
-			@Override
-			public void run() {
-				if (!composite.isDisposed()) {
-					findAndDisableSwapButton(composite);
-					// Schedule next check in 100ms
-					composite.getDisplay().timerExec(100, this);
-				}
-			}
-		};
-
-		// Start the periodic check
-		composite.getDisplay().timerExec(100, disableTask);
-	}
-
-	/**
-	 * Recursively finds and disables swap buttons in the control tree.
-	 *
-	 * @param control the control to search
-	 */
-	private void findAndDisableSwapButton(org.eclipse.swt.widgets.Control control) {
-		if (control instanceof org.eclipse.swt.widgets.ToolBar) {
-			org.eclipse.swt.widgets.ToolBar toolbar = (org.eclipse.swt.widgets.ToolBar) control;
-			for (org.eclipse.swt.widgets.ToolItem item : toolbar.getItems()) {
-				// Check tooltip text or image to identify swap button
-				String tooltipText = item.getToolTipText();
-				if (tooltipText != null &&
-					(tooltipText.toLowerCase().contains("swap") ||
-					 tooltipText.toLowerCase().contains("exchange") ||
-					 tooltipText.toLowerCase().contains("switch"))) {
-					item.setEnabled(false);
-					logger.debug("Disabled swap button with tooltip: {}", tooltipText);
-				}
-			}
-		} else if (control instanceof Composite) {
-			Composite comp = (Composite) control;
-			for (org.eclipse.swt.widgets.Control child : comp.getChildren()) {
-				findAndDisableSwapButton(child);
-			}
 		}
 	}
 
