@@ -65,6 +65,10 @@ public class FlexmarkParser {
                 StrikethroughExtension.create()
         ));
 
+        // Enable emphasis processing (bold, italic) explicitly
+        options.set(Parser.STRONG_WRAPS_EMPHASIS, true);
+        options.set(Parser.PARSE_INNER_HTML_COMMENTS, false);
+
         // Table configuration
         options.set(TablesExtension.COLUMN_SPANS, false);
         options.set(TablesExtension.APPEND_MISSING_COLUMNS, true);
@@ -90,8 +94,10 @@ public class FlexmarkParser {
         }
 
         try {
+            //logger.debug("Parsing markdown: " + markdownText);
             Document document = parser.parse(markdownText);
             String html = renderer.render(document);
+            //logger.debug("Rendered HTML: " + html);
 
             // Apply code block styling for consistency with existing UI
             html = html.replace("<pre><code class=\"language-", "<div class=\"codeBlock\"><pre><code class=\"language-");
