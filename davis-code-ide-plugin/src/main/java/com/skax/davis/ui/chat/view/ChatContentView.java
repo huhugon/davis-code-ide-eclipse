@@ -968,16 +968,35 @@ public class ChatContentView implements
 		// Add recent req msg context menu
 		createRecentRequestMessageMenu(this.inputArea);
 
-		// Add key listener for Enter to send
-		this.inputArea.addTraverseListener(new TraverseListener() {
+		// Add KeyListener to handle Enter key
+		// - Plain Enter: send message
+		// - Shift+Enter, Ctrl+Enter: allow newline for multiline input
+		this.inputArea.addKeyListener(new KeyListener() {
 			@Override
-			public void keyTraversed(TraverseEvent e) {
-				if (e.detail == SWT.TRAVERSE_RETURN && (e.stateMask & SWT.MODIFIER_MASK) == 0) {
+			public void keyPressed(KeyEvent e) {
+				// Check if Enter key is pressed
+				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF) {
+					// Allow newline if any modifier key is pressed
+					if ((e.stateMask & (SWT.SHIFT | SWT.CTRL | SWT.ALT)) != 0) {
+						// Shift+Enter, Ctrl+Enter, Alt+Enter: allow newline (do nothing)
+						return;
+					}
+
+					// Plain Enter: prevent default behavior and send message
+					e.doit = false;
+
 					String text = inputArea.getText().trim();
 					if (!text.isEmpty() && ChatContentView.this.stateManager.isInputEnabled()) {
+						// Clear input and send message
+						inputArea.setText("");
 						handleSendMessage(text);
 					}
 				}
+			}
+
+			@Override
+			public void keyReleased(KeyEvent e) {
+				// Not used
 			}
 		});
 
