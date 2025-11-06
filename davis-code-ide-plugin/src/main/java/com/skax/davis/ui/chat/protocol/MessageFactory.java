@@ -2,10 +2,8 @@ package com.skax.davis.ui.chat.protocol;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
@@ -58,7 +56,7 @@ public class MessageFactory {
 
         switch (messageType) {
             case "chat/chat_request":
-                // 사용자 메시지 복원용
+                // 사용자 request 메시지 history 복원용
                 response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
                 response.setChatId(message.getChatId());
                 break;
@@ -75,7 +73,12 @@ public class MessageFactory {
             case "chat_history/error":
             case "workspace/error":
             case "system/error":
+            case "auth/error":
                 response = convertError(message);
+                break;
+            case "auth/auth_state":
+            case "auth/auth_request":
+                response = convertAuthResponse(message);
                 break;
             case "system/connected":
             case "system/disconnected":
@@ -89,6 +92,7 @@ public class MessageFactory {
             case "chat_history/chat_history_remove":
            		response = convertHistoryData(message);
             	break;
+            case "auth/ack":
             case "workspace/ack":
             case "chat/ack":
             case "chat_history/ack":
@@ -130,7 +134,7 @@ public class MessageFactory {
     }
     
     private static ChatResponse convertHistoryData(WebSocketMessage message) {
-        
+
         if(ChatResponse.Type.CHAT_HISTORY_LIST.equals(message.getAction())) {
         	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
         	response.setData(message.getData());
@@ -148,8 +152,23 @@ public class MessageFactory {
             return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of history data");
         }
     }
-    
-    	
+
+    /**
+     * Convert authentication response message to ChatResponse
+     */
+    private static ChatResponse convertAuthResponse(WebSocketMessage message) {
+        if(ChatResponse.Type.AUTH_STATE.equals(message.getAction()) ||
+           ChatResponse.Type.AUTH_REQUEST.equals(message.getAction())) {
+            ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+            response.setState(message.getDataString("state"));
+            response.setData(message.getData());
+            return response;
+        } else {
+            return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of auth response");
+        }
+    }
+
+
     private static ChatResponse convertStreamChunk(WebSocketMessage message) {
         String messageType = message.getDataString("messageType");
 
@@ -360,7 +379,7 @@ public class MessageFactory {
      */
     public static WebSocketMessage createChatHistoryLoad(String chatSessionId) {
     	Map<String, Object> data = new HashMap<>() {{
-    		put("chat_id", chatSessionId);	
+    		put("chat_id", chatSessionId);
     	}};
         return WebSocketMessage.builder()
                 .kind(MessageKind.CHAT_HISTORY)
@@ -369,8 +388,41 @@ public class MessageFactory {
                 .data(data)
                 .build();
     }
-    
-    
+
+    /**
+     * Create auth state check request message
+     */
+    public static WebSocketMessage createAuthState() {
+        return WebSocketMessage.builder()
+                .kind(MessageKind.AUTH)
+                .action(ChatAction.AUTH_STATE)
+                .reqId(PluginUniqueId.createReqId())
+                .build();
+    }
+
+    /**
+     * Create auth request message with API key
+     *
+     * @param apiKey API key for authentication
+     * @return WebSocketMessage for auth request
+     */
+    public static WebSocketMessage createAuthRequest(String apiKey) {
+        Map<String, Object> credentials = new HashMap<>();
+        credentials.put("apiKey", apiKey);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("type", "api_key");
+        data.put("credentials", credentials);
+
+        return WebSocketMessage.builder()
+                .kind(MessageKind.AUTH)
+                .action(ChatAction.AUTH_REQUEST)
+                .reqId(PluginUniqueId.createReqId())
+                .data(data)
+                .build();
+    }
+
+
     // Exception classes
     public static class MessageParseException extends RuntimeException {
 		public MessageParseException(String message, Throwable cause) {

@@ -6,7 +6,6 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
-import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;

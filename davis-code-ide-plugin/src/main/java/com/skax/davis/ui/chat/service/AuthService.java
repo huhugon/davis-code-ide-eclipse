@@ -3,11 +3,9 @@ package com.skax.davis.ui.chat.service;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 
+import com.skax.davis.ui.listener.AuthStatusListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
-
-import com.skax.davis.ui.DavisCodeUI;
-import com.skax.davis.ui.listener.AuthStatusListener;
 
 public class AuthService {
 

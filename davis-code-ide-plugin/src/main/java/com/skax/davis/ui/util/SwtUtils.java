@@ -96,7 +96,7 @@ public class SwtUtils {
 	}
 
 	public static @Nullable IEditorPart getActiveEditorPart() {
-		AtomicReference<IEditorPart> ref = new AtomicReference();
+		AtomicReference<IEditorPart> ref = new AtomicReference<>();
 		invokeOnDisplayThread(() -> {
 			IWorkbenchPage page = UiUtils.getActivePage();
 			if (page != null) {
@@ -120,7 +120,7 @@ public class SwtUtils {
 	}
 
 	public static boolean isEditable(ITextViewer textViewer) {
-		AtomicReference<Boolean> ref = new AtomicReference(false);
+		AtomicReference<Boolean> ref = new AtomicReference<>(false);
 		invokeOnDisplayThread(() -> {
 			if (textViewer != null) {
 				ref.set(textViewer.isEditable());
@@ -160,7 +160,7 @@ public class SwtUtils {
 
 	public static boolean isWidgetOffsetOutOfTextEditorVisibleRange(ITextViewer textViewer, int widgetOffset) {
 		StyledText styledText = textViewer.getTextWidget();
-		AtomicReference<Boolean> ref = new AtomicReference();
+		AtomicReference<Boolean> ref = new AtomicReference<>();
 		invokeOnDisplayThread(() -> {
 			try {
 				int lineNumber = styledText.getLineAtOffset(widgetOffset);

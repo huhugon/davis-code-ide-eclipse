@@ -78,10 +78,17 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		// Server session 사용 여부 체크박스
 		addField(new BooleanFieldEditor(
-				DavisPreferenceConstants.USE_SERVER_SESSION,
-				"채팅 히스토리 목록/재연결 기능 (채팅 히스토리 관리 기능이 적용된 Runtime버전 필요)",
+				DavisPreferenceConstants.TMP_USE_SERVER_SESSION,
+				"[임시] 채팅 히스토리 목록/재연결 기능 (채팅 히스토리 관리 기능이 적용된 Runtime버전 필요)",
 				getFieldEditorParent()));
 
+		// Server session 사용 여부 체크박스
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.TMP_USE_API_KEY,
+				"[임시] API KEY 사용 (Auth 적용된 Runtime버전 필요)",
+				getFieldEditorParent()));
+		
+		
 		/*
 
 		// 서버 URL 필드

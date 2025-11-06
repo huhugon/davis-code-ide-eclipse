@@ -11,6 +11,7 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.jface.text.ITextSelection;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.ISelectionChangedListener;
@@ -65,6 +66,7 @@ import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.part.FileEditorInput;
+import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
@@ -86,7 +88,6 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
-import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -144,11 +145,6 @@ public class ChatContentView implements
 	 */
 	private static final boolean USE_NEW_CLASS_WIZARD = true;
 
-	
-	
-	private static final boolean USE_SERVER_AUTH = true;
-	
-	
 	// Browser-based components
 	private Browser browser = null;
 	private Text inputArea = null;
@@ -1527,7 +1523,7 @@ public class ChatContentView implements
 	 ************************************************************************************/
 	
 	private void initCommAfterConnected() {
-		
+
 		/***************************************************
 		 * 초기 전송 정보 (NEW SPEC)
 		 ***************************************************/
@@ -1535,7 +1531,8 @@ public class ChatContentView implements
 		// server workspace-sync, history-add 후에 input activate
 		if(DavisPreferenceUtil.isUseServerSession()) {
 			setInputEnabled(false);
-			// 서버 세션을 사용하지 않을 때는 history 버튼 보이기
+
+			// 서버 세션을 사용할 때는 history 버튼 보이기
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (this.browser != null && !this.browser.isDisposed()) {
 					this.browser.execute("setHistoryButtonVisible(true);");
@@ -1545,14 +1542,17 @@ public class ChatContentView implements
 				}
 			}, this.browser);
 		}
-		
-		// Workspace sync
-		String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
-		logger.info("Sent workspace sync with reqId: {}", workspaceSyncReqId);
 
-		
+		if(DavisPreferenceUtil.isTmpUseApiKey()) {
+			// 인증 흐름 시작
+			String authStateReqId = this.websocketManager.sendAuthState();
+			logger.info("Sent auth_state request, reqId: {}", authStateReqId);
+			return; // workspace_sync는 인증 후 진행
+		} else {
+			String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
+			logger.info("Sent workspace sync with reqId: {}", workspaceSyncReqId);
+		}
 	}
-	
 	
 	private void viewConnectionStatus() {
 		viewConnectionStatus(0); // 재시도 카운트 0부터 시작
@@ -1873,6 +1873,11 @@ public class ChatContentView implements
 					appendNotifyMessage(NotifyMessage.Type.ERROR, errorTitle, displayMessage);
 				}
 
+				// auth error
+				if("UNAUTHORIZED".equals(errorCode)) {
+					showAuthFailureAndDisconnect(errorMessage);
+				}
+				
 				// Reset update time tracking
 				lastUpdateTime = 0;
 				break;
@@ -2269,12 +2274,7 @@ public class ChatContentView implements
 				logger.info("🔍 workspace sync state : {}", workspaceState);
 				if(DavisPreferenceUtil.isUseServerSession()) {
 					if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
-						
-						if(USE_SERVER_AUTH) {
-							// 인증 적용 후. AUTH_STATE 호출 필요
-						} else {
-							sendChatHistoryAdd();
-						}
+						sendChatHistoryAdd();
 					}
 				}
 				break;
@@ -2359,6 +2359,14 @@ public class ChatContentView implements
 				if("ready".equals(chatRemoveState)) {
 					// TODO : remove popup chat list...  --> call할때 지우고 시작함.
 				}
+				break;
+
+			case ChatResponse.Type.AUTH_STATE:
+				handleAuthState(chatResponse);
+				break;
+
+			case ChatResponse.Type.AUTH_REQUEST:
+				handleAuthRequest(chatResponse);
 				break;
 
 		}
@@ -3146,6 +3154,130 @@ public class ChatContentView implements
 		}
 
 		return null;
+	}
+
+	/**
+	 * Handle auth_state response from server
+	 *
+	 * @param response auth_state response containing authentication status
+	 */
+	private void handleAuthState(ChatResponse response) {
+		String state = response.getState();
+		logger.info("🔐 Auth state received: {}", state);
+
+		if ("valid".equals(state)) {
+			// 인증 완료 -> workspace_sync 진행
+			logger.info("Authentication already valid, proceeding to workspace sync");
+			proceedAfterAuth();
+		} else {
+			// 인증 필요 -> auth_request 전송
+			logger.info("Auth required, sending auth_request");
+			String apiKey = DavisPreferenceUtil.getApiKey();
+			String authRequestReqId = this.websocketManager.sendAuthRequest(apiKey);
+			logger.info("Sent auth_request, reqId: {}", authRequestReqId);
+		}
+	}
+
+	/**
+	 * Handle auth_request response from server
+	 *
+	 * @param response auth_request response containing authentication result
+	 */
+	private void handleAuthRequest(ChatResponse response) {
+		String state = response.getState();
+		String message = response.getMessage();
+		logger.info("🔐 Auth request result: {}", state);
+
+		if ("valid".equals(state)) {
+			// 인증 성공 -> workspace_sync 진행
+			logger.info("Authentication successful, proceeding to workspace sync");
+			proceedAfterAuth();
+		} else {
+			// 인증 실패 -> 사용자 알림 후 연결 종료
+			logger.warn("Authentication failed: {}", message);
+			showAuthFailureAndDisconnect(message);
+		}
+	}
+
+	/**
+	 * Proceed to workspace sync after successful authentication
+	 */
+	private void proceedAfterAuth() {
+		logger.info("🔓 Authentication successful, proceeding to workspace sync");
+
+		// History 버튼 보이기
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("setHistoryButtonVisible(true);");
+				logger.debug("History button set to visible after auth");
+			}
+		}, this.browser);
+
+		// Workspace sync 진행
+		String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
+		logger.info("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
+	}
+
+	/**
+	 * Show authentication failure dialog and disconnect
+	 *
+	 * @param message failure message from server
+	 */
+	private void showAuthFailureAndDisconnect(String message) {
+		Display.getDefault().asyncExec(() -> {
+			org.eclipse.swt.graphics.Image dialogImage = null;
+			try {
+				String dialogMessage = message != null ? message : "API Key 인증에 실패했습니다.\n설정에서 올바른 API Key를 입력해주세요.";
+
+				// Load DAVIS Code icon for dialog title
+				ImageDescriptor imageDescriptor = AbstractUIPlugin.imageDescriptorFromPlugin(
+						DavisCodeUI.PLUGIN_ID,
+						"icons/chat/icon_logo_daviscode.png"
+					);
+				if (imageDescriptor != null) {
+					dialogImage = imageDescriptor.createImage();
+				}
+
+				MessageDialog dialog = new MessageDialog(
+					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+					"Authentication Failed",
+					dialogImage,
+					dialogMessage,
+					MessageDialog.ERROR,
+					new String[] {"Open Settings", "Close"},
+					0
+				);
+
+				int result = dialog.open();
+
+				if (result == 0) { // Open Settings button clicked
+					try {
+						org.eclipse.ui.dialogs.PreferencesUtil.createPreferenceDialogOn(
+							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+							"com.skax.davis.ui.preference.DavisPreferencePage",
+							null,
+							null
+						).open();
+						logger.info("Settings dialog opened from auth failure dialog");
+					} catch (Exception e) {
+						logger.error("Failed to open settings dialog from auth failure", e);
+					}
+				}
+
+				logger.info("Authentication failure dialog shown to user");
+			} catch (Exception e) {
+				logger.error("Failed to show authentication failure dialog", e);
+			} finally {
+				// Dispose image resource
+				if (dialogImage != null && !dialogImage.isDisposed()) {
+					dialogImage.dispose();
+				}
+			}
+		});
+
+		// 연결 종료
+		logger.info("Disconnecting due to authentication failure");
+		this.websocketManager.disconnect();
 	}
 
 	public String getChatSessionsAsJson() {

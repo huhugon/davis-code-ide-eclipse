@@ -4,10 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import org.eclipse.compare.CompareEditorInput;
-import org.eclipse.compare.ITypedElement;
-import org.eclipse.compare.internal.CompareEditor;
-import org.eclipse.compare.structuremergeviewer.ICompareInput;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jface.resource.ImageDescriptor;
@@ -31,8 +27,6 @@ import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
-import org.eclipse.ui.ide.ResourceUtil;
-import org.eclipse.ui.texteditor.ITextEditor;
 
 public class UiUtils {
 
@@ -83,6 +77,7 @@ public class UiUtils {
 	}
 	*/
 	
+	/*
 	public static @Nullable IFile getFileFromTextEditor(ITextEditor editor) {
 		IEditorInput input = editor.getEditorInput();
 		if (input instanceof IFileEditorInput) {
@@ -105,7 +100,8 @@ public class UiUtils {
 		}
 		return null;
 	}
-
+	*/
+	
 	public static ImageDescriptor buildImageDescriptorFromPngPath(String path) {
 		return ImageDescriptor.createFromURL(UiUtils.class.getResource(path));
 	}
@@ -239,10 +235,10 @@ public class UiUtils {
 	public static List<IFile> getOpenedFiles() {
 		IWorkbenchPage page = getActivePage();
 		if (page == null) {
-			return new ArrayList();
+			return new ArrayList<>();
 		} else {
 			IEditorReference[] editorReferences = page.getEditorReferences();
-			ArrayList<IFile> files = new ArrayList();
+			ArrayList<IFile> files = new ArrayList<>();
 			if (editorReferences == null) {
 				return files;
 			} else {

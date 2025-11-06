@@ -10,11 +10,13 @@ import java.util.concurrent.ScheduledExecutorService;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.preference.IPreferenceStore;
+import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.dialogs.PreferencesUtil;
+import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
 
@@ -158,43 +160,75 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      *         (e.g., API key not configured, already connected)
      */
     public boolean connect() {
-        // Check if API key is configured before attempting connection
-        String apiKey = DavisPreferenceUtil.getApiKey();
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            logger.warn("API key is not configured. Showing message dialog...");
+    	
+		if(DavisPreferenceUtil.isTmpUseApiKey()) {
+			// Check if API key is configured before attempting connection
+	        String apiKey = DavisPreferenceUtil.getApiKey();
+	        if (apiKey == null || apiKey.trim().isEmpty()) {
+	            logger.warn("API key is not configured. Showing message dialog...");
 
-            // Show message dialog and open settings on UI thread
-            Display.getDefault().asyncExec(() -> {
-                try {
-                    // Show information message first
-                    MessageDialog.openInformation(
-                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-                        "API Key Required",
-                        "API Key가 설정되지 않았습니다.\n연결을 위해 API Key를 입력해주세요."
-                    );
+	            // Show message dialog and open settings on UI thread
+	            Display.getDefault().asyncExec(() -> {
+	            	org.eclipse.swt.graphics.Image dialogImage = null;
+	                try {
 
-                    // Then open settings dialog
-                    PreferencesUtil.createPreferenceDialogOn(
-                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-                        "com.skax.davis.ui.preference.DavisPreferencePage",
-                        null,
-                        null
-                    ).open();
+	    				// Load DAVIS Code icon for dialog title
+	    				ImageDescriptor imageDescriptor = AbstractUIPlugin.imageDescriptorFromPlugin(
+	    						DavisCodeUI.PLUGIN_ID,
+	    						"icons/chat/icon_logo_daviscode.png"
+	    					);
+	    				if (imageDescriptor != null) {
+	    					dialogImage = imageDescriptor.createImage();
+	    				}
+	
+	    				MessageDialog dialog = new MessageDialog(
+	    					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+	                        "API Key Required",
+	    					dialogImage,
+	    					"API Key가 설정되지 않았습니다.\n연결을 위해 설정에서 API Key를 입력해주세요.",
+	    					MessageDialog.ERROR,
+	    					new String[] {"Open Settings", "Close"},
+	    					0
+	    				);
+	            	
+	    				int result = dialog.open();
 
-                    logger.info("Settings dialog opened for API key configuration");
-                } catch (Exception e) {
-                    logger.error("Failed to open message or settings dialog", e);
-                }
-            });
+	    				if (result == 0 || result == 1) {
+	    					// Then open settings dialog
+		                    PreferencesUtil.createPreferenceDialogOn(
+		                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+		                        "com.skax.davis.ui.preference.DavisPreferencePage",
+		                        null,
+		                        null
+		                    ).open();
 
-            // Stop connection attempt and return false
-            logger.info("Connection attempt stopped due to missing API key");
-            return false;
-        }
+		                    logger.info("Settings dialog opened for API key configuration");
+	    				}
+	                	
+	                	/*
+	                	// Show information message first
+	                    MessageDialog.openInformation(
+	                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+	                        "API Key Required",
+	                        "API Key가 설정되지 않았습니다.\n연결을 위해 API Key를 입력해주세요."
+	                    );
+						*/
+	    				
+	                    
+	                } catch (Exception e) {
+	                    logger.error("Failed to open message or settings dialog", e);
+	                }
+	            });
+
+	            // Stop connection attempt and return false
+	            logger.info("Connection attempt stopped due to missing API key");
+	            return false;
+	        }
+		}
 
         if (client != null && client.isOpen()) {
             logger.debug("Already connected, skipping connection attempt");
-            return false;
+            return true;
         }
 
         try {
@@ -702,6 +736,29 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return message.getReqId();
     }
 
+    /**
+     * Send auth state check message
+     *
+     * @return request ID for tracking
+     */
+    public String sendAuthState() {
+        WebSocketMessage message = MessageFactory.createAuthState();
+        sendWebSocketMessage(message);
+        return message.getReqId();
+    }
+
+    /**
+     * Send auth request message with API key
+     *
+     * @param apiKey API key for authentication
+     * @return request ID for tracking
+     */
+    public String sendAuthRequest(String apiKey) {
+        WebSocketMessage message = MessageFactory.createAuthRequest(apiKey);
+        sendWebSocketMessage(message);
+        return message.getReqId();
+    }
+    
     
     /**
      * Send history list message

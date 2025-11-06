@@ -11,6 +11,7 @@ public class DavisPreferenceConstants {
 	public static final String RUNTIME_IF_LOG_ENABLED = "runtime.if.log.enabled";
 	public static final String RUNTIME_IF_LOG_SYSOUT_ENABLED = "runtime.if.log.sysout.enabled";
 	
-	public static final String USE_SERVER_SESSION = "davis.use.server.session";
+	public static final String TMP_USE_SERVER_SESSION = "davis.use.server.session";
+	public static final String TMP_USE_API_KEY = "tmp.davis.use.api.key";
 
 }

@@ -3,7 +3,6 @@ package com.skax.davis.ui;
 import org.eclipse.ui.IStartup;
 import org.eclipse.ui.PlatformUI;
 
-import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;

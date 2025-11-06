@@ -24,7 +24,6 @@ import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.part.FileEditorInput;
 import org.eclipse.ui.texteditor.ITextEditor;
 
-import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.diff.editor.CodeCompareEditorInput;
 import com.skax.davis.ui.diff.model.CompareEditorTask;

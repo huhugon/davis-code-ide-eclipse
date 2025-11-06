@@ -328,11 +328,25 @@ public class ViewDebug {
 		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
 		"  \"data\": {\n" +
 		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"\\n이제 끝납니다....\\n\"\n" +
+		"    \"message\": \"\\na여기서 코드 2개\\n```java\\na\\nb\\n```\\n\\n```cpp\\nc\\nd\\n```\\n\\n되었다....\"\n" +
 		"  },\n" +
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
 		"}";
 		this.websocketManager.testMessage(streamChunkMessage_msg2);
+		
+		// stream_chunk test msg3
+		String streamChunkMessage_msg3 = "{\n" +
+		"  \"kind\": \"chat\",\n" +
+		"  \"action\": \"stream_chunk\",\n" +
+		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
+		"  \"timestamp\": \"2025-09-30T06:22:12.975043+00:00\",\n" +
+		"  \"data\": {\n" +
+		"    \"messageType\": \"text\",\n" +
+		"    \"message\": \"\\n이제 끝납니다....\\n\"\n" +
+		"  },\n" +
+		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
+		"}";
+		this.websocketManager.testMessage(streamChunkMessage_msg3);
 		
 		
 		// stream_chunk test 2
@@ -343,7 +357,8 @@ public class ViewDebug {
 		"  \"timestamp\": \"2025-09-30T06:22:15.453027+00:00\",\n" +
 		"  \"data\": {\n" +
 		"    \"messageType\": \"text\",\n" +
-		"    \"message\": \"🤖 워크플로우 실행 완료\"\n" +
+		"    \"message\": \"```\\n\\n```markdown\\naaaaaaaaaaaaaaaaa\\nbbbbbbbbbbbbb\\n```\\n🤖 워크플로우 실행 완료\"\n" +
+		//"    \"message\": \"```\\n```markdown\\naaaaaaaaaaaaaaaaa\\nbbbbbbbbbbbbb\\n```\\n🤖 워크플로우 실행 완료\"\n" +	// invalid case
 		"  },\n" +
 		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\"\n" +
 		"}";

@@ -45,7 +45,17 @@ public class DavisPreferenceUtil {
 	 * @return true if server session is enabled, false otherwise (default: false)
 	 */
 	public static boolean isUseServerSession() {
-		return store.getBoolean(DavisPreferenceConstants.USE_SERVER_SESSION);
+		return store.getBoolean(DavisPreferenceConstants.TMP_USE_SERVER_SESSION);
 	}
+	
+	
+	/**
+	 * Check if use of api key is enabled
+	 * @return true if use api key is enabled, false otherwise (default: false)
+	 */
+	public static boolean isTmpUseApiKey() {
+		return store.getBoolean(DavisPreferenceConstants.TMP_USE_API_KEY);
+	}
+	
 
 }

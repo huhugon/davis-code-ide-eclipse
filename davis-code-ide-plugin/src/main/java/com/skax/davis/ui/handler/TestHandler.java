@@ -3,11 +3,10 @@ package com.skax.davis.ui.handler;
 import org.eclipse.core.commands.AbstractHandler;
 import org.eclipse.core.commands.ExecutionEvent;
 import org.eclipse.core.commands.ExecutionException;
+
+import com.skax.davis.ui.chat.service.AuthStatus;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
-
-import com.skax.davis.ui.DavisCodeUI;
-import com.skax.davis.ui.chat.service.AuthStatus;
 
 public class TestHandler extends AbstractHandler {
 	
