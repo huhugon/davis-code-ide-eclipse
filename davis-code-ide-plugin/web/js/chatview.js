@@ -3014,19 +3014,20 @@ function renderChatHistoryList(sessions) {
 
     console.info('★★★ Rendering', sessions.length, 'sessions');
     var html = sessions.map(function(session) {
-        // Support both field naming conventions: chat_id/id, created_at/timestamp
+        // Support both field naming conventions: chat_id/id, updated_at/created_at
         var sessionId = session.chat_id || session.id;
         var sessionTitle = session.title || 'Untitled';
-        var timestamp = session.created_at || session.updated_at || session.timestamp;
+        var timestamp = session.updated_at || session.created_at;
         var date = new Date(timestamp);
         var dateStr = formatDate(date);
+        var fullDateTime = formatFullDateTime(date);
         console.info('★★★ Rendering session:', sessionId, sessionTitle, dateStr);
 
         return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
             '<div class="history-icon">💬</div>' +
             '<div class="history-info" onclick="handleSessionClick(\'' + escapeHtml(sessionId) + '\')">' +
                 '<div class="history-title">' + escapeHtml(sessionTitle) + '</div>' +
-                '<div class="history-date">' + dateStr + '</div>' +
+                '<div class="history-date" title="' + fullDateTime + '">' + dateStr + '</div>' +
             '</div>' +
             '<button class="history-delete-btn" onclick="event.stopPropagation(); handleSessionDelete(\'' + escapeHtml(sessionId) + '\');" title="삭제">🗑️</button>' +
         '</div>';
@@ -3056,6 +3057,16 @@ function formatDate(date) {
         var day = ('0' + date.getDate()).slice(-2);
         return year + '-' + month + '-' + day;
     }
+}
+
+function formatFullDateTime(date) {
+    var year = date.getFullYear();
+    var month = ('0' + (date.getMonth() + 1)).slice(-2);
+    var day = ('0' + date.getDate()).slice(-2);
+    var hours = ('0' + date.getHours()).slice(-2);
+    var minutes = ('0' + date.getMinutes()).slice(-2);
+    var seconds = ('0' + date.getSeconds()).slice(-2);
+    return year + '-' + month + '-' + day + ' ' + hours + ':' + minutes + ':' + seconds;
 }
 
 function handleSessionClick(sessionId) {
