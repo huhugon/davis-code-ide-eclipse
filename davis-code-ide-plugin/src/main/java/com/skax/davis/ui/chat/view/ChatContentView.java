@@ -144,6 +144,11 @@ public class ChatContentView implements
 	 */
 	private static final boolean USE_NEW_CLASS_WIZARD = true;
 
+	
+	
+	private static final boolean USE_SERVER_AUTH = true;
+	
+	
 	// Browser-based components
 	private Browser browser = null;
 	private Text inputArea = null;
@@ -2264,7 +2269,12 @@ public class ChatContentView implements
 				logger.info("🔍 workspace sync state : {}", workspaceState);
 				if(DavisPreferenceUtil.isUseServerSession()) {
 					if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
-						sendChatHistoryAdd();
+						
+						if(USE_SERVER_AUTH) {
+							
+						} else {
+							sendChatHistoryAdd();
+						}
 					}
 				}
 				break;
