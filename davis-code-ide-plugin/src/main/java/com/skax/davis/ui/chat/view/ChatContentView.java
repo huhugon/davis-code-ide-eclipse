@@ -2271,7 +2271,7 @@ public class ChatContentView implements
 					if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
 						
 						if(USE_SERVER_AUTH) {
-							
+							// 인증 적용 후. AUTH_STATE 호출 필요
 						} else {
 							sendChatHistoryAdd();
 						}
