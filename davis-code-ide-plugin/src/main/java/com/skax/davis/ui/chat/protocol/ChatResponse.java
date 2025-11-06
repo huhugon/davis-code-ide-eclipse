@@ -27,6 +27,7 @@ public class ChatResponse {
     private String stream_id;
 
     // error-related fields
+    private String errorCode;  // Error code (e.g., UNAUTHORIZED, BAD_REQUEST)
     private String additionalErrorMessage;
 
 
@@ -161,6 +162,14 @@ public class ChatResponse {
     public void setReplyTo(String reply_to) {
         this.reply_to = reply_to;
     }
+
+	public String getErrorCode() {
+		return errorCode;
+	}
+
+	public void setErrorCode(String errorCode) {
+		this.errorCode = errorCode;
+	}
 
 	public String getAdditionalErrorMessage() {
 		return additionalErrorMessage;

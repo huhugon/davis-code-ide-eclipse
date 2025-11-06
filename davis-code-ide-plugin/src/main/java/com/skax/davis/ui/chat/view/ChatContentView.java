@@ -86,6 +86,7 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
+import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -193,6 +194,7 @@ public class ChatContentView implements
 	private String csid = PluginUniqueId.getInstance().getId();
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
+	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
 	
 	/**
 	 * Constructor for ChatContentView
@@ -348,7 +350,12 @@ public class ChatContentView implements
 		// Setup services if available
 		if (this.websocketManager != null) {
 			this.websocketManager.addListener( this);
-			this.websocketManager.connect();
+			this.connectionAttempted = this.websocketManager.connect();
+			if (!this.connectionAttempted) {
+				// Connection was not attempted (e.g., API key missing)
+				// Status will be set in initViewAfterBrowserLoaded() after browser is ready
+				logger.info("Connection attempt was not initiated - status will be set after browser loads");
+			}
 		}
 
 		// Setup resource repository listener
@@ -1547,6 +1554,12 @@ public class ChatContentView implements
 	}
 
 	private void viewConnectionStatus(int retryCount) {
+		// Skip connection status check if connection was not attempted
+		if (!this.connectionAttempted) {
+			logger.debug("Skipping connection status check - connection was not attempted");
+			return;
+		}
+
 		if (this.websocketManager != null) {
 			boolean isConnected = this.websocketManager.isConnected();
 			logger.debug("Connection status check (attempt {}): {}", retryCount + 1, isConnected);
@@ -1597,7 +1610,15 @@ public class ChatContentView implements
 
 		// test: local history
 		//loadChatSessionLocalHistory(chatSessionId);
-		
+
+		// If connection was not attempted (e.g., API key missing),
+		// set disconnected status now that browser is ready
+		if (!this.connectionAttempted) {
+			logger.debug("Browser loaded but connection was not attempted - setting disconnected status");
+			onConnectionStatusChanged(false);
+			return;
+		}
+
 		viewConnectionStatus();
 
 		// Initialize active editor display with delay to ensure JavaScript is ready
@@ -1806,16 +1827,29 @@ public class ChatContentView implements
 				setInputEnabled(true);
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
-				// Show error notification
+				// Extract error information
+				String errorCode = chatResponse.getErrorCode();
 				String errorMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "메시지 처리 중 오류가 발생했습니다";
 				String additionalErrorMessage = chatResponse.getAdditionalErrorMessage();
+
+				// Build error title with code if available
+				String errorTitle = "Error";
+				if (errorCode != null && !errorCode.isEmpty()) {
+					errorTitle = "Error: " + errorCode;
+				}
+
+				// Build display message with code and message
+				String displayMessage = errorMessage;
+				if (errorCode != null && !errorCode.isEmpty()) {
+					displayMessage = "[" + errorCode + "] " + errorMessage;
+				}
 
 				if (additionalErrorMessage != null && !additionalErrorMessage.trim().isEmpty()) {
 					// Create error notification with additional details as accordion
 					NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
 						.type(NotifyMessage.Type.ERROR)
-						.title("Error")
-						.message(errorMessage)
+						.title(errorTitle)
+						.message(displayMessage)
 						.addAction("상세 보기", "toggle_details");
 
 					NotifyMessage notifyMessage = notifyBuilder.build();
@@ -1831,7 +1865,7 @@ public class ChatContentView implements
 					}, this.browser);
 				} else {
 					// Simple error notification without additional details
-					appendNotifyMessage(NotifyMessage.Type.ERROR, "Error", errorMessage);
+					appendNotifyMessage(NotifyMessage.Type.ERROR, errorTitle, displayMessage);
 				}
 
 				// Reset update time tracking
@@ -2503,22 +2537,36 @@ public class ChatContentView implements
 		}
 	}
 
-	public void connectWebSocket() {
+	/**
+	 * Connects the WebSocket.
+	 *
+	 * @return true if connection attempt was initiated, false otherwise
+	 */
+	/*
+	public boolean connectWebSocket() {
 		if (webSocketFacade != null) {
-			webSocketFacade.connect();
+			return webSocketFacade.connect();
 		} else if (websocketManager != null) {
-			websocketManager.connect();
+			return websocketManager.connect();
 		}
+		return false;
 	}
-
-	public void connectWebSocketManually() {
+	 */
+	/**
+	 * Manually initiates a WebSocket connection (used for retry after failure).
+	 *
+	 * @return true if connection attempt was initiated, false otherwise
+	 */
+	/*
+	public boolean connectWebSocketManually() {
 		if (webSocketFacade != null) {
-			webSocketFacade.connectManually();
+			return webSocketFacade.connectManually();
 		} else if (websocketManager != null) {
-			websocketManager.connectManually();
+			return websocketManager.connectManually();
 		}
+		return false;
 	}
-
+ */
 	public void clearWebSocketSession() {
 		if (webSocketFacade != null) {
 			webSocketFacade.clearSession();
@@ -2526,7 +2574,7 @@ public class ChatContentView implements
 			websocketManager.clearSession();
 		}
 	}
-
+	
 	public boolean isWebSocketConnected() {
 		if (webSocketFacade != null) {
 			return webSocketFacade.isConnected();

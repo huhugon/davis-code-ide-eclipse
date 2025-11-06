@@ -251,6 +251,12 @@ public class MessageFactory {
     private static ChatResponse convertError(WebSocketMessage message) {
         ChatResponse response = new ChatResponse(ChatResponse.Type.ERROR, message.getDataString("message"));
 
+        // Extract error code (e.g., UNAUTHORIZED, BAD_REQUEST)
+        String errorCode = message.getDataString("code");
+        if (errorCode != null && !errorCode.isEmpty()) {
+            response.setErrorCode(errorCode);
+        }
+
         // Convert details to additionalErrorMessage
         Object details = message.getDataValue("details");
         if (details != null) {

@@ -89,8 +89,12 @@ public class ChatViewFacade {
 		// Schedule reconnection after short delay
 		Display.getDefault().timerExec(500, () -> {
 			browserOperations.executeJavaScript("showWelcomeMessage();");
-			webSocketFacade.connect();
-			logger.info("WebSocket reconnecting after chat clear");
+			boolean connectionAttempted = webSocketFacade.connect();
+			if (connectionAttempted) {
+				logger.info("WebSocket reconnecting after chat clear");
+			} else {
+				logger.warn("WebSocket reconnection was not attempted after chat clear (API key may be missing)");
+			}
 		});
 	}
 
@@ -194,8 +198,12 @@ public class ChatViewFacade {
 
 		// Only connect if not already connected
 		if (!webSocketFacade.isConnected()) {
-			webSocketFacade.connectManually();
-			logger.info("Attempting manual connection");
+			boolean connectionAttempted = webSocketFacade.connectManually();
+			if (connectionAttempted) {
+				logger.info("Attempting manual connection");
+			} else {
+				logger.warn("Manual connection was not attempted (API key may be missing)");
+			}
 		} else {
 			logger.info("Already connected, retry not needed");
 		}

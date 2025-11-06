@@ -56,25 +56,33 @@ public class WebSocketFacade {
 
 	/**
 	 * Connects or reconnects the WebSocket.
+	 *
+	 * @return true if connection attempt was initiated, false otherwise
 	 */
-	public void connect() {
+	public boolean connect() {
 		if (manager != null) {
-			manager.connect();
-			logger.debug("WebSocket connecting...");
+			boolean result = manager.connect();
+			logger.debug("WebSocket connecting... result: {}", result);
+			return result;
 		} else {
 			logger.warn("Cannot connect: WebSocket manager is null");
+			return false;
 		}
 	}
 
 	/**
 	 * Manually initiates a connection (used for retry after failure).
+	 *
+	 * @return true if connection attempt was initiated, false otherwise
 	 */
-	public void connectManually() {
+	public boolean connectManually() {
 		if (manager != null) {
-			manager.connectManually();
-			logger.debug("WebSocket manual connection initiated");
+			boolean result = manager.connectManually();
+			logger.debug("WebSocket manual connection initiated: {}", result);
+			return result;
 		} else {
 			logger.warn("Cannot connect manually: WebSocket manager is null");
+			return false;
 		}
 	}
 
@@ -190,29 +198,37 @@ public class WebSocketFacade {
 	/**
 	 * Disconnects and then reconnects the WebSocket.
 	 * Useful when refreshing the connection.
+	 *
+	 * @return true if connection attempt was initiated, false otherwise
 	 */
-	public void reconnect() {
+	public boolean reconnect() {
 		if (manager != null) {
 			disconnect();
 			// Small delay could be added here if needed
-			connect();
-			logger.info("WebSocket reconnect initiated");
+			boolean result = connect();
+			logger.info("WebSocket reconnect initiated: {}", result);
+			return result;
 		} else {
 			logger.warn("Cannot reconnect: WebSocket manager is null");
+			return false;
 		}
 	}
 
 	/**
 	 * Starts a fresh session by clearing the current session and reconnecting.
+	 *
+	 * @return true if connection attempt was initiated, false otherwise
 	 */
-	public void startFreshSession() {
+	public boolean startFreshSession() {
 		if (manager != null) {
 			disconnect();
 			clearSession();
-			connect();
-			logger.info("Fresh WebSocket session started");
+			boolean result = connect();
+			logger.info("Fresh WebSocket session started: {}", result);
+			return result;
 		} else {
 			logger.warn("Cannot start fresh session: WebSocket manager is null");
+			return false;
 		}
 	}
 

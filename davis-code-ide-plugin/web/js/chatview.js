@@ -2619,7 +2619,8 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// Send button enable/disable function (also controls new chat and history buttons)
+// Send button enable/disable function (also controls history button)
+// Note: New chat button is always enabled to allow reconnection attempts
 function setSendButtonEnabled(enabled) {
     var sendBtn = document.getElementById('send-btn');
     if (sendBtn) {
@@ -2629,8 +2630,9 @@ function setSendButtonEnabled(enabled) {
 
     var newChatBtn = document.getElementById('new-chat-btn');
     if (newChatBtn) {
-        newChatBtn.disabled = !enabled;
-        console.debug('New chat button enabled:', enabled);
+        // Always keep new chat button enabled for reconnection
+        newChatBtn.disabled = false;
+        console.debug('New chat button always enabled for reconnection');
     }
 
     var historyBtn = document.getElementById('history-btn');

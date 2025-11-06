@@ -368,14 +368,6 @@ public class ViewDebug {
 		"}";
 		this.websocketManager.testMessage(streamEndMessage);
 
-		/************
-		
-		try {
-			Thread.sleep(2000);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
-		}
-
 		// error type test (NEW SPEC)
 		String errorMessage = "{\n" +
 		"  \"kind\": \"chat\",\n" +
@@ -392,7 +384,6 @@ public class ViewDebug {
 		"}";
 		this.websocketManager.testMessage(errorMessage);
 
-		**************/
 
 	
 	}

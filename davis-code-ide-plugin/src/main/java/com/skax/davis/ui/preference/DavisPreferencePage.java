@@ -28,6 +28,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		// Runtime 서비스 URL
 		addField(new StringFieldEditor(DavisPreferenceConstants.DAVIS_RUNTIME_URI, "런타임 URL:", getFieldEditorParent()));
 
+		/*
 		// LICENSE 키 필드
 		licenseKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_LICENSE_KEY, "LICENSE 키:", -1,
 				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent()) {
@@ -40,10 +41,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			}
 		};
 		addField(licenseKeyEditor);
-		
+		*/
 		
 		// API 키 필드
-		apiKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_API_KEY, "API 키:", -1,
+		apiKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_API_KEY, "API Key:", -1,
 				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent()) {
 
 			@Override

@@ -8,10 +8,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.ui.PlatformUI;
+import org.eclipse.ui.dialogs.PreferencesUtil;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
 
@@ -148,9 +151,50 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return projectEventListener;
     }
     
-    public void connect() {
+    /**
+     * Attempts to connect to the WebSocket server.
+     *
+     * @return true if connection attempt was initiated, false if connection was not attempted
+     *         (e.g., API key not configured, already connected)
+     */
+    public boolean connect() {
+        // Check if API key is configured before attempting connection
+        String apiKey = DavisPreferenceUtil.getApiKey();
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            logger.warn("API key is not configured. Showing message dialog...");
+
+            // Show message dialog and open settings on UI thread
+            Display.getDefault().asyncExec(() -> {
+                try {
+                    // Show information message first
+                    MessageDialog.openInformation(
+                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+                        "API Key Required",
+                        "API Key가 설정되지 않았습니다.\n연결을 위해 API Key를 입력해주세요."
+                    );
+
+                    // Then open settings dialog
+                    PreferencesUtil.createPreferenceDialogOn(
+                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+                        "com.skax.davis.ui.preference.DavisPreferencePage",
+                        null,
+                        null
+                    ).open();
+
+                    logger.info("Settings dialog opened for API key configuration");
+                } catch (Exception e) {
+                    logger.error("Failed to open message or settings dialog", e);
+                }
+            });
+
+            // Stop connection attempt and return false
+            logger.info("Connection attempt stopped due to missing API key");
+            return false;
+        }
+
         if (client != null && client.isOpen()) {
-            return;
+            logger.debug("Already connected, skipping connection attempt");
+            return false;
         }
 
         try {
@@ -221,18 +265,21 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     
                 }
             };
-            
+
             client.connect();
-            
+            logger.info("WebSocket connection attempt initiated successfully");
+            return true;
+
         } catch (Exception e) {
             e.printStackTrace();
 
             // No retry, immediately notify connection failed
             logger.info("Initial connection attempt failed with exception: {}", e.getMessage());
             onReconnectFailed();
-            
+
             // not-use
             //tryReconnect();
+            return false;
         }
     }
 
@@ -586,9 +633,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.info("Reconnect attempts reset for manual retry");
     }
 
-    public void connectManually() {
+    /**
+     * Manually initiates a connection (used for retry after failure).
+     *
+     * @return true if connection attempt was initiated, false otherwise
+     */
+    public boolean connectManually() {
         isManualRetry = true;
-        connect();
+        return connect();
     }
     
     /**************************************************************
