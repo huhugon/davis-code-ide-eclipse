@@ -69,4 +69,6 @@ public interface ChatUIOperations {
 	 * @return true if new class wizard should be used
 	 */
 	boolean shouldUseNewClassWizard();
+
+	void setHistoryLoading(boolean b);
 }

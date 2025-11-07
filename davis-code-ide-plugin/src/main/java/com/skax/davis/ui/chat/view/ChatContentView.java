@@ -196,6 +196,7 @@ public class ChatContentView implements
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
+	private boolean isHistoryLoading = false;
 	
 	/**
 	 * Constructor for ChatContentView
@@ -519,7 +520,7 @@ public class ChatContentView implements
 				// Inject JavaScript to disable browser context menu and shortcuts
 
 				try {
-					browser.execute("if (typeof disableBrowserRestrictions === 'function') { disableBrowserRestrictions(); }");
+					executeJavaScript("if (typeof disableBrowserRestrictions === 'function') { disableBrowserRestrictions(); }");
 					logger.debug("Browser restrictions JavaScript injected successfully");
 					
 				} catch (Exception ex) {
@@ -843,7 +844,7 @@ public class ChatContentView implements
 								StringEscapeUtil.escapeJavaScript(filePath));
 						}
 
-						browser.execute(jsCall);
+						executeJavaScript(jsCall);
 					} catch (Exception e) {
 						logger.error("Failed to update active editor display", e);
 					}
@@ -1240,14 +1241,14 @@ public class ChatContentView implements
 	
 	private void showWelcomeMessage() {
 		SwtUtils.invokeOnDisplayThread(() -> {
-			this.browser.execute("showWelcomeMessage();");
+			executeJavaScript("showWelcomeMessage();");
 		}, this.browser);
 	}
 	
 	
 	private void hideWelcomeMessage() {
 		SwtUtils.invokeOnDisplayThread(() -> {
-			this.browser.execute("hideWelcomeMessage();");
+			executeJavaScript("hideWelcomeMessage();");
 		}, this.browser);
 	}
 
@@ -1268,7 +1269,8 @@ public class ChatContentView implements
 			addToRecentRequestMessage(message);
 
 			this.isProcessingMessage = true;  // 메시지 처리 시작
-
+			this.isHistoryLoading = false;
+			
 			// Clear input
 			SwtUtils.invokeOnDisplayThread(() -> {
 				this.inputArea.setText("");
@@ -1730,8 +1732,11 @@ public class ChatContentView implements
 					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
 					this.stateManager.setCurrentReqId(streamReplyTo); // Store replyTo as currentReqId
 
-					// Schedule cancel button to appear after 20 seconds
-					scheduleCancelButton();
+					// ✅ Schedule cancel button to appear after 3 seconds (skip during history loading)
+					if (!this.isHistoryLoading) {
+				    	scheduleCancelButton();
+					}
+					
 				}
 				break;
 
@@ -2289,6 +2294,7 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.WORKSPACE_STATE:
+			//case ChatResponse.Type.WORKSPACE_SYNC:
 				String workspaceState = chatResponse.getState();
 				logger.info("🔍 workspace sync state : {}", workspaceState);
 				if(DavisPreferenceUtil.isUseServerSession()) {
@@ -2368,7 +2374,7 @@ public class ChatContentView implements
 					}
 				}, this.browser);
 
-				sendChatHistoryList();
+				//sendChatHistoryList();
 				break;
 
 			case ChatResponse.Type.CHAT_HISTORY_REMOVE:
@@ -2651,6 +2657,7 @@ public class ChatContentView implements
 		}
 	}
 
+	/*
 	public void sendChatHistoryRemove(String id) {
 		if (webSocketFacade != null) {
 			webSocketFacade.sendChatHistoryRemove(id);
@@ -2661,16 +2668,9 @@ public class ChatContentView implements
 	
 	
 	public void sendChatHistoryLoad(String id) {
-		if (webSocketFacade != null) {
-			webSocketFacade.sendChatHistoryLoad(id);
-		} else if (websocketManager != null) {
-			websocketManager.sendChatHistoryLoad(id);
-		}
-
-		this.chatSessionId = id;
-		this.websocketManager.setChatSessionId(id);
-		this.isChatSessionReady = true;
+		getChatViewFacade().clearChatKeepSession(id);
 	}
+	*/
 
 	// State Management (delegated to ChatStateManager since v2.0.0)
 	public StringBuilder getCurrentAiMessage() {
@@ -2870,9 +2870,7 @@ public class ChatContentView implements
 	 */
 	private void showCancelButton() {
 		SwtUtils.invokeOnDisplayThread(() -> {
-			if (this.browser != null && !this.browser.isDisposed()) {
-				this.browser.execute("showCancelButton();");
-			}
+			executeJavaScript("showCancelButton();");
 		}, this.browser);
 	}
 
@@ -2882,9 +2880,7 @@ public class ChatContentView implements
 	@Override
 	public void hideCancelButton() {
 		SwtUtils.invokeOnDisplayThread(() -> {
-			if (this.browser != null && !this.browser.isDisposed()) {
-				this.browser.execute("hideCancelButton();");
-			}
+			executeJavaScript("hideCancelButton();");
 		}, this.browser);
 	}
 
@@ -3302,6 +3298,11 @@ public class ChatContentView implements
 	public String getChatSessionsAsJson() {
 		// TODO Auto-generated method stub
 		return null;
+	}
+
+	@Override
+	public void setHistoryLoading(boolean flag) {
+		this.isHistoryLoading = flag;
 	}
 
 }

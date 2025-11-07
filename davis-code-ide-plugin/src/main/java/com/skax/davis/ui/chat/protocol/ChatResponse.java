@@ -327,6 +327,7 @@ public class ChatResponse {
         
         // workspace state
         public static final String WORKSPACE_STATE = "workspace_state";
+        public static final String WORKSPACE_SYNC = "workspace_sync";
         
         // chat history
         public static final String CHAT_HISTORY_LIST = "chat_history_list";

@@ -84,6 +84,7 @@ public class MessageFactory {
             case "system/disconnected":
             	// do-nothing
             	break;
+            case "workspace/workspace_sync":
             case "workspace/workspace_state":
            		response = convertWorkspaceState(message);
             	break;
@@ -125,6 +126,10 @@ public class MessageFactory {
     private static ChatResponse convertWorkspaceState(WebSocketMessage message) {
         
         if(ChatResponse.Type.WORKSPACE_STATE.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setState(message.getDataString("state"));
+            return response;
+        } else if(ChatResponse.Type.WORKSPACE_SYNC.equals(message.getAction())) {
         	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
         	response.setState(message.getDataString("state"));
             return response;

@@ -3,6 +3,7 @@ package com.skax.davis.ui.chat.facade;
 import org.eclipse.swt.widgets.Display;
 
 import com.skax.davis.ui.chat.state.ChatStateManager;
+import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -124,6 +125,7 @@ public class ChatViewFacade {
 		// Clear browser UI
 		browserOperations.executeJavaScript("clearChat();");
 		
+		uiOperations.setHistoryLoading(true);
 		webSocketFacade.sendChatHistoryLoad(id);
 
 	}
