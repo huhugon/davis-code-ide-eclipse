@@ -1264,6 +1264,9 @@ public class ChatContentView implements
 	// These methods are now handled by ChatViewHtmlLoader
 
 	public void handleSendMessage(String message) {
+		
+		if(message.trim().isEmpty()) return;
+		
 		if (this.websocketManager != null) {
 			// Add message to recent area
 			addToRecentRequestMessage(message);
