@@ -1325,7 +1325,7 @@ public class ChatContentView implements
 	 */
 	private void appendUserMessageSync(String messageId, String message) {
 		// Parse markdown for user message (usually simple text, but might have inline code)
-		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
+		String htmlContent = escapeAndConvertUserMessage(message);	//FlexmarkParser.getInstance().parseToHtml(message);
 
 		// Use synchronous execution to ensure user message appears before AI response
 		SwtUtils.invokeOnDisplayThread(() -> {
@@ -3297,7 +3297,20 @@ public class ChatContentView implements
 		logger.info("Disconnecting due to authentication failure");
 		this.websocketManager.disconnect();
 	}
+	
+	
+	public String escapeAndConvertUserMessage(String text) {
+	      // 1. 먼저 HTML 특수문자 이스케이프
+	      text = text.replace("&", "&amp;")
+	                 .replace("<", "&lt;")
+	                 .replace(">", "&gt;");
 
+	      // 2. 그 다음 개행을 <br/>로 변환
+	      text = text.replaceAll("\\r?\\n", "<br/>");
+
+	      return text;
+	  }
+	
 	public String getChatSessionsAsJson() {
 		// TODO Auto-generated method stub
 		return null;
