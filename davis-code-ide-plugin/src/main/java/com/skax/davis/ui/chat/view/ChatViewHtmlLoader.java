@@ -30,6 +30,7 @@ public class ChatViewHtmlLoader {
 	 * 캐시된 HTML 템플릿 (운영 모드에서만 사용)
 	 */
 	private static String cachedHtmlTemplate = null;
+	private static String cachedHtmlLightTemplate = null;
 
 	/**
 	 * 캐싱이 초기화되었는지 여부
@@ -42,18 +43,31 @@ public class ChatViewHtmlLoader {
 	 * - 개발 모드 또는 강제 리로드: 매번 새로 로드
 	 */
 	public static String getHtmlTemplate() {
+		
+		boolean isDarkMode = DavisPreferenceUtil.isDarkTheme();		
+		
 		if (shouldUseCachedTemplate()) {
 			if (cachedHtmlTemplate == null) {
 				// 첫 호출 시 캐시 생성
 				logger.info("First access in production mode: Creating cache");
-				cachedHtmlTemplate = loadHtmlTemplate();
+				cachedHtmlTemplate = loadHtmlTemplate(true);
 			} else {
 				logger.debug("Using cached HTML template (production mode)");
 			}
-			return cachedHtmlTemplate;
+			
+			if (cachedHtmlLightTemplate == null) {
+				// 첫 호출 시 캐시 생성
+				logger.info("First access in production mode: Creating cache");
+				cachedHtmlLightTemplate = loadHtmlTemplate(false);
+			} else {
+				logger.debug("Using cached HTML template (production mode)");
+			}
+			
+			return (isDarkMode)?cachedHtmlTemplate:cachedHtmlLightTemplate;
 		} else {
+			
 			logger.debug("Loading HTML template (development mode or force reload)");
-			return loadHtmlTemplate();
+			return loadHtmlTemplate(isDarkMode);
 		}
 	}
 
@@ -70,12 +84,15 @@ public class ChatViewHtmlLoader {
 		if (shouldUseCachedTemplate()) {
 			logger.info("Production mode: Pre-loading HTML template for ChatView");
 			try {
-				cachedHtmlTemplate = loadHtmlTemplate();
-				logger.info("HTML template cached successfully (size: {} chars)", cachedHtmlTemplate.length());
+				cachedHtmlTemplate = loadHtmlTemplate(true);
+				cachedHtmlLightTemplate = loadHtmlTemplate(false);
+				logger.info("HTML template cached successfully (dark size: {} chars)", cachedHtmlTemplate.length());
+				logger.info("HTML template cached successfully (light size: {} chars)", cachedHtmlLightTemplate.length());
 				cacheInitialized = true;
 			} catch (Exception e) {
 				logger.error("Failed to cache HTML template, will load on demand", e);
 				cachedHtmlTemplate = null;
+				cachedHtmlLightTemplate = null;
 			}
 		} else {
 			if (DevelopmentMode.getInstance().isInDevelopmentMode()) {
@@ -93,6 +110,7 @@ public class ChatViewHtmlLoader {
 	public static void clearCache() {
 		logger.info("Clearing HTML template cache");
 		cachedHtmlTemplate = null;
+		cachedHtmlLightTemplate = null;
 		cacheInitialized = false;
 	}
 
@@ -107,18 +125,16 @@ public class ChatViewHtmlLoader {
 	 * HTML 템플릿을 로드하고 CSS/JS를 병합하여 반환
 	 * Phase 1+2: 병렬 파일 읽기로 최적화
 	 */
-	private static String loadHtmlTemplate() {
+	private static String loadHtmlTemplate(boolean isDarkMode) {
+		
 		long startTime = System.currentTimeMillis();
 		logger.debug("Loading HTML template with CSS/JS merge (parallel mode)...");
 
 		try {
 			// Phase 2: 병렬로 파일 읽기
-			CompletableFuture<String> htmlFuture = CompletableFuture.supplyAsync(() ->
-				loadResourceFile("web/html/chatview.html"));
-			CompletableFuture<String> cssFuture = CompletableFuture.supplyAsync(() ->
-				getCssContent());
-			CompletableFuture<String> jsFuture = CompletableFuture.supplyAsync(() ->
-				getJsContent());
+			CompletableFuture<String> htmlFuture = CompletableFuture.supplyAsync(() -> loadResourceFile("web/html/chatview.html"));
+			CompletableFuture<String> cssFuture = CompletableFuture.supplyAsync(() -> (isDarkMode)?getCssContent():getLightCssContent());
+			CompletableFuture<String> jsFuture = CompletableFuture.supplyAsync(() -> getJsContent());
 
 			// 모든 파일 로딩 대기
 			String htmlTemplate = htmlFuture.join();
@@ -142,12 +158,14 @@ public class ChatViewHtmlLoader {
 	}
 
 	private static String getCssContent() {
-		String highlightCss = (DavisPreferenceUtil.isDarkTheme())
-			? loadResourceFile("web/css/highlight-github-9.18.5.css")
-			: loadResourceFile("web/css/highlight-github-light-9.18.5.css");
-		String customCss = (DavisPreferenceUtil.isDarkTheme())
-			? loadResourceFile("web/css/chatview.css")
-			: loadResourceFile("web/css/chatview.light.css");
+		String highlightCss = loadResourceFile("web/css/highlight-github-9.18.5.css");
+		String customCss = loadResourceFile("web/css/chatview.css");
+		return highlightCss + "\n" + customCss;
+	}
+
+	private static String getLightCssContent() {
+		String highlightCss = loadResourceFile("web/css/highlight-github-light-9.18.5.css");
+		String customCss = loadResourceFile("web/css/chatview.light.css");
 		return highlightCss + "\n" + customCss;
 	}
 
