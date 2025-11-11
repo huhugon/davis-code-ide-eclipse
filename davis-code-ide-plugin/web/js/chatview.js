@@ -592,14 +592,14 @@ function updateToolResultIncremental(messageId, toolCallId, result, success) {
 /**
  * Append Code Diff container directly (Incremental mode)
  */
-function appendCodeDiffIncremental(messageId, codeDiffId, newContent, resourcePath) {
-    console.debug('🔧 [Incremental] Append Code Diff:', codeDiffId);
+function appendCodeDiffIncremental(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
+    console.debug('🔧 [Incremental] Append Code Diff:', codeDiffId, 'isDiffable:', isDiffable);
 
     // Complete current paragraph before adding container
     completeParagraphSilent(messageId);
 
     // Use existing addInlineCodeDiff logic
-    addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath);
+    addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable);
 }
 
 /**
@@ -890,6 +890,7 @@ function addCodeActionButtons(pre) {
     insertBtn.title = '현재 에디터에 삽입';
     insertBtn.onclick = function() { davisInsertCode(pre.innerText); };
 
+	/*
     var diffBtn = document.createElement('button');
     diffBtn.textContent = 'Diff-Pop';
     diffBtn.title = '비교팝업';
@@ -908,12 +909,13 @@ function addCodeActionButtons(pre) {
         var language = extractLanguageFromCodeBlock(pre);
         davisCreateNewFile(pre.innerText, language);
     };
+	*/
 
     buttonsDiv.appendChild(copyBtn);
     buttonsDiv.appendChild(insertBtn);
-    buttonsDiv.appendChild(diffBtn);
-    buttonsDiv.appendChild(diffExtBtn);
-    buttonsDiv.appendChild(newFileBtn);
+    //buttonsDiv.appendChild(diffBtn);
+    //buttonsDiv.appendChild(diffExtBtn);
+    //buttonsDiv.appendChild(newFileBtn);
 
     var codeBlock = document.createElement('div');
     codeBlock.className = 'codeBlock';
@@ -2120,12 +2122,13 @@ function detectLanguageFromPath(path) {
 }
 
 // Inline code diff functions
-function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
+function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
     console.debug('🔍 addInlineCodeDiff called:', {
         messageId: messageId,
         codeDiffId: codeDiffId,
         resourcePath: resourcePath,
-        contentLength: newContent ? newContent.length : 0
+        contentLength: newContent ? newContent.length : 0,
+        isDiffable: isDiffable
     });
 
     // Try with 'message-' prefix first, then without
@@ -2152,12 +2155,15 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath) {
     var languageClass = language ? ' language-' + language : '';
 
     // Create inline code diff structure
+    // Hide diff actions if resource is not diffable
+    var diffActionsStyle = (isDiffable === false || isDiffable === 'false') ? ' style="display:none;"' : '';
+
     var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
         '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
             '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▼</span>' +
             '<span class="code-diff-icon">💾</span>' +
             '<span class="code-diff-title">AI Generated Code</span>' +
-            '<div class="code-diff-actions">' +
+            '<div class="code-diff-actions"' + diffActionsStyle + '>' +
                 '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff-Pop</button>' +
 				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffExt(\'' + codeDiffId + '\')">Diff-Edit</button>' +
 				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffAutoSave(\'' + codeDiffId + '\')">Save-For-New</button>' +

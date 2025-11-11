@@ -99,6 +99,7 @@ import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.DiffUtil;
 import com.skax.davis.util.JsonUtil;
 import com.skax.davis.util.PluginUniqueId;
+import com.skax.davis.util.ResourceUtil;
 import com.skax.davis.util.StringEscapeUtil;
 
 
@@ -2254,11 +2255,12 @@ public class ChatContentView implements
 						this.browser.execute("completeParagraph('" + finalTargetReplyTO + "_ai');");
 
 						String script = String.format(
-							"appendCodeDiffIncremental('%s', '%s', '%s', '%s');",
+							"appendCodeDiffIncremental('%s', '%s', '%s', '%s', %s);",
 							finalTargetReplyTO + "_ai",
 							StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
 							StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
-							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : "")
+							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : ""),
+							ResourceUtil.checkIsResourcePathExists(finalFilePath != null ? finalFilePath : "")
 						);
 						logger.debug("🔍 Executing code diff incremental script: {}", script);
 						this.browser.execute(script);
@@ -2276,11 +2278,12 @@ public class ChatContentView implements
 
 					SwtUtils.invokeOnDisplayThread(() -> {
 						String codeDiffScript = String.format(
-							"addInlineCodeDiff('%s', '%s', '%s', '%s');",
+							"addInlineCodeDiff('%s', '%s', '%s', '%s', %s);",
 							finalTargetReplyTO + "_ai",
 							StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
 							StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
-							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : "")
+							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : ""),
+							ResourceUtil.checkIsResourcePathExists(finalFilePath != null ? finalFilePath : "")
 						);
 						logger.debug("🔍 Executing code diff script: {}", codeDiffScript);
 						this.browser.execute(codeDiffScript);
