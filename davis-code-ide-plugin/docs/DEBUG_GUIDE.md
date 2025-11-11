@@ -1,13 +1,6 @@
 # Eclipse Plugin Debug 설정 및 실행 가이드
 
-## 목차
-1. [디렉토리 구조](#1-디렉토리-구조)
-2. [Target Platform 설정](#2-target-platform-설정)
-3. [Debug Configuration 생성 및 설정](#3-debug-configuration-생성-및-설정)
-4. [Debug 실행](#4-debug-실행)
-5. [트러블슈팅](#5-트러블슈팅)
 
----
 
 ## 1. Target Platform (Debugging Runtime Eclipse 환경) 디렉토리 구조
 
