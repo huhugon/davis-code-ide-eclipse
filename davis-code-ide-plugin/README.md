@@ -2,6 +2,13 @@
 
 DAVIS Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하는 플러그인입니다.
 
+## 프로젝트 정보
+
+- **Bundle-SymbolicName**: `com.skax.davis.ui`
+- **현재 버전**: `2.0.0.qualifier`
+- **최소 Eclipse 버전**: 2020-09 (4.17)
+- **Java 버전**: JavaSE-11
+
 ## 주요 기능
 
 ### 💬 AI 채팅 인터페이스
@@ -24,7 +31,8 @@ DAVIS Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하는
 ## 시스템 요구사항
 - **Eclipse IDE**: 2020-09 (4.17) 이상
 - **Java**: JDK 11 이상
-- **브라우저**: SWT Browser (IE11 호환)
+- **OS**: Windows (SWT Browser가 IE11 렌더링 엔진 사용)
+- **WebSocket 서버**: DAVIS Code Runtime 서버
 
 ## 프로젝트 구조
 
@@ -33,14 +41,20 @@ davis-code-ide-plugin/
 ├── src/main/java/com/skax/davis/
 │   ├── ui/
 │   │   ├── chat/               # 채팅 관련 기능
+│   │   │   ├── dnd/            # Drag & Drop 처리
+│   │   │   ├── facade/         # Facade 패턴 인터페이스
+│   │   │   ├── markdown/       # 마크다운 파서 (Flexmark)
 │   │   │   ├── message/        # 메시지 모델
+│   │   │   ├── model/          # 데이터 모델
 │   │   │   ├── protocol/       # WebSocket 프로토콜
 │   │   │   ├── service/        # 서비스 레이어
-│   │   │   ├── util/           # 유틸리티 (Flexmark 파서)
-│   │   │   ├── view/           # UI 뷰
+│   │   │   ├── state/          # 상태 관리
+│   │   │   ├── view/           # UI 뷰 (ChatView, ChatContentView)
 │   │   │   └── workspace/      # 워크스페이스 통합
 │   │   ├── handler/            # 명령 핸들러
 │   │   ├── listener/           # 이벤트 리스너
+│   │   ├── preference/         # 환경 설정
+│   │   ├── selection/          # 리소스 선택 관리
 │   │   └── util/               # UI 유틸리티
 │   └── util/                   # 프로젝트 유틸리티
 ├── web/                        # 웹 리소스
@@ -67,32 +81,73 @@ davis-code-ide-plugin/
 ## 주요 컴포넌트
 
 ### ChatView
-- 메인 채팅 UI 구현 (SWT Browser 기반)
-- JavaScript 브리지를 통한 Eclipse-웹 통신
-- IE11 호환 브라우저 컴포넌트 사용
-- 파일 경로: `src/main/java/com/skax/davis/ui/chat/view/ChatView.java`
+- **위치**: `src/main/java/com/skax/davis/ui/chat/view/ChatView.java`
+- **역할**: 다중 채팅 탭 관리 컨테이너 (ViewPart)
+- **주요 기능**:
+  - CTabFolder를 사용하여 여러 ChatContentView 인스턴스 관리
+  - 탭 생성/삭제/전환 기능
+  - 글로벌 메시지 히스토리 관리 (모든 탭 공유)
+  - 탭 상태 저장 및 복원 (IMemento)
+- **주요 메서드**:
+  - `createNewTab(String title, IMemento memento)`: 새 채팅 탭 생성
+  - `getActiveContentView()`: 현재 활성 ChatContentView 반환
+  - `handleSendMessage(String message)`: 활성 탭에 메시지 전송 위임
+  - `addToRecentRequestMessage(String message)`: 메시지 히스토리 추가
+
+### ChatContentView
+- **위치**: `src/main/java/com/skax/davis/ui/chat/view/ChatContentView.java`
+- **역할**: 개별 탭의 실제 채팅 기능 구현
+- **주요 기능**:
+  - SWT Browser 컴포넌트 관리
+  - JavaScript 브리지를 통한 Eclipse ↔ 웹 양방향 통신
+  - WebSocket 메시지 수신 및 UI 업데이트
+  - 코드 복사, 삽입, Diff, 파일 생성 등 코드 작업 기능
+  - Drag & Drop 지원 (파일/폴더 드래그)
+- **주요 메서드**:
+  - `executeJavaScript(String script)`: JavaScript 코드 실행
+  - `handleSendMessage(String message)`: 메시지 전송 및 WebSocket 통신
+  - `createControl()`: UI 컨트롤 생성 (Browser, InputArea 등)
+  - `refreshLayout()`: 브라우저 레이아웃 갱신
+- **구현 인터페이스**:
+  - `ChatUIOperations`: UI 조작 메서드
+  - `ChatBrowserOperations`: 브라우저 조작 메서드
+  - `ChatResourceOperations`: 리소스 작업 메서드
 
 ### ChatWebSocketManager
-- WebSocket 연결 관리
-- 메시지 송수신 처리
-- 스트리밍 응답 처리
-- 파일 경로: `src/main/java/com/skax/davis/ui/chat/service/ChatWebSocketManager.java`
+- **위치**: `src/main/java/com/skax/davis/ui/chat/service/ChatWebSocketManager.java`
+- **역할**: WebSocket 연결 및 메시지 처리
+- **주요 기능**:
+  - 스트리밍 응답 청크 처리
+  - 연결 상태 관리 및 리스너 통지
 
 ### FlexmarkParser
-- 마크다운 → HTML 변환
-- GitHub Flavored Markdown 지원
-- 스트리밍 중 incomplete 코드 블록 처리
-- 파일 경로: `src/main/java/com/skax/davis/ui/chat/util/FlexmarkParser.java`
+- **위치**: `src/main/java/com/skax/davis/ui/chat/markdown/FlexmarkParser.java`
+- **역할**: 마크다운 → HTML 변환
+- **주요 기능**:
+  - GitHub Flavored Markdown 지원
+  - Incomplete 코드 블록 감지 및 처리
+  - 코드 syntax highlighting 전처리
+  - Streaming 중 부분 렌더링
 
 ### WorkspaceMessageBuilder
-- Eclipse 워크스페이스 정보 수집
-- 프로젝트 메타데이터 추출
-- 파일 경로: `src/main/java/com/skax/davis/ui/chat/workspace/WorkspaceMessageBuilder.java`
+- **위치**: `src/main/java/com/skax/davis/ui/chat/workspace/WorkspaceMessageBuilder.java`
+- **역할**: Eclipse 워크스페이스 정보 수집
+- **수집 정보**:
+  - 프로젝트 목록 및 구조
+  - Java 프로젝트 클래스패스
+  - 빌드 설정 및 소스 폴더
+  - 프로젝트 간 의존성
 
 ### 웹 인터페이스 (IE11 호환)
-- **HTML/CSS/JS**: ES5 JavaScript
-- **코드 하이라이팅**: Highlight.js v9.18.5
-- 파일 경로: `web/`
+- **위치**: `web/`
+- **기술 스택**:
+  - HTML5 + CSS3
+  - JavaScript ES5 (IE11 호환)
+  - Highlight.js v9.18.5
+- **주요 파일**:
+  - `html/chatview.html`: 채팅 UI 템플릿
+  - `js/chatview.js`: 메인 로직 (ES5)
+  - `css/chatview.css`: 스타일시트
 
 ## 기술 스택
 
@@ -105,13 +160,13 @@ davis-code-ide-plugin/
 - **Java-WebSocket 1.5.3** - WebSocket 클라이언트
 
 ### Web
-- **JavaScript ES5** - IE11 호환
-- **Highlight.js v9.18.5** - 코드 syntax highlighting (IE11 호환)
-- **CSS3** - GitHub Dark 테마
-- **SWT Browser** - IE11 렌더링 엔진
+- **JavaScript ES5**
+- **Highlight.js v9.18.5** - 코드 syntax highlighting
+- **CSS3** - Web Style
+- **SWT Browser** - Web Browser 렌더링 엔진
 
 ## 개발 환경
-- **Eclipse IDE for RCP and RAP Developers** (2020-09 이상 권장)
+- **Eclipse IDE for RCP and RAP Developers** (2024-12)
 - **JDK 11** 이상
 - **PDE (Plug-in Development Environment)**
 
@@ -136,35 +191,125 @@ cd davis-code-ide-eclipse/davis-code-ide-plugin
 
 ## 설정
 
+### WebSocket 서버 연결
+플러그인은 WebSocket을 통해 DAVIS Code 백엔드 서버와 통신합니다.
+
+**기본 설정값:**
+- 서버 URL: `ws://localhost:8080/chat`
+
+**서버 URL 변경 방법:**
+1. Eclipse 메뉴: `Window` → `Preferences`
+2. `DAVIS Code` → `Server Settings` 선택
+3. WebSocket URL 입력
+4. `Apply and Close` 클릭
+
 ### 메뉴 구조
 ```
 메뉴바 > DAVIS-C
-  ├── 채팅창 열기
+  ├── 채팅창 열기 (Ctrl+Alt+D)
   └── 정보
 ```
 
 ## 개발 가이드
 
 ### IE11 호환성 유지
-1. **JavaScript**: ES5만 사용 (var, function, no arrow functions)
-2. **Syntax Highlighting**: Highlight.js v9.18.5 사용 (v10+ 사용 금지)
-3. **DOM API**: IE11 호환 메서드만 사용
-   - ✅ `parentNode.removeChild()`
-   - ❌ `element.remove()`
-   - ✅ `indexOf() === 0`
-   - ❌ `startsWith()`
+1. **JavaScript**: ES5
+2. **Syntax Highlighting**: Highlight.js v9.18.5
+3. **DOM API**: IE11 호환 메서드 사용
 
 ### Java 11 호환성 유지
-1. **Text Blocks 금지** (Java 15+)
-2. **var 키워드 사용 가능**
-3. **Pattern Matching 금지** (Java 16+)
-4. **Records 금지** (Java 16+)
 
 ### 새 기능 추가
-1. 적절한 패키지에 클래스 생성
-2. 필요시 `plugin.xml`에 확장점 추가
-3. UI 관련 기능은 `ChatView`와 연동
-4. WebSocket 메시지는 `MessageFactory` 활용
+
+**1. 새로운 WebSocket 메시지 타입 추가:**
+```java
+// 1. WebSocketMessage 빌더 패턴 사용
+WebSocketMessage message = WebSocketMessage.builder()
+    .kind("custom")              // 메시지 종류 (chat, workspace, system 등)
+    .action("custom_action")     // 액션 타입
+    .reqId(PluginUniqueId.createReqId())  // 고유 요청 ID
+    .addData("key", "value")     // 데이터 추가
+    .build();
+
+// 2. MessageFactory로 직렬화 및 전송
+String json = MessageFactory.serialize(message);
+websocketManager.send(json);
+
+// 3. MessageFactory에 변환 로직 추가 (필요 시)
+// MessageFactory.toLegacyChatResponse()에 새 메시지 타입 처리 추가
+case "custom/custom_action":
+    response = convertCustomMessage(message);
+    break;
+```
+
+**2. UI 확장점 추가:**
+- `plugin.xml`에서 `org.eclipse.ui.commands` 확장점 추가
+- Handler 클래스 작성 및 등록
+- 메뉴/툴바 기여 설정
+
+**3. 워크스페이스 이벤트 리스닝:**
+```java
+IResourceChangeListener listener = event -> {
+    // 리소스 변경 처리
+};
+ResourcesPlugin.getWorkspace()
+    .addResourceChangeListener(listener,
+        IResourceChangeEvent.POST_CHANGE);
+```
+
+### API 사용 예시
+
+**WebSocket 매니저 접근:**
+```java
+// ChatContentView 내에서
+ChatWebSocketManager wsManager = this.getWebSocketManager();
+
+// 또는 Registry를 통해
+ChatWebSocketManager wsManager = DavisCodeUI.getPlugin()
+    .getWebsocketManagerRegistry()
+    .getOrCreate(chatSessionId);
+```
+
+**메시지 전송 (ChatContentView 내부):**
+```java
+// handleSendMessage 메서드 사용 (권장)
+handleSendMessage("사용자 메시지");
+
+// 또는 직접 WebSocket 매니저 사용
+String reqId = this.websocketManager.sendChatMessageWithCurrentResource(
+    message,
+    currentResource,
+    activeEditorEnabled,
+    resourceRepository
+);
+```
+
+**마크다운 파싱:**
+```java
+FlexmarkParser parser = new FlexmarkParser();
+String html = parser.parse("# Hello\n```java\nSystem.out.println();\n```");
+```
+
+**워크스페이스 정보 수집:**
+```java
+WorkspaceMessageBuilder builder = new WorkspaceMessageBuilder();
+WorkspaceInfo info = builder.buildWorkspaceInfo();
+```
+
+**JavaScript 실행 (ChatContentView 내부):**
+```java
+// Browser에 JavaScript 명령 실행
+executeJavaScript("updateMessageContent('" + messageId + "', '" + content + "');");
+```
+
+## 배포 정보
+
+### Feature 및 Update Site
+이 플러그인은 다음 프로젝트들과 함께 배포됩니다:
+- **Feature**: `davis-code-ide-feature` (상위 디렉터리)
+- **Update Site**: `davis-code-ide-update` (상위 디렉터리)
+
+자세한 배포 방법은 상위 디렉터리의 [README.md](../README.md)를 참조하세요.
 
 ## 라이선스
 
