@@ -57,5 +57,9 @@ public class DavisPreferenceUtil {
 		return store.getBoolean(DavisPreferenceConstants.TMP_USE_API_KEY);
 	}
 	
+	public static boolean isDarkTheme() {
+		return store.getBoolean(DavisPreferenceConstants.DAVIS_DARK_THEME);
+	}
+	
 
 }

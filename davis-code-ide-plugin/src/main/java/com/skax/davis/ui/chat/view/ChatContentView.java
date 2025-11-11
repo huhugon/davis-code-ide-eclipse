@@ -86,6 +86,7 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
+import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -333,7 +334,11 @@ public class ChatContentView implements
 
 		// Create controls container
 		Composite controlsContainer = new Composite(this.sashForm, SWT.NONE);
-		controlsContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));
+		if (DavisPreferenceUtil.isDarkTheme()) {
+			controlsContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));  // #2d333b (dark)
+		} else {
+			controlsContainer.setBackground(new Color(Display.getDefault(), 246, 248, 250));  // #f6f8fa (light)
+		}
 		GridLayout controlsLayout = new GridLayout(1, false);
 		controlsLayout.marginWidth = 5;
 		controlsLayout.marginHeight = 5;
@@ -950,7 +955,11 @@ public class ChatContentView implements
 	private void createInputArea(Composite parent) {
 		// Create input container
 		Composite inputContainer = new Composite(parent, SWT.NONE);
-		inputContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));
+		if (DavisPreferenceUtil.isDarkTheme()) {
+			inputContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));  // #2d333b (dark)
+		} else {
+			inputContainer.setBackground(new Color(Display.getDefault(), 246, 248, 250));  // #f6f8fa (light)
+		}
 		GridLayout inputLayout = new GridLayout(2, false);
 		inputLayout.marginWidth = 0;
 		inputLayout.marginHeight = 0;
@@ -1086,9 +1095,12 @@ public class ChatContentView implements
 
 		// Store original background color for visual feedback
 		final Color originalBackground = inputText.getBackground();
-		final Color dropHighlight = new Color(
-			Display.getCurrent(), 45, 51, 59  // Slightly lighter background (#2d333b)
-		);
+		final Color dropHighlight;
+		if (DavisPreferenceUtil.isDarkTheme()) {
+			dropHighlight = new Color(Display.getCurrent(), 45, 51, 59);  // #2d333b (dark)
+		} else {
+			dropHighlight = new Color(Display.getCurrent(), 231, 234, 237);  // #e7eaed (light)
+		}
 
 		// Add drop listener with strategy pattern delegation
 		dropTarget.addDropListener(new DropTargetAdapter() {
@@ -1660,9 +1672,9 @@ public class ChatContentView implements
 		 * 메시지 테스트
 		 ***************************************************/
 		if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
-			//hideWelcomeMessage();
-			//appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
-			//new ViewDebug(this, websocketManager).checkView();
+			hideWelcomeMessage();
+			appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
+			new ViewDebug(this, websocketManager).checkView();
 			
 		}
 	}

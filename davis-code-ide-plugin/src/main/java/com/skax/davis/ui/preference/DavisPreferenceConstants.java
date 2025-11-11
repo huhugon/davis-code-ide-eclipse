@@ -13,5 +13,6 @@ public class DavisPreferenceConstants {
 	
 	public static final String TMP_USE_SERVER_SESSION = "davis.use.server.session";
 	public static final String TMP_USE_API_KEY = "tmp.davis.use.api.key";
+	public static final String DAVIS_DARK_THEME = "davis.dark.theme";
 
 }

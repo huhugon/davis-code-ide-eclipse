@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.DevelopmentMode;
 
 /**
@@ -141,8 +142,12 @@ public class ChatViewHtmlLoader {
 	}
 
 	private static String getCssContent() {
-		String highlightCss = loadResourceFile("web/css/highlight-github-9.18.5.css");
-		String customCss = loadResourceFile("web/css/chatview.css");
+		String highlightCss = (DavisPreferenceUtil.isDarkTheme())
+			? loadResourceFile("web/css/highlight-github-9.18.5.css")
+			: loadResourceFile("web/css/highlight-github-light-9.18.5.css");
+		String customCss = (DavisPreferenceUtil.isDarkTheme())
+			? loadResourceFile("web/css/chatview.css")
+			: loadResourceFile("web/css/chatview.light.css");
 		return highlightCss + "\n" + customCss;
 	}
 

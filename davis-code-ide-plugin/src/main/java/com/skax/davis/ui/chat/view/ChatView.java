@@ -25,6 +25,7 @@ import org.eclipse.ui.part.ViewPart;
 
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.StringEscapeUtil;
 
 /**
@@ -103,11 +104,20 @@ public class ChatView extends ViewPart {
 		// Style tab folder to match browser theme
 		Display display = Display.getDefault();
 
-		// Background colors matching browser theme (#1e1e1e)
-		this.darkBackground = new Color(display, 30, 30, 30);  // #1e1e1e
-		this.selectedBackground = new Color(display, 45, 51, 59);  // #2d333b (lighter for selected tab)
-		this.foreground = new Color(display, 171, 178, 191);  // #adb2bf (light gray for inactive tabs)
-		this.selectedForeground = new Color(display, 251, 191, 36);  // #fbbf24 (bright yellow for active tab)
+		// Set colors based on theme preference
+		if (DavisPreferenceUtil.isDarkTheme()) {
+			// Dark theme colors
+			this.darkBackground = new Color(display, 30, 30, 30);  // #1e1e1e
+			this.selectedBackground = new Color(display, 45, 51, 59);  // #2d333b (lighter for selected tab)
+			this.foreground = new Color(display, 171, 178, 191);  // #adb2bf (light gray for inactive tabs)
+			this.selectedForeground = new Color(display, 251, 191, 36);  // #fbbf24 (bright yellow for active tab)
+		} else {
+			// Light theme colors
+			this.darkBackground = new Color(display, 246, 248, 250);  // #f6f8fa (light gray background)
+			this.selectedBackground = new Color(display, 231, 234, 237);  // #e7eaed (slightly darker for selected tab)
+			this.foreground = new Color(display, 87, 96, 106);  // #57606a (dark gray for inactive tabs)
+			this.selectedForeground = new Color(display, 9, 105, 218);  // #0969da (GitHub blue for active tab)
+		}
 
 		tabFolder.setBackground(this.darkBackground);
 		tabFolder.setForeground(this.foreground);
