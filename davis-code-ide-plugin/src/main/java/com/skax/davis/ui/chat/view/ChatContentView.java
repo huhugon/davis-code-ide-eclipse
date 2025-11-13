@@ -2485,6 +2485,8 @@ public class ChatContentView implements
 		// Enable/disable input based on connection status
 		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
 		if (!isProcessingMessage) {
+			setInputEnabled(isConnected);
+			/*
 			if(!DavisPreferenceUtil.isUseServerSession()) {
 				setInputEnabled(isConnected);
 			} else {
@@ -2496,6 +2498,7 @@ public class ChatContentView implements
 					}
 				}, this.browser);
 			}
+			*/
 			logger.debug("Input enabled: {} due to connection status change", isConnected);
 		} else {
 			logger.debug("Skipping input status change during message processing. Connected: {}", isConnected);
