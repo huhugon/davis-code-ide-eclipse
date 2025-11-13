@@ -292,12 +292,6 @@
             id="com.skax.davis.ui.preference.DavisPreferencePage"
             name="DAVIS Code">
       </page>
-      <!--<page
-            category="com.skax.davis.ui.preference.DavisPreferencePage"
-            class="com.skax.davis.ui.preference.McpPreferencePage"
-            id="com.skax.davis.ui.preference.McpPreferencePage"
-            name="MCP">
-      </page>-->
    </extension>
 
    <!-- Preference Initializer -->
@@ -306,9 +300,6 @@
       <initializer
             class="com.skax.davis.ui.preference.DavisPreferenceInitializer">
       </initializer>
-     <!-- <initializer
-            class="com.skax.davis.ui.preference.McpPreferenceInitializer">
-      </initializer>-->
    </extension>
 
 </plugin>

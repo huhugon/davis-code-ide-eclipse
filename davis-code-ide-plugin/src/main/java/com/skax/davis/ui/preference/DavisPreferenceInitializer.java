@@ -19,8 +19,8 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		store.setDefault(DavisPreferenceConstants.DEBUG_LOG_ENABLED, false);
 		store.setDefault(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED, false);
 		store.setDefault(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED, false);
-		store.setDefault(DavisPreferenceConstants.TMP_USE_SERVER_SESSION, false);
-		store.setDefault(DavisPreferenceConstants.TMP_USE_API_KEY, false);
+		store.setDefault(DavisPreferenceConstants.TMP_USE_SERVER_SESSION, true);
+		store.setDefault(DavisPreferenceConstants.TMP_USE_API_KEY, true);
 		store.setDefault(DavisPreferenceConstants.DAVIS_DARK_THEME, true);
 	}
 }
