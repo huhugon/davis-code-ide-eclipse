@@ -360,7 +360,7 @@ public class ChatContentView implements
 			if (!this.connectionAttempted) {
 				// Connection was not attempted (e.g., API key missing)
 				// Status will be set in initViewAfterBrowserLoaded() after browser is ready
-				logger.info("Connection attempt was not initiated - status will be set after browser loads");
+				logger.debug("Connection attempt was not initiated - status will be set after browser loads");
 			}
 		}
 
@@ -717,7 +717,7 @@ public class ChatContentView implements
 		if (file != null && file.exists()) {
 			IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
 			IDE.openEditor(page, file);
-			logger.info("Successfully opened file in editor: {}", file.getFullPath());
+			logger.debug("Successfully opened file in editor: {}", file.getFullPath());
 		} else {
 			logger.warn("File not found in workspace: {}", filePath);
 			throw new Exception("File not found in workspace: " + filePath);
@@ -2322,8 +2322,8 @@ public class ChatContentView implements
 				
 			case ChatResponse.Type.CHAT_HISTORY_LIST:
 				Map<String, Object> data = chatResponse.getData();
-				logger.info("🔍 list chat session : {}", data);
-				logger.info("🔍 Current chatSessionId for filtering: {}", this.chatSessionId);
+				logger.debug("🔍 list chat session : {}", data);
+				logger.debug("🔍 Current chatSessionId for filtering: {}", this.chatSessionId);
 
 				// Send chat history list to JavaScript
 				if (data != null) {
@@ -2333,13 +2333,13 @@ public class ChatContentView implements
 						                      data.containsKey("sessions") ? data.get("sessions") :
 						                      data.containsKey("histories") ? data.get("histories") : data;
 
-						logger.info("🔍 Sessions data type: {}, content: {}",
+						logger.debug("🔍 Sessions data type: {}, content: {}",
 							sessionsData != null ? sessionsData.getClass().getName() : "null", sessionsData);
 
 						// Filter out current session from the list
 						Object filteredSessionsData = filterCurrentSession(sessionsData, this.chatSessionId);
 
-						logger.info("🔍 Filtered sessions count - Before: {}, After: {}",
+						logger.debug("🔍 Filtered sessions count - Before: {}, After: {}",
 							sessionsData instanceof java.util.List ? ((java.util.List<?>) sessionsData).size() : "unknown",
 							filteredSessionsData instanceof java.util.List ? ((java.util.List<?>) filteredSessionsData).size() : "unknown");
 
@@ -2968,7 +2968,7 @@ public class ChatContentView implements
 				// 생성된 파일 가져오기
 				IFile createdFile = classWizard.getCreatedFile();
 				if (createdFile != null && createdFile.exists()) {
-					logger.info("Successfully created Java class: {}", createdFile.getFullPath());
+					logger.debug("Successfully created Java class: {}", createdFile.getFullPath());
 
 					// 에디터에서 열기
 					try {
@@ -3125,13 +3125,13 @@ public class ChatContentView implements
 	private Object filterCurrentSession(Object sessionsData, String currentSessionId) {
 		// If current session ID is null or empty, return original data
 		if (currentSessionId == null || currentSessionId.trim().isEmpty()) {
-			logger.info("🔍 filterCurrentSession: currentSessionId is null or empty, returning original data");
+			logger.debug("🔍 filterCurrentSession: currentSessionId is null or empty, returning original data");
 			return sessionsData;
 		}
 
 		// If sessionsData is not a List, return it as is
 		if (!(sessionsData instanceof java.util.List)) {
-			logger.info("🔍 filterCurrentSession: sessionsData is not a List, returning as is");
+			logger.debug("🔍 filterCurrentSession: sessionsData is not a List, returning as is");
 			return sessionsData;
 		}
 
@@ -3151,14 +3151,14 @@ public class ChatContentView implements
 				// Check various possible ID field names
 				String sessionId = getSessionId(sessionMap);
 
-				logger.info("🔍 filterCurrentSession: Found sessionId '{}' in map with keys: {}",
+				logger.debug("🔍 filterCurrentSession: Found sessionId '{}' in map with keys: {}",
 					sessionId, sessionMap.keySet());
 
 				// Only add if it's not the current session
 				if (sessionId == null || !sessionId.equals(currentSessionId)) {
 					filteredList.add(session);
 				} else {
-					logger.info("🔍 filterCurrentSession: ✅ Filtered out current session: {}", currentSessionId);
+					logger.debug("🔍 filterCurrentSession: ✅ Filtered out current session: {}", currentSessionId);
 				}
 			} else {
 				// If not a Map, include it (shouldn't happen, but be safe)
@@ -3292,13 +3292,13 @@ public class ChatContentView implements
 							null,
 							null
 						).open();
-						logger.info("Settings dialog opened from auth failure dialog");
+						logger.debug("Settings dialog opened from auth failure dialog");
 					} catch (Exception e) {
 						logger.error("Failed to open settings dialog from auth failure", e);
 					}
 				}
 
-				logger.info("Authentication failure dialog shown to user");
+				logger.debug("Authentication failure dialog shown to user");
 			} catch (Exception e) {
 				logger.error("Failed to show authentication failure dialog", e);
 			} finally {
