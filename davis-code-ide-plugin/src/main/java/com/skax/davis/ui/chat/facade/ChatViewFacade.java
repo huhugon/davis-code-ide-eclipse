@@ -94,7 +94,7 @@ public class ChatViewFacade {
 			if (connectionAttempted) {
 				logger.info("WebSocket reconnecting after chat clear");
 			} else {
-				logger.warn("WebSocket reconnection was not attempted after chat clear (API key may be missing)");
+				logger.warn("WebSocket reconnection was not attempted after chat clear (License key may be missing)");
 			}
 		});
 	}
@@ -204,7 +204,7 @@ public class ChatViewFacade {
 			if (connectionAttempted) {
 				logger.info("Attempting manual connection");
 			} else {
-				logger.warn("Manual connection was not attempted (API key may be missing)");
+				logger.warn("Manual connection was not attempted (License key may be missing)");
 			}
 		} else {
 			logger.info("Already connected, retry not needed");

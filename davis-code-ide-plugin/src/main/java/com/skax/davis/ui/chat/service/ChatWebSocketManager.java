@@ -157,15 +157,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * Attempts to connect to the WebSocket server.
      *
      * @return true if connection attempt was initiated, false if connection was not attempted
-     *         (e.g., API key not configured, already connected)
+     *         (e.g., License key not configured, already connected)
      */
     public boolean connect() {
     	
 		if(DavisPreferenceUtil.isTmpUseApiKey()) {
-			// Check if API key is configured before attempting connection
-	        String apiKey = DavisPreferenceUtil.getApiKey();
-	        if (apiKey == null || apiKey.trim().isEmpty()) {
-	            logger.warn("API key is not configured. Showing message dialog...");
+			// Check if License key is configured before attempting connection
+	        String licenseKey = DavisPreferenceUtil.getLicenseKey();
+	        if (licenseKey == null || licenseKey.trim().isEmpty()) {
+	            logger.warn("License key is not configured. Showing message dialog...");
 
 	            // Show message dialog and open settings on UI thread
 	            Display.getDefault().asyncExec(() -> {
@@ -183,9 +183,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	
 	    				MessageDialog dialog = new MessageDialog(
 	    					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-	                        "API Key Required",
+	                        "License Key Required",
 	    					dialogImage,
-	    					"API Key가 설정되지 않았습니다.\n연결을 위해 설정에서 API Key를 입력해주세요.",
+	    					"License Key가 설정되지 않았습니다.\n연결을 위해 설정에서 License Key를 입력해주세요.",
 	    					MessageDialog.ERROR,
 	    					new String[] {"Open Settings", "Close"},
 	    					0
@@ -202,15 +202,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 		                        null
 		                    ).open();
 
-		                    logger.info("Settings dialog opened for API key configuration");
+		                    logger.info("Settings dialog opened for License key configuration");
 	    				}
 	                	
 	                	/*
 	                	// Show information message first
 	                    MessageDialog.openInformation(
 	                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-	                        "API Key Required",
-	                        "API Key가 설정되지 않았습니다.\n연결을 위해 API Key를 입력해주세요."
+	                        "License Key Required",
+	                        "License Key가 설정되지 않았습니다.\n연결을 위해 License Key를 입력해주세요."
 	                    );
 						*/
 	    				
@@ -221,7 +221,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	            });
 
 	            // Stop connection attempt and return false
-	            logger.info("Connection attempt stopped due to missing API key");
+	            logger.info("Connection attempt stopped due to missing License key");
 	            return false;
 	        }
 		}
@@ -748,13 +748,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
-     * Send auth request message with API key
+     * Send auth request message with License key
      *
-     * @param apiKey API key for authentication
+     * @param licenseKey License key for authentication
      * @return request ID for tracking
      */
-    public String sendAuthRequest(String apiKey) {
-        WebSocketMessage message = MessageFactory.createAuthRequest(apiKey);
+    public String sendAuthRequest(String licenseKey) {
+        WebSocketMessage message = MessageFactory.createAuthRequest(licenseKey);
         sendWebSocketMessage(message);
         return message.getReqId();
     }

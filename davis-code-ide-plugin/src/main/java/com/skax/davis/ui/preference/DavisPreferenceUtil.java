@@ -24,9 +24,9 @@ public class DavisPreferenceUtil {
 		return store.getString(DavisPreferenceConstants.DAVIS_LICENSE_KEY);
 	}
 	
-	public static String getApiKey() {
-		return store.getString(DavisPreferenceConstants.DAVIS_API_KEY);
-	}
+//	public static String getApiKey() {
+//		return store.getString(DavisPreferenceConstants.DAVIS_API_KEY);
+//	}
 	
 	public static boolean isDebugLogEnabled() {
 		return store.getBoolean(DavisPreferenceConstants.DEBUG_LOG_ENABLED);

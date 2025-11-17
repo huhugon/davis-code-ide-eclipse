@@ -358,7 +358,7 @@ public class ChatContentView implements
 			this.websocketManager.addListener( this);
 			this.connectionAttempted = this.websocketManager.connect();
 			if (!this.connectionAttempted) {
-				// Connection was not attempted (e.g., API key missing)
+				// Connection was not attempted (e.g., License key missing)
 				// Status will be set in initViewAfterBrowserLoaded() after browser is ready
 				logger.debug("Connection attempt was not initiated - status will be set after browser loads");
 			}
@@ -1651,7 +1651,7 @@ public class ChatContentView implements
 		// test: local history
 		//loadChatSessionLocalHistory(chatSessionId);
 
-		// If connection was not attempted (e.g., API key missing),
+		// If connection was not attempted (e.g., License key missing),
 		// set disconnected status now that browser is ready
 		if (!this.connectionAttempted) {
 			logger.debug("Browser loaded but connection was not attempted - setting disconnected status");
@@ -3206,8 +3206,8 @@ public class ChatContentView implements
 		} else {
 			// 인증 필요 -> auth_request 전송
 			logger.info("Auth required, sending auth_request");
-			String apiKey = DavisPreferenceUtil.getApiKey();
-			String authRequestReqId = this.websocketManager.sendAuthRequest(apiKey);
+			String licenseKey = DavisPreferenceUtil.getLicenseKey();
+			String authRequestReqId = this.websocketManager.sendAuthRequest(licenseKey);
 			logger.info("Sent auth_request, reqId: {}", authRequestReqId);
 		}
 	}
@@ -3261,7 +3261,7 @@ public class ChatContentView implements
 		Display.getDefault().asyncExec(() -> {
 			org.eclipse.swt.graphics.Image dialogImage = null;
 			try {
-				String dialogMessage = message != null ? message : "API Key 인증에 실패했습니다.\n설정에서 올바른 API Key를 입력해주세요.";
+				String dialogMessage = message != null ? message : "License Key 인증에 실패했습니다.\n설정에서 올바른 License Key를 입력해주세요.";
 
 				// Load DAVIS Code icon for dialog title
 				ImageDescriptor imageDescriptor = AbstractUIPlugin.imageDescriptorFromPlugin(
