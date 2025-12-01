@@ -406,17 +406,17 @@ public class MessageFactory {
     }
 
     /**
-     * Create auth request message with License key
+     * Create auth request message with API key
      *
-     * @param apiKey License key for authentication
+     * @param apiKey API key for authentication
      * @return WebSocketMessage for auth request
      */
-    public static WebSocketMessage createAuthRequest(String licenseKey) {
+    public static WebSocketMessage createAuthRequest(String apiKey) {
         Map<String, Object> credentials = new HashMap<>();
-        credentials.put("licenseKey", licenseKey);
+        credentials.put("apiKey", apiKey);
 
         Map<String, Object> data = new HashMap<>();
-        data.put("type", "license_key");
+        data.put("type", "api_key");
         data.put("credentials", credentials);
 
         return WebSocketMessage.builder()

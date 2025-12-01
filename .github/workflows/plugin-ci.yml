@@ -1,0 +1,158 @@
+name: Eclipse Plugin CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+    tags: ['v*.*.*']
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+      - 'LICENSE'
+  pull_request:
+    branches: [main, develop]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+env:
+  JAVA_VERSION: '17'
+
+jobs:
+  build:
+    name: Build Eclipse Plugin
+    runs-on:
+      group: organization/Default
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+
+      - name: Extract version
+        id: version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION=${GITHUB_REF#refs/tags/v}
+          else
+            VERSION=$(grep -oP 'Bundle-Version: \K[0-9]+\.[0-9]+\.[0-9]+' davis-code-ide-plugin/META-INF/MANIFEST.MF)
+            VERSION="${VERSION}.$(date +%Y%m%d%H%M)"
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Plugin version: $VERSION"
+
+      - name: Build with Maven Tycho
+        run: mvn clean verify -B
+
+      - name: Verify Update Site
+        run: |
+          if [ ! -d "davis-code-ide-update/target/repository" ]; then
+            echo "Error: Update site not generated!"
+            exit 1
+          fi
+          echo "Update site generated successfully"
+          ls -lh davis-code-ide-update/target/repository/
+
+      - name: Package Update Site
+        run: |
+          cd davis-code-ide-update/target/repository
+          zip -r ../../../davis-plugin-update-site-${{ steps.version.outputs.version }}.zip .
+
+      - name: Upload Update Site artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-site-${{ steps.version.outputs.version }}
+          path: davis-plugin-update-site-${{ steps.version.outputs.version }}.zip
+          retention-days: 30
+
+      - name: Upload Plugin JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-jar-${{ steps.version.outputs.version }}
+          path: davis-code-ide-plugin/target/*.jar
+          retention-days: 30
+
+  create-release:
+    name: Create GitHub Release
+    needs: build
+    runs-on:
+      group: organization/Default
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+      - name: Extract version
+        id: version
+        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: update-site-${{ steps.version.outputs.version }}
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          name: Eclipse Plugin v${{ steps.version.outputs.version }}
+          body: |
+            ## DAVIS Code Eclipse Plugin v${{ steps.version.outputs.version }}
+
+            ### Installation
+
+            1. In Eclipse, go to **Help > Install New Software...**
+            2. Click **Add...** and select **Archive...**
+            3. Select the downloaded `davis-plugin-update-site-${{ steps.version.outputs.version }}.zip`
+            4. Check **DAVIS Code** and click **Next**
+            5. Accept the license and complete installation
+
+            ### Requirements
+            - Eclipse 2023-09 or later
+            - Java 11 or later
+
+          files: |
+            davis-plugin-update-site-${{ steps.version.outputs.version }}.zip
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  deploy-update-site:
+    name: Deploy Update Site
+    needs: build
+    runs-on:
+      group: organization/Default
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+      - name: Extract version
+        id: version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION=${GITHUB_REF#refs/tags/v}
+          else
+            VERSION="latest"
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Download Update Site artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: update-site-${{ steps.version.outputs.version }}
+          path: .
+
+      - name: Upload to Backend
+        if: ${{ vars.BACKEND_URL != '' }}
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          curl -X POST "$BACKEND_URL/api/deployments/plugin/upload" \
+            -H "Authorization: Bearer $ADMIN_TOKEN" \
+            -F "file=@davis-plugin-update-site-*.zip" \
+            -F "version=${{ steps.version.outputs.version }}" \
+            -F "is_latest=${{ github.ref == 'refs/heads/main' }}"

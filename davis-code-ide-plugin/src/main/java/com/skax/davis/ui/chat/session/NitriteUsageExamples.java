@@ -220,8 +220,8 @@ public class NitriteUsageExamples {
         logger.info("Sensitive data stored securely");
 
         // 데이터 조회
-        List<Document> licenseKeys = storage.find(where("type").eq("license_key"));
-        logger.info("Found {} License keys", licenseKeys.size());
+        List<Document> apiKeys = storage.find(where("type").eq("api_key"));
+        logger.info("Found {} API keys", apiKeys.size());
 
         storage.close();
 
