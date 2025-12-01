@@ -57,6 +57,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private int reconnectAttempts = 0;
     private boolean isReconnecting = false;
 
+    // Initial connection retry settings
+    private static final int MAX_INITIAL_RETRY_ATTEMPTS = 5;
+    private static final int INITIAL_RETRY_DELAY_MS = 1000; // 1 second
+
     // CSID (Client Session ID) for plugin instance identification
     private String csid = null;
     private boolean sessionPersistenceEnabled = true;
@@ -157,15 +161,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * Attempts to connect to the WebSocket server.
      *
      * @return true if connection attempt was initiated, false if connection was not attempted
-     *         (e.g., API key not configured, already connected)
+     *         (e.g., License key not configured, already connected)
      */
     public boolean connect() {
     	
-		if(DavisPreferenceUtil.isTmpUseApiKey()) {
-			// Check if API key is configured before attempting connection
-	        String apiKey = DavisPreferenceUtil.getApiKey();
-	        if (apiKey == null || apiKey.trim().isEmpty()) {
-	            logger.warn("API key is not configured. Showing message dialog...");
+		if(DavisPreferenceUtil.isTmpUseLicenseKey()) {
+			// Check if License key is configured before attempting connection
+	        String licenseKey = DavisPreferenceUtil.getLicenseKey();
+	        if (licenseKey == null || licenseKey.trim().isEmpty()) {
+	            logger.warn("License key is not configured. Showing message dialog...");
 
 	            // Show message dialog and open settings on UI thread
 	            Display.getDefault().asyncExec(() -> {
@@ -183,9 +187,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	
 	    				MessageDialog dialog = new MessageDialog(
 	    					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-	                        "API Key Required",
+	                        "License Key Required",
 	    					dialogImage,
-	    					"API Key가 설정되지 않았습니다.\n연결을 위해 설정에서 API Key를 입력해주세요.",
+	    					"License Key가 설정되지 않았습니다.\n연결을 위해 설정에서 License Key를 입력해주세요.",
 	    					MessageDialog.ERROR,
 	    					new String[] {"Open Settings", "Close"},
 	    					0
@@ -202,15 +206,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 		                        null
 		                    ).open();
 
-		                    logger.info("Settings dialog opened for API key configuration");
+		                    logger.info("Settings dialog opened for License key configuration");
 	    				}
 	                	
 	                	/*
 	                	// Show information message first
 	                    MessageDialog.openInformation(
 	                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-	                        "API Key Required",
-	                        "API Key가 설정되지 않았습니다.\n연결을 위해 API Key를 입력해주세요."
+	                        "License Key Required",
+	                        "License Key가 설정되지 않았습니다.\n연결을 위해 License Key를 입력해주세요."
 	                    );
 						*/
 	    				
@@ -221,7 +225,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	            });
 
 	            // Stop connection attempt and return false
-	            logger.info("Connection attempt stopped due to missing API key");
+	            logger.info("Connection attempt stopped due to missing License key");
 	            return false;
 	        }
 		}
@@ -231,90 +235,104 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             return true;
         }
 
-        try {
-            // Generate or reuse CSID for this plugin instance
-            String currentCsid = getOrCreateCSID();
+        // Retry logic with exponential backoff
+        int attempt = 0;
+        int delay = INITIAL_RETRY_DELAY_MS;
 
-            String prepServerUri = DavisPreferenceUtil.getRuntimeUri();
-            if(prepServerUri == null) prepServerUri = "localhost:8000";
-            String serverUri = SERVER_URL_PREFIX + prepServerUri + SERVER_URL_SUFFIX;
+        while (attempt < MAX_INITIAL_RETRY_ATTEMPTS) {
+            try {
+                // Generate or reuse CSID for this plugin instance
+                String currentCsid = getOrCreateCSID();
 
-            client = new WebSocketClient(new URI(serverUri + currentCsid)) {
-                @Override
-                public void onOpen(ServerHandshake handshake) {
-                	logger.debug("websocket is opened with CSID: {}", currentCsid);
-                    isConnected = true;
-                    reconnectAttempts = 0;
-                    isReconnecting = false;
-                    onConnectionEvent(true);
+                // Get runtime port from preferences (default: 9000)
+                int runtimePort = DavisPreferenceUtil.getRuntimePort();
+                String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
-                    // Send pending message if exists
-                    if (pendingMessage != null) {
-                        logger.info("Sending pending message after reconnection: {}", pendingMessage);
-                        sendMessageDirect(pendingMessage);
-                        pendingMessage = null;
+                client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                    @Override
+                    public void onOpen(ServerHandshake handshake) {
+                    	logger.debug("websocket is opened with CSID: {}", currentCsid);
+                        isConnected = true;
+                        reconnectAttempts = 0;
+                        isReconnecting = false;
+                        onConnectionEvent(true);
+
+                        // Send pending message if exists
+                        if (pendingMessage != null) {
+                            logger.info("Sending pending message after reconnection: {}", pendingMessage);
+                            sendMessageDirect(pendingMessage);
+                            pendingMessage = null;
+                        }
                     }
-                }
 
-                @Override
-                public void onMessage(String message) {
-                    if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
-                    if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
-                	
-                    receiveMessage(message);
-                }
+                    @Override
+                    public void onMessage(String message) {
+                        if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
+                        if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
 
-                @Override
-                public void onClose(int code, String reason, boolean remote) {
-                	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
-                    isConnected = false;
-                    onConnectionEvent(false);
-
-                    // Only show failure overlay for unexpected disconnections
-                    // Code 1000 is normal closure, don't treat as failure
-                    if (code != 1000) {
-                        logger.info("Unexpected connection lost (code: {}), showing failure overlay", code);
-                        onReconnectFailed();
-                    } else {
-                        logger.debug("Normal WebSocket closure (code: 1000), no failure overlay needed");
+                        receiveMessage(message);
                     }
-                    
-                    // not-use
-                    //tryReconnect();
-                }
 
-                @Override
-                public void onError(Exception ex) {
-                	logger.debug("websocket is error.", ex);
-                    isConnected = false;
-                    onConnectionError(ex);
+                    @Override
+                    public void onClose(int code, String reason, boolean remote) {
+                    	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
+                        isConnected = false;
+                        onConnectionEvent(false);
 
-                    // No retry, immediately notify connection failed
-                    logger.info("Connection error, showing failure overlay immediately");
+                        // Attempt reconnection for unexpected disconnections
+                        // Code 1000 is normal closure, don't reconnect
+                        if (code != 1000) {
+                            logger.info("Unexpected connection lost (code: {}), attempting reconnect", code);
+                            tryReconnect();
+                        } else {
+                            logger.debug("Normal WebSocket closure (code: 1000), no reconnect needed");
+                        }
+                    }
+
+                    @Override
+                    public void onError(Exception ex) {
+                    	logger.debug("websocket error: {}", ex.getMessage(), ex);
+                        isConnected = false;
+                        onConnectionError(ex);
+
+                        // Attempt reconnection on error
+                        logger.info("Connection error, attempting reconnect");
+                        tryReconnect();
+                    }
+                };
+
+                client.connect();
+                logger.info("WebSocket connection attempt {} initiated successfully", attempt + 1);
+                return true;
+
+            } catch (Exception e) {
+                attempt++;
+                if (attempt >= MAX_INITIAL_RETRY_ATTEMPTS) {
+                    logger.error("Failed to connect after {} attempts", MAX_INITIAL_RETRY_ATTEMPTS, e);
+                    e.printStackTrace();
                     onReconnectFailed();
-                    
-                    
-                 // not-use
-                 //tryReconnect();
-                    
+                    return false;
                 }
-            };
 
-            client.connect();
-            logger.info("WebSocket connection attempt initiated successfully");
-            return true;
+                logger.warn("Connection attempt {} failed, retrying in {}ms: {}", attempt, delay, e.getMessage());
 
-        } catch (Exception e) {
-            e.printStackTrace();
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    logger.error("Connection retry interrupted", ie);
+                    onReconnectFailed();
+                    return false;
+                }
 
-            // No retry, immediately notify connection failed
-            logger.info("Initial connection attempt failed with exception: {}", e.getMessage());
-            onReconnectFailed();
-
-            // not-use
-            //tryReconnect();
-            return false;
+                // Exponential backoff: 1s, 2s, 4s, 8s, 16s
+                delay *= 2;
+            }
         }
+
+        // This should never be reached, but for safety
+        onReconnectFailed();
+        return false;
     }
 
     /**
@@ -495,31 +513,35 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
-    // Removed automatic retry logic - now immediately fails on disconnection
+    /**
+     * Attempt to reconnect to WebSocket server with exponential backoff
+     */
     private void tryReconnect() {
-
-        // No longer used - connections fail immediately
-        logger.debug("tryReconnect() called but automatic retry is disabled");
-    	
-    	
-    	/****
-    	// 연결 끊기면 재시도
+    	// Skip if already reconnecting or max attempts reached
         if (isReconnecting || (MAX_RECONNECT_ATTEMPTS > 0 && reconnectAttempts >= MAX_RECONNECT_ATTEMPTS)) {
+            if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+                logger.warn("Max reconnect attempts ({}) reached, giving up", MAX_RECONNECT_ATTEMPTS);
+                onReconnectFailed();
+            }
             return;
         }
 
         isReconnecting = true;
         reconnectAttempts++;
 
-        int delaySeconds = Math.min(60, (int) Math.pow(2, reconnectAttempts)); // 최대 60초 제한
+        // Exponential backoff with max 30 seconds
+        int delaySeconds = Math.min(30, RECONNECT_DELAY_SECONDS * reconnectAttempts);
+
+        logger.info("Scheduling reconnect attempt {} in {} seconds", reconnectAttempts, delaySeconds);
 
         scheduler.schedule(() -> {
-            logger.info("재연결 시도 중... ({})", reconnectAttempts);
-            connect();
-        }, delaySeconds, TimeUnit.SECONDS);
-        
-    	*******/
-    	
+            logger.info("Reconnect attempt {} of {}", reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
+            boolean connected = connect();
+            if (!connected) {
+                logger.warn("Reconnect attempt {} failed", reconnectAttempts);
+                isReconnecting = false; // Allow next retry
+            }
+        }, delaySeconds, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     
@@ -748,13 +770,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
-     * Send auth request message with API key
+     * Send auth request message with License key
      *
-     * @param apiKey API key for authentication
+     * @param licenseKey License key for authentication
      * @return request ID for tracking
      */
-    public String sendAuthRequest(String apiKey) {
-        WebSocketMessage message = MessageFactory.createAuthRequest(apiKey);
+    public String sendAuthRequest(String licenseKey) {
+        WebSocketMessage message = MessageFactory.createAuthRequest(licenseKey);
         sendWebSocketMessage(message);
         return message.getReqId();
     }

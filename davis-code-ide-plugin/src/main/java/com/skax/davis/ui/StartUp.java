@@ -1,8 +1,16 @@
 package com.skax.davis.ui;
 
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.ui.IStartup;
+import org.eclipse.ui.IWorkbenchPage;
+import org.eclipse.ui.IWorkbenchWindow;
+import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 
+import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
@@ -12,6 +20,7 @@ import com.skax.davis.util.ProjectChangeMonitor;
 public class StartUp implements IStartup {
 
 	private static final Logger logger = LoggerFactory.getLogger(StartUp.class);
+	private static final String CHAT_VIEW_ID = "com.skax.davis.ui.chat.view.ChatView";
 
 	public void earlyStartup() {
 
@@ -43,9 +52,31 @@ public class StartUp implements IStartup {
 				logger.error("❌ Failed to start ResourceSelectionManager: {}", e.getMessage(), e);
 			}
 		});
-		
-		//ChatWebSocketManager websocketManager = ChatWebSocketManager.getInstance();
-		//websocketManager.connect();
 
+		// 채팅창만 열기 (Runtime은 수동 시작 또는 WebSocket 연결 실패 시 안내)
+		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
+			try {
+				openChatView();
+				logger.info("✅ Chat view opened successfully");
+			} catch (Exception e) {
+				logger.error("❌ Failed to open chat view: {}", e.getMessage(), e);
+			}
+		});
+
+		logger.info("✅ DAVIS Code plugin startup completed (Runtime will start on-demand)");
+	}
+
+	/**
+	 * 채팅창 열기
+	 */
+	private void openChatView() throws PartInitException {
+		IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+		if (window != null) {
+			IWorkbenchPage page = window.getActivePage();
+			if (page != null) {
+				page.showView(CHAT_VIEW_ID);
+				logger.info("Chat view shown");
+			}
+		}
 	}
 }

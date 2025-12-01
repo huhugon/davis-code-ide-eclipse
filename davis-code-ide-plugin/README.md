@@ -203,6 +203,14 @@ cd davis-code-ide-eclipse/davis-code-ide-plugin
 3. WebSocket URL 입력
 4. `Apply and Close` 클릭
 
+### Runtime 포트
+- 기본적으로 IDE는 `http://127.0.0.1:8000`에 있는 Runtime과 통신합니다.
+- 다른 포트를 사용하려면 `eclipse.ini`에 JVM 인자를 추가하세요.
+  ```
+  -Ddavis.runtime.port=9001
+  ```
+- 또는 환경 변수 `DAVIS_RUNTIME_PORT`로 지정할 수도 있습니다. 과거 Preference에 있던 포트 설정은 더 이상 필요하지 않습니다.
+
 ### 메뉴 구조
 ```
 메뉴바 > DAVIS-C

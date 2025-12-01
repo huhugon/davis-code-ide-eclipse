@@ -8,8 +8,14 @@ import java.nio.file.Paths;
 
 import org.eclipse.core.filesystem.EFS;
 import org.eclipse.core.filesystem.IFileStore;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.preference.BooleanFieldEditor;
 import org.eclipse.jface.preference.FieldEditorPreferencePage;
+import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.preference.StringFieldEditor;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.events.SelectionAdapter;
@@ -20,6 +26,7 @@ import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Group;
 import org.eclipse.swt.widgets.Label;
+import org.eclipse.swt.widgets.ProgressBar;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchPreferencePage;
@@ -27,9 +34,12 @@ import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
 
+import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.widgets.Display;
 
 public class DavisPreferencePage extends FieldEditorPreferencePage implements IWorkbenchPreferencePage {
 
@@ -37,6 +47,20 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	private StringFieldEditor apiKeyEditor;
 	private StringFieldEditor licenseKeyEditor;
+
+	// Runtime 관리 UI 컴포넌트
+	private Label runtimeStatusLabel;
+	private Label runtimeVersionLabel;
+	private Label adminBackendUrlLabel;
+	private org.eclipse.swt.widgets.Link adminBackendUrlLink;
+	private Button downloadButton;
+	private Button startButton;
+	private Button stopButton;
+	private ProgressBar progressBar;
+
+	// 상태 업데이트 타이머
+	private Runnable statusUpdateRunnable;
+	private boolean isPageActive = false;
 
 	public DavisPreferencePage() {
 		super(GRID);
@@ -46,11 +70,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	@Override
 	public void createFieldEditors() {
-		// Runtime 서비스 URL
-		addField(new StringFieldEditor(DavisPreferenceConstants.DAVIS_RUNTIME_URI, "런타임 URL:", getFieldEditorParent()));
-
+		/*
 		// LICENSE 키 필드
-		licenseKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_LICENSE_KEY, "LICENSE Key:", -1,
+		licenseKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_LICENSE_KEY, "LICENSE 키:", -1,
 				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent()) {
 
 			@Override
@@ -61,8 +83,8 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			}
 		};
 		addField(licenseKeyEditor);
-		
-		/*
+		*/
+
 		// API 키 필드
 		apiKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_API_KEY, "API Key:", -1,
 				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent()) {
@@ -75,7 +97,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			}
 		};
 		addField(apiKeyEditor);
-		*/
 
 		addSpacing(getFieldEditorParent());
 
@@ -127,13 +148,24 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(getFieldEditorParent());
 
+		// Runtime 관리 섹션 추가
+		createRuntimeManagementSection(getFieldEditorParent());
+
+		addSpacing(getFieldEditorParent());
+
 		// MCP 서버 관리 섹션 추가
 		createMcpServerSection(getFieldEditorParent());
 	}
 
 	@Override
 	public void init(IWorkbench workbench) {
-		// 초기화 로직이 필요한 경우 여기에 구현
+		// RuntimeManager는 이제 매번 preference store에서 Admin Backend URL을 직접 읽으므로
+		// 별도로 reload 호출 불필요
+	}
+
+	@Override
+	public boolean performOk() {
+		return super.performOk();
 	}
 
 	/**
@@ -147,6 +179,604 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		gd.horizontalSpan = 2;
 		gd.heightHint = 5; // 15 pixels of vertical space
 		spacer.setLayoutData(gd);
+	}
+
+	/**
+	 * 실제로 저장된 Admin Backend URL을 반환 (기본값 무시)
+	 * @return 저장된 URL, 없으면 null
+	 */
+	private String getSavedAdminBackendUrl() {
+		IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+
+		// 기본값과 다른 경우에만 사용자가 설정한 것으로 간주
+		String url = store.getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+		String defaultValue = store.getDefaultString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+
+		// 기본값과 같거나 빈 문자열이면 설정되지 않은 것으로 간주
+		if (url == null || url.isBlank() || url.equals(defaultValue)) {
+			return null;
+		}
+
+		return url.trim();
+	}
+
+	/**
+	 * Admin Backend URL 섹션 생성 (설정되어 있을 때만 표시, 링크로 수정 가능)
+	 */
+	private void createAdminBackendUrlSection(Composite parent) {
+		String currentUrl = getSavedAdminBackendUrl();
+
+		// 설정되어 있지 않으면 숨김 처리
+		if (currentUrl == null) {
+			return;
+		}
+
+		// "Admin Backend:" 레이블
+		Label titleLabel = new Label(parent, SWT.NONE);
+		titleLabel.setText("Admin Backend:");
+
+		// URL 링크 (클릭하면 수정 다이얼로그)
+		adminBackendUrlLink = new org.eclipse.swt.widgets.Link(parent, SWT.NONE);
+		adminBackendUrlLink.setText("<a>" + currentUrl + "</a>");
+		GridData linkData = new GridData();
+		linkData.horizontalSpan = 2;
+		adminBackendUrlLink.setLayoutData(linkData);
+
+		adminBackendUrlLink.addSelectionListener(new SelectionAdapter() {
+			@Override
+			public void widgetSelected(SelectionEvent e) {
+				openAdminBackendUrlDialog(true);
+			}
+		});
+	}
+
+	/**
+	 * Admin Backend URL 입력/수정 다이얼로그 열기
+	 * @param isEdit true면 수정, false면 신규 입력
+	 */
+	private boolean openAdminBackendUrlDialog(boolean isEdit) {
+		IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+		String currentUrl = getSavedAdminBackendUrl();
+
+		String initialValue = isEdit && currentUrl != null
+			? currentUrl
+			: "http://davis-code-server:8000";  // 신규 입력 시 기본값 제공
+
+		org.eclipse.jface.dialogs.InputDialog dialog = new org.eclipse.jface.dialogs.InputDialog(
+			getShell(),
+			isEdit ? "Admin Backend URL 수정" : "Admin Backend URL 설정",
+			"Runtime을 다운로드할 Admin Backend 서버 URL을 입력하세요.\n예: http://davis-code-server:8000",
+			initialValue,
+			newText -> {
+				// 유효성 검증
+				if (newText == null || newText.isBlank()) {
+					return "URL을 입력해주세요.";
+				}
+
+				// URL 프로토콜 검증
+				if (!newText.startsWith("http://") && !newText.startsWith("https://")) {
+					return "URL은 http:// 또는 https://로 시작해야 합니다.";
+				}
+
+				// 포트 번호 검증 (콜론이 있는 경우)
+				int lastColonIndex = newText.lastIndexOf(":");
+				if (lastColonIndex > 7) { // "http://" 또는 "https://" 이후에 콜론이 있는 경우
+					String afterColon = newText.substring(lastColonIndex + 1);
+					// 경로(/path)가 있는지 확인
+					int slashIndex = afterColon.indexOf("/");
+					String portStr = slashIndex != -1 ? afterColon.substring(0, slashIndex) : afterColon;
+
+					if (!portStr.isEmpty()) {
+						try {
+							int port = Integer.parseInt(portStr);
+							if (port < 1 || port > 65535) {
+								return "포트 번호는 1-65535 범위여야 합니다.";
+							}
+							// 일반적이지 않은 포트 번호 경고 (80, 443, 8000-9000 범위 외)
+							if (port != 80 && port != 443 && (port < 8000 || port > 9000)) {
+								// 경고는 하지만 허용 (typo 가능성이 높은 경우만 차단)
+							}
+							// 80번 포트는 의도한 것인지 확인 (typo 가능성)
+							if (port == 80 && !newText.contains("davis-code-server")) {
+								return "포트 80은 일반적이지 않습니다. 8000, 8001 등을 의도하셨나요?";
+							}
+						} catch (NumberFormatException e) {
+							return "잘못된 포트 번호입니다. 숫자를 입력해주세요.";
+						}
+					}
+				}
+
+				return null; // 유효함
+			}
+		);
+
+		if (dialog.open() == org.eclipse.jface.window.Window.OK) {
+			String url = dialog.getValue().trim();
+			// Trailing slash 제거
+			if (url.endsWith("/")) {
+				url = url.substring(0, url.length() - 1);
+			}
+			// preference store에 즉시 저장
+			store.setValue(DavisPreferenceConstants.ADMIN_BACKEND_URL, url);
+			logger.info("Admin Backend URL " + (isEdit ? "updated" : "set") + " to: " + url);
+
+			// Preference store를 디스크에 저장
+			try {
+				if (store.needsSaving()) {
+					((org.eclipse.jface.preference.IPersistentPreferenceStore) store).save();
+					logger.info("Preference store saved to disk");
+				}
+			} catch (Exception e) {
+				logger.error("Failed to save preference store", e);
+			}
+
+			// RuntimeManager는 이제 매번 최신 값을 읽으므로 reload 불필요
+
+			// UI 링크 업데이트 (있다면)
+			if (adminBackendUrlLink != null && !adminBackendUrlLink.isDisposed()) {
+				adminBackendUrlLink.setText("<a>" + url + "</a>");
+				adminBackendUrlLink.getParent().layout(true);
+			}
+
+			return true;
+		}
+
+		return false; // 사용자가 취소
+	}
+
+	/**
+	 * Create Runtime management section with group border.
+	 *
+	 * @param parent the parent composite
+	 */
+	private void createRuntimeManagementSection(Composite parent) {
+		// Runtime 관리 그룹 생성
+		Group runtimeGroup = new Group(parent, SWT.NONE);
+		runtimeGroup.setText("Runtime 관리");
+		GridData groupData = new GridData(GridData.FILL_HORIZONTAL);
+		groupData.horizontalSpan = 2;
+		runtimeGroup.setLayoutData(groupData);
+
+		// 그룹 내부 레이아웃 설정
+		GridLayout groupLayout = new GridLayout();
+		groupLayout.numColumns = 3;
+		groupLayout.marginWidth = 10;
+		groupLayout.marginHeight = 10;
+		runtimeGroup.setLayout(groupLayout);
+
+		// Admin Backend URL 표시 (설정되어 있을 때만)
+		createAdminBackendUrlSection(runtimeGroup);
+
+		// 상태 표시
+		Label statusTitleLabel = new Label(runtimeGroup, SWT.NONE);
+		statusTitleLabel.setText("상태:");
+
+		runtimeStatusLabel = new Label(runtimeGroup, SWT.NONE);
+		GridData statusData = new GridData();
+		statusData.horizontalSpan = 2;
+		runtimeStatusLabel.setLayoutData(statusData);
+
+		// 버전 표시
+		Label versionTitleLabel = new Label(runtimeGroup, SWT.NONE);
+		versionTitleLabel.setText("버전:");
+
+		runtimeVersionLabel = new Label(runtimeGroup, SWT.NONE);
+		GridData versionData = new GridData();
+		versionData.horizontalSpan = 2;
+		runtimeVersionLabel.setLayoutData(versionData);
+
+		// 프로그레스바 추가 (초기에는 숨김)
+		progressBar = new ProgressBar(runtimeGroup, SWT.HORIZONTAL | SWT.INDETERMINATE);
+		GridData progressData = new GridData(GridData.FILL_HORIZONTAL);
+		progressData.horizontalSpan = 3;
+		progressData.exclude = true;  // 초기에는 숨김
+		progressBar.setLayoutData(progressData);
+		progressBar.setVisible(false);
+
+		updateRuntimeStatus();
+
+		// 버튼들
+		downloadButton = new Button(runtimeGroup, SWT.PUSH);
+		downloadButton.setText("다운로드");
+		GridData downloadData = new GridData();
+		downloadData.widthHint = 100;
+		downloadData.verticalIndent = 5;
+		downloadButton.setLayoutData(downloadData);
+		downloadButton.addSelectionListener(new SelectionAdapter() {
+			@Override
+			public void widgetSelected(SelectionEvent e) {
+				downloadRuntime();
+			}
+		});
+
+		startButton = new Button(runtimeGroup, SWT.PUSH);
+		startButton.setText("시작");
+		GridData startData = new GridData();
+		startData.widthHint = 100;
+		startData.verticalIndent = 5;
+		startButton.setLayoutData(startData);
+		startButton.addSelectionListener(new SelectionAdapter() {
+			@Override
+			public void widgetSelected(SelectionEvent e) {
+				startRuntime();
+			}
+		});
+
+		stopButton = new Button(runtimeGroup, SWT.PUSH);
+		stopButton.setText("종료");
+		GridData stopData = new GridData();
+		stopData.widthHint = 100;
+		stopData.verticalIndent = 5;
+		stopButton.setLayoutData(stopData);
+		stopButton.addSelectionListener(new SelectionAdapter() {
+			@Override
+			public void widgetSelected(SelectionEvent e) {
+				stopRuntime();
+			}
+		});
+
+		// Eclipse 종료 시 Runtime 종료 옵션
+		Label spacerLabel = new Label(runtimeGroup, SWT.NONE);
+		GridData spacerData = new GridData();
+		spacerData.horizontalSpan = 3;
+		spacerData.heightHint = 10;
+		spacerLabel.setLayoutData(spacerData);
+
+		BooleanFieldEditor stopOnExitEditor = new BooleanFieldEditor(
+			DavisPreferenceConstants.STOP_RUNTIME_ON_EXIT,
+			"Eclipse 종료 시 Runtime도 같이 종료",
+			runtimeGroup
+		);
+		addField(stopOnExitEditor);
+
+		// 설치 위치
+		Label locationLabel = new Label(runtimeGroup, SWT.NONE);
+		locationLabel.setText("설치 위치:");
+		GridData locationData = new GridData();
+		locationData.horizontalSpan = 3;
+		locationData.verticalIndent = 10;
+		locationLabel.setLayoutData(locationData);
+
+		Label pathLabel = new Label(runtimeGroup, SWT.NONE);
+		pathLabel.setText(RuntimeManager.getInstance().getRuntimeHome().toString());
+		pathLabel.setForeground(Display.getDefault().getSystemColor(SWT.COLOR_DARK_GRAY));
+		GridData pathData = new GridData();
+		pathData.horizontalSpan = 3;
+		pathLabel.setLayoutData(pathData);
+
+		updateButtonStates();
+	}
+
+	/**
+	 * Runtime 상태 업데이트
+	 */
+	private void updateRuntimeStatus() {
+		RuntimeManager manager = RuntimeManager.getInstance();
+		boolean installed = manager.isInstalled();
+		boolean isRunning = manager.isRunning();  // 실제 실행 상태 확인
+		RuntimeManager.RuntimeStatus runtimeStatus = manager.getStatus();
+
+		String status;
+		Color color;
+		boolean showProgress = false;
+
+		// 실제 실행 상태와 내부 상태가 불일치하면 실제 상태 우선
+		if (runtimeStatus == RuntimeManager.RuntimeStatus.RUNNING && !isRunning) {
+			// 외부에서 종료된 경우 (트레이 아이콘 등)
+			runtimeStatus = RuntimeManager.RuntimeStatus.STOPPED;
+		}
+
+		// RuntimeStatus enum을 기반으로 상태 표시
+		switch (runtimeStatus) {
+			case RUNNING:
+				status = "● 실행 중";
+				color = Display.getDefault().getSystemColor(SWT.COLOR_DARK_GREEN);
+				break;
+			case STARTING:
+				status = "◐ 시작 중...";
+				color = Display.getDefault().getSystemColor(SWT.COLOR_DARK_BLUE);
+				showProgress = true;
+				break;
+			case STOPPING:
+				status = "◑ 종료 중...";
+				color = Display.getDefault().getSystemColor(SWT.COLOR_DARK_MAGENTA);
+				showProgress = true;
+				break;
+			case STOPPED:
+			default:
+				if (installed) {
+					status = "○ 설치됨 (중지)";
+					color = Display.getDefault().getSystemColor(SWT.COLOR_DARK_YELLOW);
+				} else {
+					status = "✗ 미설치";
+					color = Display.getDefault().getSystemColor(SWT.COLOR_DARK_RED);
+				}
+				break;
+		}
+
+		runtimeStatusLabel.setText(status);
+		runtimeStatusLabel.setForeground(color);
+
+		// 프로그레스바 표시/숨김
+		if (progressBar != null && !progressBar.isDisposed()) {
+			GridData progressData = (GridData) progressBar.getLayoutData();
+			progressData.exclude = !showProgress;
+			progressBar.setVisible(showProgress);
+			progressBar.getParent().layout(true);
+		}
+	}
+
+	/**
+	 * 버튼 상태 업데이트
+	 */
+	private void updateButtonStates() {
+		RuntimeManager manager = RuntimeManager.getInstance();
+		boolean installed = manager.isInstalled();
+		boolean isRunning = manager.isRunning();  // 실제 실행 상태 확인
+		RuntimeManager.RuntimeStatus status = manager.getStatus();
+
+		// 실제 실행 상태와 내부 상태가 불일치하면 실제 상태 우선
+		if (status == RuntimeManager.RuntimeStatus.RUNNING && !isRunning) {
+			// 외부에서 종료된 경우 (트레이 아이콘 등)
+			status = RuntimeManager.RuntimeStatus.STOPPED;
+		}
+
+		// 버전 정보 업데이트
+		updateVersionDisplay();
+
+		// 다운로드 버튼 텍스트 및 상태 변경
+		if (!installed) {
+			downloadButton.setText("다운로드");
+			downloadButton.setEnabled(true);
+		} else {
+			downloadButton.setText("업데이트 확인");
+			downloadButton.setEnabled(installed);  // Allow checking updates even when running
+		}
+
+		// 중간 상태(STARTING, STOPPING)일 때는 모든 버튼 비활성화
+		boolean isTransitioning = (status == RuntimeManager.RuntimeStatus.STARTING ||
+		                           status == RuntimeManager.RuntimeStatus.STOPPING);
+
+		startButton.setEnabled(installed && status == RuntimeManager.RuntimeStatus.STOPPED && !isTransitioning);
+		stopButton.setEnabled(status == RuntimeManager.RuntimeStatus.RUNNING && !isTransitioning);
+	}
+
+	/**
+	 * 버전 정보 업데이트
+	 */
+	private void updateVersionDisplay() {
+		RuntimeManager manager = RuntimeManager.getInstance();
+		String installedVersion = manager.getInstalledVersion();
+
+		if (installedVersion != null) {
+			runtimeVersionLabel.setText(installedVersion);
+			runtimeVersionLabel.setForeground(Display.getDefault().getSystemColor(SWT.COLOR_DARK_BLUE));
+		} else {
+			runtimeVersionLabel.setText("설치되지 않음");
+			runtimeVersionLabel.setForeground(Display.getDefault().getSystemColor(SWT.COLOR_DARK_GRAY));
+		}
+	}
+
+	/**
+	 * Runtime 다운로드/업데이트
+	 */
+	private void downloadRuntime() {
+		String currentUrl = getSavedAdminBackendUrl();
+
+		// Admin Backend URL 확인 및 설정
+		if (currentUrl == null) {
+			// 설정되지 않았으면 다이얼로그 열기
+			if (!openAdminBackendUrlDialog(false)) {
+				return; // 사용자가 취소
+			}
+		}
+
+		RuntimeManager manager = RuntimeManager.getInstance();
+		boolean installed = manager.isInstalled();
+
+		// 이미 설치된 경우: 업데이트 확인
+		if (installed) {
+			checkForUpdates();
+		} else {
+			// 신규 설치
+			performDownload();
+		}
+	}
+
+	/**
+	 * 업데이트 확인
+	 */
+	private void checkForUpdates() {
+		RuntimeManager manager = RuntimeManager.getInstance();
+
+		try {
+			String installedVersion = manager.getInstalledVersion();
+			String availableVersion = manager.getAvailableVersion();
+
+			if (availableVersion == null) {
+				MessageDialog.openError(getShell(),
+					"업데이트 확인 실패",
+					"서버에서 최신 버전 정보를 가져올 수 없습니다.");
+				return;
+			}
+
+			if (installedVersion != null && installedVersion.equals(availableVersion)) {
+				MessageDialog.openInformation(getShell(),
+					"최신 버전",
+					"현재 최신 버전입니다.\n\n현재 버전: " + installedVersion);
+			} else {
+				boolean update = MessageDialog.openQuestion(getShell(),
+					"업데이트 가능",
+					"새로운 버전이 있습니다.\n\n" +
+					"현재 버전: " + (installedVersion != null ? installedVersion : "알 수 없음") + "\n" +
+					"최신 버전: " + availableVersion + "\n\n" +
+					"지금 업데이트하시겠습니까?");
+
+				if (update) {
+					performDownload();
+				}
+			}
+		} catch (Exception e) {
+			logger.error("Failed to check for updates", e);
+			MessageDialog.openError(getShell(),
+				"업데이트 확인 실패",
+				"업데이트 확인 중 오류가 발생했습니다:\n" + e.getMessage());
+		}
+	}
+
+	/**
+	 * Runtime 다운로드 실행
+	 */
+	private void performDownload() {
+		Job job = new Job("Downloading Runtime") {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				try {
+					monitor.beginTask("Downloading DAVIS Runtime...", IProgressMonitor.UNKNOWN);
+
+					RuntimeManager manager = RuntimeManager.getInstance();
+					manager.downloadOnly(monitor);
+
+					// Update UI and start runtime in UI thread
+					Display.getDefault().asyncExec(() -> {
+						updateRuntimeStatus();
+						updateButtonStates();
+						try {
+							String version = java.nio.file.Files.readString(
+								manager.getRuntimeHome().resolve(".version")).trim();
+							MessageDialog.openInformation(getShell(),
+								"성공",
+								"Runtime이 다운로드 및 설치되었습니다.\n\n버전: " + version + "\n\nRuntime을 시작합니다...");
+						} catch (Exception e) {
+							logger.error("Failed to read version", e);
+							MessageDialog.openInformation(getShell(),
+								"성공",
+								"Runtime이 다운로드 및 설치되었습니다.\n\nRuntime을 시작합니다...");
+						}
+
+						// 다운로드 성공 후 자동으로 시작
+						startRuntime();
+					});
+
+					monitor.done();
+					return Status.OK_STATUS;
+				} catch (Exception e) {
+					logger.error("Failed to download runtime", e);
+
+					// 에러 메시지 포맷팅
+					String errorMsg = e.getMessage();
+					if (errorMsg == null || errorMsg.isBlank()) {
+						errorMsg = "알 수 없는 오류가 발생했습니다.";
+					}
+
+					final String finalErrorMsg = errorMsg;
+					Display.getDefault().asyncExec(() -> {
+						MessageDialog.openError(getShell(), "다운로드 실패",
+							"Runtime 다운로드에 실패했습니다.\n\n" + finalErrorMsg);
+					});
+
+					// OK_STATUS 반환하여 Eclipse Job 시스템의 자동 에러 다이얼로그 방지
+					// 이미 우리가 에러 다이얼로그를 표시했음
+					return Status.OK_STATUS;
+				}
+			}
+		};
+
+		job.setUser(true);  // Show in progress dialog
+		job.schedule();
+	}
+
+	/**
+	 * Runtime 시작
+	 */
+	private void startRuntime() {
+		RuntimeManager manager = RuntimeManager.getInstance();
+
+		if (!manager.isInstalled()) {
+			boolean download = MessageDialog.openQuestion(getShell(),
+				"Runtime 미설치",
+				"Runtime이 설치되지 않았습니다.\n지금 다운로드하시겠습니까?");
+
+			if (download) {
+				downloadRuntime();
+			}
+			return;
+		}
+
+		Job job = new Job("Starting Runtime") {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				try {
+					monitor.beginTask("Starting DAVIS Runtime...", IProgressMonitor.UNKNOWN);
+
+					RuntimeManager.getInstance().start();
+
+					// Update UI in UI thread
+					Display.getDefault().asyncExec(() -> {
+						updateRuntimeStatus();
+						updateButtonStates();
+						MessageDialog.openInformation(getShell(),
+							"성공", "Runtime이 시작되었습니다.");
+					});
+
+					monitor.done();
+					return Status.OK_STATUS;
+				} catch (Exception e) {
+					logger.error("Failed to start runtime", e);
+
+					Display.getDefault().asyncExec(() -> {
+						MessageDialog.openError(getShell(), "시작 실패",
+							"Runtime 시작 실패:\n" + e.getMessage());
+					});
+
+					return new Status(IStatus.ERROR, "com.skax.davis.ui",
+						"Failed to start runtime: " + e.getMessage(), e);
+				}
+			}
+		};
+
+		job.setUser(true);  // Show in progress dialog
+		job.schedule();
+	}
+
+	/**
+	 * Runtime 종료
+	 */
+	private void stopRuntime() {
+		Job job = new Job("Stopping Runtime") {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				try {
+					monitor.beginTask("Stopping DAVIS Runtime...", IProgressMonitor.UNKNOWN);
+
+					RuntimeManager.getInstance().stop();
+
+					// Update UI in UI thread
+					Display.getDefault().asyncExec(() -> {
+						updateRuntimeStatus();
+						updateButtonStates();
+						MessageDialog.openInformation(getShell(),
+							"성공", "Runtime이 종료되었습니다.");
+					});
+
+					monitor.done();
+					return Status.OK_STATUS;
+				} catch (Exception e) {
+					logger.error("Failed to stop runtime", e);
+
+					Display.getDefault().asyncExec(() -> {
+						MessageDialog.openError(getShell(), "종료 실패",
+							"Runtime 종료 실패:\n" + e.getMessage());
+					});
+
+					return new Status(IStatus.ERROR, "com.skax.davis.ui",
+						"Failed to stop runtime: " + e.getMessage(), e);
+				}
+			}
+		};
+
+		job.setUser(true);  // Show in progress dialog
+		job.schedule();
 	}
 
 	/**
@@ -250,4 +880,77 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			logger.error("Unexpected error while opening MCP config file", e);
 		}
 	}
+
+	@Override
+	public void setVisible(boolean visible) {
+		super.setVisible(visible);
+		if (visible) {
+			startStatusUpdates();
+		} else {
+			stopStatusUpdates();
+		}
+	}
+
+	/**
+	 * 주기적인 상태 업데이트 시작
+	 */
+	private void startStatusUpdates() {
+		if (isPageActive) {
+			return; // Already running
+		}
+
+		isPageActive = true;
+		scheduleStatusUpdate();
+		logger.debug("Runtime status updates started");
+	}
+
+	/**
+	 * 주기적인 상태 업데이트 중지
+	 */
+	private void stopStatusUpdates() {
+		isPageActive = false;
+		if (statusUpdateRunnable != null && runtimeStatusLabel != null && !runtimeStatusLabel.isDisposed()) {
+			Display.getDefault().timerExec(-1, statusUpdateRunnable); // Cancel timer
+		}
+		logger.debug("Runtime status updates stopped");
+	}
+
+	/**
+	 * 다음 상태 업데이트 스케줄링
+	 */
+	private void scheduleStatusUpdate() {
+		if (!isPageActive) {
+			return;
+		}
+
+		statusUpdateRunnable = () -> {
+			// Check if page is still active and widgets are not disposed
+			if (!isPageActive || runtimeStatusLabel == null || runtimeStatusLabel.isDisposed()) {
+				return;
+			}
+
+			try {
+				// Update runtime status and button states
+				updateRuntimeStatus();
+				updateButtonStates();
+			} catch (Exception e) {
+				logger.error("Error updating runtime status", e);
+			}
+
+			// Schedule next update in 2 seconds
+			if (isPageActive && !runtimeStatusLabel.isDisposed()) {
+				Display.getDefault().timerExec(2000, statusUpdateRunnable);
+			}
+		};
+
+		// Start the first update after 2 seconds
+		Display.getDefault().timerExec(2000, statusUpdateRunnable);
+	}
+
+	@Override
+	public void dispose() {
+		stopStatusUpdates();
+		super.dispose();
+	}
+
 }

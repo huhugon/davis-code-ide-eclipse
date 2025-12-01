@@ -34,6 +34,7 @@ public class BrowserFunctionRegistry {
 		// Settings and navigation functions
 		new OpenSettingsFunction(browser, "davisOpenSettings");
 		new RetryConnectionFunction(browser, "davisRetryConnection", view);
+		new StartRuntimeFunction(browser, "davisStartRuntime", view);
 
 		// Resource management functions
 		new AddResourceByPathFunction(browser, "addResourceByPath", view);

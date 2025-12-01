@@ -118,6 +118,15 @@ public class ChatWebSocketManagerRegistry {
 	}
 
 	/**
+	 * Check if any WebSocket manager is currently connected
+	 * @return true if at least one WebSocket connection is active
+	 */
+	public boolean hasActiveConnection() {
+		return managers.values().stream()
+				.anyMatch(ChatWebSocketManager::isConnected);
+	}
+
+	/**
 	 * Reset the singleton instance (for testing purposes)
 	 */
 	public static synchronized void resetInstance() {

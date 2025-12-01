@@ -169,6 +169,13 @@ davis-code-ide-update (Update Site)
 3. WebSocket URL 입력 (기본값: `ws://localhost:8080/chat`)
 4. `Apply and Close` 클릭
 
+**Runtime 포트 변경 (선택 사항)**
+- 기본 포트는 `8000`입니다. 특별히 다른 포트를 사용해야 한다면 `eclipse.ini`(또는 제품의 `*.ini`)에 아래 JVM 인자를 추가하세요.
+  ```
+  -Ddavis.runtime.port=9001
+  ```
+- 또는 동일한 값을 환경 변수 `DAVIS_RUNTIME_PORT`로 지정할 수도 있습니다. 예전 Preference 값은 더 이상 편집할 필요가 없습니다.
+
 **플러그인 사용:**
 - 메뉴바: `DAVIS-C` → `채팅창 열기` (또는 `Ctrl+Alt+D`)
 - ChatView 하단에서 서버 연결 상태 확인
