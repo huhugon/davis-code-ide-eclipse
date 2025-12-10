@@ -971,6 +971,31 @@ table tbody tr:hover {
     }
 }
 
+/* Loading spinner for connection status */
+.loading-spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 50%;
+    border-top-color: #58a6ff;
+    animation: spin 1s linear infinite;
+    margin-right: 8px;
+    vertical-align: middle;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.temporary-status .status-message {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
 .popup-header {
     padding: 16px 20px 12px;
     border-bottom: 1px solid #4a5568;

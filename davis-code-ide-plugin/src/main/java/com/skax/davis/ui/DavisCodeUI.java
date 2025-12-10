@@ -14,6 +14,7 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.ProjectChangeMonitor;
@@ -158,11 +159,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 					manager.start();
 					logger.info("✅ DAVIS Runtime is ready at: " + manager.getRuntimeUrl());
 				} else {
-					// 설치되지 않은 경우: 사용자에게 안내
-					logger.warn("Runtime not installed. User configuration required.");
-					Display.getDefault().asyncExec(() -> {
-						showRuntimeNotInstalledDialog();
-					});
+					// 설치되지 않은 경우: 로그만 남김
+					// ChatWebSocketManager에서 채팅 연결 시 다이얼로그를 표시하므로 여기서는 중복 표시하지 않음
+					logger.info("Runtime not installed. Dialog will be shown when user opens chat.");
 				}
 
 			} catch (Exception e) {
@@ -178,31 +177,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		runtimeThread.setName("Runtime-Starter");
 		runtimeThread.setDaemon(true);
 		runtimeThread.start();
-	}
-
-	/**
-	 * Runtime 미설치 다이얼로그
-	 */
-	private void showRuntimeNotInstalledDialog() {
-		String message = "DAVIS Runtime이 설치되지 않았습니다.\n\n" +
-						"Runtime을 사용하려면 먼저 설치가 필요합니다.\n\n" +
-						"환경설정에서 Admin Backend URL을 설정하고\n" +
-						"'Runtime 다운로드' 버튼을 클릭하세요.";
-
-		String[] buttons = {"환경설정 열기", "나중에"};
-		MessageDialog dialog = new MessageDialog(
-			null,
-			"Runtime 설치 필요",
-			null,
-			message,
-			MessageDialog.INFORMATION,
-			buttons,
-			0
-		);
-
-		if (dialog.open() == 0) {
-			openPreferences();
-		}
 	}
 
 	/**

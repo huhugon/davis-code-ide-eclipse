@@ -408,15 +408,15 @@ public class MessageFactory {
     /**
      * Create auth request message with API key
      *
-     * @param apiKey API key for authentication
+     * @param licenseKey License key for authentication
      * @return WebSocketMessage for auth request
      */
-    public static WebSocketMessage createAuthRequest(String apiKey) {
+    public static WebSocketMessage createAuthRequest(String licenseKey) {
         Map<String, Object> credentials = new HashMap<>();
-        credentials.put("apiKey", apiKey);
+        credentials.put("licenseKey", licenseKey);
 
         Map<String, Object> data = new HashMap<>();
-        data.put("type", "api_key");
+        data.put("type", "license_key");
         data.put("credentials", credentials);
 
         return WebSocketMessage.builder()

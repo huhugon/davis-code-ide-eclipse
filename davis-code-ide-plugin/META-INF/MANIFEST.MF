@@ -52,5 +52,7 @@ Bundle-ClassPath: .,
  lib/nitrite-4.3.1.jar,
  lib/nitrite-mvstore-adapter-4.3.1.jar,
  lib/h2-mvstore-2.2.224.jar,
- lib/reactive-streams-1.0.4.jar
+ lib/reactive-streams-1.0.4.jar,
+ lib/commons-compress-1.26.1.jar,
+ lib/commons-io-2.16.1.jar
 Bundle-RequiredExecutionEnvironment: JavaSE-11

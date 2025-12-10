@@ -33,15 +33,25 @@ public class RuntimeDownloader {
     private String baseUrl;
 
     /**
-     * Constructor with base URL
-     * @param baseUrl Admin Backend API base URL (e.g., "http://localhost:8000")
+     * Constructor with Admin API URL
+     *
+     * 입력값은 http://host:port/api/ 또는 http://host:port 형식 모두 허용
+     * 내부적으로 http://host:port 형식(baseUrl)으로 정규화하여 저장
+     *
+     * @param adminApiUrl Admin Backend API URL (e.g., "http://localhost:8001/api/")
      */
-    public RuntimeDownloader(String baseUrl) {
-        if (baseUrl != null && !baseUrl.isEmpty()) {
-            this.baseUrl = baseUrl.replaceAll("/+$", ""); // Remove trailing slashes
+    public RuntimeDownloader(String adminApiUrl) {
+        if (adminApiUrl != null && !adminApiUrl.isEmpty()) {
+            // Normalize to base URL (http://host:port) without /api path
+            String normalized = adminApiUrl.replaceAll("/+$", "");
+            if (normalized.endsWith("/api")) {
+                normalized = normalized.substring(0, normalized.length() - 4);
+            }
+            this.baseUrl = normalized;
         } else {
-            this.baseUrl = "http://localhost:8000"; // 기본값
+            this.baseUrl = "http://localhost:8001"; // 기본값
         }
+        logger.info("RuntimeDownloader initialized with baseUrl: " + this.baseUrl);
     }
 
     /**

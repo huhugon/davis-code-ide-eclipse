@@ -8,6 +8,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.jface.resource.ImageDescriptor;
@@ -27,6 +31,7 @@ import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
+import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
@@ -51,8 +56,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private WebSocketClient client = null;
     private boolean isConnected = false;
 
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private final int MAX_RECONNECT_ATTEMPTS = 3; // 3번 시도 후 실패
+    private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private final int MAX_RECONNECT_ATTEMPTS = 3; // 최대 재시도 횟수 (네트워크 일시 장애 대응)
     private final int RECONNECT_DELAY_SECONDS = 5; // 5초 간격
     private int reconnectAttempts = 0;
     private boolean isReconnecting = false;
@@ -164,7 +169,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      *         (e.g., License key not configured, already connected)
      */
     public boolean connect() {
-    	
+        // Recreate scheduler if it was shut down (e.g., after disconnect)
+        if (scheduler.isShutdown() || scheduler.isTerminated()) {
+            logger.info("Recreating scheduler (was shut down)");
+            scheduler = Executors.newSingleThreadScheduledExecutor();
+        }
+
 		if(DavisPreferenceUtil.isTmpUseLicenseKey()) {
 			// Check if License key is configured before attempting connection
 	        String licenseKey = DavisPreferenceUtil.getLicenseKey();
@@ -233,6 +243,41 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         if (client != null && client.isOpen()) {
             logger.debug("Already connected, skipping connection attempt");
             return true;
+        }
+
+        // Check runtime status and start if needed (via Eclipse Job for Progress Bar display)
+        RuntimeManager runtimeManager = RuntimeManager.getInstance();
+        RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
+
+        if (runtimeStatus != RuntimeManager.RuntimeStatus.RUNNING) {
+            logger.info("Runtime is not ready (status={}), checking if auto-start is allowed...", runtimeStatus);
+
+            if (runtimeStatus == RuntimeManager.RuntimeStatus.STOPPED) {
+                // Check if runtime is installed first
+                if (!runtimeManager.isInstalled()) {
+                    logger.error("Runtime is not installed. Please install Runtime from Settings.");
+                    notifyConnectionError("Runtime이 설치되지 않았습니다. 설정에서 Runtime을 설치해주세요.");
+                    showRuntimeNotInstalledDialog();
+                    return false;
+                }
+
+                // Check if user manually stopped the runtime - don't auto-start
+                if (runtimeManager.isManuallyStopped()) {
+                    logger.info("Runtime was manually stopped by user, not auto-starting. Use Settings to start manually.");
+                    notifyConnectionError("Runtime이 수동으로 중지되었습니다. 설정에서 시작해주세요.");
+                    return false;
+                }
+
+                // Start runtime via Eclipse Job (shows in Progress Bar)
+                logger.info("Runtime is stopped, starting via Eclipse Job...");
+                return startRuntimeAndConnect();
+            } else if (runtimeStatus == RuntimeManager.RuntimeStatus.STARTING) {
+                // Runtime is already starting, wait for it to become healthy via Job
+                logger.info("Runtime is already starting, waiting via Eclipse Job...");
+                return waitForRuntimeAndConnect();
+            }
+        } else {
+            logger.debug("Runtime is already running and healthy");
         }
 
         // Retry logic with exponential backoff
@@ -514,34 +559,148 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
-     * Attempt to reconnect to WebSocket server with exponential backoff
+     * WebSocket 재연결 시도
+     *
+     * 케이스별 동작:
+     * A. 설정에서 수동 중지 (manuallyStopped): 즉시 실패 오버레이
+     * B. 그 외 모든 경우: 3번 재시도 후 실패 오버레이
+     * C. 재연결 버튼 클릭: connectManually()에서 처리
      */
     private void tryReconnect() {
-    	// Skip if already reconnecting or max attempts reached
-        if (isReconnecting || (MAX_RECONNECT_ATTEMPTS > 0 && reconnectAttempts >= MAX_RECONNECT_ATTEMPTS)) {
-            if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-                logger.warn("Max reconnect attempts ({}) reached, giving up", MAX_RECONNECT_ATTEMPTS);
-                onReconnectFailed();
-            }
+        // Skip if scheduler is shut down
+        if (scheduler.isShutdown() || scheduler.isTerminated()) {
+            logger.debug("Scheduler is shut down, skipping reconnect attempt");
             return;
         }
 
-        isReconnecting = true;
+        // Skip if already reconnecting
+        if (isReconnecting) {
+            return;
+        }
+
+        RuntimeManager runtimeManager = RuntimeManager.getInstance();
+        RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
+        logger.info("tryReconnect called, runtime status: {}, manuallyStopped: {}, attempts: {}/{}",
+                    runtimeStatus, runtimeManager.isManuallyStopped(), reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
+
+        // 케이스 A: 설정에서 수동 중지 → 즉시 실패
+        if (runtimeManager.isManuallyStopped()) {
+            logger.info("[Case A] Runtime manually stopped, showing failure overlay");
+            onReconnectFailed();
+            return;
+        }
+
+        // 케이스 B: 그 외 모든 경우 → 3번 재시도
+        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+            logger.warn("[Case B] Max reconnect attempts ({}) reached, showing failure overlay", MAX_RECONNECT_ATTEMPTS);
+            onReconnectFailed();
+            return;
+        }
+
         reconnectAttempts++;
+        scheduleReconnect(reconnectAttempts, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_SECONDS);
+    }
 
-        // Exponential backoff with max 30 seconds
-        int delaySeconds = Math.min(30, RECONNECT_DELAY_SECONDS * reconnectAttempts);
+    /**
+     * 재연결 스케줄링
+     */
+    private void scheduleReconnect(int attemptNumber, int maxAttempts, int delaySeconds) {
+        isReconnecting = true;
 
-        logger.info("Scheduling reconnect attempt {} in {} seconds", reconnectAttempts, delaySeconds);
+        // UI에 상태 표시
+        logger.info("Scheduling reconnect attempt {}/{} in {} seconds", attemptNumber, maxAttempts, delaySeconds);
+        for (ChatEventListener listener : listeners) {
+            listener.onReconnectAttempt(attemptNumber, maxAttempts, delaySeconds);
+        }
 
-        scheduler.schedule(() -> {
-            logger.info("Reconnect attempt {} of {}", reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
-            boolean connected = connect();
-            if (!connected) {
-                logger.warn("Reconnect attempt {} failed", reconnectAttempts);
-                isReconnecting = false; // Allow next retry
-            }
-        }, delaySeconds, java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            scheduler.schedule(() -> {
+                isReconnecting = false;
+
+                // 수동 중지된 경우 즉시 실패
+                RuntimeManager runtimeManager = RuntimeManager.getInstance();
+                if (runtimeManager.isManuallyStopped()) {
+                    logger.info("Runtime manually stopped during wait, showing failure overlay");
+                    onReconnectFailed();
+                    return;
+                }
+
+                // WebSocket 연결 시도 (런타임 상태와 관계없이)
+                logger.info("Attempting WebSocket connection (attempt {}/{})", reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
+                connectWebSocketOnly();
+                // 연결 결과는 onOpen(성공) 또는 onError(실패)에서 처리됨
+            }, delaySeconds, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            logger.debug("Scheduler rejected reconnect task: {}", e.getMessage());
+            isReconnecting = false;
+        }
+    }
+
+    /**
+     * WebSocket 연결만 시도 (런타임 시작 없이)
+     * 비동기로 연결을 시도하며, 결과는 onOpen(성공) 또는 onError(실패) 콜백에서 처리됨
+     */
+    private void connectWebSocketOnly() {
+        if (client != null && client.isOpen()) {
+            logger.debug("WebSocket already connected");
+            reconnectAttempts = 0;
+            isReconnecting = false;
+            return;
+        }
+
+        try {
+            String currentCsid = getOrCreateCSID();
+            int runtimePort = DavisPreferenceUtil.getRuntimePort();
+            String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
+
+            client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                @Override
+                public void onOpen(ServerHandshake handshake) {
+                    logger.info("WebSocket reconnected successfully with CSID: {}", currentCsid);
+                    isConnected = true;
+                    reconnectAttempts = 0;  // 성공 시에만 리셋
+                    isReconnecting = false;
+                    onConnectionEvent(true);
+
+                    if (pendingMessage != null) {
+                        logger.info("Sending pending message after reconnection");
+                        sendMessageDirect(pendingMessage);
+                        pendingMessage = null;
+                    }
+                }
+
+                @Override
+                public void onMessage(String message) {
+                    if (isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
+                    if (isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
+                    receiveMessage(message);
+                }
+
+                @Override
+                public void onClose(int code, String reason, boolean remote) {
+                    logger.debug("WebSocket closed. code: {}, reason: {}, remote: {}", code, reason, remote);
+                    isConnected = false;
+                    onConnectionEvent(false);
+                    // 재연결 중 onClose는 무시 (onError에서 처리)
+                    // 정상 종료(code 1000)도 무시
+                }
+
+                @Override
+                public void onError(Exception ex) {
+                    logger.debug("WebSocket error during reconnect: {}", ex.getMessage());
+                    isConnected = false;
+                    // onError 후 tryReconnect()가 호출되면 reconnectAttempts가 유지되어
+                    // 다음 시도 번호(2/3, 3/3)가 표시됨
+                    tryReconnect();
+                }
+            };
+
+            client.connect();
+
+        } catch (Exception e) {
+            logger.error("Failed to create WebSocket connection: {}", e.getMessage());
+            tryReconnect();
+        }
     }
 
     
@@ -622,16 +781,270 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     
     private void onReconnectFailed() {
         isReconnecting = false;
+        reconnectAttempts = 0;
         pendingMessage = null; // Clear pending message on final failure
 
         for (ChatEventListener listener : listeners) {
-            listener.onReconnectFailed(1); // Always 1 attempt now
+            listener.onReconnectFailed(reconnectAttempts);
         }
 
         // Reset manual retry flag
         isManualRetry = false;
     }
-    
+
+    /**
+     * Notify all listeners about connection error
+     */
+    private void notifyConnectionError(String message) {
+        for (ChatEventListener listener : listeners) {
+            listener.onConnectionError(new Exception(message));
+        }
+    }
+
+    /**
+     * Show dialog when Runtime is not installed
+     */
+    private void showRuntimeNotInstalledDialog() {
+        Display.getDefault().asyncExec(() -> {
+            try {
+                boolean openSettings = MessageDialog.openQuestion(
+                    PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+                    "Runtime 미설치",
+                    "DAVIS Runtime이 설치되지 않았습니다.\n설정에서 Runtime을 다운로드하시겠습니까?");
+
+                if (openSettings) {
+                    PreferencesUtil.createPreferenceDialogOn(
+                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+                        "com.skax.davis.ui.preference.DavisPreferencePage",
+                        null,
+                        null
+                    ).open();
+
+                    // 설정 다이얼로그가 닫힌 후 Runtime 상태 확인하고 연결 시도
+                    RuntimeManager runtimeManager = RuntimeManager.getInstance();
+                    if (runtimeManager.isInstalled() && runtimeManager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING) {
+                        logger.info("Runtime is now installed and running, attempting WebSocket connection...");
+                        connect();
+                    }
+                }
+            } catch (Exception e) {
+                logger.error("Failed to show Runtime not installed dialog", e);
+            }
+        });
+    }
+
+    /**
+     * Start Runtime via Eclipse Job and then connect
+     * This shows progress in Eclipse's Progress Bar
+     */
+    private boolean startRuntimeAndConnect() {
+        Job job = new Job("DAVIS Runtime 시작") {
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
+                try {
+                    monitor.beginTask("DAVIS Runtime을 시작하는 중...", IProgressMonitor.UNKNOWN);
+
+                    RuntimeManager runtimeManager = RuntimeManager.getInstance();
+                    runtimeManager.start();
+
+                    logger.info("Runtime started successfully via Job");
+
+                    // Now connect WebSocket
+                    monitor.setTaskName("Agent 연결 중...");
+                    boolean connected = connectWebSocketInternal();
+
+                    if (connected) {
+                        logger.info("WebSocket connected after Runtime start");
+                    } else {
+                        logger.warn("WebSocket connection failed after Runtime start");
+                    }
+
+                    monitor.done();
+                    return Status.OK_STATUS;
+
+                } catch (Exception e) {
+                    logger.error("Failed to start Runtime via Job: {}", e.getMessage());
+
+                    // Notify listeners on UI thread
+                    Display.getDefault().asyncExec(() -> {
+                        notifyConnectionError("Runtime 시작 실패: " + e.getMessage());
+
+                        // Show error dialog with option to open settings
+                        boolean openSettings = MessageDialog.openQuestion(
+                            PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+                            "Runtime 시작 실패",
+                            "DAVIS Runtime 시작에 실패했습니다.\n\n오류: " + e.getMessage() +
+                            "\n\n설정을 확인하시겠습니까?");
+
+                        if (openSettings) {
+                            PreferencesUtil.createPreferenceDialogOn(
+                                PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+                                "com.skax.davis.ui.preference.DavisPreferencePage",
+                                null,
+                                null
+                            ).open();
+                        }
+                    });
+
+                    return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,
+                        "Runtime 시작 실패: " + e.getMessage(), e);
+                }
+            }
+        };
+
+        job.setUser(false);  // Don't show modal dialog, just show in Progress Bar
+        job.schedule();
+
+        // Return false since connection will happen asynchronously
+        return false;
+    }
+
+    /**
+     * Wait for Runtime to become healthy via Eclipse Job and then connect
+     */
+    private boolean waitForRuntimeAndConnect() {
+        Job job = new Job("DAVIS Runtime 대기") {
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
+                try {
+                    monitor.beginTask("DAVIS Runtime이 준비될 때까지 대기 중...", IProgressMonitor.UNKNOWN);
+
+                    RuntimeManager runtimeManager = RuntimeManager.getInstance();
+                    boolean healthy = runtimeManager.waitForHealthy(60);
+
+                    if (!healthy) {
+                        logger.warn("Runtime did not become healthy within timeout");
+
+                        Display.getDefault().asyncExec(() -> {
+                            notifyConnectionError("Runtime 시작 시간 초과 (60초)");
+                            MessageDialog.openError(
+                                PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+                                "Runtime 시작 시간 초과",
+                                "DAVIS Runtime이 60초 내에 시작되지 않았습니다.\n설정에서 Runtime 상태를 확인해주세요.");
+                        });
+
+                        return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID, "Runtime 시작 시간 초과");
+                    }
+
+                    logger.info("Runtime is now healthy");
+
+                    // Now connect WebSocket
+                    monitor.setTaskName("Agent 연결 중...");
+                    boolean connected = connectWebSocketInternal();
+
+                    if (connected) {
+                        logger.info("WebSocket connected after Runtime ready");
+                    } else {
+                        logger.warn("WebSocket connection failed after Runtime ready");
+                    }
+
+                    monitor.done();
+                    return Status.OK_STATUS;
+
+                } catch (Exception e) {
+                    logger.error("Error waiting for Runtime: {}", e.getMessage());
+
+                    Display.getDefault().asyncExec(() -> {
+                        notifyConnectionError("Runtime 대기 중 오류: " + e.getMessage());
+                    });
+
+                    return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,
+                        "Runtime 대기 중 오류: " + e.getMessage(), e);
+                }
+            }
+        };
+
+        job.setUser(false);  // Don't show modal dialog, just show in Progress Bar
+        job.schedule();
+
+        // Return false since connection will happen asynchronously
+        return false;
+    }
+
+    /**
+     * Internal method to connect WebSocket (called from Job)
+     */
+    private boolean connectWebSocketInternal() {
+        // Retry logic with exponential backoff
+        int attempt = 0;
+        int delay = INITIAL_RETRY_DELAY_MS;
+
+        while (attempt < MAX_INITIAL_RETRY_ATTEMPTS) {
+            try {
+                String currentCsid = getOrCreateCSID();
+                int runtimePort = DavisPreferenceUtil.getRuntimePort();
+                String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
+
+                final String csidForCallback = currentCsid;
+                client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                    @Override
+                    public void onOpen(ServerHandshake handshake) {
+                        logger.debug("websocket is opened with CSID: {}", csidForCallback);
+                        isConnected = true;
+                        reconnectAttempts = 0;
+                        isReconnecting = false;
+                        onConnectionEvent(true);
+
+                        if (pendingMessage != null) {
+                            logger.info("Sending pending message after reconnection: {}", pendingMessage);
+                            sendMessageDirect(pendingMessage);
+                            pendingMessage = null;
+                        }
+                    }
+
+                    @Override
+                    public void onMessage(String message) {
+                        if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
+                        if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
+                        receiveMessage(message);
+                    }
+
+                    @Override
+                    public void onClose(int code, String reason, boolean remote) {
+                        logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
+                        isConnected = false;
+                        onConnectionEvent(false);
+
+                        if (remote || (code != 1000 && code != 1001)) {
+                            logger.info("Unexpected connection lost (code: {}), attempting reconnect", code);
+                            tryReconnect();
+                        }
+                    }
+
+                    @Override
+                    public void onError(Exception ex) {
+                        logger.debug("websocket error: {}", ex.getMessage());
+                        isConnected = false;
+                        onConnectionError(ex);
+                        tryReconnect();
+                    }
+                };
+
+                client.setConnectionLostTimeout(30);
+                logger.info("WebSocket connection attempt {} initiated successfully", attempt + 1);
+                client.connect();
+                return true;
+
+            } catch (Exception e) {
+                attempt++;
+                logger.warn("Connection attempt {} failed: {}", attempt, e.getMessage());
+
+                if (attempt < MAX_INITIAL_RETRY_ATTEMPTS) {
+                    try {
+                        Thread.sleep(delay);
+                        delay *= 2;
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }
+            }
+        }
+
+        logger.error("All {} connection attempts failed", MAX_INITIAL_RETRY_ATTEMPTS);
+        return false;
+    }
+
     /**************************************************************
      *
      * CSID and Session management methods
@@ -691,11 +1104,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     /**
      * Manually initiates a connection (used for retry after failure).
+     * Clears the manual stop flag so the runtime can be auto-started.
      *
      * @return true if connection attempt was initiated, false otherwise
      */
     public boolean connectManually() {
         isManualRetry = true;
+        // Clear manual stop flag so runtime can be started
+        RuntimeManager.getInstance().clearManuallyStopped();
         return connect();
     }
     

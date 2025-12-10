@@ -10,6 +10,10 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.jface.text.ITextSelection;
@@ -88,6 +92,7 @@ import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
+import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
@@ -355,13 +360,30 @@ public class ChatContentView implements
 
 		// Setup services if available
 		if (this.websocketManager != null) {
-			this.websocketManager.addListener( this);
-			this.connectionAttempted = this.websocketManager.connect();
-			if (!this.connectionAttempted) {
-				// Connection was not attempted (e.g., API key missing)
-				// Status will be set in initViewAfterBrowserLoaded() after browser is ready
-				logger.info("Connection attempt was not initiated - status will be set after browser loads");
-			}
+			this.websocketManager.addListener(this);
+
+			// Mark connection as attempted immediately so viewConnectionStatus() polling works
+			this.connectionAttempted = true;
+
+			// Connect in background job to avoid blocking UI thread
+			// RuntimeManager.start() is synchronous and may take up to 60 seconds
+			Job connectJob = new Job("Connecting to DAVIS Runtime") {
+				@Override
+				protected IStatus run(IProgressMonitor monitor) {
+					try {
+						boolean connected = websocketManager.connect();
+						if (!connected) {
+							logger.warn("WebSocket connection failed");
+						}
+						return Status.OK_STATUS;
+					} catch (Exception e) {
+						logger.error("Failed to connect to runtime: {}", e.getMessage());
+						return Status.OK_STATUS; // Don't show error dialog
+					}
+				}
+			};
+			connectJob.setSystem(true); // Hide from Progress view
+			connectJob.schedule();
 		}
 
 		// Setup resource repository listener
@@ -1607,12 +1629,30 @@ public class ChatContentView implements
 			// Only update UI if not connected (to handle connection failure)
 			// If already connected, skip to avoid duplicate initialization
 			if (!isConnected) {
-				if (retryCount < 5) {
-					// 아직 재시도 횟수가 남아있으면 2초 후 다시 체크
-					logger.info("Connection not established (attempt {}), will retry in 2 seconds...", retryCount + 1);
+				// Check Runtime status to show appropriate message
+				RuntimeManager runtimeManager = RuntimeManager.getInstance();
+				RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
 
-					// 연결 확인 중 메시지 표시
-					String message = String.format("Agent 연결 확인 중... (%d/5)", retryCount + 1);
+				// Max 30 retries (60 seconds total) - Runtime startup can take up to 60 seconds
+				int maxRetries = 30;
+
+				if (retryCount < maxRetries) {
+					// 아직 재시도 횟수가 남아있으면 2초 후 다시 체크
+					logger.info("Connection not established (attempt {}), runtime status: {}, will retry in 2 seconds...",
+						retryCount + 1, runtimeStatus);
+
+					// 연결 확인 중 메시지 표시 - Runtime 상태에 따라 다른 메시지
+					// Runtime이 시작 중일 때는 카운트 표시 안 함 (사용자 혼란 방지)
+					String message;
+					if (runtimeStatus == RuntimeManager.RuntimeStatus.STARTING) {
+						message = "Runtime 시작 중...";
+					} else if (runtimeStatus == RuntimeManager.RuntimeStatus.STOPPED) {
+						message = "Runtime 시작 대기 중...";
+					} else {
+						// RUNNING 상태이면 WebSocket 연결만 대기
+						message = "Agent 연결 중...";
+					}
+
 					SwtUtils.invokeOnDisplayThread(() -> {
 						this.browser.execute(String.format("showConnectionCheckingMessage('%s');", message));
 					}, this.browser);
@@ -1621,8 +1661,8 @@ public class ChatContentView implements
 						viewConnectionStatus(retryCount + 1);
 					});
 				} else {
-					// 5번 시도 후에도 연결되지 않으면 실패 상태 표시
-					logger.info("Connection not established after 5 attempts, showing failure state");
+					// 30번 시도 (60초) 후에도 연결되지 않으면 실패 상태 표시
+					logger.info("Connection not established after {} attempts, showing failure state", maxRetries);
 
 					// Update UI to reflect failed connection status
 					onConnectionStatusChanged(false);
@@ -2519,17 +2559,23 @@ public class ChatContentView implements
 			String jsCheck = "document.querySelector('.connection-failed-overlay') ? 'exists' : 'none'";
 
 			// Show different message for manual retry vs initial failure
-			String failedMsg;
+			String failedMsg = "Agent에 연결할 수 없습니다.<br>Runtime이 실행 중인지 확인하세요.";
 			if ("exists".equals(this.browser.evaluate(jsCheck))) {
 				// Overlay exists, this is a manual retry failure
-				failedMsg = "재연결에 실패했습니다.<br>Agent 상태를 확인하고 다시 시도해주세요.";
 				this.browser.execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(failedMsg) + "');");
 			} else {
 				// Initial failure, show full overlay
-				//failedMsg = "연결에 실패했습니다. (" + attemptCount + "번 시도)<br>Agent 상태를 확인하고 새 채팅을 시작해주세요.";
-				failedMsg = "연결에 실패했습니다.<br>Agent 상태를 확인하고 새 채팅을 시작해주세요.";
 				this.browser.execute("showConnectionFailedOverlay('" + StringEscapeUtil.escapeJavaScript(failedMsg) + "');");
 			}
+		}, this.browser);
+	}
+
+	@Override
+	public void onReconnectAttempt(int attemptNumber, int maxAttempts, int delaySeconds) {
+		logger.info("Reconnect attempt {} of {} scheduled in {} seconds", attemptNumber, maxAttempts, delaySeconds);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			String message = String.format("Agent 재연결 중... (%d/%d)", attemptNumber, maxAttempts);
+			this.browser.execute(String.format("showConnectionCheckingMessage('%s');", message));
 		}, this.browser);
 	}
 
@@ -3206,8 +3252,8 @@ public class ChatContentView implements
 		} else {
 			// 인증 필요 -> auth_request 전송
 			logger.info("Auth required, sending auth_request");
-			String apiKey = DavisPreferenceUtil.getApiKey();
-			String authRequestReqId = this.websocketManager.sendAuthRequest(apiKey);
+			String licenseKey = DavisPreferenceUtil.getLicenseKey();
+			String authRequestReqId = this.websocketManager.sendAuthRequest(licenseKey);
 			logger.info("Sent auth_request, reqId: {}", authRequestReqId);
 		}
 	}

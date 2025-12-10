@@ -14,4 +14,14 @@ public interface ChatEventListener {
 
 	public void onInitAfterConnected();
 
+	/**
+	 * Called when a reconnection attempt is about to start.
+	 * @param attemptNumber current attempt number (1-based)
+	 * @param maxAttempts maximum number of attempts
+	 * @param delaySeconds delay before the attempt starts
+	 */
+	default void onReconnectAttempt(int attemptNumber, int maxAttempts, int delaySeconds) {
+		// Default empty implementation for backward compatibility
+	}
+
 }

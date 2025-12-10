@@ -163,10 +163,10 @@ function showTemporaryStatus(message) {
         existingStatus.parentNode.removeChild(existingStatus);
     }
 
-    // Create temporary status message
+    // Create temporary status message with loading spinner
     var statusDiv = document.createElement('div');
     statusDiv.className = 'temporary-status';
-    statusDiv.innerHTML = '<div class="status-message"><p>' + message + '</p></div>';
+    statusDiv.innerHTML = '<div class="status-message"><span class="loading-spinner"></span><p style="margin: 0;">' + message + '</p></div>';
 
     // Insert at the top of content
     content.insertBefore(statusDiv, content.firstChild);
@@ -212,9 +212,8 @@ function showConnectionFailedOverlay(message) {
         '</div>' +
         '<div class="error-message">' + message + '</div>' +
         '<div class="overlay-actions">' +
-            '<!--<button onclick="handleRetryConnection();" class="retry-btn">재연결</button>-->' +
+            '<button onclick="handleRetryConnection();" class="retry-btn">재연결</button>' +
             '<button onclick="hideConnectionFailedOverlay(); davisClearChat();" class="new-chat-btn">새 채팅 시작</button>' +
-            '<!--<button onclick="hideConnectionFailedOverlay(); davisOpenSettings();" class="settings-btn">설정</button>-->' +
         '</div>' +
     '</div>';
 

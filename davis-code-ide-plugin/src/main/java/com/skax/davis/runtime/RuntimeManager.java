@@ -13,8 +13,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
@@ -55,8 +59,8 @@ public class RuntimeManager {
         }
     }
 
-    // Admin API URL 상수
-    private static final String DEFAULT_ADMIN_API_URL = "http://localhost:8001";
+    // Admin API URL 상수 (반드시 /api/ 경로 포함)
+    private static final String DEFAULT_ADMIN_API_URL = "http://localhost:8001/api/";
     private static final int DEFAULT_RUNTIME_PORT = 8000;
 
     private Process runtimeProcess;
@@ -66,6 +70,7 @@ public class RuntimeManager {
     private String runtimePid = null;  // 외부에서 시작된 Runtime의 PID (트레이 아이콘 등)
     private RuntimeStatus status = RuntimeStatus.STOPPED;  // 현재 상태
     private volatile boolean stopOnExit = true;  // Eclipse 종료 시 Runtime 종료 여부 (기본값: true)
+    private volatile boolean manuallyStopped = false;  // 사용자가 수동으로 중지했는지 여부
 
     private final AtomicInteger startSequence = new AtomicInteger(0);
     private final AtomicInteger stopSequence = new AtomicInteger(0);
@@ -114,8 +119,31 @@ public class RuntimeManager {
         if (url == null || url.isBlank()) {
             return DEFAULT_ADMIN_API_URL;
         }
-        // Trim trailing slash
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+
+        // Remove trailing slash for consistent processing
+        url = url.replaceAll("/+$", "");
+
+        // Ensure /api path is included (user may enter just host:port)
+        if (!url.endsWith("/api")) {
+            url = url + "/api";
+        }
+
+        // Add trailing slash for proper URL concatenation
+        return url + "/";
+    }
+
+    /**
+     * Get base URL without /api path (e.g., http://localhost:8001)
+     * Used for URL path manipulation
+     */
+    private String getBaseUrl() {
+        String apiUrl = getAdminApiUrl();
+        // Remove trailing slash and /api suffix
+        String baseUrl = apiUrl.replaceAll("/+$", "");
+        if (baseUrl.endsWith("/api")) {
+            baseUrl = baseUrl.substring(0, baseUrl.length() - 4);
+        }
+        return baseUrl;
     }
 
     /**
@@ -386,21 +414,22 @@ public class RuntimeManager {
     }
 
     /**
-     * Manifest의 다운로드 URL을 현재 Admin API URL로 교체
+     * Manifest의 다운로드 URL을 현재 설정된 Admin Backend URL로 교체
+     *
+     * Manifest에 저장된 URL의 host:port가 현재 설정과 다를 수 있으므로
+     * path와 query만 추출하여 현재 baseUrl과 조합
      *
      * @param manifestUrl Manifest에서 받은 URL (예: http://localhost:8001/api/...)
-     * @return 수정된 URL (예: http://localhost:8000/api/...)
+     * @return 수정된 URL (예: http://10.250.121.100:8001/api/...)
      */
     private String fixDownloadUrl(String manifestUrl) {
         try {
-            // Manifest URL에서 경로 부분만 추출 (/api/deployments/... 부분)
             java.net.URL url = new java.net.URL(manifestUrl);
             String path = url.getPath();
             String query = url.getQuery();
 
-            // 새 URL 조합: getAdminApiUrl() + path + query
-            String adminApiUrl = getAdminApiUrl();
-            String fixedUrl = adminApiUrl + path;
+            // 현재 설정된 base URL 사용
+            String fixedUrl = getBaseUrl() + path;
             if (query != null && !query.isEmpty()) {
                 fixedUrl += "?" + query;
             }
@@ -471,8 +500,8 @@ public class RuntimeManager {
             String downloadUrl = fixDownloadUrl(platformInfo.url);
             logger.info("Corrected download URL: " + downloadUrl);
 
-            // 다운로드는 ZIP 파일로
-            Path zipFile = runtimeHome.resolve("davis-runtime.zip");
+            // 다운로드 파일 (형식은 나중에 감지)
+            Path downloadFile = runtimeHome.resolve("davis-runtime.download");
             monitor.subTask(String.format(
                 "Runtime 다운로드 중... (%s)",
                 formatBytes(platformInfo.size)
@@ -480,31 +509,44 @@ public class RuntimeManager {
 
             getDownloader().download(
                 downloadUrl,
-                zipFile,
+                downloadFile,
                 platformInfo.size,
                 monitor
             );
 
-            // 4. ZIP 파일 체크섬 검증
+            // 4. 파일 체크섬 검증
             monitor.subTask("파일 무결성 확인 중...");
-            logger.info("Verifying ZIP checksum...");
-            boolean valid = getDownloader().verifyChecksum(zipFile, platformInfo.sha256);
+            logger.info("Verifying file checksum...");
+            boolean valid = getDownloader().verifyChecksum(downloadFile, platformInfo.sha256);
             if (!valid) {
-                Files.deleteIfExists(zipFile);
-                throw new IOException("다운로드한 ZIP 파일의 체크섬이 일치하지 않습니다");
+                Files.deleteIfExists(downloadFile);
+                throw new IOException("다운로드한 파일의 체크섬이 일치하지 않습니다");
             }
             monitor.worked(10);
-            logger.info("ZIP checksum verification passed");
+            logger.info("Checksum verification passed");
 
-            // 5. ZIP 압축 해제
+            // 5. 파일 형식 감지 및 압축 해제
             monitor.subTask("압축 해제 중...");
-            logger.info("Extracting ZIP file...");
-            extractZip(zipFile, runtimeHome);
+            String archiveType = detectArchiveType(downloadFile);
+            logger.info("Detected archive type: " + archiveType);
+
+            if ("tar.gz".equals(archiveType) || "gzip".equals(archiveType)) {
+                logger.info("Extracting tar.gz file...");
+                extractTarGz(downloadFile, runtimeHome);
+            } else if ("zip".equals(archiveType)) {
+                logger.info("Extracting ZIP file...");
+                extractZip(downloadFile, runtimeHome);
+            } else {
+                // 단일 실행 파일인 경우 (압축 없음)
+                logger.info("Single executable file detected, moving to target...");
+                Path executable = runtimeHome.resolve("davis-runtime");
+                Files.move(downloadFile, executable);
+            }
             monitor.worked(10);
 
-            // ZIP 파일 삭제
-            Files.deleteIfExists(zipFile);
-            logger.info("ZIP extraction completed");
+            // 다운로드 파일 삭제
+            Files.deleteIfExists(downloadFile);
+            logger.info("Archive extraction completed");
 
             // 6. 실행 권한 부여 (Unix/Mac)
             Path executable = getRuntimeExecutable();
@@ -516,8 +558,8 @@ public class RuntimeManager {
             // 7. 버전 정보 저장
             Files.writeString(runtimeHome.resolve(".version"), manifest.version);
 
-            // 8. .env 파일 생성 (선택사항 - 환경 변수만으로도 동작 가능)
-            // createDefaultEnvFile();  // Eclipse Preferences로 관리하므로 생성하지 않음
+            // 8. .env 파일 생성 (런타임이 현재 디렉토리의 .env를 읽음)
+            createDefaultEnvFile();
 
             monitor.worked(5);
             monitor.done();
@@ -614,23 +656,42 @@ public class RuntimeManager {
 
     /**
      * OS별 실행 파일 경로
+     * 새 구조: runtimeHome/davis-runtime (또는 davis-runtime.exe)
+     * 레거시 구조: runtimeHome/dist/davis-runtime (하위 호환성)
      */
     private Path getRuntimeExecutable() {
         String os = Platform.getOS();
 
         if (Platform.OS_WIN32.equals(os)) {
             // Windows: davis-runtime.exe
+            // 새 구조 먼저 확인
+            Path newPath = runtimeHome.resolve("davis-runtime.exe");
+            if (Files.exists(newPath)) {
+                return newPath;
+            }
+            // 레거시 구조 (dist/ 폴더)
             return runtimeHome.resolve("dist/davis-runtime.exe");
         } else if (Platform.OS_MACOSX.equals(os)) {
-            // macOS: 먼저 .app 번들 확인, 없으면 단일 실행 파일
+            // macOS: 새 구조 먼저 확인 (단일 실행 파일)
+            Path newPath = runtimeHome.resolve("davis-runtime");
+            if (Files.exists(newPath)) {
+                return newPath;
+            }
+            // 레거시 구조: .app 번들 확인
             Path appBundle = runtimeHome.resolve("dist/davis-runtime.app/Contents/MacOS/davis-runtime");
             if (Files.exists(appBundle)) {
                 return appBundle;
             }
-            // 단일 실행 파일 (onefile 모드)
+            // 레거시 구조: 단일 실행 파일 (onefile 모드)
             return runtimeHome.resolve("dist/davis-runtime");
         } else {
             // Linux: davis-runtime
+            // 새 구조 먼저 확인
+            Path newPath = runtimeHome.resolve("davis-runtime");
+            if (Files.exists(newPath)) {
+                return newPath;
+            }
+            // 레거시 구조
             return runtimeHome.resolve("dist/davis-runtime");
         }
     }
@@ -648,6 +709,9 @@ public class RuntimeManager {
             logLifecycle(startContext, "Runtime already running, skipping start");
             return;
         }
+
+        // 수동 중지 플래그 해제 (사용자가 명시적으로 시작 요청)
+        manuallyStopped = false;
 
         // 상태를 STARTING으로 변경
         status = RuntimeStatus.STARTING;
@@ -685,8 +749,12 @@ public class RuntimeManager {
             pb.environment().put("PORT", String.valueOf(runtimePort));
             pb.environment().put("HOST", "127.0.0.1");
 
-            // TODO: Eclipse Preferences에서 추가 설정을 환경 변수로 전달
-            // 예: LLM Provider, API Keys, Database URL 등
+            // Admin API URL 환경 변수 전달
+            String adminApiUrl = getAdminApiUrl();
+            if (adminApiUrl != null && !adminApiUrl.isEmpty()) {
+                pb.environment().put("ADMIN_API_URL", adminApiUrl);
+                logger.debug("ADMIN_API_URL set to: " + adminApiUrl);
+            }
 
             // 프로세스 시작
             runtimeProcess = pb.start();
@@ -804,6 +872,9 @@ public class RuntimeManager {
             logLifecycle(stopContext, "Runtime not running (isRunning=false), nothing to stop");
             return;
         }
+
+        // 수동 중지 플래그 설정 (자동 재시작 방지)
+        manuallyStopped = true;
 
         // 상태를 STOPPING으로 변경
         status = RuntimeStatus.STOPPING;
@@ -1197,6 +1268,77 @@ public class RuntimeManager {
         logger.info("ZIP extraction completed");
     }
 
+    /**
+     * tar.gz 파일 압축 해제
+     */
+    private void extractTarGz(Path tarGzFile, Path targetDir) throws IOException {
+        logger.info("Extracting tar.gz: " + tarGzFile + " to " + targetDir);
+
+        try (FileInputStream fis = new FileInputStream(tarGzFile.toFile());
+             GZIPInputStream gzis = new GZIPInputStream(fis);
+             TarArchiveInputStream tais = new TarArchiveInputStream(gzis)) {
+
+            TarArchiveEntry entry;
+            byte[] buffer = new byte[8192];
+
+            while ((entry = tais.getNextEntry()) != null) {
+                Path entryPath = targetDir.resolve(entry.getName());
+
+                // 디렉토리 생성
+                if (entry.isDirectory()) {
+                    Files.createDirectories(entryPath);
+                    logger.debug("Created directory: " + entryPath);
+                } else {
+                    // 부모 디렉토리 생성
+                    Files.createDirectories(entryPath.getParent());
+
+                    // 파일 추출
+                    try (FileOutputStream fos = new FileOutputStream(entryPath.toFile())) {
+                        int bytesRead;
+                        while ((bytesRead = tais.read(buffer)) != -1) {
+                            fos.write(buffer, 0, bytesRead);
+                        }
+                    }
+
+                    // 실행 권한 복원 (Unix/Mac)
+                    if ((entry.getMode() & 0111) != 0) {
+                        entryPath.toFile().setExecutable(true, false);
+                    }
+
+                    logger.info("Extracted file: " + entryPath);
+                }
+            }
+        }
+
+        logger.info("tar.gz extraction completed");
+    }
+
+    /**
+     * 파일 형식 감지 (magic bytes 기반)
+     * @return "zip", "gzip", "tar.gz", 또는 "unknown"
+     */
+    private String detectArchiveType(Path file) throws IOException {
+        byte[] header = new byte[4];
+        try (FileInputStream fis = new FileInputStream(file.toFile())) {
+            int bytesRead = fis.read(header);
+            if (bytesRead < 2) {
+                return "unknown";
+            }
+        }
+
+        // ZIP magic: 0x50 0x4B (PK)
+        if (header[0] == 0x50 && header[1] == 0x4B) {
+            return "zip";
+        }
+
+        // GZIP magic: 0x1F 0x8B
+        if ((header[0] & 0xFF) == 0x1F && (header[1] & 0xFF) == 0x8B) {
+            return "tar.gz";
+        }
+
+        return "unknown";
+    }
+
     private String formatBytes(long bytes) {
         if (bytes < 1024 * 1024) {
             return String.format("%.1f KB", bytes / 1024.0);
@@ -1217,7 +1359,10 @@ public class RuntimeManager {
         }
 
         if (!runtimeProcess.isAlive()) {
+            // Process was terminated externally (e.g., tray icon)
+            logger.info("Runtime process terminated externally, updating status to STOPPED");
             isRunning = false;
+            status = RuntimeStatus.STOPPED;
             return false;
         }
 
@@ -1331,6 +1476,10 @@ public class RuntimeManager {
      * @return Current RuntimeStatus
      */
     public RuntimeStatus getStatus() {
+        // Check if process was terminated externally before returning status
+        if (status == RuntimeStatus.RUNNING) {
+            isProcessRunning(); // This will update status to STOPPED if process died
+        }
         return status;
     }
 
@@ -1340,5 +1489,22 @@ public class RuntimeManager {
      */
     public String getStatusDisplayName() {
         return status.getDisplayName();
+    }
+
+    /**
+     * 사용자가 수동으로 Runtime을 중지했는지 여부
+     * @return true if manually stopped by user
+     */
+    public boolean isManuallyStopped() {
+        return manuallyStopped;
+    }
+
+    /**
+     * 수동 중지 플래그를 해제합니다.
+     * 사용자가 재연결 버튼을 클릭할 때 호출됩니다.
+     */
+    public void clearManuallyStopped() {
+        manuallyStopped = false;
+        logger.info("Manual stop flag cleared by user request");
     }
 }
