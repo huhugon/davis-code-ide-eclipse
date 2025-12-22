@@ -50,11 +50,11 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	public void start(BundleContext context) throws Exception {
 		super.start(context);
 
-		logger.info("Start DavisCode UI plugin...");
+		logger.debug("Start DavisCode UI plugin...");
 
 		// 개발 모드 여부 초기화 (getInstance() 호출 시 자동 초기화됨)
 		DevelopmentMode devMode = DevelopmentMode.getInstance();
-		logger.info("Development mode: " + devMode.isInDevelopmentMode());
+		logger.debug("Development mode: " + devMode.isInDevelopmentMode());
 
 		// ResourceSelectionManager는 StartUp.earlyStartup()에서 자동으로 시작됨
 		this.resourceSelectionManager = ResourceSelectionManager.getInstance();
@@ -71,21 +71,21 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	
 	@Override
 	public void stop(BundleContext context) throws Exception {
-		logger.info("Shutting down DavisCode UI plugin...");
+		logger.debug("Shutting down DavisCode UI plugin...");
 
 		// Runtime 종료 (설정에 따라)
 		try {
 			boolean stopOnExit = com.skax.davis.ui.preference.DavisPreferenceUtil.isStopRuntimeOnExit();
-			logger.info("Stop Runtime on exit preference: " + stopOnExit);
+			logger.debug("Stop Runtime on exit preference: " + stopOnExit);
 
 			// RuntimeManager에 최신 preference 값 반영 (Shutdown Hook이 사용할 수 있도록)
 			RuntimeManager.getInstance().setStopOnExit(stopOnExit);
 
 			if (stopOnExit) {
-				logger.info("Stopping Runtime (preference: stop on exit enabled)");
+				logger.debug("Stopping Runtime (preference: stop on exit enabled)");
 				stopRuntime();
 			} else {
-				logger.info("Keeping Runtime running (preference: stop on exit disabled)");
+				logger.debug("Keeping Runtime running (preference: stop on exit disabled)");
 			}
 		} catch (Exception e) {
 			logger.error("❌ Failed to stop Runtime", e);
@@ -95,7 +95,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		try {
 			if (this.websocketManagerRegistry != null) {
 				this.websocketManagerRegistry.disposeAll();
-				logger.info("✅ All WebSocket managers disposed");
+				logger.debug("✅ All WebSocket managers disposed");
 			}
 		} catch (Exception e) {
 			logger.error("❌ Failed to dispose WebSocket managers", e);
@@ -105,7 +105,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		try {
 			if (this.resourceSelectionManager != null && this.resourceSelectionManager.isStarted()) {
 				this.resourceSelectionManager.stop();
-				logger.info("✅ ResourceSelectionManager stopped");
+				logger.debug("✅ ResourceSelectionManager stopped");
 			}
 		} catch (Exception e) {
 			logger.error("❌ Failed to stop ResourceSelectionManager", e);
@@ -116,7 +116,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			ProjectChangeMonitor monitor = ProjectChangeMonitor.getInstance();
 			if (monitor.isMonitoring()) {
 				monitor.stopMonitoring();
-				logger.info("✅ Project change monitoring stopped");
+				logger.debug("✅ Project change monitoring stopped");
 			}
 		} catch (Exception e) {
 			logger.warn("❌ Failed to stop project change monitoring: " + e.getMessage());
@@ -128,7 +128,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		// 부모 클래스의 stop 호출 (OSGi 정리)
 		super.stop(context);
 
-		logger.info("✅ DavisCode UI plugin stopped successfully");
+		logger.debug("✅ DavisCode UI plugin stopped successfully");
 	}
 
 	/**
@@ -150,18 +150,18 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	private void startRuntimeInBackground() {
 		Thread runtimeThread = new Thread(() -> {
 			try {
-				logger.info("Starting DAVIS Runtime in background...");
+				logger.debug("Starting DAVIS Runtime in background...");
 				RuntimeManager manager = RuntimeManager.getInstance();
 
 				// 이미 설치되어 있으면 바로 시작만
 				if (manager.isInstalled()) {
-					logger.info("Runtime already installed, starting...");
+					logger.debug("Runtime already installed, starting...");
 					manager.start();
-					logger.info("✅ DAVIS Runtime is ready at: " + manager.getRuntimeUrl());
+					logger.debug("✅ DAVIS Runtime is ready at: " + manager.getRuntimeUrl());
 				} else {
 					// 설치되지 않은 경우: 로그만 남김
 					// ChatWebSocketManager에서 채팅 연결 시 다이얼로그를 표시하므로 여기서는 중복 표시하지 않음
-					logger.info("Runtime not installed. Dialog will be shown when user opens chat.");
+					logger.debug("Runtime not installed. Dialog will be shown when user opens chat.");
 				}
 
 			} catch (Exception e) {
@@ -235,7 +235,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			// Eclipse 종료 시에는 빠른 종료를 위해 graceful shutdown만 요청
 			// 실제 프로세스 종료는 JVM Shutdown Hook이 처리
 			manager.requestShutdown();
-			logger.info("✅ DAVIS Runtime shutdown requested (actual termination will be handled by shutdown hook)");
+			logger.debug("✅ DAVIS Runtime shutdown requested (actual termination will be handled by shutdown hook)");
 		} catch (Exception e) {
 			logger.error("Failed to request DAVIS Runtime shutdown", e);
 		}

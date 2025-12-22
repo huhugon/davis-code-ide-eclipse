@@ -175,7 +175,7 @@ public class EclipseFileUtil {
 	 */
 	public static IFile createFile(String resourcePath) {
 		try {
-			logger.info("Attempting to create new file: {}", resourcePath);
+			logger.debug("Attempting to create new file: {}", resourcePath);
 
 			// Normalize the path (handle different separators)
 			String normalizedPath = resourcePath.replace('\\', '/');

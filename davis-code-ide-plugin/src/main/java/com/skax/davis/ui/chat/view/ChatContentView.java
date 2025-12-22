@@ -555,7 +555,7 @@ public class ChatContentView implements
 			}
 		});
 
-		logger.info("Browser restrictions setup completed - disabled right-click and keyboard shortcuts");
+		logger.debug("Browser restrictions setup completed - disabled right-click and keyboard shortcuts");
 	}
 	
 	
@@ -575,7 +575,7 @@ public class ChatContentView implements
 			}
 		});
 
-		logger.info("Browser init job registered.");
+		logger.debug("Browser init job registered.");
 	}
 
 	/**
@@ -639,7 +639,7 @@ public class ChatContentView implements
 			}
 		});
 
-		logger.info("External link and file path handler setup completed");
+		logger.debug("External link and file path handler setup completed");
 	}
 
 	/**
@@ -739,7 +739,7 @@ public class ChatContentView implements
 		if (file != null && file.exists()) {
 			IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
 			IDE.openEditor(page, file);
-			logger.info("Successfully opened file in editor: {}", file.getFullPath());
+			logger.debug("Successfully opened file in editor: {}", file.getFullPath());
 		} else {
 			logger.warn("File not found in workspace: {}", filePath);
 			throw new Exception("File not found in workspace: " + filePath);
@@ -1603,11 +1603,11 @@ public class ChatContentView implements
 		if(DavisPreferenceUtil.isTmpUseApiKey()) {
 			// 인증 흐름 시작
 			String authStateReqId = this.websocketManager.sendAuthState();
-			logger.info("Sent auth_state request, reqId: {}", authStateReqId);
+			logger.debug("Sent auth_state request, reqId: {}", authStateReqId);
 			return; // workspace_sync는 인증 후 진행
 		} else {
 			String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
-			logger.info("Sent workspace sync with reqId: {}", workspaceSyncReqId);
+			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
 		}
 	}
 	
@@ -1638,7 +1638,7 @@ public class ChatContentView implements
 
 				if (retryCount < maxRetries) {
 					// 아직 재시도 횟수가 남아있으면 2초 후 다시 체크
-					logger.info("Connection not established (attempt {}), runtime status: {}, will retry in 2 seconds...",
+					logger.debug("Connection not established (attempt {}), runtime status: {}, will retry in 2 seconds...",
 						retryCount + 1, runtimeStatus);
 
 					// 연결 확인 중 메시지 표시 - Runtime 상태에 따라 다른 메시지
@@ -1662,7 +1662,7 @@ public class ChatContentView implements
 					});
 				} else {
 					// 30번 시도 (60초) 후에도 연결되지 않으면 실패 상태 표시
-					logger.info("Connection not established after {} attempts, showing failure state", maxRetries);
+					logger.debug("Connection not established after {} attempts, showing failure state", maxRetries);
 
 					// Update UI to reflect failed connection status
 					onConnectionStatusChanged(false);
@@ -1673,7 +1673,7 @@ public class ChatContentView implements
 					}, this.browser);
 				}
 			} else {
-				logger.info("Connection established successfully on attempt {}", retryCount + 1);
+				logger.debug("Connection established successfully on attempt {}", retryCount + 1);
 
 				// 연결 성공 시 상태 업데이트
 				onConnectionStatusChanged(true);
@@ -2352,7 +2352,7 @@ public class ChatContentView implements
 			case ChatResponse.Type.WORKSPACE_STATE:
 			//case ChatResponse.Type.WORKSPACE_SYNC:
 				String workspaceState = chatResponse.getState();
-				logger.info("🔍 workspace sync state : {}", workspaceState);
+				logger.debug("🔍 workspace sync state : {}", workspaceState);
 				if(DavisPreferenceUtil.isUseServerSession()) {
 					if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
 						sendChatHistoryAdd();
@@ -2362,8 +2362,8 @@ public class ChatContentView implements
 				
 			case ChatResponse.Type.CHAT_HISTORY_LIST:
 				Map<String, Object> data = chatResponse.getData();
-				logger.info("🔍 list chat session : {}", data);
-				logger.info("🔍 Current chatSessionId for filtering: {}", this.chatSessionId);
+				logger.debug("🔍 list chat session : {}", data);
+				logger.debug("🔍 Current chatSessionId for filtering: {}", this.chatSessionId);
 
 				// Send chat history list to JavaScript
 				if (data != null) {
@@ -2373,13 +2373,13 @@ public class ChatContentView implements
 						                      data.containsKey("sessions") ? data.get("sessions") :
 						                      data.containsKey("histories") ? data.get("histories") : data;
 
-						logger.info("🔍 Sessions data type: {}, content: {}",
+						logger.debug("🔍 Sessions data type: {}, content: {}",
 							sessionsData != null ? sessionsData.getClass().getName() : "null", sessionsData);
 
 						// Filter out current session from the list
 						Object filteredSessionsData = filterCurrentSession(sessionsData, this.chatSessionId);
 
-						logger.info("🔍 Filtered sessions count - Before: {}, After: {}",
+						logger.debug("🔍 Filtered sessions count - Before: {}, After: {}",
 							sessionsData instanceof java.util.List ? ((java.util.List<?>) sessionsData).size() : "unknown",
 							filteredSessionsData instanceof java.util.List ? ((java.util.List<?>) filteredSessionsData).size() : "unknown");
 
@@ -2420,7 +2420,7 @@ public class ChatContentView implements
 				this.isChatSessionReady = true;
 
 				setInputEnabled(true);
-				logger.info("🔍 new chat session started (chat_history_add) : {}", chatId);
+				logger.debug("🔍 new chat session started (chat_history_add) : {}", chatId);
 
 				// Reset subtitle to "새 채팅" when new chat session starts
 				SwtUtils.invokeOnDisplayThread(() -> {
@@ -2436,7 +2436,7 @@ public class ChatContentView implements
 			case ChatResponse.Type.CHAT_HISTORY_REMOVE:
 				String chatRemoveId = chatResponse.getChatId();
 				String chatRemoveState = chatResponse.getState();
-				logger.info("🔍 remove chat session: {} - {}", chatRemoveId, chatRemoveState);
+				logger.debug("🔍 remove chat session: {} - {}", chatRemoveId, chatRemoveState);
 				if("ready".equals(chatRemoveState)) {
 					// TODO : remove popup chat list...  --> call할때 지우고 시작함.
 				}
@@ -2572,7 +2572,7 @@ public class ChatContentView implements
 
 	@Override
 	public void onReconnectAttempt(int attemptNumber, int maxAttempts, int delaySeconds) {
-		logger.info("Reconnect attempt {} of {} scheduled in {} seconds", attemptNumber, maxAttempts, delaySeconds);
+		logger.debug("Reconnect attempt {} of {} scheduled in {} seconds", attemptNumber, maxAttempts, delaySeconds);
 		SwtUtils.invokeOnDisplayThread(() -> {
 			String message = String.format("Agent 재연결 중... (%d/%d)", attemptNumber, maxAttempts);
 			this.browser.execute(String.format("showConnectionCheckingMessage('%s');", message));
@@ -2837,7 +2837,7 @@ public class ChatContentView implements
 	 * @param sessionId 복원할 세션 ID
 	 */
 	public void loadChatSessionLocalHistory(String sessionId) {
-		logger.info("Loading chat session: {}", sessionId);
+		logger.debug("Loading chat session: {}", sessionId);
 
 		Display.getDefault().syncExec(() -> {
 			try {
@@ -2851,7 +2851,7 @@ public class ChatContentView implements
 					// 3. 히스토리 복원 완료 후 코드블럭 재처리 (하이라이팅 + 버튼 추가)
 					executeJavaScript("renderCode()");
 
-					logger.info("Chat session loaded successfully: {}", sessionId);
+					logger.debug("Chat session loaded successfully: {}", sessionId);
 				} else {
 					logger.error("WebSocket manager is null, cannot load session");
 				}
@@ -2978,7 +2978,7 @@ public class ChatContentView implements
 	 */
 	@Override
 	public void showNewClassWizard(String codeContent, String charset) {
-		logger.info("Opening New Class Wizard for Java file (USE_NEW_CLASS_WIZARD=true)");
+		logger.debug("Opening New Class Wizard for Java file (USE_NEW_CLASS_WIZARD=true)");
 
 		try {
 			// AI 생성 코드에서 클래스명과 패키지명 추출
@@ -3014,7 +3014,7 @@ public class ChatContentView implements
 				// 생성된 파일 가져오기
 				IFile createdFile = classWizard.getCreatedFile();
 				if (createdFile != null && createdFile.exists()) {
-					logger.info("Successfully created Java class: {}", createdFile.getFullPath());
+					logger.debug("Successfully created Java class: {}", createdFile.getFullPath());
 
 					// 에디터에서 열기
 					try {
@@ -3171,20 +3171,20 @@ public class ChatContentView implements
 	private Object filterCurrentSession(Object sessionsData, String currentSessionId) {
 		// If current session ID is null or empty, return original data
 		if (currentSessionId == null || currentSessionId.trim().isEmpty()) {
-			logger.info("🔍 filterCurrentSession: currentSessionId is null or empty, returning original data");
+			logger.debug("🔍 filterCurrentSession: currentSessionId is null or empty, returning original data");
 			return sessionsData;
 		}
 
 		// If sessionsData is not a List, return it as is
 		if (!(sessionsData instanceof java.util.List)) {
-			logger.info("🔍 filterCurrentSession: sessionsData is not a List, returning as is");
+			logger.debug("🔍 filterCurrentSession: sessionsData is not a List, returning as is");
 			return sessionsData;
 		}
 
 		@SuppressWarnings("unchecked")
 		java.util.List<Object> sessionsList = (java.util.List<Object>) sessionsData;
 
-		logger.info("🔍 filterCurrentSession: Processing {} sessions, currentSessionId: {}",
+		logger.debug("🔍 filterCurrentSession: Processing {} sessions, currentSessionId: {}",
 			sessionsList.size(), currentSessionId);
 
 		// Filter out the current session
@@ -3197,14 +3197,14 @@ public class ChatContentView implements
 				// Check various possible ID field names
 				String sessionId = getSessionId(sessionMap);
 
-				logger.info("🔍 filterCurrentSession: Found sessionId '{}' in map with keys: {}",
+				logger.debug("🔍 filterCurrentSession: Found sessionId '{}' in map with keys: {}",
 					sessionId, sessionMap.keySet());
 
 				// Only add if it's not the current session
 				if (sessionId == null || !sessionId.equals(currentSessionId)) {
 					filteredList.add(session);
 				} else {
-					logger.info("🔍 filterCurrentSession: ✅ Filtered out current session: {}", currentSessionId);
+					logger.debug("🔍 filterCurrentSession: ✅ Filtered out current session: {}", currentSessionId);
 				}
 			} else {
 				// If not a Map, include it (shouldn't happen, but be safe)
@@ -3243,18 +3243,18 @@ public class ChatContentView implements
 	 */
 	private void handleAuthState(ChatResponse response) {
 		String state = response.getState();
-		logger.info("🔐 Auth state received: {}", state);
+		logger.debug("🔐 Auth state received: {}", state);
 
 		if ("valid".equals(state)) {
 			// 인증 완료 -> workspace_sync 진행
-			logger.info("Authentication already valid, proceeding to workspace sync");
+			logger.debug("Authentication already valid, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
 			// 인증 필요 -> auth_request 전송
-			logger.info("Auth required, sending auth_request");
+			logger.debug("Auth required, sending auth_request");
 			String licenseKey = DavisPreferenceUtil.getLicenseKey();
 			String authRequestReqId = this.websocketManager.sendAuthRequest(licenseKey);
-			logger.info("Sent auth_request, reqId: {}", authRequestReqId);
+			logger.debug("Sent auth_request, reqId: {}", authRequestReqId);
 		}
 	}
 
@@ -3266,11 +3266,11 @@ public class ChatContentView implements
 	private void handleAuthRequest(ChatResponse response) {
 		String state = response.getState();
 		String message = response.getMessage();
-		logger.info("🔐 Auth request result: {}", state);
+		logger.debug("🔐 Auth request result: {}", state);
 
 		if ("valid".equals(state)) {
 			// 인증 성공 -> workspace_sync 진행
-			logger.info("Authentication successful, proceeding to workspace sync");
+			logger.debug("Authentication successful, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
 			// 인증 실패 -> 사용자 알림 후 연결 종료
@@ -3283,7 +3283,7 @@ public class ChatContentView implements
 	 * Proceed to workspace sync after successful authentication
 	 */
 	private void proceedAfterAuth() {
-		logger.info("🔓 Authentication successful, proceeding to workspace sync");
+		logger.debug("🔓 Authentication successful, proceeding to workspace sync");
 
 		// History 버튼 보이기
 		SwtUtils.invokeOnDisplayThread(() -> {
@@ -3295,7 +3295,7 @@ public class ChatContentView implements
 
 		// Workspace sync 진행
 		String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
-		logger.info("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
+		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
 	}
 
 	/**
@@ -3338,13 +3338,13 @@ public class ChatContentView implements
 							null,
 							null
 						).open();
-						logger.info("Settings dialog opened from auth failure dialog");
+						logger.debug("Settings dialog opened from auth failure dialog");
 					} catch (Exception e) {
 						logger.error("Failed to open settings dialog from auth failure", e);
 					}
 				}
 
-				logger.info("Authentication failure dialog shown to user");
+				logger.debug("Authentication failure dialog shown to user");
 			} catch (Exception e) {
 				logger.error("Failed to show authentication failure dialog", e);
 			} finally {
@@ -3356,7 +3356,7 @@ public class ChatContentView implements
 		});
 
 		// 연결 종료
-		logger.info("Disconnecting due to authentication failure");
+		logger.debug("Disconnecting due to authentication failure");
 		this.websocketManager.disconnect();
 	}
 	

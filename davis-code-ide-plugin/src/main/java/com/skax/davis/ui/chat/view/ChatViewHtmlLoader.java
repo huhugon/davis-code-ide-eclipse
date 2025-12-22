@@ -49,7 +49,7 @@ public class ChatViewHtmlLoader {
 		if (shouldUseCachedTemplate()) {
 			if (cachedHtmlTemplate == null) {
 				// 첫 호출 시 캐시 생성
-				logger.info("First access in production mode: Creating cache");
+				logger.debug("First access in production mode: Creating cache");
 				cachedHtmlTemplate = loadHtmlTemplate(true);
 			} else {
 				logger.debug("Using cached HTML template (production mode)");
@@ -57,7 +57,7 @@ public class ChatViewHtmlLoader {
 			
 			if (cachedHtmlLightTemplate == null) {
 				// 첫 호출 시 캐시 생성
-				logger.info("First access in production mode: Creating cache");
+				logger.debug("First access in production mode: Creating cache");
 				cachedHtmlLightTemplate = loadHtmlTemplate(false);
 			} else {
 				logger.debug("Using cached HTML template (production mode)");
@@ -82,12 +82,12 @@ public class ChatViewHtmlLoader {
 		}
 
 		if (shouldUseCachedTemplate()) {
-			logger.info("Production mode: Pre-loading HTML template for ChatView");
+			logger.debug("Production mode: Pre-loading HTML template for ChatView");
 			try {
 				cachedHtmlTemplate = loadHtmlTemplate(true);
 				cachedHtmlLightTemplate = loadHtmlTemplate(false);
-				logger.info("HTML template cached successfully (dark size: {} chars)", cachedHtmlTemplate.length());
-				logger.info("HTML template cached successfully (light size: {} chars)", cachedHtmlLightTemplate.length());
+				logger.debug("HTML template cached successfully (dark size: {} chars)", cachedHtmlTemplate.length());
+				logger.debug("HTML template cached successfully (light size: {} chars)", cachedHtmlLightTemplate.length());
 				cacheInitialized = true;
 			} catch (Exception e) {
 				logger.error("Failed to cache HTML template, will load on demand", e);
@@ -96,9 +96,9 @@ public class ChatViewHtmlLoader {
 			}
 		} else {
 			if (DevelopmentMode.getInstance().isInDevelopmentMode()) {
-				logger.info("Development mode: HTML template will be loaded on each ChatView creation");
+				logger.debug("Development mode: HTML template will be loaded on each ChatView creation");
 			} else if (FORCE_RELOAD_HTML) {
-				logger.info("Force reload enabled: HTML template will be loaded on each ChatView creation");
+				logger.debug("Force reload enabled: HTML template will be loaded on each ChatView creation");
 			}
 			cacheInitialized = true;
 		}
@@ -108,7 +108,7 @@ public class ChatViewHtmlLoader {
 	 * 캐시 클리어 (테스트 또는 디버깅용)
 	 */
 	public static void clearCache() {
-		logger.info("Clearing HTML template cache");
+		logger.debug("Clearing HTML template cache");
 		cachedHtmlTemplate = null;
 		cachedHtmlLightTemplate = null;
 		cacheInitialized = false;
@@ -147,7 +147,7 @@ public class ChatViewHtmlLoader {
 				.replace("${js}", jsContent);
 
 			long elapsed = System.currentTimeMillis() - startTime;
-			logger.info("HTML template loaded successfully (size: {} chars, time: {}ms, parallel)",
+			logger.debug("HTML template loaded successfully (size: {} chars, time: {}ms, parallel)",
 					result.length(), elapsed);
 			return result;
 

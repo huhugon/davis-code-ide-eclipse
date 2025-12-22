@@ -109,7 +109,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // Create project event listener (will be registered by Registry)
         this.projectEventListener = new ProjectEventListenerImpl();
 
-        logger.info("ChatWebSocketManager initialized for session: {}", csid);
+        logger.debug("ChatWebSocketManager initialized for session: {}", csid);
     }
 
     /**
@@ -171,7 +171,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     public boolean connect() {
         // Recreate scheduler if it was shut down (e.g., after disconnect)
         if (scheduler.isShutdown() || scheduler.isTerminated()) {
-            logger.info("Recreating scheduler (was shut down)");
+            logger.debug("Recreating scheduler (was shut down)");
             scheduler = Executors.newSingleThreadScheduledExecutor();
         }
 
@@ -216,7 +216,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 		                        null
 		                    ).open();
 
-		                    logger.info("Settings dialog opened for License key configuration");
+		                    logger.debug("Settings dialog opened for License key configuration");
 	    				}
 	                	
 	                	/*
@@ -235,7 +235,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	            });
 
 	            // Stop connection attempt and return false
-	            logger.info("Connection attempt stopped due to missing License key");
+	            logger.debug("Connection attempt stopped due to missing License key");
 	            return false;
 	        }
 		}
@@ -250,7 +250,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
 
         if (runtimeStatus != RuntimeManager.RuntimeStatus.RUNNING) {
-            logger.info("Runtime is not ready (status={}), checking if auto-start is allowed...", runtimeStatus);
+            logger.debug("Runtime is not ready (status={}), checking if auto-start is allowed...", runtimeStatus);
 
             if (runtimeStatus == RuntimeManager.RuntimeStatus.STOPPED) {
                 // Check if runtime is installed first
@@ -263,17 +263,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                 // Check if user manually stopped the runtime - don't auto-start
                 if (runtimeManager.isManuallyStopped()) {
-                    logger.info("Runtime was manually stopped by user, not auto-starting. Use Settings to start manually.");
+                    logger.debug("Runtime was manually stopped by user, not auto-starting. Use Settings to start manually.");
                     notifyConnectionError("Runtime이 수동으로 중지되었습니다. 설정에서 시작해주세요.");
                     return false;
                 }
 
                 // Start runtime via Eclipse Job (shows in Progress Bar)
-                logger.info("Runtime is stopped, starting via Eclipse Job...");
+                logger.debug("Runtime is stopped, starting via Eclipse Job...");
                 return startRuntimeAndConnect();
             } else if (runtimeStatus == RuntimeManager.RuntimeStatus.STARTING) {
                 // Runtime is already starting, wait for it to become healthy via Job
-                logger.info("Runtime is already starting, waiting via Eclipse Job...");
+                logger.debug("Runtime is already starting, waiting via Eclipse Job...");
                 return waitForRuntimeAndConnect();
             }
         } else {
@@ -304,7 +304,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                         // Send pending message if exists
                         if (pendingMessage != null) {
-                            logger.info("Sending pending message after reconnection: {}", pendingMessage);
+                            logger.debug("Sending pending message after reconnection: {}", pendingMessage);
                             sendMessageDirect(pendingMessage);
                             pendingMessage = null;
                         }
@@ -327,7 +327,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         // Attempt reconnection for unexpected disconnections
                         // Code 1000 is normal closure, don't reconnect
                         if (code != 1000) {
-                            logger.info("Unexpected connection lost (code: {}), attempting reconnect", code);
+                            logger.debug("Unexpected connection lost (code: {}), attempting reconnect", code);
                             tryReconnect();
                         } else {
                             logger.debug("Normal WebSocket closure (code: 1000), no reconnect needed");
@@ -341,13 +341,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         onConnectionError(ex);
 
                         // Attempt reconnection on error
-                        logger.info("Connection error, attempting reconnect");
+                        logger.debug("Connection error, attempting reconnect");
                         tryReconnect();
                     }
                 };
 
                 client.connect();
-                logger.info("WebSocket connection attempt {} initiated successfully", attempt + 1);
+                logger.debug("WebSocket connection attempt {} initiated successfully", attempt + 1);
                 return true;
 
             } catch (Exception e) {
@@ -386,7 +386,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * @param sessionId 복원할 세션 ID
      */
     public void replayHistory(String sessionId) {
-        logger.info("Replaying history for session: {}", sessionId);
+        logger.debug("Replaying history for session: {}", sessionId);
 
         // 히스토리 복원 시작 - record 방지 플래그 설정
         isRestoringHistory = true;
@@ -433,7 +433,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             // 히스토리 복원 완료 - 플래그 해제
             isRestoringHistory = false;
-            logger.info("History replay completed for session: {}", sessionId);
+            logger.debug("History replay completed for session: {}", sessionId);
         }
     }
 
@@ -490,7 +490,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             sendChatMessage(message);
         } else {
             // Connection lost, immediately show failure overlay
-            logger.info("Connection lost. Cannot send message, showing failure overlay: {}", message);
+            logger.debug("Connection lost. Cannot send message, showing failure overlay: {}", message);
             onReconnectFailed();
         }
     }
@@ -580,12 +580,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         RuntimeManager runtimeManager = RuntimeManager.getInstance();
         RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
-        logger.info("tryReconnect called, runtime status: {}, manuallyStopped: {}, attempts: {}/{}",
+        logger.debug("tryReconnect called, runtime status: {}, manuallyStopped: {}, attempts: {}/{}",
                     runtimeStatus, runtimeManager.isManuallyStopped(), reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
 
         // 케이스 A: 설정에서 수동 중지 → 즉시 실패
         if (runtimeManager.isManuallyStopped()) {
-            logger.info("[Case A] Runtime manually stopped, showing failure overlay");
+            logger.debug("[Case A] Runtime manually stopped, showing failure overlay");
             onReconnectFailed();
             return;
         }
@@ -608,7 +608,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         isReconnecting = true;
 
         // UI에 상태 표시
-        logger.info("Scheduling reconnect attempt {}/{} in {} seconds", attemptNumber, maxAttempts, delaySeconds);
+        logger.debug("Scheduling reconnect attempt {}/{} in {} seconds", attemptNumber, maxAttempts, delaySeconds);
         for (ChatEventListener listener : listeners) {
             listener.onReconnectAttempt(attemptNumber, maxAttempts, delaySeconds);
         }
@@ -620,13 +620,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 // 수동 중지된 경우 즉시 실패
                 RuntimeManager runtimeManager = RuntimeManager.getInstance();
                 if (runtimeManager.isManuallyStopped()) {
-                    logger.info("Runtime manually stopped during wait, showing failure overlay");
+                    logger.debug("Runtime manually stopped during wait, showing failure overlay");
                     onReconnectFailed();
                     return;
                 }
 
                 // WebSocket 연결 시도 (런타임 상태와 관계없이)
-                logger.info("Attempting WebSocket connection (attempt {}/{})", reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
+                logger.debug("Attempting WebSocket connection (attempt {}/{})", reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
                 connectWebSocketOnly();
                 // 연결 결과는 onOpen(성공) 또는 onError(실패)에서 처리됨
             }, delaySeconds, java.util.concurrent.TimeUnit.SECONDS);
@@ -656,14 +656,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             client = new WebSocketClient(new URI(serverUri + currentCsid)) {
                 @Override
                 public void onOpen(ServerHandshake handshake) {
-                    logger.info("WebSocket reconnected successfully with CSID: {}", currentCsid);
+                    logger.debug("WebSocket reconnected successfully with CSID: {}", currentCsid);
                     isConnected = true;
                     reconnectAttempts = 0;  // 성공 시에만 리셋
                     isReconnecting = false;
                     onConnectionEvent(true);
 
                     if (pendingMessage != null) {
-                        logger.info("Sending pending message after reconnection");
+                        logger.debug("Sending pending message after reconnection");
                         sendMessageDirect(pendingMessage);
                         pendingMessage = null;
                     }
@@ -823,7 +823,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     // 설정 다이얼로그가 닫힌 후 Runtime 상태 확인하고 연결 시도
                     RuntimeManager runtimeManager = RuntimeManager.getInstance();
                     if (runtimeManager.isInstalled() && runtimeManager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING) {
-                        logger.info("Runtime is now installed and running, attempting WebSocket connection...");
+                        logger.debug("Runtime is now installed and running, attempting WebSocket connection...");
                         connect();
                     }
                 }
@@ -847,14 +847,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     RuntimeManager runtimeManager = RuntimeManager.getInstance();
                     runtimeManager.start();
 
-                    logger.info("Runtime started successfully via Job");
+                    logger.debug("Runtime started successfully via Job");
 
                     // Now connect WebSocket
                     monitor.setTaskName("Agent 연결 중...");
                     boolean connected = connectWebSocketInternal();
 
                     if (connected) {
-                        logger.info("WebSocket connected after Runtime start");
+                        logger.debug("WebSocket connected after Runtime start");
                     } else {
                         logger.warn("WebSocket connection failed after Runtime start");
                     }
@@ -926,14 +926,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID, "Runtime 시작 시간 초과");
                     }
 
-                    logger.info("Runtime is now healthy");
+                    logger.debug("Runtime is now healthy");
 
                     // Now connect WebSocket
                     monitor.setTaskName("Agent 연결 중...");
                     boolean connected = connectWebSocketInternal();
 
                     if (connected) {
-                        logger.info("WebSocket connected after Runtime ready");
+                        logger.debug("WebSocket connected after Runtime ready");
                     } else {
                         logger.warn("WebSocket connection failed after Runtime ready");
                     }
@@ -986,7 +986,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         onConnectionEvent(true);
 
                         if (pendingMessage != null) {
-                            logger.info("Sending pending message after reconnection: {}", pendingMessage);
+                            logger.debug("Sending pending message after reconnection: {}", pendingMessage);
                             sendMessageDirect(pendingMessage);
                             pendingMessage = null;
                         }
@@ -1006,7 +1006,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         onConnectionEvent(false);
 
                         if (remote || (code != 1000 && code != 1001)) {
-                            logger.info("Unexpected connection lost (code: {}), attempting reconnect", code);
+                            logger.debug("Unexpected connection lost (code: {}), attempting reconnect", code);
                             tryReconnect();
                         }
                     }
@@ -1021,7 +1021,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 };
 
                 client.setConnectionLostTimeout(30);
-                logger.info("WebSocket connection attempt {} initiated successfully", attempt + 1);
+                logger.debug("WebSocket connection attempt {} initiated successfully", attempt + 1);
                 client.connect();
                 return true;
 
@@ -1058,7 +1058,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public void clearSession() {
-        logger.info("Clearing session data but keeping persistent CSID: {}", csid);
+        logger.debug("Clearing session data but keeping persistent CSID: {}", csid);
         // Keep CSID persistent, only clear temporary data
         pendingMessage = null; // Clear pending message when session is cleared
         pendingRequests.clear(); // Clear pending requests
@@ -1075,7 +1075,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public void setSessionPersistenceEnabled(boolean enabled) {
         this.sessionPersistenceEnabled = enabled;
-        logger.info("Session persistence {}", enabled ? "enabled" : "disabled");
+        logger.debug("Session persistence {}", enabled ? "enabled" : "disabled");
     }
 
     public boolean isSessionPersistenceEnabled() {
@@ -1084,7 +1084,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public void setAutoReconnectOnSend(boolean enabled) {
         this.autoReconnectOnSend = enabled;
-        logger.info("Auto-reconnect on send {}", enabled ? "enabled" : "disabled");
+        logger.debug("Auto-reconnect on send {}", enabled ? "enabled" : "disabled");
     }
 
     public boolean isAutoReconnectOnSend() {
@@ -1099,7 +1099,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         reconnectAttempts = 0;
         isReconnecting = false;
         isManualRetry = true;
-        logger.info("Reconnect attempts reset for manual retry");
+        logger.debug("Reconnect attempts reset for manual retry");
     }
 
     /**

@@ -35,7 +35,7 @@ public class StartRuntimeFunction extends BrowserFunction {
 
 				// Check if already running
 				if (manager.isRunning()) {
-					logger.info("Runtime is already running");
+					logger.debug("Runtime is already running");
 					String msg = "Runtime이 이미 실행 중입니다.<br>잠시 후 다시 연결을 시도해주세요.";
 					this.getBrowser().execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(msg) + "');");
 					return;
@@ -56,13 +56,13 @@ public class StartRuntimeFunction extends BrowserFunction {
 				// Start Runtime in background job
 				Job.create("Starting DAVIS Runtime", monitor -> {
 					try {
-						logger.info("Starting Runtime from chat view overlay");
+						logger.debug("Starting Runtime from chat view overlay");
 						manager.start();
 
 						// Wait for health check
 						if (manager.waitForHealthy(30)) {
 							Display.getDefault().asyncExec(() -> {
-								logger.info("✅ Runtime started successfully from chat view");
+								logger.debug("✅ Runtime started successfully from chat view");
 
 								// Hide overlay and retry connection
 								this.getBrowser().execute("hideConnectionFailedOverlay();");
@@ -71,7 +71,7 @@ public class StartRuntimeFunction extends BrowserFunction {
 								Display.getDefault().timerExec(1000, () -> {
 									try {
 										chatView.getChatViewFacade().retryConnection();
-										logger.info("Automatic reconnection initiated after Runtime startup");
+										logger.debug("Automatic reconnection initiated after Runtime startup");
 									} catch (Exception e) {
 										logger.error("Failed to reconnect after Runtime startup", e);
 									}

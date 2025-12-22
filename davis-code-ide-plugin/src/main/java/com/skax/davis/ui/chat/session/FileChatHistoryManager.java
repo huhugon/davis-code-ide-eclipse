@@ -110,7 +110,7 @@ public class FileChatHistoryManager implements IChatHistoryManager {
             LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)));
         writer.newLine();
         writer.flush();
-        logger.info("History file header written: session={}", chatSessionId);
+        logger.debug("History file header written: session={}", chatSessionId);
     }
 
     /**
@@ -353,7 +353,7 @@ public class FileChatHistoryManager implements IChatHistoryManager {
                 }
             }
 
-            logger.info("History restored: {} messages from session {}", count, chatSessionId);
+            logger.debug("History restored: {} messages from session {}", count, chatSessionId);
 
         } catch (Exception e) {
             logger.error("Failed to replay history for session: {}", chatSessionId, e);
@@ -368,7 +368,7 @@ public class FileChatHistoryManager implements IChatHistoryManager {
             close();
             Files.deleteIfExists(historyFilePath);
             initializeWriter();
-            logger.info("History cleared: {}", chatSessionId);
+            logger.debug("History cleared: {}", chatSessionId);
         } catch (IOException e) {
             logger.error("Failed to clear history", e);
         }

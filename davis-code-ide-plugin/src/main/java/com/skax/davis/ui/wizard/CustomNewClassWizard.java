@@ -132,7 +132,7 @@ public class CustomNewClassWizard extends Wizard {
 					createdFile.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
 				}
 
-				logger.info("Java class created: {}", createdFile != null ? createdFile.getFullPath() : "null");
+				logger.debug("Java class created: {}", createdFile != null ? createdFile.getFullPath() : "null");
 				return true;
 			}
 

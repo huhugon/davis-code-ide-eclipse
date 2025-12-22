@@ -23,7 +23,7 @@ public class NitriteUsageExamples {
      * 예제 1: 기본 CRUD 작업
      */
     public static void example1_BasicCRUD() {
-        logger.info("=== Example 1: Basic CRUD Operations ===");
+        logger.debug("=== Example 1: Basic CRUD Operations ===");
 
         // 인메모리 데이터베이스 생성
         NitriteStorageExample storage = new NitriteStorageExample();
@@ -43,25 +43,25 @@ public class NitriteUsageExamples {
         storage.insertDocument(user2);
 
         // READ: 모든 문서 조회
-        logger.info("All users:");
+        logger.debug("All users:");
         List<Document> allUsers = storage.findAll();
-        allUsers.forEach(doc -> logger.info("  - {}", doc));
+        allUsers.forEach(doc -> logger.debug("  - {}", doc));
 
         // UPDATE: 특정 사용자 업데이트
         Document updateDoc = Document.createDocument("age", 31);
         storage.update(where("name").eq("John Doe"), updateDoc);
-        logger.info("Updated John's age to 31");
+        logger.debug("Updated John's age to 31");
 
         // READ: 업데이트 확인
         List<Document> johns = storage.find(where("name").eq("John Doe"));
-        logger.info("John after update: {}", johns.get(0));
+        logger.debug("John after update: {}", johns.get(0));
 
         // DELETE: 특정 사용자 삭제
         storage.remove(where("name").eq("Jane Smith"));
-        logger.info("Deleted Jane Smith");
+        logger.debug("Deleted Jane Smith");
 
         // READ: 삭제 확인
-        logger.info("Remaining users: {}", storage.findAll().size());
+        logger.debug("Remaining users: {}", storage.findAll().size());
 
         storage.close();
     }
@@ -70,7 +70,7 @@ public class NitriteUsageExamples {
      * 예제 2: 복잡한 쿼리 사용
      */
     public static void example2_ComplexQueries() {
-        logger.info("=== Example 2: Complex Queries ===");
+        logger.debug("=== Example 2: Complex Queries ===");
 
         NitriteStorageExample storage = new NitriteStorageExample();
         storage.useCollection("products");
@@ -96,32 +96,32 @@ public class NitriteUsageExamples {
                 .put("stock", 30));
 
         // 쿼리 1: 특정 카테고리 조회
-        logger.info("Electronics products:");
+        logger.debug("Electronics products:");
         List<Document> electronics = storage.find(where("category").eq("Electronics"));
-        electronics.forEach(doc -> logger.info("  - {}: ${}", doc.get("name"), doc.get("price")));
+        electronics.forEach(doc -> logger.debug("  - {}: ${}", doc.get("name"), doc.get("price")));
 
         // 쿼리 2: 가격 범위 조회
-        logger.info("Products under $100:");
+        logger.debug("Products under $100:");
         List<Document> affordable = storage.find(
                 where("price").lt(100.0)
         );
-        affordable.forEach(doc -> logger.info("  - {}: ${}", doc.get("name"), doc.get("price")));
+        affordable.forEach(doc -> logger.debug("  - {}: ${}", doc.get("name"), doc.get("price")));
 
         // 쿼리 3: AND 조건
-        logger.info("Electronics under $50:");
+        logger.debug("Electronics under $50:");
         List<Document> cheapElectronics = storage.find(
                 where("category").eq("Electronics")
                 .and(where("price").lt(50.0))
         );
-        cheapElectronics.forEach(doc -> logger.info("  - {}: ${}", doc.get("name"), doc.get("price")));
+        cheapElectronics.forEach(doc -> logger.debug("  - {}: ${}", doc.get("name"), doc.get("price")));
 
         // 쿼리 4: OR 조건
-        logger.info("Either expensive (>$1000) or low stock (<50):");
+        logger.debug("Either expensive (>$1000) or low stock (<50):");
         List<Document> special = storage.find(
                 where("price").gt(1000.0)
                 .or(where("stock").lt(50))
         );
-        special.forEach(doc -> logger.info("  - {}: ${} (stock: {})",
+        special.forEach(doc -> logger.debug("  - {}: ${} (stock: {})",
                 doc.get("name"), doc.get("price"), doc.get("stock")));
 
         storage.close();
@@ -131,7 +131,7 @@ public class NitriteUsageExamples {
      * 예제 3: 채팅 히스토리 저장 (실제 사용 케이스)
      */
     public static void example3_ChatHistory() {
-        logger.info("=== Example 3: Chat History Storage ===");
+        logger.debug("=== Example 3: Chat History Storage ===");
 
         String dbPath = System.getProperty("user.home") + "/.davis-code/chat-history-example.db";
 
@@ -165,7 +165,7 @@ public class NitriteUsageExamples {
                 .put("message", "Can you show me an example?"));
 
         // 특정 세션의 모든 메시지 조회 (시간순 정렬)
-        logger.info("Messages for session {}:", sessionId);
+        logger.debug("Messages for session {}:", sessionId);
         List<Document> messages = storage.find(where("sessionId").eq(sessionId));
 
         // 시간순으로 정렬 (새 리스트로 복사 - Nitrite는 불변 리스트 반환)
@@ -177,14 +177,14 @@ public class NitriteUsageExamples {
         });
 
         sortedMessages.forEach(doc -> {
-            logger.info("  [{}] {}: {}",
+            logger.debug("  [{}] {}: {}",
                     doc.get("timestamp"),
                     doc.get("role"),
                     doc.get("message"));
         });
 
         // 세션의 메시지 개수 확인
-        logger.info("Total messages in session: {}", sortedMessages.size());
+        logger.debug("Total messages in session: {}", sortedMessages.size());
 
         storage.close();
     }
@@ -193,7 +193,7 @@ public class NitriteUsageExamples {
      * 예제 4: 파일 기반 데이터베이스 with 암호화
      */
     public static void example4_EncryptedDatabase() {
-        logger.info("=== Example 4: Encrypted Database ===");
+        logger.debug("=== Example 4: Encrypted Database ===");
 
         String dbPath = System.getProperty("user.home") + "/.davis-code/secure-data-example.db";
         String username = "admin";
@@ -217,22 +217,22 @@ public class NitriteUsageExamples {
                 .put("token", "ghp_xxxxxxxxxxxxx")
                 .put("createdAt", System.currentTimeMillis()));
 
-        logger.info("Sensitive data stored securely");
+        logger.debug("Sensitive data stored securely");
 
         // 데이터 조회
         List<Document> apiKeys = storage.find(where("type").eq("api_key"));
-        logger.info("Found {} API keys", apiKeys.size());
+        logger.debug("Found {} API keys", apiKeys.size());
 
         storage.close();
 
-        logger.info("Database closed. Data is encrypted on disk.");
+        logger.debug("Database closed. Data is encrypted on disk.");
     }
 
     /**
      * 예제 5: 트랜잭션 및 커밋
      */
     public static void example5_Transactions() {
-        logger.info("=== Example 5: Transactions and Commit ===");
+        logger.debug("=== Example 5: Transactions and Commit ===");
 
         String dbPath = System.getProperty("user.home") + "/.davis-code/transaction-test-example.db";
 
@@ -251,9 +251,9 @@ public class NitriteUsageExamples {
                 .put("owner", "Bob")
                 .put("balance", 500.0));
 
-        logger.info("Initial balances:");
+        logger.debug("Initial balances:");
         storage.findAll().forEach(doc ->
-            logger.info("  {} ({}): ${}", doc.get("accountId"), doc.get("owner"), doc.get("balance")));
+            logger.debug("  {} ({}): ${}", doc.get("accountId"), doc.get("owner"), doc.get("balance")));
 
         // 송금 시뮬레이션 (Alice -> Bob: $200)
         try {
@@ -277,15 +277,15 @@ public class NitriteUsageExamples {
 
             // 변경사항 커밋
             storage.commit();
-            logger.info("Transaction committed successfully");
+            logger.debug("Transaction committed successfully");
 
         } catch (Exception e) {
             logger.error("Transaction failed", e);
         }
 
-        logger.info("Final balances:");
+        logger.debug("Final balances:");
         storage.findAll().forEach(doc ->
-            logger.info("  {} ({}): ${}", doc.get("accountId"), doc.get("owner"), doc.get("balance")));
+            logger.debug("  {} ({}): ${}", doc.get("accountId"), doc.get("owner"), doc.get("balance")));
 
         storage.close();
     }
@@ -310,7 +310,7 @@ public class NitriteUsageExamples {
             example5_Transactions();
             System.out.println();
 
-            logger.info("All examples completed successfully!");
+            logger.debug("All examples completed successfully!");
 
         } catch (Exception e) {
             logger.error("Error running examples", e);

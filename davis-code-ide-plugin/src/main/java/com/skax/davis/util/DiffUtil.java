@@ -43,7 +43,7 @@ public class DiffUtil {
 	 */
 	public static IFile createFileForDiff(String resourcePath) {
 		try {
-			logger.info("Attempting to create new file for diff: {}", resourcePath);
+			logger.debug("Attempting to create new file for diff: {}", resourcePath);
 
 			// Normalize the path (handle different separators)
 			String normalizedPath = resourcePath.replace('\\', '/');
@@ -635,7 +635,7 @@ public class DiffUtil {
 			// Add to queue for sequential processing
 			CompareEditorTask task = new CompareEditorTask(compareInput, displayPath, editType);
 			compareEditorQueue.offer(task);
-			logger.info("Added compare editor task to queue for file: " + displayPath + " (Queue size: " + compareEditorQueue.size() + ")");
+			logger.debug("Added compare editor task to queue for file: " + displayPath + " (Queue size: " + compareEditorQueue.size() + ")");
 
 			// Process the queue
 			processCompareEditorQueue();
@@ -647,7 +647,7 @@ public class DiffUtil {
 	 */
 	private static void openCustomMultiDiffDialog(FileInfo fileInfo, String codeBlock, String charset, String displayPath) {
 		try {
-			logger.info("[COMPARE] Starting multi-file compare for: " + displayPath);
+			logger.debug("[COMPARE] Starting multi-file compare for: " + displayPath);
 
 			// Create DiffItem for actual file
 			com.skax.davis.ui.diff.model.DiffItem diffItem1 = new com.skax.davis.ui.diff.model.DiffItem(
@@ -684,7 +684,7 @@ public class DiffUtil {
 			diffItems.add(diffItem2);
 			diffItems.add(diffItem3);
 
-			logger.info("[COMPARE] Total diff items: " + diffItems.size());
+			logger.debug("[COMPARE] Total diff items: " + diffItems.size());
 
 			// Create compare configuration
 			org.eclipse.compare.CompareConfiguration config = new org.eclipse.compare.CompareConfiguration();
@@ -697,11 +697,11 @@ public class DiffUtil {
 			// Create and open compare dialog
 			com.skax.davis.ui.diff.editor.MultiFileCompareEditorInput input =
 				new com.skax.davis.ui.diff.editor.MultiFileCompareEditorInput(config, diffItems);
-			logger.info("[COMPARE] MultiFileCompareEditorInput created, opening compare dialog...");
+			logger.debug("[COMPARE] MultiFileCompareEditorInput created, opening compare dialog...");
 
 			// Always use dialog (works for both single and multi-file)
 			org.eclipse.compare.CompareUI.openCompareDialog(input);
-			logger.info("[COMPARE] Compare dialog opened successfully for " + diffItems.size() + " file(s)");
+			logger.debug("[COMPARE] Compare dialog opened successfully for " + diffItems.size() + " file(s)");
 		} catch (Exception e) {
 			logger.error("[COMPARE] Failed to open compare editor", e);
 			MessageDialog.openError(
@@ -722,7 +722,7 @@ public class DiffUtil {
 			CodeCompareEditorInput compareInput = new CodeCompareEditorInput("AI 코드 비교 - " + displayPath, currentFile, newCode);
 
 			CompareUI.openCompareDialog(compareInput);
-			logger.info("Fallback: Eclipse compare dialog opened for file: " + displayPath);
+			logger.debug("Fallback: Eclipse compare dialog opened for file: " + displayPath);
 		} catch (Exception e) {
 			logger.error("Failed to open fallback compare dialog", e);
 		}
@@ -751,7 +751,7 @@ public class DiffUtil {
 				return;
 			}
 
-			logger.info("Processing compare editor task for file: " + task.fileName);
+			logger.debug("Processing compare editor task for file: " + task.fileName);
 
 			try {
 				IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
@@ -765,13 +765,13 @@ public class DiffUtil {
 						// This prevents reusing existing compare editors
 						page.openEditor(task.compareInput, "org.eclipse.compare.CompareEditor",
 								true, IWorkbenchPage.MATCH_NONE);
-						logger.info("Successfully opened NEW compare editor for: " + task.fileName);
+						logger.debug("Successfully opened NEW compare editor for: " + task.fileName);
 					} catch (Exception ex) {
 						logger.error("Failed to open compare editor for: " + task.fileName, ex);
 						// Fallback to dialog
 						Display.getDefault().asyncExec(() -> {
 							CompareUI.openCompareDialog(task.compareInput);
-							logger.info("Opened compare dialog as fallback for: " + task.fileName);
+							logger.debug("Opened compare dialog as fallback for: " + task.fileName);
 						});
 					} finally {
 						// Schedule next item processing after delay

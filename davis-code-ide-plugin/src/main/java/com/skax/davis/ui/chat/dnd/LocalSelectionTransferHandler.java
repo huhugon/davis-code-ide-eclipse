@@ -75,7 +75,7 @@ public class LocalSelectionTransferHandler implements ITransferHandler {
 		}
 
 		if (result.hasProcessed()) {
-			logger.info("LocalSelectionTransfer processed - Added: {}, Skipped: {}",
+			logger.debug("LocalSelectionTransfer processed - Added: {}, Skipped: {}",
 				result.addedCount(), result.skippedCount());
 		}
 

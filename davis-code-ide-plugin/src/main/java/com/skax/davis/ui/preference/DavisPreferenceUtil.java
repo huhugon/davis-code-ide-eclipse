@@ -33,13 +33,13 @@ public class DavisPreferenceUtil {
 		// 기존에 저장된 preference 값은 무시됨
 
 		if (portStr == null || portStr.isBlank()) {
-			logger.info("Using default runtime port {}", DEFAULT_RUNTIME_PORT);
+			logger.debug("Using default runtime port {}", DEFAULT_RUNTIME_PORT);
 			return DEFAULT_RUNTIME_PORT;
 		}
 
 		try {
 			int port = Integer.parseInt(portStr.trim());
-			logger.info("Runtime port resolved from {}: {}", source, port);
+			logger.debug("Runtime port resolved from {}: {}", source, port);
 			return port;
 		} catch (NumberFormatException e) {
 			logger.warn("Invalid runtime port value '{}' from {}, falling back to {}", portStr, source, DEFAULT_RUNTIME_PORT);

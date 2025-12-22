@@ -67,7 +67,7 @@ public class ResourceTransferHandler implements ITransferHandler {
 		}
 
 		if (result.hasProcessed()) {
-			logger.info("ResourceTransfer processed - Added: {}, Skipped: {}",
+			logger.debug("ResourceTransfer processed - Added: {}, Skipped: {}",
 				result.addedCount(), result.skippedCount());
 		}
 

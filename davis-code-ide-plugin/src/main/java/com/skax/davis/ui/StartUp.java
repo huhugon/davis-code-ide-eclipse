@@ -27,7 +27,7 @@ public class StartUp implements IStartup {
 		// 플러그인 고유 ID 초기화
 		try {
 			PluginUniqueId.getInstance();
-			logger.info("✅ Plugin unique ID initialized successfully");
+			logger.debug("✅ Plugin unique ID initialized successfully");
 		} catch (Exception e) {
 			logger.error("❌ Failed to initialize plugin unique ID: {}", e.getMessage(), e);
 		}
@@ -35,7 +35,7 @@ public class StartUp implements IStartup {
 		// 프로젝트 변경 모니터링 시작
 		try {
 			ProjectChangeMonitor.getInstance().startMonitoring();
-			logger.info("✅ Project change monitoring started successfully");
+			logger.debug("✅ Project change monitoring started successfully");
 		} catch (Exception e) {
 			logger.error("❌ Failed to start project change monitoring: {}", e.getMessage(), e);
 		}
@@ -46,7 +46,7 @@ public class StartUp implements IStartup {
 				ResourceSelectionManager manager = ResourceSelectionManager.getInstance();
 				if (!manager.isStarted()) {
 					manager.start();
-					logger.info("✅ ResourceSelectionManager started successfully from StartUp");
+					logger.debug("✅ ResourceSelectionManager started successfully from StartUp");
 				}
 			} catch (Exception e) {
 				logger.error("❌ Failed to start ResourceSelectionManager: {}", e.getMessage(), e);
@@ -57,13 +57,13 @@ public class StartUp implements IStartup {
 		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
 			try {
 				openChatView();
-				logger.info("✅ Chat view opened successfully");
+				logger.debug("✅ Chat view opened successfully");
 			} catch (Exception e) {
 				logger.error("❌ Failed to open chat view: {}", e.getMessage(), e);
 			}
 		});
 
-		logger.info("✅ DAVIS Code plugin startup completed (Runtime will start on-demand)");
+		logger.debug("✅ DAVIS Code plugin startup completed (Runtime will start on-demand)");
 	}
 
 	/**
@@ -75,7 +75,7 @@ public class StartUp implements IStartup {
 			IWorkbenchPage page = window.getActivePage();
 			if (page != null) {
 				page.showView(CHAT_VIEW_ID);
-				logger.info("Chat view shown");
+				logger.debug("Chat view shown");
 			}
 		}
 	}

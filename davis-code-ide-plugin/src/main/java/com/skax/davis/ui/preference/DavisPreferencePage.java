@@ -280,13 +280,13 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			}
 			// preference store에 즉시 저장
 			store.setValue(DavisPreferenceConstants.ADMIN_BACKEND_URL, url);
-			logger.info("Admin Backend URL " + (isEdit ? "updated" : "set") + " to: " + url);
+			logger.debug("Admin Backend URL " + (isEdit ? "updated" : "set") + " to: " + url);
 
 			// Preference store를 디스크에 저장
 			try {
 				if (store.needsSaving()) {
 					((org.eclipse.jface.preference.IPersistentPreferenceStore) store).save();
-					logger.info("Preference store saved to disk");
+					logger.debug("Preference store saved to disk");
 				}
 			} catch (Exception e) {
 				logger.error("Failed to save preference store", e);
@@ -717,19 +717,19 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 					// 기존 런타임이 실행 중이면 먼저 중지
 					if (manager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING) {
-						logger.info("Stopping running runtime before download...");
+						logger.debug("Stopping running runtime before download...");
 						monitor.beginTask("기존 Runtime 중지 중...", IProgressMonitor.UNKNOWN);
 						manager.stop();
-						logger.info("Runtime stopped successfully");
+						logger.debug("Runtime stopped successfully");
 					}
 
 					monitor.beginTask("Downloading DAVIS Runtime...", IProgressMonitor.UNKNOWN);
 					manager.downloadOnly(monitor);
 
 					// 다운로드 완료 후 자동으로 Runtime 시작
-					logger.info("Download complete, starting Runtime automatically...");
+					logger.debug("Download complete, starting Runtime automatically...");
 					manager.start();
-					logger.info("Runtime started successfully after download");
+					logger.debug("Runtime started successfully after download");
 
 					// Update UI in UI thread
 					Display.getDefault().asyncExec(() -> {

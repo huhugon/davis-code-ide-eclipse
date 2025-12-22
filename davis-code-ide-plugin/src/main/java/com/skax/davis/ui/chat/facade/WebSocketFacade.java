@@ -132,7 +132,7 @@ public class WebSocketFacade {
 	public void sendStreamCancel(String streamId) {
 		if (manager != null) {
 			manager.sendStreamCancel(streamId);
-			logger.info("Stream cancel request sent: {}", streamId);
+			logger.debug("Stream cancel request sent: {}", streamId);
 		} else {
 			logger.warn("Cannot send stream cancel: WebSocket manager is null");
 		}
@@ -145,7 +145,7 @@ public class WebSocketFacade {
 	public void sendChatHistoryList() {
 		if (manager != null) {
 			manager.sendChatHistoryList();
-			logger.info("Chat Session list request sent");
+			logger.debug("Chat Session list request sent");
 		} else {
 			logger.warn("Cannot send Chat Session list request : WebSocket manager is null");
 		}
@@ -158,7 +158,7 @@ public class WebSocketFacade {
 	public void sendChatHistoryAdd() {
 		if (manager != null) {
 			manager.sendChatHistoryAdd();
-			logger.info("New Chat Session request sent");
+			logger.debug("New Chat Session request sent");
 		} else {
 			logger.warn("Cannot send New Chat Session request : WebSocket manager is null");
 		}
@@ -172,7 +172,7 @@ public class WebSocketFacade {
 	public void sendChatHistoryRemove(String chatSessionId) {
 		if (manager != null) {
 			manager.sendChatHistoryRemove(chatSessionId);
-			logger.info("Remove Chat Session request sent");
+			logger.debug("Remove Chat Session request sent");
 		} else {
 			logger.warn("Cannot send remove Chat Session request : WebSocket manager is null");
 		}
@@ -186,7 +186,7 @@ public class WebSocketFacade {
 	public void sendChatHistoryLoad(String chatSessionId) {
 		if (manager != null) {
 			manager.sendChatHistoryLoad(chatSessionId);
-			logger.info("Load Chat Session request sent");
+			logger.debug("Load Chat Session request sent");
 		} else {
 			logger.warn("Cannot send load Chat Session request : WebSocket manager is null");
 		}
@@ -206,7 +206,7 @@ public class WebSocketFacade {
 			disconnect();
 			// Small delay could be added here if needed
 			boolean result = connect();
-			logger.info("WebSocket reconnect initiated: {}", result);
+			logger.debug("WebSocket reconnect initiated: {}", result);
 			return result;
 		} else {
 			logger.warn("Cannot reconnect: WebSocket manager is null");
@@ -224,7 +224,7 @@ public class WebSocketFacade {
 			disconnect();
 			clearSession();
 			boolean result = connect();
-			logger.info("Fresh WebSocket session started: {}", result);
+			logger.debug("Fresh WebSocket session started: {}", result);
 			return result;
 		} else {
 			logger.warn("Cannot start fresh session: WebSocket manager is null");
@@ -240,7 +240,7 @@ public class WebSocketFacade {
 		if (manager != null) {
 			disconnect();
 			clearSession();
-			logger.info("WebSocket shutdown complete");
+			logger.debug("WebSocket shutdown complete");
 		}
 	}
 }

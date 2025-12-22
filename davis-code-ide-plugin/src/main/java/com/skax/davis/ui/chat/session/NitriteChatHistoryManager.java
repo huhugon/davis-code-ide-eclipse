@@ -114,7 +114,7 @@ public class NitriteChatHistoryManager implements IChatHistoryManager {
             createIndexIfNotExists(messagesCollection, "messageType");
             createIndexIfNotExists(messagesCollection, "streamId");
 
-            logger.info("Nitrite chat history database initialized: {}", dbPath);
+            logger.debug("Nitrite chat history database initialized: {}", dbPath);
 
         } catch (Exception e) {
             logger.error("Failed to initialize Nitrite database", e);
@@ -328,7 +328,7 @@ public class NitriteChatHistoryManager implements IChatHistoryManager {
         try {
             messagesCollection.remove(where("sessionId").eq(sessionId));
             sequence = 0;
-            logger.info("History cleared: {}", sessionId);
+            logger.debug("History cleared: {}", sessionId);
         } catch (Exception e) {
             logger.error("Failed to clear history", e);
         }
@@ -385,7 +385,7 @@ public class NitriteChatHistoryManager implements IChatHistoryManager {
                     .find(where("sessionId").eq(sessionId))
                     .size();
 
-            logger.info("History restored: {} messages from session {}", messageCount, sessionId);
+            logger.debug("History restored: {} messages from session {}", messageCount, sessionId);
 
         } catch (Exception e) {
             logger.error("Failed to replay history for session: {}", sessionId, e);
@@ -417,7 +417,7 @@ public class NitriteChatHistoryManager implements IChatHistoryManager {
     public static synchronized void closeDatabase() {
         if (db != null && !db.isClosed()) {
             db.close();
-            logger.info("Nitrite chat history database closed");
+            logger.debug("Nitrite chat history database closed");
             db = null;
             messagesCollection = null;
         }

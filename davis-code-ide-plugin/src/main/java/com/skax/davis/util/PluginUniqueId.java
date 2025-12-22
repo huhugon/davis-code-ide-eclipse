@@ -30,7 +30,7 @@ public final class PluginUniqueId {
 	 */
 	private PluginUniqueId() {
 		this.uniqueId = UUID.randomUUID().toString();
-		logger.info("Plugin unique ID generated: {}", uniqueId);
+		logger.debug("Plugin unique ID generated: {}", uniqueId);
 	}
 
 	/**

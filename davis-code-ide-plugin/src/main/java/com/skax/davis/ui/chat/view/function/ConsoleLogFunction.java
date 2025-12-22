@@ -45,7 +45,7 @@ public class ConsoleLogFunction extends BrowserFunction {
 						logger.debug("[Browser] {}", message);
 						break;
 					default:
-						logger.info("[Browser] {}", message);
+						logger.debug("[Browser] {}", message);
 						break;
 				}
 			}

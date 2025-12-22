@@ -23,7 +23,7 @@ public class ChatWebSocketManagerRegistry {
 	private ProjectChangeMonitor projectChangeMonitor;
 
 	private ChatWebSocketManagerRegistry() {
-		logger.info("ChatWebSocketManagerRegistry initialized");
+		logger.debug("ChatWebSocketManagerRegistry initialized");
 		// Get singleton ProjectChangeMonitor instance
 		this.projectChangeMonitor = ProjectChangeMonitor.getInstance();
 	}
@@ -42,12 +42,12 @@ public class ChatWebSocketManagerRegistry {
 	 */
 	public ChatWebSocketManager getOrCreate(String csid) {
 		return managers.computeIfAbsent(csid, id -> {
-			logger.info("Creating new ChatWebSocketManager for session: {}", id);
+			logger.debug("Creating new ChatWebSocketManager for session: {}", id);
 			ChatWebSocketManager manager = new ChatWebSocketManager(id);
 
 			// Register ProjectEventListener to ProjectChangeMonitor
 			projectChangeMonitor.addProjectEventListener(manager.getProjectEventListener());
-			logger.info("ProjectEventListener registered for session: {}", id);
+			logger.debug("ProjectEventListener registered for session: {}", id);
 
 			return manager;
 		});
@@ -69,11 +69,11 @@ public class ChatWebSocketManagerRegistry {
 	public void remove(String csid) {
 		ChatWebSocketManager manager = managers.remove(csid);
 		if (manager != null) {
-			logger.info("Removing and disconnecting ChatWebSocketManager for connection: {}", csid);
+			logger.debug("Removing and disconnecting ChatWebSocketManager for connection: {}", csid);
 
 			// Unregister ProjectEventListener from ProjectChangeMonitor
 			projectChangeMonitor.removeProjectEventListener(manager.getProjectEventListener());
-			logger.info("ProjectEventListener unregistered for connection: {}", csid);
+			logger.debug("ProjectEventListener unregistered for connection: {}", csid);
 
 			// Disconnect WebSocket
 			manager.disconnect();
@@ -101,7 +101,7 @@ public class ChatWebSocketManagerRegistry {
 	 * Dispose all managers and disconnect all connections
 	 */
 	public void disposeAll() {
-		logger.info("Disposing all ChatWebSocketManager instances ({})", managers.size());
+		logger.debug("Disposing all ChatWebSocketManager instances ({})", managers.size());
 		managers.values().forEach(manager -> {
 			try {
 				// Unregister ProjectEventListener
@@ -114,7 +114,7 @@ public class ChatWebSocketManagerRegistry {
 			}
 		});
 		managers.clear();
-		logger.info("All ChatWebSocketManager instances disposed and listeners unregistered");
+		logger.debug("All ChatWebSocketManager instances disposed and listeners unregistered");
 	}
 
 	/**

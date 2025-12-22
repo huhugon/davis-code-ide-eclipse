@@ -68,7 +68,7 @@ public class ChatViewFacade {
 	 * <p>Used by: ClearChatFunction</p>
 	 */
 	public void clearChatAndReconnect() {
-		logger.info("Clearing chat and reconnecting with fresh session");
+		logger.debug("Clearing chat and reconnecting with fresh session");
 
 		// Clear state
 		stateManager.clearAll();
@@ -82,7 +82,7 @@ public class ChatViewFacade {
 		// Disconnect and clear session
 		webSocketFacade.disconnect();
 		webSocketFacade.clearSession();
-		logger.info("WebSocket disconnected and session cleared");
+		logger.debug("WebSocket disconnected and session cleared");
 
 		// Update UI status
 		uiOperations.onConnectionStatusChanged(false);
@@ -92,7 +92,7 @@ public class ChatViewFacade {
 			browserOperations.executeJavaScript("showWelcomeMessage();");
 			boolean connectionAttempted = webSocketFacade.connect();
 			if (connectionAttempted) {
-				logger.info("WebSocket reconnecting after chat clear");
+				logger.debug("WebSocket reconnecting after chat clear");
 			} else {
 				logger.warn("WebSocket reconnection was not attempted after chat clear (API key may be missing)");
 			}
@@ -114,7 +114,7 @@ public class ChatViewFacade {
 	 * <p>Used by: ClearChatKeepSessionFunction</p>
 	 */
 	public void clearChatKeepSession(String id) {
-		logger.info("Clearing chat UI but keeping session");
+		logger.debug("Clearing chat UI but keeping session");
 
 		// Clear state
 		stateManager.clearAll();
@@ -141,7 +141,7 @@ public class ChatViewFacade {
 	 * <p>Used by: ClearChatKeepSessionFunction</p>
 	 */
 	public void removeChatSession(String id) {
-		logger.info("Remove chat session");
+		logger.debug("Remove chat session");
 		webSocketFacade.sendChatHistoryRemove(id);
 	}
 
@@ -166,7 +166,7 @@ public class ChatViewFacade {
 			return;
 		}
 
-		logger.info("Cancelling stream: {}", currentStreamId);
+		logger.debug("Cancelling stream: {}", currentStreamId);
 
 		// Send cancel request
 		webSocketFacade.sendStreamCancel(currentStreamId);
@@ -178,7 +178,7 @@ public class ChatViewFacade {
 		// Clear current stream state
 		stateManager.clearCurrentStreamId();
 
-		logger.info("Stream cancelled successfully");
+		logger.debug("Stream cancelled successfully");
 	}
 
 	/**
@@ -193,7 +193,7 @@ public class ChatViewFacade {
 	 * <p>Used by: RetryConnectionFunction</p>
 	 */
 	public void retryConnection() {
-		logger.info("Manual connection retry initiated");
+		logger.debug("Manual connection retry initiated");
 
 		// Reset reconnect attempts to allow fresh attempts
 		webSocketFacade.resetReconnectAttempts();
@@ -202,12 +202,12 @@ public class ChatViewFacade {
 		if (!webSocketFacade.isConnected()) {
 			boolean connectionAttempted = webSocketFacade.connectManually();
 			if (connectionAttempted) {
-				logger.info("Attempting manual connection");
+				logger.debug("Attempting manual connection");
 			} else {
 				logger.warn("Manual connection was not attempted (API key may be missing)");
 			}
 		} else {
-			logger.info("Already connected, retry not needed");
+			logger.debug("Already connected, retry not needed");
 		}
 	}
 
@@ -262,7 +262,7 @@ public class ChatViewFacade {
 	 * @param extension the file extension (e.g., ".java", ".xml")
 	 */
 	public void showFileWizard(String codeContent, String charset, String extension) {
-		logger.info("Showing file wizard for extension: {}", extension);
+		logger.debug("Showing file wizard for extension: {}", extension);
 
 		if (uiOperations.shouldUseNewClassWizard() && ".java".equals(extension)) {
 			uiOperations.showNewClassWizard(codeContent, charset);

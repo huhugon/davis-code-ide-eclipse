@@ -26,7 +26,7 @@ public class GetChatHistoryFunction extends BrowserFunction {
 		try {
 			// Async call chat sessions from ChatContentView
 			chatView.sendChatHistoryList();
-			logger.info("Called chat history JSON");
+			logger.debug("Called chat history JSON");
 			return null;
 
 		} catch (Exception e) {

@@ -51,7 +51,7 @@ public class RuntimeDownloader {
         } else {
             this.baseUrl = "http://localhost:8001"; // 기본값
         }
-        logger.info("RuntimeDownloader initialized with baseUrl: " + this.baseUrl);
+        logger.debug("RuntimeDownloader initialized with baseUrl: " + this.baseUrl);
     }
 
     /**
@@ -59,7 +59,7 @@ public class RuntimeDownloader {
      */
     public RuntimeManifest fetchManifest() throws IOException {
         String manifestUrl = baseUrl + "/api/deployments/runtime/manifest.json";
-        logger.info("Fetching manifest from: " + manifestUrl);
+        logger.debug("Fetching manifest from: " + manifestUrl);
 
         URL url = new URL(manifestUrl);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -80,7 +80,7 @@ public class RuntimeDownloader {
             ObjectMapper mapper = new ObjectMapper();
             RuntimeManifest manifest = mapper.readValue(json.toString(), RuntimeManifest.class);
 
-            logger.info("Manifest fetched successfully. Version: " + manifest.version);
+            logger.debug("Manifest fetched successfully. Version: " + manifest.version);
             return manifest;
         } catch (IOException e) {
             logger.error("Failed to fetch manifest", e);
@@ -99,9 +99,9 @@ public class RuntimeDownloader {
     public void download(String downloadUrl, Path targetPath, long fileSize,
                         IProgressMonitor monitor) throws IOException {
 
-        logger.info("Downloading runtime from: " + downloadUrl);
-        logger.info("Target path: " + targetPath);
-        logger.info("File size: " + formatBytes(fileSize));
+        logger.debug("Downloading runtime from: " + downloadUrl);
+        logger.debug("Target path: " + targetPath);
+        logger.debug("File size: " + formatBytes(fileSize));
 
         monitor.beginTask("Runtime 다운로드 중...", 100);
 
@@ -112,7 +112,7 @@ public class RuntimeDownloader {
         long existingSize = 0;
         if (Files.exists(tempPath)) {
             existingSize = Files.size(tempPath);
-            logger.info("Resuming download from: " + formatBytes(existingSize));
+            logger.debug("Resuming download from: " + formatBytes(existingSize));
             monitor.subTask("다운로드 재개: " + formatBytes(existingSize) + "/" + formatBytes(fileSize));
         }
 
@@ -174,7 +174,7 @@ public class RuntimeDownloader {
                 monitor.worked(100 - lastProgress);
             }
 
-            logger.info("Download completed: " + formatBytes(totalDownloaded));
+            logger.debug("Download completed: " + formatBytes(totalDownloaded));
 
         } catch (IOException e) {
             logger.error("Download failed", e);
@@ -183,7 +183,7 @@ public class RuntimeDownloader {
 
         // 다운로드 완료 후 원래 파일명으로 이동
         Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
-        logger.info("File moved to: " + targetPath);
+        logger.debug("File moved to: " + targetPath);
 
         monitor.done();
     }
@@ -192,8 +192,8 @@ public class RuntimeDownloader {
      * 파일 체크섬 검증
      */
     public boolean verifyChecksum(Path filePath, String expectedSha256) throws IOException {
-        logger.info("Verifying checksum...");
-        logger.info("Expected SHA256: " + expectedSha256);
+        logger.debug("Verifying checksum...");
+        logger.debug("Expected SHA256: " + expectedSha256);
 
         MessageDigest digest;
         try {
@@ -222,10 +222,10 @@ public class RuntimeDownloader {
         }
 
         String actualSha256 = hexString.toString();
-        logger.info("Actual SHA256: " + actualSha256);
+        logger.debug("Actual SHA256: " + actualSha256);
 
         boolean matches = actualSha256.equalsIgnoreCase(expectedSha256);
-        logger.info("Checksum match: " + matches);
+        logger.debug("Checksum match: " + matches);
 
         return matches;
     }

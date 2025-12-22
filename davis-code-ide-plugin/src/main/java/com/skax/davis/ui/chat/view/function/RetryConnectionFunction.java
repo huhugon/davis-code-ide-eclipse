@@ -34,7 +34,7 @@ public class RetryConnectionFunction extends BrowserFunction {
 		Display.getDefault().asyncExec(() -> {
 			try {
 				chatView.getChatViewFacade().retryConnection();
-				logger.info("Manual reconnection attempt initiated from overlay");
+				logger.debug("Manual reconnection attempt initiated from overlay");
 			} catch (Exception e) {
 				logger.error("Error during manual reconnection attempt", e);
 				// Show error in overlay

@@ -86,7 +86,7 @@ public class NitriteStorageExample {
                 db = builder.openOrCreate();
             }
 
-            logger.info("Nitrite database opened: {}", dbFilePath);
+            logger.debug("Nitrite database opened: {}", dbFilePath);
 
         } catch (Exception e) {
             logger.error("Failed to open Nitrite database", e);
@@ -102,7 +102,7 @@ public class NitriteStorageExample {
             db = Nitrite.builder()
                     .openOrCreate();
 
-            logger.info("In-memory Nitrite database created");
+            logger.debug("In-memory Nitrite database created");
 
         } catch (Exception e) {
             logger.error("Failed to create in-memory Nitrite database", e);
@@ -267,7 +267,7 @@ public class NitriteStorageExample {
         String collectionName = collection.getName();
         collection.drop();
         collection = null;
-        logger.info("Collection dropped: {}", collectionName);
+        logger.debug("Collection dropped: {}", collectionName);
     }
 
     /**
@@ -276,7 +276,7 @@ public class NitriteStorageExample {
     public void close() {
         if (db != null && !db.isClosed()) {
             db.close();
-            logger.info("Nitrite database closed");
+            logger.debug("Nitrite database closed");
         }
     }
 
@@ -320,7 +320,7 @@ public class NitriteStorageExample {
         File dbFile = new File(dbFilePath);
         if (dbFile.exists()) {
             if (dbFile.delete()) {
-                logger.info("Database file deleted: {}", dbFilePath);
+                logger.debug("Database file deleted: {}", dbFilePath);
             } else {
                 logger.error("Failed to delete database file: {}", dbFilePath);
             }
