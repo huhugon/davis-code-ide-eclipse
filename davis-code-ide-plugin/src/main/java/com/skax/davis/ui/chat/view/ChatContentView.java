@@ -189,6 +189,7 @@ public class ChatContentView implements
 	// Track current active editor and its selection listener
 	// volatile for thread-safe access from multiple threads (UI thread, dispose, etc.)
 	private volatile ITextEditor currentActiveEditor;
+	private volatile IFile currentActiveFile;  // Track file associated with currentActiveEditor
 	private volatile ISelectionChangedListener currentSelectionListener;
 
 	// Resource selection manager for tracking current selection
@@ -796,6 +797,7 @@ public class ChatContentView implements
 				};
 				selectionProvider.addSelectionChangedListener(currentSelectionListener);
 				currentActiveEditor = textEditor;
+				currentActiveFile = file;  // Track file for later use when ChatView is activated
 				logger.debug("Registered selection listener for: {}", file.getName());
 			}
 		} catch (Exception e) {
@@ -820,6 +822,7 @@ public class ChatContentView implements
 				logger.debug("Failed to remove selection listener (editor may be disposed): {}", e.getMessage());
 			}
 			currentActiveEditor = null;
+			currentActiveFile = null;
 			currentSelectionListener = null;
 		}
 	}
@@ -947,7 +950,17 @@ public class ChatContentView implements
 						updateLastSelectedFileFromEditor(activeEditor);
 						logger.debug("Tab activated, updated with active editor: {}", activeEditor.getTitle());
 					} else {
-						logger.debug("Tab activated, but no text editor active");
+						// No text editor currently active (e.g., ChatView is active)
+						// Use the last tracked editor if available and still valid
+						if (currentActiveEditor != null && currentActiveFile != null
+								&& currentActiveEditor.getSite() != null
+								&& currentActiveEditor.getSite().getShell() != null
+								&& !currentActiveEditor.getSite().getShell().isDisposed()) {
+							updateActiveEditorDisplay(currentActiveFile, currentActiveEditor);
+							logger.debug("Tab activated, restored last tracked editor: {}", currentActiveFile.getName());
+						} else {
+							logger.debug("Tab activated, but no text editor active and no tracked editor available");
+						}
 					}
 				}
 			}
