@@ -803,30 +803,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     /**
      * Show dialog when Runtime is not installed
+     * Status Line 메뉴를 안내 (Preferences에서 Runtime 관리 기능 제거됨)
      */
     private void showRuntimeNotInstalledDialog() {
         Display.getDefault().asyncExec(() -> {
             try {
-                boolean openSettings = MessageDialog.openQuestion(
+                MessageDialog.openInformation(
                     PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
                     "Runtime 미설치",
-                    "DAVIS Runtime이 설치되지 않았습니다.\n설정에서 Runtime을 다운로드하시겠습니까?");
-
-                if (openSettings) {
-                    PreferencesUtil.createPreferenceDialogOn(
-                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-                        "com.skax.davis.ui.preference.DavisPreferencePage",
-                        null,
-                        null
-                    ).open();
-
-                    // 설정 다이얼로그가 닫힌 후 Runtime 상태 확인하고 연결 시도
-                    RuntimeManager runtimeManager = RuntimeManager.getInstance();
-                    if (runtimeManager.isInstalled() && runtimeManager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING) {
-                        logger.debug("Runtime is now installed and running, attempting WebSocket connection...");
-                        connect();
-                    }
-                }
+                    "DAVIS Runtime이 설치되지 않았습니다.\n\n" +
+                    "설치 방법:\n" +
+                    "1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
+                    "2. 메뉴에서 'Install Runtime' 선택");
             } catch (Exception e) {
                 logger.error("Failed to show Runtime not installed dialog", e);
             }
@@ -869,21 +857,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     Display.getDefault().asyncExec(() -> {
                         notifyConnectionError("Runtime 시작 실패: " + e.getMessage());
 
-                        // Show error dialog with option to open settings
-                        boolean openSettings = MessageDialog.openQuestion(
+                        // Show error dialog - point to Status Line menu (not Preferences)
+                        MessageDialog.openError(
                             PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
                             "Runtime 시작 실패",
-                            "DAVIS Runtime 시작에 실패했습니다.\n\n오류: " + e.getMessage() +
-                            "\n\n설정을 확인하시겠습니까?");
-
-                        if (openSettings) {
-                            PreferencesUtil.createPreferenceDialogOn(
-                                PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-                                "com.skax.davis.ui.preference.DavisPreferencePage",
-                                null,
-                                null
-                            ).open();
-                        }
+                            "DAVIS Runtime 시작에 실패했습니다.\n\n" +
+                            "오류: " + e.getMessage() + "\n\n" +
+                            "해결 방법:\n" +
+                            "1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
+                            "2. 메뉴에서 'Restart' 또는 'Install Runtime' 선택");
                     });
 
                     return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,

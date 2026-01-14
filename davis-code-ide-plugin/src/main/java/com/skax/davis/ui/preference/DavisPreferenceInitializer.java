@@ -23,6 +23,6 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		store.setDefault(DavisPreferenceConstants.TMP_USE_SERVER_SESSION, true);
 		store.setDefault(DavisPreferenceConstants.TMP_USE_API_KEY, true);
 		store.setDefault(DavisPreferenceConstants.DAVIS_DARK_THEME, true);
-		store.setDefault(DavisPreferenceConstants.STOP_RUNTIME_ON_EXIT, true);  // 기본값: Eclipse 종료 시 Runtime도 종료
+		// STOP_RUNTIME_ON_EXIT 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
 	}
 }

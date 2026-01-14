@@ -1,5 +1,10 @@
 package com.skax.davis.ui.chat.view;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -203,6 +208,10 @@ public class ChatContentView implements
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
 	private boolean isHistoryLoading = false;
+
+	// LLM configuration status tracking
+	private boolean isLlmConfigured = true;
+	private String llmErrorMessage = null;
 	
 	/**
 	 * Constructor for ChatContentView
@@ -1629,6 +1638,12 @@ public class ChatContentView implements
 	}
 
 	private void viewConnectionStatus(int retryCount) {
+		// Skip if browser is disposed (view closed)
+		if (this.browser == null || this.browser.isDisposed()) {
+			logger.debug("Skipping connection status check - browser is disposed");
+			return;
+		}
+
 		// Skip connection status check if connection was not attempted
 		if (!this.connectionAttempted) {
 			logger.debug("Skipping connection status check - connection was not attempted");
@@ -2518,43 +2533,143 @@ public class ChatContentView implements
 	
 	@Override
 	public void onConnectionStatusChanged(boolean isConnected) {
-		
-		SwtUtils.invokeOnDisplayThread(() -> {
-			String status = isConnected ? "● 연결됨" : "● 연결 끊김";
-			String color = isConnected ? "#3fb950" : "#f85149";
-			this.browser.execute("document.getElementById('connection-status').textContent = '" + status + "';");
-			this.browser.execute("document.getElementById('connection-status').style.color = '" + color + "';");
 
-			// If reconnected successfully, hide temporary status messages and failure overlay
-			if (isConnected) {
-				this.browser.execute("hideTemporaryStatus();"); // Hide temporary reconnection messages
-				this.browser.execute("hideConnectionFailedOverlay();"); // Hide failure overlay if visible
+		if (isConnected) {
+			// Check LLM configuration status in background
+			new Thread(() -> {
+				checkLlmConfigurationStatus();
 
-				// Reset UI state for reconnection
-				resetUIStateForReconnection();
-			}
-		}, this.browser);
-		
+				// Update UI on display thread
+				SwtUtils.invokeOnDisplayThread(() -> {
+					updateConnectionStatusUI(true);
+				}, this.browser);
+			}, "LLM-Status-Check").start();
+		} else {
+			SwtUtils.invokeOnDisplayThread(() -> {
+				updateConnectionStatusUI(false);
+			}, this.browser);
+		}
+
 		// Enable/disable input based on connection status
 		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
 		if (!isProcessingMessage) {
-			setInputEnabled(isConnected);
-			/*
-			if(!DavisPreferenceUtil.isUseServerSession()) {
-				setInputEnabled(isConnected);
-			} else {
-				// 서버 세션 사용 시에도 버튼들(Send, NewChat, History)은 연결 상태에 맞게 업데이트
-				SwtUtils.invokeOnDisplayThread(() -> {
-					if (this.browser != null && !this.browser.isDisposed()) {
-						this.browser.execute("setSendButtonEnabled(" + isConnected + ");");
-						logger.debug("Buttons enabled: {} due to connection status change (server session mode)", isConnected);
-					}
-				}, this.browser);
+			// Input will be enabled/disabled after LLM status check completes
+			if (!isConnected) {
+				setInputEnabled(false);
+				logger.debug("Input disabled due to disconnection");
 			}
-			*/
-			logger.debug("Input enabled: {} due to connection status change", isConnected);
+			// When connected, setInputEnabled will be called after LLM status check
 		} else {
 			logger.debug("Skipping input status change during message processing. Connected: {}", isConnected);
+		}
+	}
+
+	/**
+	 * Check LLM configuration status from health endpoint.
+	 * Updates isLlmConfigured and llmErrorMessage fields.
+	 */
+	private void checkLlmConfigurationStatus() {
+		HttpURLConnection conn = null;
+		try {
+			RuntimeManager manager = RuntimeManager.getInstance();
+			URL healthUrl = new URL(manager.getRuntimeUrl() + "/health");
+			conn = (HttpURLConnection) healthUrl.openConnection();
+			conn.setRequestMethod("GET");
+			conn.setConnectTimeout(5000);
+			conn.setReadTimeout(5000);
+
+			int responseCode = conn.getResponseCode();
+			if (responseCode == 200) {
+				String response = readHealthResponse(conn);
+
+				// Check if status is degraded
+				if (response.contains("\"status\":\"degraded\"") ||
+				    response.contains("\"status\": \"degraded\"")) {
+					isLlmConfigured = false;
+					// Extract error message
+					llmErrorMessage = extractJsonValue(response, "error");
+					logger.debug("LLM not configured: {}", llmErrorMessage);
+				} else {
+					isLlmConfigured = true;
+					llmErrorMessage = null;
+					logger.debug("LLM configured properly");
+				}
+			}
+		} catch (Exception e) {
+			logger.debug("Health check failed: {}", e.getMessage());
+			// Assume configured on error (will fail on actual use)
+			isLlmConfigured = true;
+			llmErrorMessage = null;
+		} finally {
+			if (conn != null) {
+				conn.disconnect();
+			}
+		}
+	}
+
+	private String readHealthResponse(HttpURLConnection conn) {
+		try (BufferedReader reader = new BufferedReader(
+				new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+			StringBuilder response = new StringBuilder();
+			String line;
+			while ((line = reader.readLine()) != null) {
+				response.append(line);
+			}
+			return response.toString();
+		} catch (Exception e) {
+			return "";
+		}
+	}
+
+	private String extractJsonValue(String json, String key) {
+		try {
+			String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
+			java.util.regex.Pattern p = java.util.regex.Pattern.compile(pattern);
+			java.util.regex.Matcher m = p.matcher(json);
+			if (m.find()) {
+				return m.group(1);
+			}
+		} catch (Exception e) {
+			// Ignore
+		}
+		return null;
+	}
+
+	/**
+	 * Update connection status UI based on connection and LLM configuration status.
+	 */
+	private void updateConnectionStatusUI(boolean isConnected) {
+		if (this.browser == null || this.browser.isDisposed()) return;
+
+		String status;
+		String color;
+
+		if (!isConnected) {
+			status = "● 연결 끊김";
+			color = "#f85149";  // Red
+		} else if (!isLlmConfigured) {
+			status = "⚠ LLM 설정 필요";
+			color = "#d29922";  // Yellow/Orange
+		} else {
+			status = "● 연결됨";
+			color = "#3fb950";  // Green
+		}
+
+		this.browser.execute("document.getElementById('connection-status').textContent = '" + status + "';");
+		this.browser.execute("document.getElementById('connection-status').style.color = '" + color + "';");
+
+		// If reconnected successfully, hide temporary status messages and failure overlay
+		if (isConnected) {
+			this.browser.execute("hideTemporaryStatus();");
+			this.browser.execute("hideConnectionFailedOverlay();");
+			resetUIStateForReconnection();
+		}
+
+		// Enable/disable input based on both connection and LLM status
+		if (!isProcessingMessage) {
+			boolean inputEnabled = isConnected && isLlmConfigured;
+			setInputEnabled(inputEnabled);
+			logger.debug("Input enabled: {} (connected={}, llmConfigured={})", inputEnabled, isConnected, isLlmConfigured);
 		}
 	}
 

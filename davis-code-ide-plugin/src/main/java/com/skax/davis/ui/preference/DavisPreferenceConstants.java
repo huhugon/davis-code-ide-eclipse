@@ -16,6 +16,7 @@ public class DavisPreferenceConstants {
 
 	public static final String DAVIS_RUNTIME_PORT = "davis.runtime.port";
 	public static final String ADMIN_BACKEND_URL = "admin.backend.url";
-	public static final String STOP_RUNTIME_ON_EXIT = "davis.runtime.stop.on.exit";
+	public static final String DEFAULT_ADMIN_BACKEND_URL = "http://10.250.121.100:8080";
+	// STOP_RUNTIME_ON_EXIT 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
 
 }

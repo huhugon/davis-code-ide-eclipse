@@ -18,11 +18,13 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
+import org.eclipse.jface.action.IStatusLineManager;
 import org.eclipse.ui.IMemento;
 import org.eclipse.ui.IViewSite;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.part.ViewPart;
 
+import com.skax.davis.ui.statusline.StatusLineRuntimeContribution;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
@@ -61,7 +63,10 @@ public class ChatView extends ViewPart {
 	private IMemento savedMemento;
 
 	private static final boolean USE_TAB_MULTI_BROWSER_UI = false;
-	
+
+	// StatusLine contribution for runtime status
+	private StatusLineRuntimeContribution statusLineContribution;
+
 	@Override
 	public void init(IViewSite site, IMemento memento) throws PartInitException {
 		super.init(site, memento);
@@ -86,6 +91,9 @@ public class ChatView extends ViewPart {
 	@Override
 	public void createPartControl(Composite parent) {
 		logger.debug("ChatView createPartControl - creating tab container");
+
+		// Configure native toolbar
+		configureToolbar();
 
 		// Create CTabFolder for managing multiple chat tabs (without BORDER and CLOSE)
 		// Tabs are used internally for managing multiple connections but not visible to user
@@ -547,6 +555,22 @@ public class ChatView extends ViewPart {
 		logger.debug("Tab states saved successfully");
 	}
 
+	/**
+	 * Configure Status Line with Runtime status indicator
+	 * (Settings button is in HTML header, Runtime menus are in Status Line dropdown)
+	 */
+	private void configureToolbar() {
+		// Status Line: Runtime status indicator with dropdown menu
+		IStatusLineManager statusLine = getViewSite().getActionBars().getStatusLineManager();
+		statusLineContribution = new StatusLineRuntimeContribution();
+		statusLine.add(statusLineContribution);
+
+		// Update action bars
+		getViewSite().getActionBars().updateActionBars();
+
+		logger.debug("Status line configured with Runtime status indicator");
+	}
+
 	@Override
 	public void setFocus() {
 		// Delegate focus to active tab
@@ -559,6 +583,12 @@ public class ChatView extends ViewPart {
 	@Override
 	public void dispose() {
 		logger.debug("ChatView dispose");
+
+		// Dispose status line contribution
+		if (statusLineContribution != null) {
+			statusLineContribution.dispose();
+			statusLineContribution = null;
+		}
 
 		// Dispose all tabs
 		for (ChatContentView contentView : contentViews) {

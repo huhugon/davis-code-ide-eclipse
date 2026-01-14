@@ -113,12 +113,6 @@ public class DavisPreferenceUtil {
 		return url.trim();
 	}
 
-	/**
-	 * Check if Runtime should be stopped when Eclipse exits
-	 * @return true if Runtime should be stopped on exit (default: true)
-	 */
-	public static boolean isStopRuntimeOnExit() {
-		return store.getBoolean(DavisPreferenceConstants.STOP_RUNTIME_ON_EXIT);
-	}
+	// isStopRuntimeOnExit() 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
 
 }

@@ -1,11 +1,11 @@
 package com.skax.davis.ui;
 
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
-import org.eclipse.jface.preference.PreferenceDialog;
 import org.eclipse.swt.widgets.Display;
-import org.eclipse.ui.dialogs.PreferencesUtil;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
@@ -14,7 +14,6 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
-import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.ProjectChangeMonitor;
@@ -73,20 +72,10 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	public void stop(BundleContext context) throws Exception {
 		logger.debug("Shutting down DavisCode UI plugin...");
 
-		// Runtime 종료 (설정에 따라)
+		// Runtime 종료 (서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨)
 		try {
-			boolean stopOnExit = com.skax.davis.ui.preference.DavisPreferenceUtil.isStopRuntimeOnExit();
-			logger.debug("Stop Runtime on exit preference: " + stopOnExit);
-
-			// RuntimeManager에 최신 preference 값 반영 (Shutdown Hook이 사용할 수 있도록)
-			RuntimeManager.getInstance().setStopOnExit(stopOnExit);
-
-			if (stopOnExit) {
-				logger.debug("Stopping Runtime (preference: stop on exit enabled)");
-				stopRuntime();
-			} else {
-				logger.debug("Keeping Runtime running (preference: stop on exit disabled)");
-			}
+			logger.debug("Stopping Runtime (subprocess mode - always stop on exit)");
+			stopRuntime();
 		} catch (Exception e) {
 			logger.error("❌ Failed to stop Runtime", e);
 		}
@@ -145,42 +134,54 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	}
 
 	/**
-	 * Runtime 백그라운드 시작
+	 * Runtime 백그라운드 시작 (Eclipse Job 사용)
+	 * 수동 실행과 자동 실행 모두 동일하게 Job으로 실행
 	 */
 	private void startRuntimeInBackground() {
-		Thread runtimeThread = new Thread(() -> {
-			try {
-				logger.debug("Starting DAVIS Runtime in background...");
-				RuntimeManager manager = RuntimeManager.getInstance();
+		Job job = new Job("DAVIS Runtime 시작") {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				try {
+					monitor.beginTask("DAVIS Runtime을 시작하는 중...", IProgressMonitor.UNKNOWN);
+					logger.debug("Starting DAVIS Runtime in background (via Job)...");
 
-				// 이미 설치되어 있으면 바로 시작만
-				if (manager.isInstalled()) {
-					logger.debug("Runtime already installed, starting...");
-					manager.start();
-					logger.debug("✅ DAVIS Runtime is ready at: " + manager.getRuntimeUrl());
-				} else {
-					// 설치되지 않은 경우: 로그만 남김
-					// ChatWebSocketManager에서 채팅 연결 시 다이얼로그를 표시하므로 여기서는 중복 표시하지 않음
-					logger.debug("Runtime not installed. Dialog will be shown when user opens chat.");
+					RuntimeManager runtimeManager = RuntimeManager.getInstance();
+
+					// 이미 설치되어 있으면 바로 시작만
+					if (runtimeManager.isInstalled()) {
+						logger.debug("Runtime already installed, starting...");
+						runtimeManager.start();
+						logger.debug("✅ DAVIS Runtime is ready at: " + runtimeManager.getRuntimeUrl());
+					} else {
+						// 설치되지 않은 경우: 로그만 남김
+						// ChatWebSocketManager에서 채팅 연결 시 다이얼로그를 표시하므로 여기서는 중복 표시하지 않음
+						logger.debug("Runtime not installed. Dialog will be shown when user opens chat.");
+					}
+
+					monitor.done();
+					return Status.OK_STATUS;
+
+				} catch (Exception e) {
+					logger.error("❌ Failed to start DAVIS Runtime", e);
+
+					// UI 스레드에서 다이얼로그 표시
+					Display.getDefault().asyncExec(() -> {
+						showRuntimeErrorDialog(e);
+					});
+
+					return new Status(IStatus.ERROR, PLUGIN_ID,
+						"Runtime 시작 실패: " + e.getMessage(), e);
 				}
-
-			} catch (Exception e) {
-				logger.error("❌ Failed to start DAVIS Runtime", e);
-
-				// UI 스레드에서 다이얼로그 표시
-				Display.getDefault().asyncExec(() -> {
-					showRuntimeErrorDialog(e);
-				});
 			}
-		});
+		};
 
-		runtimeThread.setName("Runtime-Starter");
-		runtimeThread.setDaemon(true);
-		runtimeThread.start();
+		job.setUser(false);  // Progress Bar에만 표시, 모달 다이얼로그 표시 안함
+		job.schedule();
 	}
 
 	/**
 	 * Runtime 시작 실패 다이얼로그
+	 * Status Line 메뉴를 안내 (Preferences에서 Runtime 관리 기능 제거됨)
 	 */
 	private void showRuntimeErrorDialog(Exception e) {
 		String message = "DAVIS Runtime을 시작할 수 없습니다.\n\n" +
@@ -190,39 +191,11 @@ public class DavisCodeUI extends AbstractUIPlugin {
 						"- 포트 충돌 (8000번 포트 사용 중)\n" +
 						"- 권한 문제\n\n" +
 						"해결 방법:\n" +
-						"1. Window → Preferences → DAVIS Code에서 Runtime 재설치\n" +
-						"2. 포트 설정 확인\n" +
+						"1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
+						"2. 메뉴에서 'Install Runtime' 또는 'Restart' 선택\n" +
 						"3. IT 지원팀에 문의";
 
-		String[] buttons = {"환경설정 열기", "나중에"};
-		MessageDialog dialog = new MessageDialog(
-			null,
-			"Runtime 시작 실패",
-			null,
-			message,
-			MessageDialog.ERROR,
-			buttons,
-			0
-		);
-
-		if (dialog.open() == 0) {
-			openPreferences();
-		}
-	}
-
-	/**
-	 * Preferences 다이얼로그 열기
-	 */
-	private void openPreferences() {
-		PreferenceDialog prefDialog = PreferencesUtil.createPreferenceDialogOn(
-			null,
-			"com.skax.davis.ui.preferences.DavisPreferencePage",
-			null,
-			null
-		);
-		if (prefDialog != null) {
-			prefDialog.open();
-		}
+		MessageDialog.openError(null, "Runtime 시작 실패", message);
 	}
 
 	/**
@@ -240,5 +213,4 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			logger.error("Failed to request DAVIS Runtime shutdown", e);
 		}
 	}
-
 }

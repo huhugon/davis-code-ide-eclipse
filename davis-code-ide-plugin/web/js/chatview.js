@@ -1526,7 +1526,7 @@ document.addEventListener('DOMContentLoaded', function() {
     var settingsBtn = document.getElementById('settings-btn');
     if (settingsBtn) {
         settingsBtn.onclick = function() {
-            davisOpenSettings(); // Call Java method to open settings
+            davisOpenSettings();
         };
     }
 
