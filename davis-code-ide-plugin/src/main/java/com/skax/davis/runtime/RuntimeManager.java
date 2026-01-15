@@ -362,8 +362,21 @@ public class RuntimeManager {
             monitor.subTask("Runtime 업데이트 중...");
 
             try {
+                // 업데이트 전 기존 Runtime 종료 (포트 충돌 방지)
+                if (isRunning) {
+                    logger.debug("Stopping existing runtime before update...");
+                    monitor.subTask("기존 Runtime 종료 중...");
+                    stop();
+                    // 프로세스 완전 종료 대기
+                    Thread.sleep(2000);
+                }
+
                 downloadAndInstall(monitor);
                 logger.debug("Runtime updated successfully");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                logger.warn("Update interrupted: " + e.getMessage());
+                monitor.worked(2);
             } catch (Exception e) {
                 // 업데이트 실패 시 기존 버전 사용 (Graceful degradation)
                 logger.warn("Failed to update Runtime: " + e.getMessage());
@@ -1004,6 +1017,20 @@ public class RuntimeManager {
                 return;
             }
 
+            // 포트 충돌 확인 및 처리 (runtime.json과 무관하게 실제 포트 상태 확인)
+            if (isPortInUse(runtimePort)) {
+                logLifecycle(startContext, "Port " + runtimePort + " is already in use, attempting to resolve conflict...");
+
+                // 포트를 사용 중인 프로세스 종료 시도
+                if (killProcessUsingPort(runtimePort)) {
+                    logLifecycle(startContext, "Successfully resolved port conflict on " + runtimePort);
+                } else {
+                    // 포트 해제 실패 시 예외 발생
+                    throw new Exception("포트 " + runtimePort + "이(가) 이미 사용 중이며 해제할 수 없습니다. " +
+                            "다른 프로그램이 해당 포트를 사용 중인지 확인하세요.");
+                }
+            }
+
             logLifecycle(startContext, "Starting DAVIS Runtime executable " + executable + " on port " + runtimePort + " (headless=" + headlessMode + ")…");
 
             // CLI 인자로 포트, headless 모드, 인스턴스 디렉토리 전달
@@ -1564,6 +1591,100 @@ public class RuntimeManager {
             logger.warn("Failed to check if process is running: " + e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * 포트가 사용 중인지 확인 (runtime.json과 무관하게 실제 포트 상태 확인)
+     * @param port 확인할 포트 번호
+     * @return 포트가 사용 중이면 true
+     */
+    private boolean isPortInUse(int port) {
+        try (java.net.Socket socket = new java.net.Socket()) {
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 500);
+            socket.close();
+            return true;  // 연결 성공 = 포트 사용 중
+        } catch (IOException e) {
+            return false;  // 연결 실패 = 포트 미사용
+        }
+    }
+
+    /**
+     * 특정 포트를 사용 중인 프로세스의 PID 조회
+     * @param port 포트 번호
+     * @return PID 문자열, 찾지 못하면 null
+     */
+    private String findProcessUsingPort(int port) {
+        try {
+            String os = Platform.getOS();
+            ProcessBuilder pb;
+
+            if (Platform.OS_WIN32.equals(os)) {
+                // Windows: netstat -ano | findstr :PORT
+                pb = new ProcessBuilder("cmd", "/c", "netstat -ano | findstr :" + port);
+            } else {
+                // macOS/Linux: lsof -i :PORT -t
+                pb = new ProcessBuilder("lsof", "-i", ":" + port, "-t");
+            }
+
+            Process process = pb.start();
+            boolean finished = process.waitFor(5, TimeUnit.SECONDS);
+
+            if (finished && process.exitValue() == 0) {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(process.getInputStream()))) {
+                    String line = reader.readLine();
+                    if (line != null && !line.isEmpty()) {
+                        if (Platform.OS_WIN32.equals(os)) {
+                            // Windows netstat 출력에서 PID 추출 (마지막 컬럼)
+                            String[] parts = line.trim().split("\\s+");
+                            if (parts.length > 0) {
+                                return parts[parts.length - 1];
+                            }
+                        } else {
+                            // macOS/Linux lsof -t는 PID만 출력
+                            return line.trim();
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to find process using port " + port + ": " + e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * 포트를 사용 중인 프로세스 종료
+     * @param port 포트 번호
+     * @return 종료 성공 여부
+     */
+    private boolean killProcessUsingPort(int port) {
+        String pid = findProcessUsingPort(port);
+        if (pid == null) {
+            logger.debug("No process found using port " + port);
+            return true;  // 이미 사용 중인 프로세스 없음
+        }
+
+        logger.debug("Found process " + pid + " using port " + port + ", attempting to kill...");
+        killProcess(pid);
+
+        // 종료 확인 (최대 5초 대기)
+        for (int i = 0; i < 10; i++) {
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+
+            if (!isPortInUse(port)) {
+                logger.debug("Port " + port + " is now available");
+                return true;
+            }
+        }
+
+        logger.warn("Failed to release port " + port + " after killing process " + pid);
+        return false;
     }
 
     /**
