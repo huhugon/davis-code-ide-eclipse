@@ -176,15 +176,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
 
     steps:
-      - name: Extract version
-        id: version
-        run: |
-          # 버전은 빌드 job과 동일한 로직 사용
-          VERSION=$(date +%Y%m%d%H%M)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Plugin version: $VERSION"
-
       - name: Download Update Site artifact via gh CLI
+        id: download
         run: |
           echo "📥 Downloading Update Site artifact..."
           mkdir -p ./artifacts
@@ -200,6 +193,11 @@ jobs:
 
           echo "Found artifact: ${ARTIFACT_NAME}"
 
+          # artifact 이름에서 버전 추출 (update-site-2.0.0.202601150954 -> 2.0.0.202601150954)
+          VERSION=$(echo "$ARTIFACT_NAME" | sed 's/update-site-//')
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Plugin version: $VERSION"
+
           gh run download ${{ github.run_id }} \
             --name "${ARTIFACT_NAME}" \
             --dir ./artifacts \
@@ -210,7 +208,7 @@ jobs:
 
       - name: Upload Plugin to Dev Admin
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
+          VERSION="${{ steps.download.outputs.version }}"
           FILE=$(ls ./artifacts/davis-plugin-update-site-*.zip | head -1)
 
           if [ -z "$FILE" ]; then
@@ -255,5 +253,5 @@ jobs:
           echo "=========================================="
           echo "✅ Plugin Deployment to Dev Server Complete!"
           echo "=========================================="
-          echo "Version: ${{ steps.version.outputs.version }}"
+          echo "Version: ${{ steps.download.outputs.version }}"
           echo "Admin URL: ${ADMIN_API_URL}"
