@@ -231,7 +231,7 @@ jobs:
           echo "✅ JWT token acquired"
 
           echo "📤 Uploading Plugin: ${FILE}"
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${ADMIN_API_URL}/api/deployments/plugin/upload" \
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${ADMIN_API_URL}/api/deployments/eclipse/upload" \
             -H "Authorization: Bearer ${TOKEN}" \
             -F "file=@${FILE}" \
             -F "version=${VERSION}" \
