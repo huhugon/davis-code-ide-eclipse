@@ -52,5 +52,7 @@ public class BrowserFunctionRegistry {
 
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
+		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");
+		new OpenUpdatePageFunction(browser, "davisOpenUpdatePage");
 	}
 }

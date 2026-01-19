@@ -15,6 +15,7 @@
 		<div id="header-actions">
 			<button id="new-chat-btn" title="새 채팅">+</button>
 			<button id="history-btn" title="채팅 히스토리" style="display:none;">🕐</button>
+			<button id="version-btn" title="버전 정보">ⓘ</button>
 			<button id="settings-btn" title="설정">⚙</button>
 		</div>
 	</div>
@@ -91,6 +92,32 @@
 					<!-- 히스토리 아이템들이 여기에 동적으로 추가됩니다 -->
 				</div>
 			</div>
+		</div>
+	</div>
+
+	<!-- 버전 정보 팝업 -->
+	<div id="versionOverlay" class="version-overlay">
+		<div class="version-popup">
+			<div class="popup-header">
+				<h3 class="popup-title">버전 정보</h3>
+				<button class="close-btn" onclick="closeVersionPopup()">&times;</button>
+			</div>
+			<div class="version-content" id="versionContent">
+				<div class="version-loading">
+					<span class="loading-spinner"></span>
+					<span>버전 정보 로딩 중...</span>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- 업데이트 알림 배너 -->
+	<div id="updateBanner" class="update-banner" style="display: none;">
+		<div class="update-banner-content">
+			<span class="update-icon">🆕</span>
+			<span class="update-text">새 버전이 있습니다!</span>
+			<button class="update-details-btn" onclick="showVersionPopup()">자세히</button>
+			<button class="update-dismiss-btn" onclick="dismissUpdateBanner()">&times;</button>
 		</div>
 	</div>
 

@@ -1530,6 +1530,14 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
+    // Add event listener for version button
+    var versionBtn = document.getElementById('version-btn');
+    if (versionBtn) {
+        versionBtn.onclick = function() {
+            showVersionPopup();
+        };
+    }
+
     // Add event listener for file button
     var fileBtn = document.getElementById('file-btn');
     if (fileBtn) {
@@ -3226,8 +3234,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 var historyOverlay = document.getElementById('historyOverlay');
                 var detailOverlay = document.getElementById('detailOverlay');
                 var resourceOverlay = document.getElementById('resourceOverlay');
+                var versionOverlay = document.getElementById('versionOverlay');
 
-                if (historyOverlay && historyOverlay.style.display === 'block') {
+                if (versionOverlay && versionOverlay.style.display === 'block') {
+                    closeVersionPopup();
+                } else if (historyOverlay && historyOverlay.style.display === 'block') {
                     closeHistoryPopup();
                 } else if (detailOverlay && detailOverlay.style.display === 'block') {
                     closeDetailPopup();
@@ -3301,4 +3312,558 @@ function debugPrintDomHtml() {
     }
 
     console.debug('========== [DEBUG] DOM HTML END ==========');
+}
+
+/* ================================================
+   Version Info Popup Functions
+   ================================================ */
+
+// Version info cache
+var cachedVersionInfo = null;
+var lastVersionFetchTime = 0;
+var VERSION_CACHE_TTL = 60000; // 1 minute cache
+
+// Update notification state
+var pendingUpdate = null;
+var updateBannerDismissed = false;
+
+/**
+ * Show the version info popup
+ */
+function showVersionPopup() {
+    var overlay = document.getElementById('versionOverlay');
+    if (overlay) {
+        overlay.style.display = 'block';
+        fetchVersionInfo();
+    }
+}
+
+/**
+ * Close the version info popup
+ */
+function closeVersionPopup() {
+    var overlay = document.getElementById('versionOverlay');
+    if (overlay) {
+        overlay.style.display = 'none';
+    }
+}
+
+/**
+ * Fetch version info from Runtime API
+ */
+function fetchVersionInfo() {
+    var content = document.getElementById('versionContent');
+    if (!content) return;
+
+    // Show loading state
+    content.innerHTML = '<div class="version-loading">' +
+        '<span class="loading-spinner"></span>' +
+        '<span>버전 정보 로딩 중...</span>' +
+        '</div>';
+
+    // Get runtime URL from Eclipse
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+            console.info('[Version] getRuntimeUrl returned: ' + runtimeUrl);
+        } else {
+            console.warn('[Version] getRuntimeUrl function not available');
+        }
+    } catch (e) {
+        console.error('[Version] Failed to get runtime URL:', e);
+    }
+
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+        console.info('[Version] Using fallback URL: ' + runtimeUrl);
+    }
+
+    // Check cache for version info
+    var now = Date.now();
+    if (cachedVersionInfo && (now - lastVersionFetchTime) < VERSION_CACHE_TTL) {
+        console.info('[Version] Using cached version info');
+        renderVersionInfo(cachedVersionInfo);
+        // Still fetch update check info even when using cache
+        fetchUpdateCheckInfo(runtimeUrl);
+        return;
+    }
+
+    // Fetch version info
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', runtimeUrl + '/info', true);
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    cachedVersionInfo = data;
+                    lastVersionFetchTime = Date.now();
+                    renderVersionInfo(data);
+
+                    // Also fetch update check info
+                    fetchUpdateCheckInfo(runtimeUrl);
+                } catch (e) {
+                    showVersionError('응답 파싱 실패: ' + e.message);
+                }
+            } else {
+                showVersionError('서버 응답 오류 (HTTP ' + xhr.status + ')');
+            }
+        }
+    };
+
+    xhr.onerror = function() {
+        showVersionError('네트워크 오류가 발생했습니다');
+    };
+
+    xhr.ontimeout = function() {
+        showVersionError('요청 시간이 초과되었습니다');
+    };
+
+    xhr.send();
+}
+
+/**
+ * Fetch update check info from Runtime API
+ */
+function fetchUpdateCheckInfo(runtimeUrl) {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', runtimeUrl + '/updates/check', true);
+    xhr.timeout = 15000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    renderUpdateSection(data);
+
+                    // Show update banner if update available
+                    if (data.update_available && !updateBannerDismissed) {
+                        pendingUpdate = data;
+                        showUpdateBanner(data);
+                    }
+                } catch (e) {
+                    console.error('Failed to parse update check response:', e);
+                }
+            }
+        }
+    };
+
+    xhr.send();
+}
+
+/**
+ * Render version info in the popup
+ */
+function renderVersionInfo(data) {
+    var content = document.getElementById('versionContent');
+    if (!content) return;
+
+    var html = '';
+
+    // Current version section
+    html += '<div class="version-info-section">';
+    html += '<div class="version-section-title">현재 버전</div>';
+    html += '<div class="version-row">';
+    html += '<span class="version-label">버전</span>';
+    html += '<span class="version-value version-number">' + escapeHtml(data.version || 'Unknown') + '</span>';
+    html += '</div>';
+
+    if (data.build_date) {
+        html += '<div class="version-row">';
+        html += '<span class="version-label">빌드 날짜</span>';
+        html += '<span class="version-value">' + formatDate(data.build_date) + '</span>';
+        html += '</div>';
+    }
+
+    if (data.platform) {
+        html += '<div class="version-row">';
+        html += '<span class="version-label">플랫폼</span>';
+        html += '<span class="version-value">' + escapeHtml(data.platform) + '</span>';
+        html += '</div>';
+    }
+
+    html += '<div class="version-row">';
+    html += '<span class="version-label">설치 유형</span>';
+    html += '<span class="version-value">' + getInstallationTypeLabel(data.installation_type) + '</span>';
+    html += '</div>';
+    html += '</div>';
+
+    // Update settings section
+    if (data.update) {
+        html += '<div class="version-info-section">';
+        html += '<div class="version-section-title">업데이트 설정</div>';
+        html += '<div class="version-row">';
+        html += '<span class="version-label">자동 업데이트</span>';
+        html += '<span class="version-value">' + (data.update.enabled ? '활성화' : '비활성화') + '</span>';
+        html += '</div>';
+
+        if (data.update.mode) {
+            html += '<div class="version-row">';
+            html += '<span class="version-label">업데이트 모드</span>';
+            html += '<span class="version-value">' + getUpdateModeLabel(data.update.mode) + '</span>';
+            html += '</div>';
+        }
+
+        if (data.update.disabled_reason) {
+            html += '<div class="version-row">';
+            html += '<span class="version-label">비활성화 이유</span>';
+            html += '<span class="version-value" style="color: #fbbf24;">' + escapeHtml(data.update.disabled_reason) + '</span>';
+            html += '</div>';
+        }
+        html += '</div>';
+    }
+
+    // Update section placeholder (will be filled by fetchUpdateCheckInfo)
+    html += '<div id="updateSection"></div>';
+
+    // Auto-update toggle (for manual installations)
+    if (data.installation_type === 'manual' && data.update && data.update.enabled) {
+        html += '<div class="auto-update-toggle">';
+        html += '<span class="auto-update-label">자동 업데이트 활성화</span>';
+        html += '<div class="toggle-switch" onclick="toggleAutoUpdate(this)" data-enabled="false"></div>';
+        html += '</div>';
+    }
+
+    content.innerHTML = html;
+}
+
+/**
+ * Render update section in version popup
+ */
+function renderUpdateSection(data) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    if (!data.update_available) {
+        container.innerHTML = '<div class="version-info-section">' +
+            '<div class="version-section-title">업데이트 상태</div>' +
+            '<div class="version-row">' +
+            '<span class="version-label">상태</span>' +
+            '<span class="version-value" style="color: #68d391;">최신 버전입니다</span>' +
+            '</div>' +
+            '</div>';
+        return;
+    }
+
+    var latest = data.latest || {};
+    var isCritical = latest.is_critical || false;
+    var criticalClass = isCritical ? ' critical' : '';
+
+    var html = '<div class="update-section' + criticalClass + '">';
+    html += '<div class="update-section-header">';
+    html += '<span class="update-section-icon">' + (isCritical ? '⚠️' : '🆕') + '</span>';
+    html += '<span class="update-section-title">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
+    html += '</div>';
+
+    html += '<div class="update-section-version">';
+    html += '<strong>' + escapeHtml(latest.version || 'Unknown') + '</strong>';
+    if (latest.release_date) {
+        html += ' <span style="color: #718096;">(' + formatDate(latest.release_date) + ')</span>';
+    }
+    html += '</div>';
+
+    if (latest.release_notes) {
+        html += '<div class="update-section-notes">' + escapeHtml(latest.release_notes) + '</div>';
+    }
+
+    html += '<div class="update-actions">';
+    html += '<button class="update-action-btn secondary" onclick="dismissUpdateBanner(true)">나중에</button>';
+    html += '<button class="update-action-btn primary" onclick="openUpdatePage()">업데이트</button>';
+    html += '</div>';
+    html += '</div>';
+
+    container.innerHTML = html;
+}
+
+/**
+ * Show error in version popup
+ */
+function showVersionError(message) {
+    var content = document.getElementById('versionContent');
+    if (!content) return;
+
+    content.innerHTML = '<div class="version-error">' +
+        '<div class="version-error-icon">⚠️</div>' +
+        '<div class="version-error-message">' + escapeHtml(message) + '</div>' +
+        '<button class="version-retry-btn" onclick="fetchVersionInfo()">다시 시도</button>' +
+        '</div>';
+}
+
+/**
+ * Show update banner at top of chat
+ */
+function showUpdateBanner(data) {
+    var banner = document.getElementById('updateBanner');
+    if (!banner) return;
+
+    var latest = data.latest || {};
+    var isCritical = latest.is_critical || false;
+
+    if (isCritical) {
+        banner.className = 'update-banner critical';
+    } else {
+        banner.className = 'update-banner';
+    }
+
+    var textEl = banner.querySelector('.update-text');
+    if (textEl) {
+        textEl.textContent = '새 버전 ' + (latest.version || '') + ' 이(가) 있습니다!';
+    }
+
+    banner.style.display = 'block';
+
+    // Add notification badge to version button
+    addVersionNotificationBadge(isCritical);
+}
+
+/**
+ * Dismiss update banner and optionally close popup
+ */
+function dismissUpdateBanner(closePopup) {
+    var banner = document.getElementById('updateBanner');
+    if (banner) {
+        banner.style.display = 'none';
+    }
+    updateBannerDismissed = true;
+
+    // Remove notification badge
+    removeVersionNotificationBadge();
+
+    // Close popup if requested (when called from inside popup)
+    if (closePopup) {
+        closeVersionPopup();
+    }
+}
+
+/**
+ * Add notification badge to version button
+ */
+function addVersionNotificationBadge(isCritical) {
+    var btn = document.getElementById('version-btn');
+    if (!btn) return;
+
+    // Remove existing badge
+    var existing = btn.querySelector('.notification-badge');
+    if (existing) {
+        existing.parentNode.removeChild(existing);
+    }
+
+    var badge = document.createElement('span');
+    badge.className = 'notification-badge' + (isCritical ? ' critical' : '');
+    btn.appendChild(badge);
+}
+
+/**
+ * Remove notification badge from version button
+ */
+function removeVersionNotificationBadge() {
+    var btn = document.getElementById('version-btn');
+    if (!btn) return;
+
+    var badge = btn.querySelector('.notification-badge');
+    if (badge) {
+        badge.parentNode.removeChild(badge);
+    }
+}
+
+/**
+ * Toggle auto-update setting
+ */
+function toggleAutoUpdate(toggleEl) {
+    if (!toggleEl) return;
+
+    var isEnabled = toggleEl.getAttribute('data-enabled') === 'true';
+    var newState = !isEnabled;
+
+    // Get runtime URL
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    var endpoint = newState ? '/updates/enable-auto' : '/updates/disable-auto';
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', runtimeUrl + endpoint, true);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                toggleEl.setAttribute('data-enabled', newState ? 'true' : 'false');
+                if (newState) {
+                    toggleEl.classList.add('active');
+                } else {
+                    toggleEl.classList.remove('active');
+                }
+                // Invalidate cache
+                cachedVersionInfo = null;
+                console.info('Auto-update ' + (newState ? 'enabled' : 'disabled'));
+            } else {
+                console.error('Failed to toggle auto-update:', xhr.status);
+                alert('자동 업데이트 설정 변경에 실패했습니다.');
+            }
+        }
+    };
+
+    xhr.send();
+}
+
+/**
+ * Open update page (delegate to Eclipse)
+ */
+function openUpdatePage() {
+    try {
+        if (typeof davisOpenUpdatePage === 'function') {
+            davisOpenUpdatePage();
+        } else {
+            console.warn('davisOpenUpdatePage not available');
+            // Fallback: just close popup
+            closeVersionPopup();
+        }
+    } catch (e) {
+        console.error('Failed to open update page:', e);
+    }
+}
+
+/**
+ * Handle WebSocket system message for updates
+ * Called from Eclipse when update notification received
+ */
+function handleUpdateNotification(data) {
+    if (data && data.subtype === 'update_available') {
+        var updateData = data.data || {};
+        pendingUpdate = {
+            update_available: true,
+            latest: {
+                version: updateData.latest_version,
+                release_date: updateData.release_date,
+                release_notes: updateData.release_notes,
+                is_critical: updateData.is_critical
+            }
+        };
+
+        if (!updateBannerDismissed) {
+            showUpdateBanner(pendingUpdate);
+        }
+
+        // Invalidate cache
+        cachedVersionInfo = null;
+    }
+}
+
+// Helper functions
+function escapeHtml(text) {
+    if (!text) return '';
+    var div = document.createElement('div');
+    div.appendChild(document.createTextNode(text));
+    return div.innerHTML;
+}
+
+function formatDate(dateStr) {
+    if (!dateStr) return '';
+    try {
+        var date = new Date(dateStr);
+        var year = date.getFullYear();
+        var month = ('0' + (date.getMonth() + 1)).slice(-2);
+        var day = ('0' + date.getDate()).slice(-2);
+        return year + '-' + month + '-' + day;
+    } catch (e) {
+        return dateStr;
+    }
+}
+
+function getInstallationTypeLabel(type) {
+    var labels = {
+        'auto': '자동 업데이트',
+        'manual': '수동 설치',
+        'unknown': '알 수 없음'
+    };
+    return labels[type] || type || '알 수 없음';
+}
+
+function getUpdateModeLabel(mode) {
+    var labels = {
+        'auto': '자동',
+        'manual': '수동',
+        'disabled': '비활성화'
+    };
+    return labels[mode] || mode || '알 수 없음';
+}
+
+// Initialize version overlay click handler and auto-update check
+document.addEventListener('DOMContentLoaded', function() {
+    var versionOverlay = document.getElementById('versionOverlay');
+    if (versionOverlay) {
+        versionOverlay.addEventListener('click', function(e) {
+            var target = e.target || e.srcElement;
+            var versionPopup = document.querySelector('.version-popup');
+            if (versionPopup && !versionPopup.contains(target)) {
+                closeVersionPopup();
+            }
+        });
+    }
+
+    // Auto-check for updates after page load (with delay)
+    setTimeout(function() {
+        checkForUpdatesInBackground();
+    }, 3000); // 3초 후 백그라운드 업데이트 체크
+});
+
+/**
+ * Check for updates in background (without opening popup)
+ * Shows banner if update is available
+ */
+function checkForUpdatesInBackground() {
+    console.info('[Version] Background update check started');
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Version] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', runtimeUrl + '/updates/check', true);
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4 && xhr.status === 200) {
+            try {
+                var data = JSON.parse(xhr.responseText);
+                console.info('[Version] Background check result: update_available=' + data.update_available);
+
+                if (data.update_available && !updateBannerDismissed) {
+                    pendingUpdate = data;
+                    showUpdateBanner(data);
+                }
+            } catch (e) {
+                console.error('[Version] Background check parse error:', e);
+            }
+        }
+    };
+
+    xhr.onerror = function() {
+        console.warn('[Version] Background check failed (network error)');
+    };
+
+    xhr.send();
 }

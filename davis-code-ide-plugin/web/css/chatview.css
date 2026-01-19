@@ -1969,3 +1969,368 @@ table tbody tr:hover {
     color: #a0aec0;
     font-size: 13px;
 }
+
+/* ================================================
+   Version Info Popup Styles
+   ================================================ */
+.version-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z-index: 1000;
+    display: none;
+    pointer-events: auto;
+}
+
+.version-popup {
+    position: absolute;
+    top: 70px;
+    right: 20px;
+    background: #2d3748;
+    border: 1px solid #4a5568;
+    border-radius: 12px;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    width: 360px;
+    max-height: 500px;
+    display: flex;
+    flex-direction: column;
+    color: #f0f0f0;
+    pointer-events: auto;
+    animation: bubbleIn 0.2s ease-out;
+}
+
+.version-content {
+    padding: 16px;
+    overflow-y: auto;
+}
+
+.version-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 30px;
+    color: #a0aec0;
+}
+
+.version-error {
+    padding: 20px;
+    text-align: center;
+    color: #f56565;
+}
+
+.version-error-icon {
+    font-size: 32px;
+    margin-bottom: 10px;
+}
+
+.version-error-message {
+    font-size: 13px;
+    margin-bottom: 15px;
+}
+
+.version-retry-btn {
+    background: #4a5568;
+    border: 1px solid #718096;
+    border-radius: 6px;
+    color: #e2e8f0;
+    cursor: pointer;
+    padding: 8px 16px;
+    font-size: 12px;
+}
+
+.version-retry-btn:hover {
+    background: #5a6a7a;
+}
+
+/* Version Info Rows */
+.version-info-section {
+    margin-bottom: 16px;
+}
+
+.version-info-section:last-child {
+    margin-bottom: 0;
+}
+
+.version-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #718096;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #4a5568;
+}
+
+.version-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 0;
+}
+
+.version-label {
+    font-size: 12px;
+    color: #a0aec0;
+}
+
+.version-value {
+    font-size: 12px;
+    color: #e2e8f0;
+    font-weight: 500;
+}
+
+.version-value.version-number {
+    font-family: monospace;
+    font-size: 13px;
+    color: #68d391;
+}
+
+.version-value.update-available {
+    color: #fbbf24;
+}
+
+.version-value.update-critical {
+    color: #f56565;
+}
+
+/* Update Section */
+.update-section {
+    background: rgba(251, 191, 36, 0.1);
+    border: 1px solid rgba(251, 191, 36, 0.3);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 12px;
+}
+
+.update-section.critical {
+    background: rgba(245, 101, 101, 0.1);
+    border-color: rgba(245, 101, 101, 0.3);
+}
+
+.update-section-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.update-section-icon {
+    font-size: 16px;
+}
+
+.update-section-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #fbbf24;
+}
+
+.update-section.critical .update-section-title {
+    color: #f56565;
+}
+
+.update-section-version {
+    font-size: 12px;
+    color: #e2e8f0;
+    margin-bottom: 8px;
+}
+
+.update-section-notes {
+    font-size: 11px;
+    color: #a0aec0;
+    line-height: 1.5;
+    max-height: 60px;
+    overflow-y: auto;
+    margin-bottom: 10px;
+}
+
+.update-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.update-action-btn {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    border: none;
+    font-weight: 500;
+}
+
+.update-action-btn.primary {
+    background: #fbbf24;
+    color: #1a202c;
+}
+
+.update-action-btn.primary:hover {
+    background: #f59e0b;
+}
+
+.update-action-btn.secondary {
+    background: #4a5568;
+    color: #e2e8f0;
+    border: 1px solid #718096;
+}
+
+.update-action-btn.secondary:hover {
+    background: #5a6a7a;
+}
+
+/* Auto Update Toggle */
+.auto-update-toggle {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-top: 1px solid #4a5568;
+    margin-top: 12px;
+}
+
+.auto-update-label {
+    font-size: 12px;
+    color: #a0aec0;
+}
+
+.toggle-switch {
+    position: relative;
+    width: 40px;
+    height: 20px;
+    background: #4a5568;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.toggle-switch.active {
+    background: #48bb78;
+}
+
+.toggle-switch::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    background: white;
+    border-radius: 50%;
+    transition: transform 0.2s;
+}
+
+.toggle-switch.active::after {
+    transform: translateX(20px);
+}
+
+/* ================================================
+   Update Banner Styles (Header notification)
+   ================================================ */
+.update-banner {
+    position: fixed;
+    top: 44px;
+    left: 0;
+    right: 0;
+    background: linear-gradient(90deg, rgba(251, 191, 36, 0.15), rgba(251, 191, 36, 0.05));
+    border-bottom: 1px solid rgba(251, 191, 36, 0.3);
+    z-index: 999;
+    animation: slideDown 0.3s ease-out;
+}
+
+.update-banner.critical {
+    background: linear-gradient(90deg, rgba(245, 101, 101, 0.15), rgba(245, 101, 101, 0.05));
+    border-color: rgba(245, 101, 101, 0.3);
+}
+
+.update-banner-content {
+    display: flex;
+    align-items: center;
+    padding: 8px 16px;
+    gap: 10px;
+}
+
+.update-icon {
+    font-size: 14px;
+}
+
+.update-text {
+    flex: 1;
+    font-size: 12px;
+    color: #fbbf24;
+}
+
+.update-banner.critical .update-text {
+    color: #f56565;
+}
+
+.update-details-btn {
+    background: rgba(251, 191, 36, 0.2);
+    border: 1px solid rgba(251, 191, 36, 0.4);
+    border-radius: 4px;
+    color: #fbbf24;
+    cursor: pointer;
+    padding: 4px 10px;
+    font-size: 11px;
+}
+
+.update-details-btn:hover {
+    background: rgba(251, 191, 36, 0.3);
+}
+
+.update-dismiss-btn {
+    background: transparent;
+    border: none;
+    color: #718096;
+    cursor: pointer;
+    font-size: 16px;
+    padding: 2px 6px;
+}
+
+.update-dismiss-btn:hover {
+    color: #a0aec0;
+}
+
+@keyframes slideDown {
+    from {
+        opacity: 0;
+        transform: translateY(-100%);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Version button notification badge */
+#version-btn {
+    position: relative;
+}
+
+#version-btn .notification-badge {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 8px;
+    height: 8px;
+    background: #fbbf24;
+    border-radius: 50%;
+    border: 2px solid #2d333b;
+}
+
+#version-btn .notification-badge.critical {
+    background: #f56565;
+    animation: pulse 1.5s infinite;
+}
+
+@keyframes pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.5;
+    }
+}
