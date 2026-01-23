@@ -11,6 +11,7 @@ import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.update.UpdateScheduler;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
@@ -60,6 +61,17 @@ public class StartUp implements IStartup {
 				logger.debug("✅ Chat view opened successfully");
 			} catch (Exception e) {
 				logger.error("❌ Failed to open chat view: {}", e.getMessage(), e);
+			}
+		});
+
+		// UpdateScheduler 시작 (주기적 업데이트 체크)
+		// preference store가 초기화된 후에 시작하도록 지연 실행
+		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
+			try {
+				UpdateScheduler.getInstance().start();
+				logger.debug("✅ UpdateScheduler started successfully");
+			} catch (Exception e) {
+				logger.error("❌ Failed to start UpdateScheduler: {}", e.getMessage(), e);
 			}
 		});
 

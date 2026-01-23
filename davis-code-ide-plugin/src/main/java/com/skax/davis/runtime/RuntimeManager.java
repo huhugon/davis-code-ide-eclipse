@@ -25,6 +25,7 @@ import org.eclipse.core.runtime.Platform;
 
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 
 /**
@@ -45,8 +46,9 @@ public class RuntimeManager {
     public enum RuntimeStatus {
         STOPPED("중지됨"),
         STARTING("시작 중..."),
-        RUNNING("실행 중"),
-        STOPPING("종료 중...");
+        RUNNING("연결됨"),
+        STOPPING("종료 중..."),
+        RESTARTING("리로드 중...");
 
         private final String displayName;
 
@@ -60,20 +62,19 @@ public class RuntimeManager {
     }
 
     // Admin API URL 상수 (반드시 /api/ 경로 포함)
-    private static final String DEFAULT_ADMIN_API_URL = "http://localhost:8001/api/";
+    // 기본값: Dell 개발서버 (localhost:8001은 개발용)
+    private static final String DEFAULT_ADMIN_API_URL = DavisPreferenceConstants.DEFAULT_ADMIN_BACKEND_URL + "/api/";
     private static final int DEFAULT_RUNTIME_PORT = 8000;
 
     private Process runtimeProcess;
     private Path runtimeHome;
     private Path instanceDir;  // 인스턴스별 디렉토리 (~/.davis-code/instances/{port}/)
-    private Path runtimeConfigPath;  // 인스턴스별 runtime.json 경로
     private int runtimePort = DEFAULT_RUNTIME_PORT;  // 기본값 8000 (필요 시 eclipse.ini에서 override)
     private boolean isRunning = false;
     private String runtimePid = null;  // 외부에서 시작된 Runtime의 PID (트레이 아이콘 등)
     private RuntimeStatus status = RuntimeStatus.STOPPED;  // 현재 상태
     // stopOnExit 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
     private volatile boolean manuallyStopped = false;  // 사용자가 수동으로 중지했는지 여부
-    private boolean headlessMode = true;  // IDE 임베디드 모드 (트레이 아이콘 없음)
 
     private final AtomicInteger startSequence = new AtomicInteger(0);
     private final AtomicInteger stopSequence = new AtomicInteger(0);
@@ -97,7 +98,6 @@ public class RuntimeManager {
 
         // 인스턴스별 디렉토리 설정 (~/.davis-code/instances/{port}/)
         this.instanceDir = Paths.get(userHome, ".davis-code", "instances", String.valueOf(runtimePort));
-        this.runtimeConfigPath = instanceDir.resolve("runtime.json");
 
         // stopOnExit preference 읽기 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
 
@@ -180,85 +180,51 @@ public class RuntimeManager {
      * JVM Shutdown Hook 등록
      * Eclipse가 비정상 종료되어도 Runtime 프로세스가 orphan으로 남지 않도록 보장
      *
-     * 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+     * PID 파일을 사용하여 Eclipse가 시작한 Runtime을 추적하고 종료합니다.
      */
     private void registerShutdownHook() {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            logger.debug("Shutdown hook: Stopping runtime (subprocess mode - always stop on exit)");
+            logger.debug("Shutdown hook: Checking for Runtime to stop...");
 
-            // Eclipse가 시작한 프로세스 종료
+            // 1. 프로세스 참조가 있으면 직접 종료
             if (runtimeProcess != null && runtimeProcess.isAlive()) {
-                logger.debug("Shutdown hook: Stopping Eclipse-managed runtime process (stop on exit enabled)...");
+                logger.debug("Shutdown hook: Stopping Eclipse-managed runtime process (pid=" + runtimeProcess.pid() + ")...");
                 try {
-                    stopProcess("[HOOK]", true); // graceful shutdown already requested
+                    stopProcess("[HOOK]", true);
                 } catch (Exception e) {
                     logger.error("Shutdown hook: Failed to stop Eclipse-managed runtime", e);
                 }
+                return;
             }
 
-            // 외부에서 시작한 프로세스 종료 (트레이 아이콘 등)
-            // runtimePid가 없으면 runtime.json 파일에서 직접 읽기
-            String pidToKill = runtimePid;
-            if (pidToKill == null) {
+            // 2. 프로세스 참조가 없으면 PID 파일 확인
+            Path pidFile = instanceDir.resolve("davis-runtime.pid");
+            if (Files.exists(pidFile)) {
                 try {
-                    // 인스턴스별 runtime.json 경로 사용
-                    if (Files.exists(runtimeConfigPath)) {
-                        logger.debug("Shutdown hook: Reading PID from runtime.json: " + runtimeConfigPath);
-                        String jsonContent = Files.readString(runtimeConfigPath);
+                    String pidStr = Files.readString(pidFile).trim();
+                    logger.debug("Shutdown hook: Found PID file with pid=" + pidStr);
 
-                        if (jsonContent == null || jsonContent.isBlank()) {
-                            logger.warn("Shutdown hook: runtime.json exists but is empty");
-                        } else {
-                            pidToKill = extractJsonValue(jsonContent, "pid");
-
-                            if (pidToKill != null && !pidToKill.isBlank()) {
-                                logger.debug("Shutdown hook: Read PID from runtime.json: " + pidToKill);
-                            } else {
-                                logger.warn("Shutdown hook: runtime.json exists but PID field is empty or null");
-                            }
-                        }
-                    } else {
-                        logger.debug("Shutdown hook: runtime.json does not exist at " + runtimeConfigPath + ", no external runtime to stop");
-                    }
-                } catch (Exception e) {
-                    logger.warn("Shutdown hook: Failed to read runtime.json: " + e.getClass().getSimpleName() + " - " + e.getMessage());
-                }
-            }
-
-            if (pidToKill != null && !pidToKill.isBlank()) {
-                logger.debug("Shutdown hook: Stopping externally-managed runtime (PID: " + pidToKill + ", stop on exit enabled)...");
-                try {
-                    // PID 문자열을 숫자로 변환 (유효성 검증)
-                    long pid = Long.parseLong(pidToKill.trim());
-
-                    if (pid <= 0) {
-                        logger.error("Shutdown hook: Invalid PID value: " + pid + " (must be positive)");
-                        return;
-                    }
-
+                    // PID가 유효하고 프로세스가 실행 중인지 확인
+                    long pid = Long.parseLong(pidStr);
                     if (isProcessRunning(pid)) {
-                        // graceful shutdown은 requestShutdown()에서 이미 요청했으므로
-                        // 여기서는 프로세스가 아직 살아있는지만 확인하고 종료
-                        logger.debug("Shutdown hook: Waiting 3s for external runtime to exit gracefully...");
-                        boolean exited = waitForExternalProcess(pid, 3);
-                        if (!exited) {
-                            logger.debug("Shutdown hook: External runtime still running, issuing kill command");
-                            killProcess(pidToKill);
-                        } else {
-                            logger.debug("Shutdown hook: External runtime exited gracefully");
-                        }
-                    } else {
-                        logger.debug("Shutdown hook: External runtime already exited (PID: " + pid + " not found)");
-                    }
-                } catch (NumberFormatException e) {
-                    logger.error("Shutdown hook: Invalid PID format in runtime.json: '" + pidToKill + "' (not a number)");
-                } catch (Exception e) {
-                    logger.error("Shutdown hook: Failed to stop externally-managed runtime: " + e.getClass().getSimpleName() + " - " + e.getMessage());
-                }
-            }
+                        logger.debug("Shutdown hook: Killing orphaned runtime process (pid=" + pid + ")...");
+                        // Graceful shutdown 시도
+                        requestGracefulShutdown("[HOOK]");
+                        Thread.sleep(2000);
 
-            if (runtimeProcess == null && pidToKill == null) {
-                logger.debug("Shutdown hook: No runtime process to stop");
+                        // 아직 실행 중이면 강제 종료
+                        if (isProcessRunning(pid)) {
+                            killProcess(pidStr);
+                        }
+                        logger.debug("Shutdown hook: Orphaned runtime process stopped");
+                    } else {
+                        logger.debug("Shutdown hook: PID " + pid + " is not running, nothing to stop");
+                    }
+                } catch (Exception e) {
+                    logger.error("Shutdown hook: Failed to stop runtime via PID file", e);
+                }
+            } else {
+                logger.debug("Shutdown hook: No PID file found, external runtime preserved");
             }
         }, "Runtime-Shutdown-Hook"));
         logger.debug("JVM Shutdown Hook registered for Runtime cleanup");
@@ -292,9 +258,10 @@ public class RuntimeManager {
 
             if (!runtimeReady) {
                 // Runtime이 없고 서버에서 다운로드도 불가능한 경우
-                // 예외를 던지지 않고 조용히 스킵 - 기존 방식처럼 WebSocket 연결 실패로 처리됨
-                logger.warn("Runtime not available - skipping initialization");
-                logger.debug("Chat will show connection error when WebSocket fails to connect");
+                // 사용자에게 명확한 안내 제공
+                logger.warn("Runtime not available - AI 채팅 기능을 사용할 수 없습니다");
+                logger.warn("StatusLine 메뉴에서 'Runtime 로컬 파일로 설치'를 선택하거나,");
+                logger.warn("Admin Backend 서버 연결을 확인한 후 Eclipse를 재시작하세요.");
                 monitor.done();
                 return;
             }
@@ -348,8 +315,9 @@ public class RuntimeManager {
                     return true;
                 }
 
-                // 완전히 실패
+                // 완전히 실패 - 수동 설치 안내 메시지 출력
                 logger.error("No Runtime available - download failed and no manual installation found");
+                logManualInstallInstructions();
                 return false;
             }
         }
@@ -468,8 +436,9 @@ public class RuntimeManager {
         try {
             // 1. Manifest 조회 (최신 버전 확인)
             monitor.subTask("버전 정보 확인 중...");
-            logger.debug("Fetching runtime manifest...");
-            RuntimeManifest manifest = getDownloader().fetchManifest();
+            boolean stableOnly = isStableOnly();
+            logger.debug("Fetching runtime manifest (stableOnly=" + stableOnly + ")...");
+            RuntimeManifest manifest = getDownloader().fetchManifest(stableOnly);
             monitor.worked(5);
 
             // 2. 현재 플랫폼 감지
@@ -546,7 +515,10 @@ public class RuntimeManager {
                 executable.toFile().setExecutable(true, false);
             }
 
-            // 7. 버전 정보 저장
+            // 7. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
+            removeSecurityRestrictions(executable);
+
+            // 8. 버전 정보 저장
             Files.writeString(runtimeHome.resolve(".version"), manifest.version);
 
             // .env 파일 생성은 Runtime이 자체적으로 처리 (run.py에서 .env.example 복사)
@@ -623,14 +595,17 @@ public class RuntimeManager {
                 logger.debug("Setting executable permission...");
                 executable.toFile().setExecutable(true, false);
             }
+
+            // 7. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
+            removeSecurityRestrictions(executable);
             monitor.worked(10);
 
-            // 7. 버전 정보 저장
+            // 8. 버전 정보 저장
             Files.writeString(runtimeHome.resolve(".version"), version);
             logger.debug("Version file created: " + version);
             monitor.worked(10);
 
-            // 8. 설치 확인
+            // 9. 설치 확인
             if (!isInstalled()) {
                 throw new Exception("설치 후 실행 파일을 찾을 수 없습니다: " + executable);
             }
@@ -723,8 +698,9 @@ public class RuntimeManager {
             }
             String localVersion = Files.readString(versionFile).trim();
 
-            // 서버 버전 확인
-            RuntimeManifest manifest = getDownloader().fetchManifest();
+            // 서버 버전 확인 (stable_only 설정 적용)
+            boolean stableOnly = isStableOnly();
+            RuntimeManifest manifest = getDownloader().fetchManifest(stableOnly);
             String remoteVersion = manifest.version;
 
             boolean updateNeeded = !localVersion.equals(remoteVersion);
@@ -737,6 +713,44 @@ public class RuntimeManager {
             logger.warn("Failed to check for updates: " + e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * 수동 설치 안내 메시지 출력
+     * Admin Backend에 접근할 수 없는 환경에서 Runtime을 수동으로 설치하는 방법 안내
+     */
+    private void logManualInstallInstructions() {
+        String platform = mapPlatformName();
+        String platformDisplay = platform != null ? platform : Platform.getOS() + "/" + Platform.getOSArch();
+        String fileExtension = Platform.OS_WIN32.equals(Platform.getOS()) ? ".zip" : ".tar.gz";
+
+        logger.warn("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+        logger.warn("⚠️ Runtime 다운로드 실패 - 수동 설치 필요");
+        logger.warn("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+        logger.warn("");
+        logger.warn("Admin Backend 서버에 접근할 수 없습니다.");
+        logger.warn("네트워크 연결을 확인하거나, 아래 방법으로 Runtime을 수동 설치하세요:");
+        logger.warn("");
+        logger.warn("【 수동 설치 방법 】");
+        logger.warn("");
+        logger.warn("1. Runtime 파일 다운로드");
+        logger.warn("   - 다운로드 파일: davis-runtime-<버전>-" + platformDisplay + fileExtension);
+        logger.warn("   - 다운로드 경로: Admin Backend 또는 내부 배포 서버에서 다운로드");
+        logger.warn("");
+        logger.warn("2. 파일 압축 해제");
+        logger.warn("   - 압축 해제 위치: " + runtimeHome);
+        logger.warn("   - 해제 후 davis-runtime" + (Platform.OS_WIN32.equals(Platform.getOS()) ? ".exe" : "") + " 파일이 있어야 합니다");
+        logger.warn("");
+        logger.warn("3. Eclipse 재시작");
+        logger.warn("   - Eclipse를 재시작하면 Runtime이 자동으로 감지됩니다");
+        logger.warn("");
+        logger.warn("【 StatusLine 메뉴 사용 】");
+        logger.warn("");
+        logger.warn("Eclipse 하단 StatusLine에서 DAVIS 아이콘을 클릭하여:");
+        logger.warn("   - 'Runtime 로컬 파일로 설치' 메뉴를 선택");
+        logger.warn("   - 다운로드한 " + fileExtension + " 파일을 선택");
+        logger.warn("");
+        logger.warn("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     }
 
     /**
@@ -766,7 +780,8 @@ public class RuntimeManager {
      */
     public String getAvailableVersion() {
         try {
-            RuntimeManifest manifest = getDownloader().fetchManifest();
+            boolean stableOnly = isStableOnly();
+            RuntimeManifest manifest = getDownloader().fetchManifest(stableOnly);
             return manifest.version;
         } catch (Exception e) {
             logger.warn("Failed to fetch available version: " + e.getMessage());
@@ -952,7 +967,7 @@ public class RuntimeManager {
                 return newPath;
             }
             // 레거시 구조 (dist/ 폴더)
-            return runtimeHome.resolve("dist/davis-runtime.exe");
+            return runtimeHome.resolve("dist").resolve("davis-runtime.exe");
         } else if (Platform.OS_MACOSX.equals(os)) {
             // macOS: 새 구조 먼저 확인 (단일 실행 파일)
             Path newPath = runtimeHome.resolve("davis-runtime");
@@ -960,12 +975,16 @@ public class RuntimeManager {
                 return newPath;
             }
             // 레거시 구조: .app 번들 확인
-            Path appBundle = runtimeHome.resolve("dist/davis-runtime.app/Contents/MacOS/davis-runtime");
+            Path appBundle = runtimeHome.resolve("dist")
+                .resolve("davis-runtime.app")
+                .resolve("Contents")
+                .resolve("MacOS")
+                .resolve("davis-runtime");
             if (Files.exists(appBundle)) {
                 return appBundle;
             }
             // 레거시 구조: 단일 실행 파일 (onefile 모드)
-            return runtimeHome.resolve("dist/davis-runtime");
+            return runtimeHome.resolve("dist").resolve("davis-runtime");
         } else {
             // Linux: davis-runtime
             // 새 구조 먼저 확인
@@ -974,7 +993,7 @@ public class RuntimeManager {
                 return newPath;
             }
             // 레거시 구조
-            return runtimeHome.resolve("dist/davis-runtime");
+            return runtimeHome.resolve("dist").resolve("davis-runtime");
         }
     }
 
@@ -1019,9 +1038,20 @@ public class RuntimeManager {
 
             // 포트 충돌 확인 및 처리 (runtime.json과 무관하게 실제 포트 상태 확인)
             if (isPortInUse(runtimePort)) {
-                logLifecycle(startContext, "Port " + runtimePort + " is already in use, attempting to resolve conflict...");
+                logLifecycle(startContext, "Port " + runtimePort + " is already in use, checking if it's a Runtime...");
 
-                // 포트를 사용 중인 프로세스 종료 시도
+                // 포트가 사용 중이면 다시 한번 health check (타이밍 이슈 대응)
+                // 기존 Runtime이면 죽이지 않고 사용
+                if (isHealthy()) {
+                    logLifecycle(startContext, "Port " + runtimePort + " is used by an existing Runtime, reusing it");
+                    this.isRunning = true;
+                    this.runtimeProcess = null;
+                    status = RuntimeStatus.RUNNING;
+                    return;
+                }
+
+                // Runtime이 아닌 다른 프로세스가 포트를 사용 중 - 종료 시도
+                logLifecycle(startContext, "Port " + runtimePort + " is used by non-Runtime process, attempting to resolve conflict...");
                 if (killProcessUsingPort(runtimePort)) {
                     logLifecycle(startContext, "Successfully resolved port conflict on " + runtimePort);
                 } else {
@@ -1031,17 +1061,30 @@ public class RuntimeManager {
                 }
             }
 
-            logLifecycle(startContext, "Starting DAVIS Runtime executable " + executable + " on port " + runtimePort + " (headless=" + headlessMode + ")…");
+            logLifecycle(startContext, "Starting DAVIS Runtime executable " + executable + " on port " + runtimePort + "…");
 
-            // CLI 인자로 포트, headless 모드, 인스턴스 디렉토리 전달
+            // CLI 인자로 포트, 인스턴스 디렉토리 전달
+            // macOS: /bin/sh를 통해 간접 실행 (Gatekeeper 우회)
+            // Windows: 콘솔 표시 옵션에 따라 cmd.exe 사용 여부 결정
+            String platform = Platform.getOS();
             ProcessBuilder pb;
-            if (headlessMode) {
-                pb = new ProcessBuilder(
-                    executable.toString(),
-                    "--port", String.valueOf(runtimePort),
-                    "--headless",
-                    "--instance-dir", instanceDir.toString()
+            if (Platform.OS_MACOSX.equals(platform)) {
+                String command = String.format("'%s' --port %d --instance-dir '%s'",
+                    executable.toString(), runtimePort, instanceDir.toString());
+                pb = new ProcessBuilder("/bin/sh", "-c", command);
+            } else if (Platform.OS_WIN32.equals(platform) && DavisPreferenceUtil.isRuntimeShowConsole()) {
+                // Windows에서 콘솔 창 표시 옵션이 켜진 경우
+                // cmd.exe /c start로 새 콘솔 창에서 실행
+                // 주의: 이 모드에서는 Eclipse가 Runtime 프로세스를 직접 추적하지 못함
+                //       종료 시 포트 기반 종료 메커니즘 사용
+                logLifecycle(startContext, "Windows console mode enabled - starting with visible console window");
+                logLifecycle(startContext, "Note: Process tracking limited in console mode, using port-based management");
+                // cmd.exe /c "전체 명령어"  형식으로 실행
+                String command = String.format(
+                    "start \"DAVIS Runtime\" /wait \"%s\" --port %d --instance-dir \"%s\"",
+                    executable.toString(), runtimePort, instanceDir.toString()
                 );
+                pb = new ProcessBuilder("cmd.exe", "/c", command);
             } else {
                 pb = new ProcessBuilder(
                     executable.toString(),
@@ -1058,9 +1101,6 @@ public class RuntimeManager {
 
             // Multi-instance 지원을 위한 환경 변수
             pb.environment().put("DAVIS_CONTROLLER", "eclipse");
-            if (headlessMode) {
-                pb.environment().put("DAVIS_HEADLESS", "1");
-            }
             pb.environment().put("DAVIS_INSTANCE_DIR", instanceDir.toString());
 
             // Runtime 설정을 환경 변수로 전달 (Eclipse Preferences가 단일 소스)
@@ -1169,61 +1209,24 @@ public class RuntimeManager {
     }
 
     /**
-     * 헬스 체크 (runtime.json 상태와 HTTP 헬스 체크 병행)
+     * 헬스 체크 (HTTP /health 엔드포인트 사용)
      *
      * @param timeoutSeconds 최대 대기 시간(초)
      * @return 헬스 체크 성공 여부
      * @throws Exception 시작 실패 시 에러 메시지 포함
      */
     public boolean waitForHealthy(int timeoutSeconds) throws Exception {
-        return internalWaitForHealthy(timeoutSeconds);
-    }
-
-    /**
-     * 헬스 체크 (runtime.json 상태와 HTTP 헬스 체크 병행)
-     *
-     * 1. runtime.json의 status 필드를 주기적으로 확인
-     * 2. status가 "failed"면 error 필드에서 에러 메시지 추출하여 예외 발생
-     * 3. status가 "running"이면 HTTP 헬스 체크로 최종 확인
-     */
-    private boolean internalWaitForHealthy(int timeoutSeconds) throws Exception {
         long startTime = System.currentTimeMillis();
-        long timeout = timeoutSeconds * 1000;
+        long timeout = timeoutSeconds * 1000L;
         int attempt = 0;
 
-        logger.debug("Waiting for runtime to be healthy (timeout: " + timeoutSeconds + "s, configPath: " + runtimeConfigPath + ")");
+        logger.debug("Waiting for runtime to be healthy (timeout: " + timeoutSeconds + "s, port: " + runtimePort + ")");
 
         while (System.currentTimeMillis() - startTime < timeout) {
             attempt++;
             long attemptStart = System.currentTimeMillis();
 
-            // 1. runtime.json 상태 확인
-            try {
-                if (Files.exists(runtimeConfigPath)) {
-                    String jsonContent = Files.readString(runtimeConfigPath);
-                    String statusStr = extractJsonValue(jsonContent, "status");
-
-                    if ("failed".equals(statusStr)) {
-                        // 시작 실패 - 에러 메시지 추출
-                        String errorStr = extractJsonValue(jsonContent, "error");
-                        String errorMessage = errorStr != null ? errorStr : "Runtime startup failed (unknown error)";
-                        logger.error("Runtime startup failed: " + errorMessage);
-                        throw new Exception("Runtime 시작 실패: " + errorMessage);
-                    }
-
-                    if ("running".equals(statusStr)) {
-                        // 상태가 running이면 HTTP 헬스 체크로 최종 확인
-                        logger.debug("runtime.json status is 'running', verifying with HTTP health check...");
-                    }
-                }
-            } catch (Exception e) {
-                if (e.getMessage() != null && e.getMessage().startsWith("Runtime 시작 실패")) {
-                    throw e;  // 시작 실패 예외는 그대로 전파
-                }
-                logger.debug("Failed to read runtime.json: " + e.getMessage());
-            }
-
-            // 2. HTTP 헬스 체크
+            // HTTP 헬스 체크
             try {
                 URL healthUrl = new URL("http://127.0.0.1:" + runtimePort + "/health");
                 HttpURLConnection conn = (HttpURLConnection) healthUrl.openConnection();
@@ -1232,6 +1235,8 @@ public class RuntimeManager {
                 conn.setReadTimeout(1000);
 
                 int responseCode = conn.getResponseCode();
+                conn.disconnect();
+
                 if (responseCode == 200) {
                     long elapsed = System.currentTimeMillis() - attemptStart;
                     logger.debug("Runtime health check passed (attempt " + attempt + ", " + elapsed + " ms)");
@@ -1243,26 +1248,11 @@ public class RuntimeManager {
                 logger.debug("Runtime health check attempt " + attempt + " failed: " + e.getMessage());
             }
 
-            // 3. 프로세스가 종료되었는지 확인
+            // 프로세스가 종료되었는지 확인
             if (runtimeProcess != null && !runtimeProcess.isAlive()) {
-                // 프로세스가 종료됨 - runtime.json에서 에러 메시지 확인
-                logger.debug("Runtime process terminated, checking runtime.json for error details...");
-                try {
-                    if (Files.exists(runtimeConfigPath)) {
-                        String jsonContent = Files.readString(runtimeConfigPath);
-                        String statusStr = extractJsonValue(jsonContent, "status");
-                        String errorStr = extractJsonValue(jsonContent, "error");
-
-                        if ("failed".equals(statusStr) && errorStr != null) {
-                            throw new Exception("Runtime 시작 실패: " + errorStr);
-                        }
-                    }
-                } catch (Exception e) {
-                    if (e.getMessage() != null && e.getMessage().startsWith("Runtime 시작 실패")) {
-                        throw e;
-                    }
-                }
-                throw new Exception("Runtime 프로세스가 예기치 않게 종료되었습니다");
+                int exitCode = runtimeProcess.exitValue();
+                logger.error("Runtime process terminated unexpectedly (exit code: " + exitCode + ")");
+                throw new Exception("Runtime 프로세스가 예기치 않게 종료되었습니다 (exit code: " + exitCode + ")");
             }
 
             try {
@@ -1273,25 +1263,8 @@ public class RuntimeManager {
             }
         }
 
-        // 타임아웃 - runtime.json에서 마지막 상태 확인
-        logger.error("Runtime health check timeout after " + attempt + " attempts");
-        try {
-            if (Files.exists(runtimeConfigPath)) {
-                String jsonContent = Files.readString(runtimeConfigPath);
-                String statusStr = extractJsonValue(jsonContent, "status");
-                String errorStr = extractJsonValue(jsonContent, "error");
-
-                if (errorStr != null) {
-                    throw new Exception("Runtime 시작 시간 초과 (" + timeoutSeconds + "초): " + errorStr);
-                }
-                logger.debug("Final runtime.json status: " + statusStr);
-            }
-        } catch (Exception e) {
-            if (e.getMessage() != null && (e.getMessage().startsWith("Runtime 시작 실패") || e.getMessage().startsWith("Runtime 시작 시간"))) {
-                throw e;
-            }
-        }
-
+        // 타임아웃
+        logger.error("Runtime health check timeout after " + attempt + " attempts (" + timeoutSeconds + "s)");
         return false;
     }
 
@@ -1299,11 +1272,49 @@ public class RuntimeManager {
      * Runtime 종료 (Thread-safe with synchronized)
      */
     public synchronized void stop() {
-        String stopContext = buildContextId("STOP", stopSequence.incrementAndGet());
-        logLifecycle(stopContext, "Stop requested. Current state: " + buildStateSnapshot());
+        stop(false);
+    }
 
-        if (!isRunning) {
+    /**
+     * Runtime 종료 (Thread-safe with synchronized)
+     *
+     * @param force true이면 외부 Runtime도 강제 종료
+     */
+    public synchronized void stop(boolean force) {
+        String stopContext = buildContextId("STOP", stopSequence.incrementAndGet());
+        logLifecycle(stopContext, "Stop requested (force=" + force + "). Current state: " + buildStateSnapshot());
+
+        if (!isRunning && !force) {
             logLifecycle(stopContext, "Runtime not running (isRunning=false), nothing to stop");
+            return;
+        }
+
+        // 외부 Runtime인 경우 (Eclipse가 시작하지 않은 경우)
+        if (runtimeProcess == null && runtimePid == null) {
+            if (!force) {
+                logLifecycle(stopContext, "External Runtime detected (no process reference), preserving it");
+                logLifecycle(stopContext, "To stop external Runtime, use manual stop command or terminate the process directly");
+                // 상태만 초기화 (Eclipse 관점에서 연결 해제)
+                isRunning = false;
+                status = RuntimeStatus.STOPPED;
+                manuallyStopped = true;
+                return;
+            }
+            // force=true이면 포트 기반으로 강제 종료
+            logLifecycle(stopContext, "Force stopping external Runtime on port " + runtimePort + "...");
+            requestGracefulShutdown(stopContext);
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (isPortInUse(runtimePort)) {
+                killProcessUsingPort(runtimePort);
+            }
+            isRunning = false;
+            status = RuntimeStatus.STOPPED;
+            manuallyStopped = true;
+            logLifecycle(stopContext, "External Runtime force stopped");
             return;
         }
 
@@ -1323,7 +1334,7 @@ public class RuntimeManager {
                 stopProcess(stopContext, gracefulRequested);
                 runtimeProcess = null;
             }
-            // 외부에서 시작한 프로세스인 경우 (트레이 아이콘 등)
+            // 외부에서 시작한 프로세스인 경우 (트레이 아이콘 등 - PID 알고 있는 경우)
             else if (runtimePid != null) {
                 logLifecycle(stopContext, "Stopping externally-managed runtime (PID: " + runtimePid + ")...");
                 boolean exited = false;
@@ -1357,6 +1368,8 @@ public class RuntimeManager {
      * Runtime에게 graceful shutdown만 요청하고 즉시 리턴
      * Eclipse 종료 시 빠른 종료를 위해 사용
      * 실제 프로세스 종료는 JVM Shutdown Hook이 처리
+     *
+     * Note: Eclipse가 시작한 프로세스만 종료 요청 (외부 Runtime은 보존)
      */
     public synchronized void requestShutdown() {
         String context = buildContextId("SHUTDOWN_REQ", stopSequence.incrementAndGet());
@@ -1364,6 +1377,12 @@ public class RuntimeManager {
 
         if (!isRunning) {
             logLifecycle(context, "Runtime not running, nothing to shutdown");
+            return;
+        }
+
+        // 외부 Runtime은 종료하지 않음 (Eclipse가 시작한 프로세스만 종료)
+        if (runtimeProcess == null) {
+            logLifecycle(context, "External Runtime detected (runtimeProcess=null), preserving it");
             return;
         }
 
@@ -1424,147 +1443,54 @@ public class RuntimeManager {
     }
 
     /**
-     * 기존 Runtime 프로세스 확인
-     * runtime.json 파일을 읽어서 이미 Runtime이 실행 중인지 확인
-     * 실행 중이면 Eclipse는 새 프로세스를 시작하지 않고 기존 것을 사용
+     * 현재 포트에서 Runtime이 응답하는지 확인 (한 번 시도)
+     * runtime.json 없이도 외부에서 실행된 Runtime을 감지할 수 있음
      *
-     * Multi-instance 지원: 인스턴스별 runtime.json 경로 사용 (~/.davis-code/instances/{port}/runtime.json)
+     * @return true if health check succeeds, false otherwise
      */
-    private void checkExistingRuntime() throws Exception {
+    private boolean isHealthy() {
         try {
-            // 1. 인스턴스별 runtime.json 파일 읽기
-            if (!Files.exists(runtimeConfigPath)) {
-                logger.debug("No runtime.json found at " + runtimeConfigPath + ", will start new runtime");
-                return;
+            URL healthUrl = new URL("http://127.0.0.1:" + runtimePort + "/health");
+            HttpURLConnection conn = (HttpURLConnection) healthUrl.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(2000);
+            conn.setReadTimeout(2000);
+
+            int responseCode = conn.getResponseCode();
+            conn.disconnect();
+
+            if (responseCode == 200) {
+                logger.debug("Health check succeeded on port " + runtimePort);
+                return true;
             }
-
-            // 2. JSON 파일 읽기
-            String jsonContent = Files.readString(runtimeConfigPath);
-
-            // 3. 상태, PID, 포트 추출 (새 포맷 지원)
-            String statusStr = extractJsonValue(jsonContent, "status");
-            String pidStr = extractJsonValue(jsonContent, "pid");
-            String portStr = extractJsonValue(jsonContent, "port");
-            String modeStr = extractJsonValue(jsonContent, "mode");
-            String errorStr = extractJsonValue(jsonContent, "error");
-
-            logger.debug("Found runtime.json - status: " + statusStr + ", PID: " + pidStr +
-                        ", Port: " + portStr + ", Mode: " + modeStr);
-
-            // 4. 상태가 failed인 경우 에러 메시지와 함께 예외 발생
-            if ("failed".equals(statusStr)) {
-                String errorMessage = errorStr != null ? errorStr : "Runtime startup failed";
-                logger.error("Runtime startup failed: " + errorMessage);
-                Files.deleteIfExists(runtimeConfigPath);
-                throw new Exception("Runtime 시작 실패: " + errorMessage);
-            }
-
-            if (pidStr == null || pidStr.isEmpty()) {
-                logger.warn("PID not found in runtime.json, cleaning up stale config");
-                Files.deleteIfExists(runtimeConfigPath);
-                return;
-            }
-
-            long pid = Long.parseLong(pidStr);
-
-            // 5. 프로세스가 실제로 실행 중인지 확인
-            if (isProcessRunning(pid)) {
-                // Runtime이 이미 실행 중
-                logger.debug("Runtime is already running (PID: " + pid + ", status: " + statusStr + ")");
-
-                // 상태가 running이 아니면 아직 시작 중일 수 있음
-                if (!"running".equals(statusStr)) {
-                    logger.debug("Runtime status is '" + statusStr + "', waiting for it to become ready...");
-                    // 시작 중인 경우 잠시 대기 후 다시 확인
-                    Thread.sleep(2000);
-                    jsonContent = Files.readString(runtimeConfigPath);
-                    statusStr = extractJsonValue(jsonContent, "status");
-
-                    if ("failed".equals(statusStr)) {
-                        errorStr = extractJsonValue(jsonContent, "error");
-                        String errorMessage = errorStr != null ? errorStr : "Runtime startup failed";
-                        logger.error("Runtime startup failed after wait: " + errorMessage);
-                        Files.deleteIfExists(runtimeConfigPath);
-                        throw new Exception("Runtime 시작 실패: " + errorMessage);
-                    }
-                }
-
-                // PID 저장 (Eclipse에서 종료할 수 있도록)
-                this.runtimePid = pidStr;
-                this.isRunning = true;
-
-                // 포트가 다르면 기존 Runtime 종료 후 새 포트로 재시작
-                if (portStr != null && !portStr.isEmpty()) {
-                    int existingPort = Integer.parseInt(portStr);
-                    if (existingPort != runtimePort) {
-                        logger.warn("Port mismatch - existing: " + existingPort + ", configured: " + runtimePort);
-                        logger.debug("Stopping existing runtime to restart on new port: " + runtimePort);
-
-                        // 기존 Runtime 프로세스 종료
-                        killProcess(String.valueOf(pid));
-                        this.runtimePid = null;
-                        this.isRunning = false;
-
-                        // runtime.json 파일 삭제
-                        Files.deleteIfExists(runtimeConfigPath);
-
-                        // 잠시 대기 (프로세스 종료 완료 대기)
-                        try {
-                            Thread.sleep(1000);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
-
-                        logger.debug("Existing runtime stopped, will start new instance on port: " + runtimePort);
-                        return; // 새 프로세스 시작을 위해 리턴
-                    }
-                }
-
-                // 포트가 같으면 기존 Runtime 사용
-                this.isRunning = true;
-                logger.debug("Eclipse will connect to existing runtime on port: " + runtimePort);
-                return; // 정상 종료 - 예외 던지지 않음
-            } else {
-                // 프로세스는 종료되었지만 config 파일이 남아있는 경우 (비정상 종료)
-                logger.debug("Runtime process (PID: " + pid + ") not running, cleaning up stale config file");
-                Files.deleteIfExists(runtimeConfigPath);
-            }
-
-        } catch (NumberFormatException e) {
-            logger.warn("Invalid PID in runtime.json: " + e.getMessage());
-        } catch (Exception e) {
-            if (e.getMessage() != null && e.getMessage().startsWith("Runtime 시작 실패")) {
-                throw e;  // 시작 실패 예외는 그대로 전파
-            }
-            logger.warn("Failed to check for existing runtime: " + e.getMessage());
+            logger.debug("Health check returned HTTP " + responseCode);
+        } catch (IOException e) {
+            logger.debug("Health check failed: " + e.getMessage());
         }
+        return false;
     }
 
     /**
-     * JSON 문자열에서 값 추출 (간단한 파싱)
-     * 숫자 또는 문자열 값 모두 지원
+     * 기존 Runtime 프로세스 확인 (Health check 기반)
+     *
+     * /health 엔드포인트를 호출하여 이미 실행 중인 Runtime을 감지합니다.
+     * - 개발 버전 Runtime
+     * - 외부에서 수동으로 시작된 Runtime
+     * - 다른 Eclipse 인스턴스에서 시작된 Runtime
+     *
+     * 실행 중이면 Eclipse는 새 프로세스를 시작하지 않고 기존 것을 사용합니다.
      */
-    private String extractJsonValue(String json, String key) {
-        try {
-            // 숫자 값 매칭: "key": 123
-            String numberPattern = "\"" + key + "\"\\s*:\\s*(\\d+)";
-            java.util.regex.Pattern p = java.util.regex.Pattern.compile(numberPattern);
-            java.util.regex.Matcher m = p.matcher(json);
-            if (m.find()) {
-                return m.group(1);
-            }
-
-            // 문자열 값 매칭: "key": "value"
-            String stringPattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
-            p = java.util.regex.Pattern.compile(stringPattern);
-            m = p.matcher(json);
-            if (m.find()) {
-                return m.group(1);
-            }
-        } catch (Exception e) {
-            logger.warn("Failed to extract JSON value for key: " + key, e);
+    private void checkExistingRuntime() {
+        // Health check로 기존 Runtime 감지
+        if (isHealthy()) {
+            logger.info("Detected existing Runtime via health check on port " + runtimePort);
+            this.isRunning = true;
+            this.runtimeProcess = null;  // 외부 프로세스이므로 프로세스 핸들 없음
+            this.runtimePid = null;
+            logger.info("Using externally started Runtime on port " + runtimePort);
+        } else {
+            logger.debug("No existing Runtime detected on port " + runtimePort + ", will start new instance");
         }
-        return null;
     }
 
     /**
@@ -1756,6 +1682,102 @@ public class RuntimeManager {
     }
 
     /**
+     * 다운로드된 바이너리의 OS 보안 제한 해제
+     * - macOS: Gatekeeper 우회를 위한 ad-hoc 코드 서명
+     * - Windows: SmartScreen 경고 제거를 위한 Zone.Identifier 삭제
+     *
+     * @param executable 처리할 실행 파일 경로
+     */
+    private void removeSecurityRestrictions(Path executable) {
+        String os = Platform.getOS();
+
+        if (Platform.OS_MACOSX.equals(os)) {
+            applyMacOSCodeSignature(executable);
+        } else if (Platform.OS_WIN32.equals(os)) {
+            removeWindowsZoneIdentifier(executable);
+        }
+    }
+
+    /**
+     * macOS: ad-hoc 코드 서명 적용
+     * 다운로드된 바이너리가 Gatekeeper에 의해 차단되지 않도록 함
+     */
+    private void applyMacOSCodeSignature(Path executable) {
+        try {
+            logger.debug("Applying macOS code signature to: " + executable);
+
+            // 1. 확장 속성 제거 (quarantine, provenance 등)
+            ProcessBuilder xattrPb = new ProcessBuilder("xattr", "-cr", executable.toString());
+            xattrPb.redirectErrorStream(true);
+            Process xattrProcess = xattrPb.start();
+            xattrProcess.waitFor();
+            logger.debug("Extended attributes cleared");
+
+            // 2. ad-hoc 서명 적용
+            ProcessBuilder codesignPb = new ProcessBuilder(
+                "codesign", "--force", "--deep", "--sign", "-", executable.toString()
+            );
+            codesignPb.redirectErrorStream(true);
+            Process codesignProcess = codesignPb.start();
+            int exitCode = codesignProcess.waitFor();
+
+            if (exitCode == 0) {
+                logger.debug("macOS code signature applied successfully");
+            } else {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(codesignProcess.getInputStream()))) {
+                    StringBuilder errorOutput = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        errorOutput.append(line).append("\n");
+                    }
+                    logger.warn("macOS code signature failed (exit=" + exitCode + "): " + errorOutput);
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to apply macOS code signature: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Windows: Zone.Identifier 제거
+     * 다운로드된 파일의 SmartScreen 경고를 제거함
+     */
+    private void removeWindowsZoneIdentifier(Path executable) {
+        try {
+            logger.debug("Removing Windows Zone.Identifier from: " + executable);
+
+            // Zone.Identifier ADS(Alternate Data Stream) 삭제
+            Path zoneIdentifier = executable.resolveSibling(executable.getFileName() + ":Zone.Identifier");
+
+            // PowerShell Unblock-File 사용 (더 안정적)
+            ProcessBuilder pb = new ProcessBuilder(
+                "powershell", "-NoProfile", "-Command",
+                "Unblock-File", "-Path", "'" + executable.toString() + "'"
+            );
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            int exitCode = process.waitFor();
+
+            if (exitCode == 0) {
+                logger.debug("Windows Zone.Identifier removed successfully");
+            } else {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(process.getInputStream()))) {
+                    StringBuilder errorOutput = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        errorOutput.append(line).append("\n");
+                    }
+                    logger.warn("Windows Unblock-File failed (exit=" + exitCode + "): " + errorOutput);
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to remove Windows Zone.Identifier: " + e.getMessage());
+        }
+    }
+
+    /**
      * ZIP 파일 압축 해제
      */
     private void extractZip(Path zipFile, Path targetDir) throws IOException {
@@ -1944,34 +1966,9 @@ public class RuntimeManager {
         return instanceDir;
     }
 
-    /**
-     * Get runtime config path
-     * @return Runtime config file path (~/.davis-code/instances/{port}/runtime.json)
-     */
-    public Path getRuntimeConfigPath() {
-        return runtimeConfigPath;
-    }
-
-    /**
-     * Check if running in headless mode
-     * @return true if headless mode (no tray icon)
-     */
-    public boolean isHeadlessMode() {
-        return headlessMode;
-    }
-
-    /**
-     * Set headless mode
-     * @param headless true for headless mode (no tray icon)
-     */
-    public void setHeadlessMode(boolean headless) {
-        this.headlessMode = headless;
-        logger.debug("Headless mode set to: " + headless);
-    }
-
     private boolean requestGracefulShutdown(String contextId) {
         try {
-            URL url = new URL("http://127.0.0.1:" + runtimePort + "/_internal/shutdown");
+            URL url = new URL("http://127.0.0.1:" + runtimePort + "/api/shutdown");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(1500);
@@ -1986,6 +1983,77 @@ public class RuntimeManager {
             return false;
         }
     }
+
+    /**
+     * Runtime 재시작 요청 (설정 변경 후 적용용)
+     *
+     * IDE 주도 아키텍처: Runtime을 중지하고 다시 시작합니다.
+     * 외부 Runtime도 강제 종료합니다.
+     *
+     * @return 재시작 성공 여부
+     */
+    public boolean requestRestart() {
+        String contextId = buildContextId("RESTART", restartCounter.incrementAndGet());
+
+        if (status != RuntimeStatus.RUNNING && !isHealthy()) {
+            logLifecycle(contextId, "Runtime not running, cannot request restart");
+            return false;
+        }
+
+        try {
+            logLifecycle(contextId, "Restarting Runtime (force stop + start)...");
+
+            // 상태 업데이트
+            status = RuntimeStatus.RESTARTING;
+            manuallyStopped = false;
+
+            // 1. Graceful shutdown 시도
+            boolean gracefulRequested = requestGracefulShutdown(contextId);
+            if (gracefulRequested) {
+                logLifecycle(contextId, "Graceful shutdown requested, waiting 3s...");
+                Thread.sleep(3000);
+            }
+
+            // 2. 포트가 아직 사용 중이면 강제 종료
+            if (isPortInUse(runtimePort)) {
+                logLifecycle(contextId, "Port " + runtimePort + " still in use, force killing process...");
+                killProcessUsingPort(runtimePort);
+                Thread.sleep(2000);
+            }
+
+            // 3. 프로세스 참조 초기화
+            runtimeProcess = null;
+            runtimePid = null;
+            isRunning = false;
+            status = RuntimeStatus.STOPPED;
+
+            // 4. 포트가 해제될 때까지 대기 (최대 5초)
+            int waitCount = 0;
+            while (isPortInUse(runtimePort) && waitCount < 10) {
+                logLifecycle(contextId, "Waiting for port " + runtimePort + " to be released...");
+                Thread.sleep(500);
+                waitCount++;
+            }
+
+            if (isPortInUse(runtimePort)) {
+                logLifecycle(contextId, "Port " + runtimePort + " still in use after force kill, restart may fail");
+            }
+
+            // 5. 재시작
+            start();
+
+            logLifecycle(contextId, "Runtime restart completed successfully");
+            return true;
+        } catch (Exception e) {
+            logLifecycle(contextId, "Restart failed: " + e.getMessage());
+            logger.error("Restart failed", e);
+            status = RuntimeStatus.STOPPED;
+            return false;
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger restartCounter =
+        new java.util.concurrent.atomic.AtomicInteger(0);
 
     private boolean waitForExternalProcess(long pid, int timeoutSeconds) {
         long start = System.currentTimeMillis();
@@ -2035,7 +2103,9 @@ public class RuntimeManager {
      */
     public RuntimeStatus getStatus() {
         // Check if process was terminated externally before returning status
-        if (status == RuntimeStatus.RUNNING) {
+        // Only check if we have a process reference (Eclipse-managed process)
+        // External processes (runtimeProcess == null) are checked via health check in StatusLine
+        if (status == RuntimeStatus.RUNNING && runtimeProcess != null) {
             isProcessRunning(); // This will update status to STOPPED if process died
         }
         return status;
@@ -2064,5 +2134,36 @@ public class RuntimeManager {
     public void clearManuallyStopped() {
         manuallyStopped = false;
         logger.debug("Manual stop flag cleared by user request");
+    }
+
+    /**
+     * Health 체크 결과로 상태를 동기화합니다.
+     * StatusLine에서 STOPPED 상태인데 실제로 Runtime이 실행 중인 경우 호출됩니다.
+     * (예: self-restart API로 재시작된 경우)
+     *
+     * @param isHealthy health 체크 결과 (true = Runtime 실행 중)
+     */
+    public void syncStatusFromHealth(boolean isHealthy) {
+        if (isHealthy && (status == RuntimeStatus.STOPPED || status == RuntimeStatus.STARTING || status == RuntimeStatus.RESTARTING)) {
+            logger.info("Detected running Runtime via health check (was {}), syncing to RUNNING", status);
+            status = RuntimeStatus.RUNNING;
+            isRunning = true;
+            // manuallyStopped는 건드리지 않음 - 사용자가 명시적으로 시작/재시작할 때만 해제
+            // 프로세스 참조는 없음 (외부에서 시작된 프로세스 또는 self-restart)
+            runtimeProcess = null;
+            runtimePid = null;
+        }
+    }
+
+    /**
+     * settings.json에서 stable_only 설정 읽기
+     * 기본값: true (stable 버전만)
+     *
+     * @return stable_only 설정값
+     */
+    public boolean isStableOnly() {
+        boolean result = DavisPreferenceUtil.isRuntimeStableOnly();
+        logger.debug("isStableOnly: " + result + " (from Eclipse Preferences)");
+        return result;
     }
 }

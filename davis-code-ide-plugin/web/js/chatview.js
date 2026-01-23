@@ -193,6 +193,172 @@ function hideConnectionCheckingMessage() {
     hideTemporaryStatus();
 }
 
+// Global runtime status cache for version popup
+var currentRuntimeInfo = {
+    status: 'UNKNOWN',
+    provider: null,
+    model: null,
+    error: null
+};
+
+/**
+ * Update runtime status display
+ * Called from Java: ChatContentView.updateRuntimeStatusUI()
+ *
+ * @param {string} status - RUNNING, STOPPED, STARTING, STOPPING, RESTARTING, DEGRADED, INCOMPATIBLE, ERROR, UNKNOWN, NOT_INSTALLED
+ * @param {string} action - install, start, restart, update, settings, none, loading
+ * @param {string|null} provider - LLM provider name (e.g., "openrouter")
+ * @param {string|null} model - LLM model name (e.g., "gpt-4o-mini")
+ * @param {string|null} error - Error message if status is ERROR or DEGRADED
+ */
+function updateRuntimeStatus(status, action, provider, model, error) {
+    // Cache runtime info for version popup
+    currentRuntimeInfo.status = status;
+    currentRuntimeInfo.provider = provider;
+    currentRuntimeInfo.model = model;
+    currentRuntimeInfo.error = error;
+
+    var statusEl = document.getElementById('runtime-status');
+    var infoEl = document.getElementById('runtime-status-info');
+    var btn = document.getElementById('runtime-action-btn');
+
+    if (!statusEl) {
+        console.warn('runtime-status element not found');
+        return;
+    }
+
+    // Status text mapping
+    var statusTexts = {
+        'RUNNING': '연결됨',
+        'STOPPED': '중지됨',
+        'STARTING': '시작 중...',
+        'STOPPING': '종료 중...',
+        'RESTARTING': '리로드 중...',
+        'DEGRADED': '⚠ LLM 설정 필요',
+        'INCOMPATIBLE': '업데이트 필요',
+        'ERROR': '오류',
+        'UNKNOWN': '확인 중...',
+        'NOT_INSTALLED': '미설치'
+    };
+
+    // In-progress states that need spinner
+    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'UNKNOWN'];
+    var isInProgress = inProgressStates.indexOf(status) !== -1;
+
+    // Update status text and class
+    var statusText = statusTexts[status] || status;
+    if (isInProgress) {
+        // Show spinner for in-progress states
+        statusEl.innerHTML = '<span class="status-spinner"></span>' + statusText;
+    } else {
+        statusEl.textContent = '● ' + statusText;
+    }
+    statusEl.className = status.toLowerCase().replace('_', '-');
+
+    // Update info (error message only)
+    if (infoEl) {
+        if (error && (status === 'ERROR' || status === 'DEGRADED')) {
+            var truncatedError = error.length > 25 ? error.substring(0, 25) + '...' : error;
+            infoEl.textContent = truncatedError;
+            infoEl.style.display = 'inline';
+        } else {
+            infoEl.style.display = 'none';
+        }
+    }
+
+    // Update action button
+    if (btn) {
+        updateRuntimeActionButton(btn, action);
+    }
+
+    // Hide any existing connection failed overlay (replaced by status-based UI)
+    hideConnectionFailedOverlay();
+
+    // Enable/disable send button based on runtime status
+    // Only enable when runtime is RUNNING (DEGRADED means LLM not configured, so disable)
+    var canSend = (status === 'RUNNING');
+    setSendButtonEnabled(canSend);
+
+    console.debug('Runtime status updated: ' + status + ', action: ' + action + ', canSend: ' + canSend);
+}
+
+/**
+ * Update action button based on action type
+ */
+function updateRuntimeActionButton(btn, action) {
+    // Reset class
+    btn.className = '';
+
+    switch (action) {
+        case 'install':
+            btn.textContent = '설치';
+            btn.className = 'install';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('install'); };
+            break;
+        case 'start':
+            btn.textContent = '시작';
+            btn.className = 'start';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('start'); };
+            break;
+        case 'restart':
+            btn.textContent = '리로드';
+            btn.className = 'restart';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('restart'); };
+            break;
+        case 'update':
+            btn.textContent = '업데이트';
+            btn.className = 'update';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('update'); };
+            break;
+        case 'settings':
+            btn.textContent = '설정';
+            btn.className = 'settings';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('settings'); };
+            break;
+        case 'loading':
+        case 'none':
+        default:
+            btn.style.display = 'none';
+            break;
+    }
+}
+
+/**
+ * Called when user clicks action button
+ * Calls Java function via BrowserFunction or handles locally
+ */
+function runtimeActionClicked(action) {
+    console.info('Runtime action clicked: ' + action);
+
+    // Settings action opens Eclipse Preferences page
+    if (action === 'settings') {
+        if (typeof davisOpenRuntimePreferences === 'function') {
+            davisOpenRuntimePreferences();
+        } else {
+            console.warn('davisOpenRuntimePreferences not available, falling back to settings popup');
+            showSettingsPopup();
+        }
+        return;
+    }
+
+    // Other actions go to Java
+    if (typeof davisRuntimeAction === 'function') {
+        davisRuntimeAction(action);
+    } else {
+        console.warn('davisRuntimeAction function not available');
+    }
+}
+
 function showConnectionFailedOverlay(message) {
     var content = document.getElementById('content');
 
@@ -1462,25 +1628,25 @@ function escapeHtml(text) {
 }
 
 // Thinking status control functions
-var baseConnectionStatus = '';
+var baseRuntimeStatus = '';
 
 function showThinkingStatus() {
-    var connectionStatus = document.getElementById('connection-status');
-    if (connectionStatus) {
+    var runtimeStatus = document.getElementById('runtime-status');
+    if (runtimeStatus) {
         // Store base status if not already stored
-        if (!baseConnectionStatus) {
-            baseConnectionStatus = connectionStatus.textContent;
+        if (!baseRuntimeStatus) {
+            baseRuntimeStatus = runtimeStatus.textContent;
         }
-        // Add thinking indicator to connection status
-        connectionStatus.textContent = baseConnectionStatus + ' 🤔 생각중...';
+        // Add thinking indicator to runtime status
+        runtimeStatus.textContent = baseRuntimeStatus + ' 🤔 생각중...';
     }
 }
 
 function hideThinkingStatus() {
-    var connectionStatus = document.getElementById('connection-status');
-    if (connectionStatus && baseConnectionStatus) {
-        // Restore base connection status
-        connectionStatus.textContent = baseConnectionStatus;
+    var runtimeStatus = document.getElementById('runtime-status');
+    if (runtimeStatus && baseRuntimeStatus) {
+        // Restore base runtime status
+        runtimeStatus.textContent = baseRuntimeStatus;
     }
 }
 
@@ -1522,11 +1688,15 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
-    // Add event listener for settings button
+    // Add event listener for settings button (opens Eclipse DAVIS Code main Preferences)
     var settingsBtn = document.getElementById('settings-btn');
     if (settingsBtn) {
         settingsBtn.onclick = function() {
-            davisOpenSettings();
+            if (typeof davisOpenPreferences === 'function') {
+                davisOpenPreferences();
+            } else {
+                console.warn('davisOpenPreferences not available');
+            }
         };
     }
 
@@ -3333,7 +3503,23 @@ var updateBannerDismissed = false;
 function showVersionPopup() {
     var overlay = document.getElementById('versionOverlay');
     if (overlay) {
+        // IE11 호환: position 스타일을 명시적으로 설정
+        overlay.style.position = 'fixed';
+        overlay.style.top = '0';
+        overlay.style.left = '0';
+        overlay.style.width = '100%';
+        overlay.style.height = '100%';
+        overlay.style.zIndex = '1000';
         overlay.style.display = 'block';
+
+        // version-popup 스타일도 명시적으로 설정
+        var popup = overlay.querySelector('.version-popup');
+        if (popup) {
+            popup.style.position = 'absolute';
+            popup.style.top = '70px';
+            popup.style.right = '20px';
+        }
+
         fetchVersionInfo();
     }
 }
@@ -3349,16 +3535,143 @@ function closeVersionPopup() {
 }
 
 /**
+ * Open Runtime Preferences from version popup
+ * Closes version popup first, then opens Eclipse Preferences page
+ */
+function openSettingsFromVersionPopup() {
+    closeVersionPopup();
+    // Open Eclipse Preferences instead of JavaScript settings popup
+    if (typeof davisOpenRuntimePreferences === 'function') {
+        davisOpenRuntimePreferences();
+    } else {
+        console.warn('davisOpenRuntimePreferences not available, falling back to settings popup');
+        showSettingsPopup();
+    }
+}
+
+/**
+ * Show the settings popup
+ */
+function showSettingsPopup() {
+    var overlay = document.getElementById('settingsOverlay');
+    if (overlay) {
+        overlay.style.display = 'flex';
+        loadSettingsToPopup();
+    }
+}
+
+/**
+ * Close the settings popup
+ */
+function closeSettingsPopup() {
+    var overlay = document.getElementById('settingsOverlay');
+    if (overlay) {
+        overlay.style.display = 'none';
+    }
+}
+
+/**
+ * Load settings from file and populate popup fields
+ */
+function loadSettingsToPopup() {
+    // Java BrowserFunction 호출하여 settings.json 로드
+    if (typeof davisLoadSettings === 'function') {
+        var settingsJson = davisLoadSettings();
+        try {
+            var settings = JSON.parse(settingsJson || '{}');
+
+            var serverUrlInput = document.getElementById('settings-server-url');
+            var apiKeyInput = document.getElementById('settings-api-key');
+            var stableOnlyCheckbox = document.getElementById('settings-stable-only');
+
+            if (serverUrlInput) {
+                serverUrlInput.value = settings.admin_api_url || '';
+            }
+            if (apiKeyInput) {
+                apiKeyInput.value = settings.openrouter_api_key || '';
+            }
+            if (stableOnlyCheckbox) {
+                // stable_only 기본값은 true (체크됨)
+                stableOnlyCheckbox.checked = settings.stable_only !== false;
+            }
+        } catch (e) {
+            console.error('Failed to parse settings:', e);
+        }
+    } else {
+        console.warn('davisLoadSettings function not available');
+    }
+}
+
+/**
+ * Save settings from popup to file
+ */
+function saveSettings() {
+    var serverUrlInput = document.getElementById('settings-server-url');
+    var apiKeyInput = document.getElementById('settings-api-key');
+    var stableOnlyCheckbox = document.getElementById('settings-stable-only');
+
+    var serverUrl = serverUrlInput ? serverUrlInput.value.trim() : '';
+    var apiKey = apiKeyInput ? apiKeyInput.value.trim() : '';
+    var stableOnly = stableOnlyCheckbox ? stableOnlyCheckbox.checked : true;
+
+    // Validate server URL
+    if (serverUrl && !serverUrl.match(/^https?:\/\//)) {
+        alert('서버 주소는 http:// 또는 https://로 시작해야 합니다.');
+        serverUrlInput.focus();
+        return;
+    }
+
+    // Build settings object
+    var settings = {};
+    if (serverUrl) {
+        // Ensure URL ends with /api/ (IE11 호환: endsWith() 대신 slice() 사용)
+        if (serverUrl.slice(-1) !== '/') {
+            serverUrl += '/';
+        }
+        if (serverUrl.slice(-4) !== 'api/') {
+            serverUrl += 'api/';
+        }
+        settings.admin_api_url = serverUrl;
+    }
+    if (apiKey) {
+        settings.openrouter_api_key = apiKey;
+    }
+    settings.stable_only = stableOnly;
+
+    // Java BrowserFunction 호출하여 settings.json 저장
+    if (typeof davisSaveSettings === 'function') {
+        var result = davisSaveSettings(JSON.stringify(settings));
+        if (result === 'success') {
+            closeSettingsPopup();
+            console.info('Settings saved successfully');
+        } else {
+            alert('설정 저장 실패: ' + result);
+        }
+    } else {
+        console.warn('davisSaveSettings function not available');
+        alert('설정 저장 기능을 사용할 수 없습니다.');
+    }
+}
+
+/**
  * Fetch version info from Runtime API
  */
 function fetchVersionInfo() {
     var content = document.getElementById('versionContent');
     if (!content) return;
 
+    // Check if Runtime is not in a state where we can fetch version info
+    var status = currentRuntimeInfo.status;
+    if (status !== 'RUNNING' && status !== 'DEGRADED') {
+        console.info('[Version] Runtime not running (status: ' + status + '), showing status only');
+        renderVersionInfoWithoutApi();
+        return;
+    }
+
     // Show loading state
     content.innerHTML = '<div class="version-loading">' +
         '<span class="loading-spinner"></span>' +
-        '<span>버전 정보 로딩 중...</span>' +
+        '<span>정보 로딩 중...</span>' +
         '</div>';
 
     // Get runtime URL from Eclipse
@@ -3415,7 +3728,12 @@ function fetchVersionInfo() {
     };
 
     xhr.onerror = function() {
-        showVersionError('네트워크 오류가 발생했습니다');
+        // Check current status - might have changed during request
+        if (currentRuntimeInfo.status !== 'RUNNING' && currentRuntimeInfo.status !== 'DEGRADED') {
+            renderVersionInfoWithoutApi();
+        } else {
+            showVersionError('네트워크 오류가 발생했습니다');
+        }
     };
 
     xhr.ontimeout = function() {
@@ -3429,8 +3747,20 @@ function fetchVersionInfo() {
  * Fetch update check info from Runtime API
  */
 function fetchUpdateCheckInfo(runtimeUrl) {
+    // Eclipse Preferences에서 stable_only 값 가져오기
+    var stableOnly = true;
+    if (typeof davisGetRuntimePreferences === 'function') {
+        try {
+            var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
+            stableOnly = prefs.stable_only !== false;
+        } catch (e) {
+            console.warn('Failed to load stable_only setting from preferences:', e);
+        }
+    }
+
     var xhr = new XMLHttpRequest();
-    xhr.open('GET', runtimeUrl + '/updates/check', true);
+    var url = runtimeUrl + '/updates/check?stable_only=' + stableOnly;
+    xhr.open('GET', url, true);
     xhr.timeout = 15000;
 
     xhr.onreadystatechange = function() {
@@ -3464,58 +3794,66 @@ function renderVersionInfo(data) {
 
     var html = '';
 
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var rowStyle = 'display: table; width: 100%; padding: 6px 0;';
+    var labelStyle = 'display: table-cell; font-size: 12px; color: #a0aec0; width: 40%;';
+    var valueStyle = 'display: table-cell; font-size: 12px; color: #e2e8f0; font-weight: 500; text-align: right;';
+    var versionValueStyle = valueStyle + ' font-family: monospace; font-size: 13px; color: #68d391;';
+
+    // Runtime status section
+    html += '<div class="version-info-section" style="' + sectionStyle + '">';
+    html += '<div class="version-section-title" style="' + titleStyle + '">Runtime 상태</div>';
+    html += '<div class="version-row" style="' + rowStyle + '">';
+    html += '<span class="version-label" style="' + labelStyle + '">상태</span>';
+    html += '<span class="version-value" style="' + valueStyle + '">' + getRuntimeStatusLabel(currentRuntimeInfo.status) + '</span>';
+    html += '</div>';
+
+    if (currentRuntimeInfo.provider) {
+        html += '<div class="version-row" style="' + rowStyle + '">';
+        html += '<span class="version-label" style="' + labelStyle + '">LLM Provider</span>';
+        html += '<span class="version-value" style="' + valueStyle + '">' + escapeHtml(currentRuntimeInfo.provider) + '</span>';
+        html += '</div>';
+    }
+
+    if (currentRuntimeInfo.model) {
+        html += '<div class="version-row" style="' + rowStyle + '">';
+        html += '<span class="version-label" style="' + labelStyle + '">LLM Model</span>';
+        html += '<span class="version-value" style="' + valueStyle + '">' + escapeHtml(currentRuntimeInfo.model) + '</span>';
+        html += '</div>';
+    }
+
+    if (currentRuntimeInfo.error && (currentRuntimeInfo.status === 'ERROR' || currentRuntimeInfo.status === 'DEGRADED')) {
+        html += '<div class="version-row" style="' + rowStyle + '">';
+        html += '<span class="version-label" style="' + labelStyle + '">오류</span>';
+        html += '<span class="version-value" style="' + valueStyle + ' color: #f56565;">' + escapeHtml(currentRuntimeInfo.error) + '</span>';
+        html += '</div>';
+    }
+
+    // Settings button
+    html += '<div class="version-row" style="margin-top: 10px;">';
+    html += '<button class="version-settings-btn" onclick="openSettingsFromVersionPopup()" style="padding: 6px 12px; font-size: 12px; background: rgba(99, 102, 241, 0.2); border: 1px solid rgba(99, 102, 241, 0.4); border-radius: 4px; color: #a5b4fc; cursor: pointer; width: 100%;">⚙ Runtime 설정</button>';
+    html += '</div>';
+    html += '</div>';
+
     // Current version section
-    html += '<div class="version-info-section">';
-    html += '<div class="version-section-title">현재 버전</div>';
-    html += '<div class="version-row">';
-    html += '<span class="version-label">버전</span>';
-    html += '<span class="version-value version-number">' + escapeHtml(data.version || 'Unknown') + '</span>';
+    html += '<div class="version-info-section" style="' + sectionStyle + '">';
+    html += '<div class="version-section-title" style="' + titleStyle + '">Runtime 버전</div>';
+    html += '<div class="version-row" style="' + rowStyle + '">';
+    html += '<span class="version-label" style="' + labelStyle + '">버전</span>';
+    html += '<span class="version-value version-number" style="' + versionValueStyle + '">' + escapeHtml(data.version || 'Unknown') + '</span>';
     html += '</div>';
 
-    if (data.build_date) {
-        html += '<div class="version-row">';
-        html += '<span class="version-label">빌드 날짜</span>';
-        html += '<span class="version-value">' + formatDate(data.build_date) + '</span>';
+    // Parse build date from version string (e.g., 2.1.0.202601210942 -> 2026-01-21 09:42)
+    var buildDate = parseBuildDateFromVersion(data.version);
+    if (buildDate) {
+        html += '<div class="version-row" style="' + rowStyle + '">';
+        html += '<span class="version-label" style="' + labelStyle + '">빌드 날짜</span>';
+        html += '<span class="version-value" style="' + valueStyle + '">' + buildDate + '</span>';
         html += '</div>';
     }
-
-    if (data.platform) {
-        html += '<div class="version-row">';
-        html += '<span class="version-label">플랫폼</span>';
-        html += '<span class="version-value">' + escapeHtml(data.platform) + '</span>';
-        html += '</div>';
-    }
-
-    html += '<div class="version-row">';
-    html += '<span class="version-label">설치 유형</span>';
-    html += '<span class="version-value">' + getInstallationTypeLabel(data.installation_type) + '</span>';
     html += '</div>';
-    html += '</div>';
-
-    // Update settings section
-    if (data.update) {
-        html += '<div class="version-info-section">';
-        html += '<div class="version-section-title">업데이트 설정</div>';
-        html += '<div class="version-row">';
-        html += '<span class="version-label">자동 업데이트</span>';
-        html += '<span class="version-value">' + (data.update.enabled ? '활성화' : '비활성화') + '</span>';
-        html += '</div>';
-
-        if (data.update.mode) {
-            html += '<div class="version-row">';
-            html += '<span class="version-label">업데이트 모드</span>';
-            html += '<span class="version-value">' + getUpdateModeLabel(data.update.mode) + '</span>';
-            html += '</div>';
-        }
-
-        if (data.update.disabled_reason) {
-            html += '<div class="version-row">';
-            html += '<span class="version-label">비활성화 이유</span>';
-            html += '<span class="version-value" style="color: #fbbf24;">' + escapeHtml(data.update.disabled_reason) + '</span>';
-            html += '</div>';
-        }
-        html += '</div>';
-    }
 
     // Update section placeholder (will be filled by fetchUpdateCheckInfo)
     html += '<div id="updateSection"></div>';
@@ -3538,12 +3876,19 @@ function renderUpdateSection(data) {
     var container = document.getElementById('updateSection');
     if (!container) return;
 
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var rowStyle = 'display: table; width: 100%; padding: 6px 0;';
+    var labelStyle = 'display: table-cell; font-size: 12px; color: #a0aec0; width: 40%;';
+    var valueStyle = 'display: table-cell; font-size: 12px; color: #e2e8f0; font-weight: 500; text-align: right;';
+
     if (!data.update_available) {
-        container.innerHTML = '<div class="version-info-section">' +
-            '<div class="version-section-title">업데이트 상태</div>' +
-            '<div class="version-row">' +
-            '<span class="version-label">상태</span>' +
-            '<span class="version-value" style="color: #68d391;">최신 버전입니다</span>' +
+        container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+            '<div class="version-section-title" style="' + titleStyle + '">업데이트 상태</div>' +
+            '<div class="version-row" style="' + rowStyle + '">' +
+            '<span class="version-label" style="' + labelStyle + '">상태</span>' +
+            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">최신 버전입니다</span>' +
             '</div>' +
             '</div>';
         return;
@@ -3551,15 +3896,17 @@ function renderUpdateSection(data) {
 
     var latest = data.latest || {};
     var isCritical = latest.is_critical || false;
-    var criticalClass = isCritical ? ' critical' : '';
+    var bgColor = isCritical ? 'rgba(245, 101, 101, 0.1)' : 'rgba(251, 191, 36, 0.1)';
+    var borderColor = isCritical ? 'rgba(245, 101, 101, 0.3)' : 'rgba(251, 191, 36, 0.3)';
+    var titleColor = isCritical ? '#f56565' : '#fbbf24';
 
-    var html = '<div class="update-section' + criticalClass + '">';
-    html += '<div class="update-section-header">';
-    html += '<span class="update-section-icon">' + (isCritical ? '⚠️' : '🆕') + '</span>';
-    html += '<span class="update-section-title">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
+    var html = '<div class="update-section" style="background: ' + bgColor + '; border: 1px solid ' + borderColor + '; border-radius: 8px; padding: 12px; margin-top: 12px;">';
+    html += '<div class="update-section-header" style="margin-bottom: 8px;">';
+    html += '<span class="update-section-icon" style="font-size: 16px; margin-right: 8px;">' + (isCritical ? '⚠️' : '🆕') + '</span>';
+    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
     html += '</div>';
 
-    html += '<div class="update-section-version">';
+    html += '<div class="update-section-version" style="font-size: 12px; color: #e2e8f0; margin-bottom: 8px;">';
     html += '<strong>' + escapeHtml(latest.version || 'Unknown') + '</strong>';
     if (latest.release_date) {
         html += ' <span style="color: #718096;">(' + formatDate(latest.release_date) + ')</span>';
@@ -3567,16 +3914,91 @@ function renderUpdateSection(data) {
     html += '</div>';
 
     if (latest.release_notes) {
-        html += '<div class="update-section-notes">' + escapeHtml(latest.release_notes) + '</div>';
+        html += '<div class="update-section-notes" style="font-size: 11px; color: #a0aec0; line-height: 1.5; max-height: 60px; overflow-y: auto; margin-bottom: 10px;">' + escapeHtml(latest.release_notes) + '</div>';
     }
 
-    html += '<div class="update-actions">';
-    html += '<button class="update-action-btn secondary" onclick="dismissUpdateBanner(true)">나중에</button>';
-    html += '<button class="update-action-btn primary" onclick="openUpdatePage()">업데이트</button>';
+    html += '<div class="update-actions" style="margin-top: 10px;">';
+    html += '<button class="update-action-btn secondary" onclick="dismissUpdateBanner(true)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500; margin-right: 8px;">나중에</button>';
+    html += '<button class="update-action-btn primary" onclick="startDownload(event)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: none; background: #fbbf24; color: #1a202c; font-weight: 500;">다운로드</button>';
     html += '</div>';
     html += '</div>';
 
     container.innerHTML = html;
+}
+
+/**
+ * Render version info without API call (when Runtime is not running)
+ */
+function renderVersionInfoWithoutApi() {
+    var content = document.getElementById('versionContent');
+    if (!content) return;
+
+    var html = '';
+
+    // Runtime status section
+    html += '<div class="version-info-section">';
+    html += '<div class="version-section-title">Runtime 상태</div>';
+    html += '<div class="version-row">';
+    html += '<span class="version-label">상태</span>';
+    html += '<span class="version-value">' + getRuntimeStatusLabel(currentRuntimeInfo.status) + '</span>';
+    html += '</div>';
+
+    if (currentRuntimeInfo.error) {
+        html += '<div class="version-row">';
+        html += '<span class="version-label">오류</span>';
+        html += '<span class="version-value" style="color: #f56565;">' + escapeHtml(currentRuntimeInfo.error) + '</span>';
+        html += '</div>';
+    }
+
+    // Settings button
+    html += '<div class="version-row" style="margin-top: 10px;">';
+    html += '<button class="version-settings-btn" onclick="openSettingsFromVersionPopup()">⚙ Runtime 설정</button>';
+    html += '</div>';
+    html += '</div>';
+
+    // Message based on status
+    html += '<div class="version-info-section">';
+    html += '<div class="version-section-title">Runtime 버전</div>';
+
+    var statusMessage = '';
+    switch (currentRuntimeInfo.status) {
+        case 'STARTING':
+            statusMessage = 'Runtime이 시작 중입니다. 잠시 후 다시 확인해주세요.';
+            break;
+        case 'RESTARTING':
+            statusMessage = 'Runtime이 리로드 중입니다. 잠시 후 다시 확인해주세요.';
+            break;
+        case 'STOPPING':
+            statusMessage = 'Runtime이 종료 중입니다.';
+            break;
+        case 'STOPPED':
+            statusMessage = 'Runtime이 중지된 상태입니다. 시작 후 확인할 수 있습니다.';
+            break;
+        case 'NOT_INSTALLED':
+            statusMessage = 'Runtime이 설치되지 않았습니다.';
+            break;
+        case 'ERROR':
+            statusMessage = 'Runtime에 오류가 발생했습니다.';
+            break;
+        default:
+            statusMessage = 'Runtime 상태를 확인할 수 없습니다.';
+    }
+
+    html += '<div class="version-row">';
+    html += '<span class="version-value" style="color: #a0aec0;">' + statusMessage + '</span>';
+    html += '</div>';
+
+    // Show cached version if available
+    if (cachedVersionInfo && cachedVersionInfo.version) {
+        html += '<div class="version-row" style="margin-top: 8px;">';
+        html += '<span class="version-label">마지막 확인 버전</span>';
+        html += '<span class="version-value version-number">' + escapeHtml(cachedVersionInfo.version) + '</span>';
+        html += '</div>';
+    }
+
+    html += '</div>';
+
+    content.innerHTML = html;
 }
 
 /**
@@ -3586,10 +4008,11 @@ function showVersionError(message) {
     var content = document.getElementById('versionContent');
     if (!content) return;
 
-    content.innerHTML = '<div class="version-error">' +
-        '<div class="version-error-icon">⚠️</div>' +
-        '<div class="version-error-message">' + escapeHtml(message) + '</div>' +
-        '<button class="version-retry-btn" onclick="fetchVersionInfo()">다시 시도</button>' +
+    // IE11 호환: 인라인 스타일 사용
+    content.innerHTML = '<div class="version-error" style="padding: 20px; text-align: center; color: #f56565;">' +
+        '<div class="version-error-icon" style="font-size: 32px; margin-bottom: 10px;">⚠️</div>' +
+        '<div class="version-error-message" style="font-size: 13px; margin-bottom: 15px;">' + escapeHtml(message) + '</div>' +
+        '<button class="version-retry-btn" onclick="fetchVersionInfo()" style="background: #4a5568; border: 1px solid #718096; border-radius: 6px; color: #e2e8f0; cursor: pointer; padding: 8px 16px; font-size: 12px;">다시 시도</button>' +
         '</div>';
 }
 
@@ -3605,13 +4028,25 @@ function showUpdateBanner(data) {
 
     if (isCritical) {
         banner.className = 'update-banner critical';
+        banner.style.background = 'rgba(245, 101, 101, 0.15)';
+        banner.style.borderColor = 'rgba(245, 101, 101, 0.3)';
     } else {
         banner.className = 'update-banner';
+        banner.style.background = 'rgba(251, 191, 36, 0.15)';
+        banner.style.borderColor = 'rgba(251, 191, 36, 0.3)';
     }
+
+    // IE11 호환: position 스타일 명시적으로 설정
+    banner.style.position = 'fixed';
+    banner.style.top = '44px';
+    banner.style.left = '0';
+    banner.style.right = '0';
+    banner.style.zIndex = '999';
 
     var textEl = banner.querySelector('.update-text');
     if (textEl) {
         textEl.textContent = '새 버전 ' + (latest.version || '') + ' 이(가) 있습니다!';
+        textEl.style.color = isCritical ? '#f56565' : '#fbbf24';
     }
 
     banner.style.display = 'block';
@@ -3785,6 +4220,40 @@ function formatDate(dateStr) {
     }
 }
 
+/**
+ * Parse build date from version string and convert UTC to KST
+ * Version format: X.Y.Z.YYYYMMDDHHMM (e.g., 2.1.0.202601210942)
+ * Timestamp is in UTC, returns KST formatted date string (e.g., 2026-01-21 18:42)
+ */
+function parseBuildDateFromVersion(version) {
+    if (!version) return '';
+    // Extract timestamp from version (last part after the last dot)
+    var parts = version.split('.');
+    if (parts.length < 4) return '';
+
+    var timestamp = parts[parts.length - 1];
+    // Timestamp format: YYYYMMDDHHMM (12 digits)
+    if (timestamp.length !== 12) return '';
+
+    var year = parseInt(timestamp.substring(0, 4), 10);
+    var month = parseInt(timestamp.substring(4, 6), 10) - 1; // JS months are 0-indexed
+    var day = parseInt(timestamp.substring(6, 8), 10);
+    var hour = parseInt(timestamp.substring(8, 10), 10);
+    var minute = parseInt(timestamp.substring(10, 12), 10);
+
+    // Create UTC date and add 9 hours for KST
+    var utcDate = new Date(Date.UTC(year, month, day, hour, minute));
+    var kstDate = new Date(utcDate.getTime() + (9 * 60 * 60 * 1000));
+
+    var kstYear = kstDate.getUTCFullYear();
+    var kstMonth = ('0' + (kstDate.getUTCMonth() + 1)).slice(-2);
+    var kstDay = ('0' + kstDate.getUTCDate()).slice(-2);
+    var kstHour = ('0' + kstDate.getUTCHours()).slice(-2);
+    var kstMinute = ('0' + kstDate.getUTCMinutes()).slice(-2);
+
+    return kstYear + '-' + kstMonth + '-' + kstDay + ' ' + kstHour + ':' + kstMinute;
+}
+
 function getInstallationTypeLabel(type) {
     var labels = {
         'auto': '자동 업데이트',
@@ -3792,6 +4261,22 @@ function getInstallationTypeLabel(type) {
         'unknown': '알 수 없음'
     };
     return labels[type] || type || '알 수 없음';
+}
+
+function getRuntimeStatusLabel(status) {
+    var labels = {
+        'RUNNING': '● 연결됨',
+        'STOPPED': '○ 중지됨',
+        'STARTING': '◐ 시작 중...',
+        'STOPPING': '◑ 종료 중...',
+        'RESTARTING': '↻ 리로드 중...',
+        'DEGRADED': '⚠ LLM 설정 필요',
+        'INCOMPATIBLE': '⬆ 업데이트 필요',
+        'ERROR': '✕ 오류',
+        'UNKNOWN': '? 확인 중...',
+        'NOT_INSTALLED': '○ 미설치'
+    };
+    return labels[status] || status || '알 수 없음';
 }
 
 function getUpdateModeLabel(mode) {
@@ -3817,9 +4302,25 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Auto-check for updates after page load (with delay)
+    // Check Eclipse Preferences first to see if auto update check is enabled
     setTimeout(function() {
-        checkForUpdatesInBackground();
-    }, 3000); // 3초 후 백그라운드 업데이트 체크
+        var autoUpdateEnabled = true;
+        if (typeof davisGetRuntimePreferences === 'function') {
+            try {
+                var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
+                autoUpdateEnabled = prefs.auto_update_check !== false;
+                console.info('[Version] Auto update check setting: ' + autoUpdateEnabled);
+            } catch (e) {
+                console.warn('[Version] Failed to get runtime preferences:', e);
+            }
+        }
+
+        if (autoUpdateEnabled) {
+            checkForUpdatesInBackground();
+        } else {
+            console.info('[Version] Auto update check is disabled in preferences, skipping');
+        }
+    }, 3000); // 3초 후 설정 확인 및 백그라운드 업데이트 체크
 });
 
 /**
@@ -3841,8 +4342,20 @@ function checkForUpdatesInBackground() {
         runtimeUrl = 'http://localhost:8000';
     }
 
+    // Get stable_only setting from Eclipse Preferences
+    var stableOnly = true;
+    if (typeof davisGetRuntimePreferences === 'function') {
+        try {
+            var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
+            stableOnly = prefs.stable_only !== false;
+            console.info('[Version] stable_only setting: ' + stableOnly);
+        } catch (e) {
+            console.warn('[Version] Failed to get stable_only setting:', e);
+        }
+    }
+
     var xhr = new XMLHttpRequest();
-    xhr.open('GET', runtimeUrl + '/updates/check', true);
+    xhr.open('GET', runtimeUrl + '/updates/check?stable_only=' + stableOnly, true);
     xhr.timeout = 10000;
 
     xhr.onreadystatechange = function() {
@@ -3866,4 +4379,791 @@ function checkForUpdatesInBackground() {
     };
 
     xhr.send();
+}
+
+// =============================================================================
+// Download Progress Functions
+// =============================================================================
+
+var downloadInProgress = false;
+var currentDownloadVersion = null;
+
+/**
+ * Start downloading the update
+ * IDE 주도 업데이트 아키텍처: Java UpdateManager를 통해 다운로드/설치 수행
+ */
+function startDownload(event) {
+    // 이벤트 버블링 방지 (IE 호환)
+    var e = event || window.event;
+    if (e && e.stopPropagation) {
+        e.stopPropagation();
+    }
+
+    console.info('[Download] startDownload() called - delegating to Java UpdateManager');
+
+    // IDE 주도 업데이트: Java의 UpdateManager를 통해 다운로드/설치 수행
+    if (typeof davisStartUpdate === 'function') {
+        console.info('[Download] Calling davisStartUpdate()');
+        davisStartUpdate();
+        // 배너 닫기
+        closeVersionPopup();
+    } else {
+        console.warn('[Download] davisStartUpdate not available, fallback to preferences');
+        openUpdatePage();
+    }
+}
+
+/**
+ * Cancel the download
+ */
+function cancelDownload() {
+    if (!downloadInProgress) {
+        console.warn('[Download] No download in progress');
+        return;
+    }
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Download] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    console.info('[Download] Cancelling download...');
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', runtimeUrl + '/updates/cancel', true);
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4 && xhr.status === 200) {
+            console.info('[Download] Download cancel requested');
+        }
+    };
+
+    xhr.send();
+}
+
+/**
+ * Handle download progress WebSocket message
+ * Called from Eclipse when download_progress received
+ */
+function handleDownloadProgress(data) {
+    if (!data || !data.data) return;
+
+    var progress = data.data;
+    console.info('[Download] Progress: ' + progress.status + ' ' + progress.progress_percent + '%');
+
+    // Update UI based on status
+    switch (progress.status) {
+        case 'downloading':
+            downloadInProgress = true;
+            updateDownloadProgressUI(progress);
+            break;
+        case 'verifying':
+            updateDownloadStatusText('체크섬 검증 중...');
+            break;
+        case 'completed':
+            downloadInProgress = false;
+            showDownloadComplete(progress);
+            break;
+        case 'failed':
+            downloadInProgress = false;
+            showDownloadError(progress.error || '다운로드 실패');
+            break;
+        case 'cancelled':
+            downloadInProgress = false;
+            hideDownloadProgressUI();
+            break;
+    }
+}
+
+var downloadStatusPollInterval = null;
+
+/**
+ * Show download progress UI in update section
+ */
+function showDownloadProgressUI(version) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">다운로드 중</div>' +
+        '<div class="download-progress-container" style="padding: 16px 0;">' +
+        '<div class="download-version" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 12px;">버전 ' + (version || '') + '</div>' +
+        '<div class="download-progress-bar-wrapper" style="width: 100%; height: 8px; background: #2d3748; border-radius: 4px; overflow: hidden; margin-bottom: 8px;">' +
+        '<div class="download-progress-bar" id="downloadProgressBar" style="width: 0%; height: 100%; background: #3182ce; border-radius: 4px;"></div>' +
+        '</div>' +
+        '<div class="download-progress-info" style="font-size: 12px; color: #a0aec0;">' +
+        '<span id="downloadProgressText" style="font-weight: 500; color: #63b3ed;">0%</span>' +
+        '<span id="downloadSpeedText" style="color: #718096; margin-left: 10px;"></span>' +
+        '</div>' +
+        '<div class="download-eta" id="downloadEta" style="font-size: 11px; color: #718096; margin-top: 4px; text-align: right;"></div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px;">' +
+        '<button class="version-btn secondary" onclick="cancelDownload()" style="' + btnSecondaryStyle + '">취소</button>' +
+        '</div>' +
+        '</div>';
+
+    // Start polling for download status
+    startDownloadStatusPolling();
+}
+
+/**
+ * Poll download status from server
+ */
+function startDownloadStatusPolling() {
+    if (downloadStatusPollInterval) {
+        clearInterval(downloadStatusPollInterval);
+    }
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {}
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    // Poll every 500ms
+    downloadStatusPollInterval = setInterval(function() {
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', runtimeUrl + '/updates/status', true);
+        xhr.timeout = 5000;
+
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === 4 && xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    handleDownloadStatusPoll(data);
+                } catch (e) {
+                    console.error('[Download] Poll parse error:', e);
+                }
+            }
+        };
+
+        xhr.send();
+    }, 500);
+
+    console.info('[Download] Status polling started');
+}
+
+/**
+ * Handle polled download status
+ */
+function handleDownloadStatusPoll(data) {
+    if (!data) return;
+
+    switch (data.status) {
+        case 'downloading':
+            updateDownloadProgressUI(data);
+            break;
+        case 'completed':
+            stopDownloadStatusPolling();
+            downloadInProgress = false;
+            showDownloadComplete(data);
+            break;
+        case 'failed':
+            stopDownloadStatusPolling();
+            downloadInProgress = false;
+            showDownloadError(data.error || '다운로드 실패');
+            break;
+        case 'idle':
+            // Still waiting to start
+            break;
+    }
+}
+
+/**
+ * Stop polling download status
+ */
+function stopDownloadStatusPolling() {
+    if (downloadStatusPollInterval) {
+        clearInterval(downloadStatusPollInterval);
+        downloadStatusPollInterval = null;
+        console.info('[Download] Status polling stopped');
+    }
+}
+
+/**
+ * Update download progress UI
+ */
+function updateDownloadProgressUI(progress) {
+    var progressBar = document.getElementById('downloadProgressBar');
+    var progressText = document.getElementById('downloadProgressText');
+    var speedText = document.getElementById('downloadSpeedText');
+    var etaText = document.getElementById('downloadEta');
+
+    if (progressBar) {
+        progressBar.style.width = progress.progress_percent + '%';
+    }
+
+    if (progressText) {
+        progressText.textContent = Math.round(progress.progress_percent) + '%';
+    }
+
+    if (speedText && progress.download_speed_bps > 0) {
+        speedText.textContent = formatSpeed(progress.download_speed_bps);
+    }
+
+    if (etaText && progress.eta_seconds !== null && progress.eta_seconds !== undefined) {
+        etaText.textContent = '남은 시간: ' + formatEta(progress.eta_seconds);
+    }
+}
+
+/**
+ * Update download status text
+ */
+function updateDownloadStatusText(text) {
+    var progressText = document.getElementById('downloadProgressText');
+    if (progressText) {
+        progressText.textContent = text;
+    }
+}
+
+/**
+ * Show download complete UI with install button
+ */
+function showDownloadComplete(progress) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    currentDownloadVersion = progress.version;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500; margin-right: 8px;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">다운로드 완료</div>' +
+        '<div class="download-complete-container" style="text-align: center; padding: 16px 12px;">' +
+        '<div class="download-complete-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #48bb78; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✓</div>' +
+        '<div class="download-complete-text" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 8px;">버전 ' + (progress.version || '') + ' 다운로드 완료</div>' +
+        '<div class="download-complete-hint" style="font-size: 12px; color: #718096;">설치 버튼을 클릭하여 업데이트를 적용하세요.</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">나중에</button>' +
+        '<button class="version-btn primary" onclick="startInstall(event)" style="' + btnPrimaryStyle + '">설치</button>' +
+        '</div>' +
+        '</div>';
+
+    // Hide update banner
+    dismissUpdateBanner(false);
+}
+
+/**
+ * Show download error
+ */
+function showDownloadError(message) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500; margin-right: 8px;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">다운로드 오류</div>' +
+        '<div class="download-error-container" style="text-align: center; padding: 24px 16px;">' +
+        '<div class="download-error-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #f56565; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✕</div>' +
+        '<div class="download-error-text" style="font-size: 14px; color: #fc8181; margin-bottom: 8px;">' + escapeHtml(message) + '</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn primary" onclick="startDownload(event)" style="' + btnPrimaryStyle + '">다시 시도</button>' +
+        '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">닫기</button>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Hide download progress UI
+ */
+function hideDownloadProgressUI() {
+    // Re-render update section with original state
+    if (pendingUpdate) {
+        renderUpdateSection(pendingUpdate);
+    }
+}
+
+/**
+ * Format download speed
+ */
+function formatSpeed(bytesPerSecond) {
+    if (bytesPerSecond < 1024) {
+        return bytesPerSecond + ' B/s';
+    } else if (bytesPerSecond < 1024 * 1024) {
+        return (bytesPerSecond / 1024).toFixed(1) + ' KB/s';
+    } else {
+        return (bytesPerSecond / (1024 * 1024)).toFixed(1) + ' MB/s';
+    }
+}
+
+/**
+ * Format ETA in seconds to human readable format
+ */
+function formatEta(seconds) {
+    if (seconds < 60) {
+        return seconds + '초';
+    } else if (seconds < 3600) {
+        var mins = Math.floor(seconds / 60);
+        var secs = seconds % 60;
+        return mins + '분 ' + secs + '초';
+    } else {
+        var hours = Math.floor(seconds / 3600);
+        var mins = Math.floor((seconds % 3600) / 60);
+        return hours + '시간 ' + mins + '분';
+    }
+}
+
+/**
+ * Escape HTML characters
+ */
+function escapeHtml(text) {
+    var div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// =============================================================================
+// Install Functions
+// =============================================================================
+
+var installInProgress = false;
+
+/**
+ * Start installing the downloaded update
+ */
+function startInstall(event) {
+    // 이벤트 버블링 방지 (overlay 클릭 핸들러가 팝업을 닫는 것 방지)
+    var e = event || window.event;
+    if (e && e.stopPropagation) {
+        e.stopPropagation();
+    }
+
+    if (installInProgress) {
+        console.warn('[Install] Install already in progress');
+        return;
+    }
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Install] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    console.info('[Install] Starting installation...');
+    installInProgress = true;
+    showInstallProgressUI('설치 준비 중...');
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', runtimeUrl + '/updates/install', true);
+    xhr.timeout = 120000; // 2분 타임아웃
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    if (data.success) {
+                        console.info('[Install] Install completed: ' + data.version);
+                        showInstallComplete(data.version);
+                    } else {
+                        installInProgress = false;
+                        showInstallError(data.message || '설치 실패');
+                    }
+                } catch (e) {
+                    installInProgress = false;
+                    console.error('[Install] Parse error:', e);
+                    showInstallError('응답 파싱 오류');
+                }
+            } else if (xhr.status === 404) {
+                // 구버전 Runtime - 설치 API 미지원
+                installInProgress = false;
+                console.info('[Install] API not available (404), show manual install guide');
+                showManualInstallGuide();
+            } else {
+                installInProgress = false;
+                try {
+                    var error = JSON.parse(xhr.responseText);
+                    showInstallError(error.detail ? error.detail.message : '설치 실패');
+                } catch (e) {
+                    showInstallError('설치 실패: HTTP ' + xhr.status);
+                }
+            }
+        }
+    };
+
+    xhr.onerror = function() {
+        installInProgress = false;
+        showInstallError('네트워크 오류');
+    };
+
+    xhr.ontimeout = function() {
+        installInProgress = false;
+        showInstallError('설치 시간 초과');
+    };
+
+    xhr.send();
+}
+
+/**
+ * Handle install progress WebSocket message
+ */
+function handleInstallProgress(data) {
+    if (!data || !data.data) return;
+
+    var progress = data.data;
+    console.info('[Install] Progress: ' + progress.status + ' - ' + progress.message);
+
+    switch (progress.status) {
+        case 'preparing':
+        case 'backing_up':
+        case 'extracting':
+        case 'installing':
+        case 'updating_version':
+            installInProgress = true;
+            showInstallProgressUI(progress.message || progress.status);
+            break;
+        case 'restart_pending':
+            installInProgress = false;
+            showInstallComplete(progress.version);
+            break;
+        case 'completed':
+            installInProgress = false;
+            showInstallComplete(progress.version);
+            break;
+        case 'failed':
+            installInProgress = false;
+            showInstallError(progress.error || '설치 실패');
+            break;
+    }
+}
+
+/**
+ * Show install progress UI
+ */
+function showInstallProgressUI(message) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var spinnerStyle = 'width: 40px; height: 40px; margin: 0 auto 16px; border: 3px solid #2d3748; border-top-color: #63b3ed; border-radius: 50%; -webkit-animation: spin 1s linear infinite; animation: spin 1s linear infinite;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">설치 중</div>' +
+        '<div class="install-progress-container" style="text-align: center; padding: 32px 16px;">' +
+        '<div class="install-spinner" style="' + spinnerStyle + '"></div>' +
+        '<div class="install-message" style="font-size: 14px; color: #a0aec0;">' + escapeHtml(message) + '</div>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Show install complete UI with restart button
+ */
+function showInstallComplete(version) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500; margin-right: 8px;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">설치 완료</div>' +
+        '<div class="install-complete-container" style="text-align: center; padding: 24px 16px;">' +
+        '<div class="install-complete-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #48bb78; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✓</div>' +
+        '<div class="install-complete-text" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 8px;">버전 ' + (version || '') + ' 설치 완료</div>' +
+        '<div class="install-complete-hint" style="font-size: 12px; color: #718096;">리로드 후 업데이트가 적용됩니다.</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">나중에</button>' +
+        '<button class="version-btn primary" onclick="requestRestart(event)" style="' + btnPrimaryStyle + '">리로드</button>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Show install error
+ */
+function showInstallError(message) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500; margin-right: 8px;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">설치 오류</div>' +
+        '<div class="install-error-container" style="text-align: center; padding: 24px 16px;">' +
+        '<div class="install-error-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #f56565; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✕</div>' +
+        '<div class="install-error-text" style="font-size: 14px; color: #fc8181; margin-bottom: 8px;">' + escapeHtml(message) + '</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn primary" onclick="startInstall(event)" style="' + btnPrimaryStyle + '">다시 시도</button>' +
+        '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">닫기</button>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Show manual install guide (fallback for old Runtime versions)
+ */
+function showManualInstallGuide() {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">수동 설치 필요</div>' +
+        '<div class="manual-install-container" style="text-align: center; padding: 24px 16px;">' +
+        '<div class="manual-install-icon" style="font-size: 32px; margin-bottom: 12px;">ℹ️</div>' +
+        '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 Runtime 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
+        '<div class="manual-install-hint" style="font-size: 12px; color: #a0aec0; line-height: 1.6;">다운로드된 파일은 ~/.davis-code/downloads 폴더에 있습니다.<br>수동으로 압축을 해제하고 Runtime을 교체해주세요.</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn primary" onclick="closeVersionPopup()" style="' + btnPrimaryStyle + '">확인</button>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Request runtime restart
+ */
+function requestRestart(event) {
+    // 이벤트 버블링 방지 (IE 호환)
+    var e = event || window.event;
+    if (e && e.stopPropagation) {
+        e.stopPropagation();
+    }
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Restart] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    console.info('[Restart] Requesting restart...');
+    showRestartingUI();
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', runtimeUrl + '/updates/restart', true);
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                console.info('[Restart] Restart initiated');
+                // Runtime will restart, connection will be lost
+            } else {
+                console.error('[Restart] Restart failed: HTTP ' + xhr.status);
+                showInstallError('리로드 요청 실패');
+            }
+        }
+    };
+
+    xhr.onerror = function() {
+        // Connection lost is expected during restart
+        console.info('[Restart] Connection lost (expected during restart)');
+    };
+
+    xhr.send();
+}
+
+/**
+ * Show restarting UI
+ */
+function showRestartingUI() {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var spinnerStyle = 'width: 40px; height: 40px; margin: 0 auto 16px; border: 3px solid #2d3748; border-top-color: #fbbf24; border-radius: 50%; -webkit-animation: spin 1s linear infinite; animation: spin 1s linear infinite;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">리로드 중</div>' +
+        '<div class="restart-container" style="text-align: center; padding: 32px 16px;">' +
+        '<div class="restart-spinner" style="' + spinnerStyle + '"></div>' +
+        '<div class="restart-message" id="restartMessage" style="font-size: 14px; color: #fbbf24; margin-bottom: 8px;">Runtime을 리로드하고 있습니다...</div>' +
+        '<div class="restart-hint" id="restartHint" style="font-size: 12px; color: #718096;">잠시 후 자동으로 재연결됩니다.</div>' +
+        '</div>' +
+        '</div>';
+
+    // Start polling for server availability after a short delay
+    setTimeout(function() {
+        pollServerAndReconnect();
+    }, 2000);
+}
+
+/**
+ * Poll server health and automatically reconnect when available
+ */
+function pollServerAndReconnect() {
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Reconnect] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    var maxAttempts = 30;
+    var attemptCount = 0;
+    var pollInterval = 1000;
+
+    function checkServer() {
+        attemptCount++;
+        console.info('[Reconnect] Checking server availability (attempt ' + attemptCount + '/' + maxAttempts + ')');
+
+        var hintEl = document.getElementById('restartHint');
+        if (hintEl) {
+            hintEl.textContent = '재연결 시도 중... (' + attemptCount + '/' + maxAttempts + ')';
+        }
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', runtimeUrl + '/health', true);
+        xhr.timeout = 3000;
+
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === 4) {
+                if (xhr.status === 200) {
+                    console.info('[Reconnect] Server is back online');
+                    onServerAvailable();
+                } else if (attemptCount < maxAttempts) {
+                    setTimeout(checkServer, pollInterval);
+                } else {
+                    onReconnectFailed();
+                }
+            }
+        };
+
+        xhr.onerror = function() {
+            if (attemptCount < maxAttempts) {
+                setTimeout(checkServer, pollInterval);
+            } else {
+                onReconnectFailed();
+            }
+        };
+
+        xhr.ontimeout = function() {
+            if (attemptCount < maxAttempts) {
+                setTimeout(checkServer, pollInterval);
+            } else {
+                onReconnectFailed();
+            }
+        };
+
+        xhr.send();
+    }
+
+    function onServerAvailable() {
+        var msgEl = document.getElementById('restartMessage');
+        var hintEl = document.getElementById('restartHint');
+        if (msgEl) msgEl.textContent = '서버가 다시 시작되었습니다!';
+        if (hintEl) hintEl.textContent = '재연결 중...';
+
+        // Close popup and call Java to reconnect
+        setTimeout(function() {
+            closeVersionPopup();
+            if (typeof davisRetryConnection === 'function') {
+                console.info('[Reconnect] Calling davisRetryConnection()');
+                davisRetryConnection();
+            }
+        }, 500);
+    }
+
+    function onReconnectFailed() {
+        console.error('[Reconnect] Server did not come back after ' + maxAttempts + ' attempts');
+        var container = document.getElementById('updateSection');
+        if (container) {
+            // IE11 호환: 인라인 스타일 사용
+            var sectionStyle = 'margin-bottom: 16px;';
+            var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+            var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500; margin-right: 8px;';
+            var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500;';
+
+            container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+                '<div class="version-section-title" style="' + titleStyle + '">재연결 실패</div>' +
+                '<div class="restart-container" style="text-align: center; padding: 32px 16px;">' +
+                '<div class="restart-message" style="font-size: 14px; color: #f56565; margin-bottom: 8px;">서버에 연결할 수 없습니다.</div>' +
+                '<div class="restart-hint" style="font-size: 12px; color: #718096;">수동으로 다시 연결하거나 채팅 뷰를 다시 열어주세요.</div>' +
+                '</div>' +
+                '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+                '<button class="version-btn primary" onclick="retryReconnect()" style="' + btnPrimaryStyle + '">다시 시도</button>' +
+                '<button class="version-btn" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">닫기</button>' +
+                '</div>' +
+                '</div>';
+        }
+    }
+
+    // Start polling
+    checkServer();
+}
+
+/**
+ * Retry reconnection manually
+ */
+function retryReconnect() {
+    var container = document.getElementById('updateSection');
+    if (container) {
+        // IE11 호환: 인라인 스타일 사용
+        var sectionStyle = 'margin-bottom: 16px;';
+        var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+        var spinnerStyle = 'width: 40px; height: 40px; margin: 0 auto 16px; border: 3px solid #2d3748; border-top-color: #63b3ed; border-radius: 50%; -webkit-animation: spin 1s linear infinite; animation: spin 1s linear infinite;';
+
+        container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+            '<div class="version-section-title" style="' + titleStyle + '">재연결 중</div>' +
+            '<div class="restart-container" style="text-align: center; padding: 32px 16px;">' +
+            '<div class="restart-spinner" style="' + spinnerStyle + '"></div>' +
+            '<div class="restart-message" id="restartMessage" style="font-size: 14px; color: #a0aec0; margin-bottom: 8px;">서버 연결을 확인하고 있습니다...</div>' +
+            '<div class="restart-hint" id="restartHint" style="font-size: 12px; color: #718096;">잠시만 기다려주세요.</div>' +
+            '</div>' +
+            '</div>';
+    }
+    pollServerAndReconnect();
 }

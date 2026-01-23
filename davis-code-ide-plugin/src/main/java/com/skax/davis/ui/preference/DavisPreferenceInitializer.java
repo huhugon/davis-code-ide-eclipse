@@ -13,7 +13,7 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 	@Override
 	public void initializeDefaultPreferences() {
 		IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-		store.setDefault(DavisPreferenceConstants.DAVIS_RUNTIME_PORT, "");
+		store.setDefault(DavisPreferenceConstants.DAVIS_RUNTIME_PORT, "8000");
 		store.setDefault(DavisPreferenceConstants.DAVIS_LICENSE_KEY, "");
 		store.setDefault(DavisPreferenceConstants.DAVIS_API_KEY, "");
 		store.setDefault(DavisPreferenceConstants.ADMIN_BACKEND_URL, "");  // 빈 문자열로 기본값 설정
@@ -24,5 +24,10 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		store.setDefault(DavisPreferenceConstants.TMP_USE_API_KEY, true);
 		store.setDefault(DavisPreferenceConstants.DAVIS_DARK_THEME, true);
 		// STOP_RUNTIME_ON_EXIT 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+
+		// Runtime 업데이트 설정
+		store.setDefault(DavisPreferenceConstants.RUNTIME_STABLE_ONLY, true);  // 기본값: stable 버전만
+		store.setDefault(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK, true);  // 기본값: 자동 체크
+		store.setDefault(DavisPreferenceConstants.RUNTIME_SHOW_CONSOLE, false);  // 기본값: 콘솔 숨김
 	}
 }

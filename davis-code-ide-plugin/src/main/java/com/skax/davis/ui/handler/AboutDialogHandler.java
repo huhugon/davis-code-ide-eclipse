@@ -1,16 +1,28 @@
 package com.skax.davis.ui.handler;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 import org.eclipse.core.commands.AbstractHandler;
 import org.eclipse.core.commands.ExecutionEvent;
 import org.eclipse.core.commands.ExecutionException;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.graphics.Font;
+import org.eclipse.swt.graphics.FontData;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.handlers.HandlerUtil;
@@ -18,6 +30,7 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
+import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.util.DevelopmentMode;
 
@@ -53,8 +66,11 @@ public class AboutDialogHandler extends AbstractHandler {
 
         String bundleName = bundle.getSymbolicName();
         String vendor = bundle.getHeaders().get("Bundle-Vendor");
-        String description = bundle.getHeaders().get("Bundle-Description");
         String bundleDisplayName = bundle.getHeaders().get("Bundle-Name");
+
+        // Runtime 정보 수집
+        RuntimeManager runtimeManager = RuntimeManager.getInstance();
+        RuntimeInfo runtimeInfo = collectRuntimeInfo(runtimeManager);
 
         // 다이얼로그 아이콘 로드
         Image dialogIcon = null;
@@ -69,7 +85,7 @@ public class AboutDialogHandler extends AbstractHandler {
         }
 
         // 커스텀 다이얼로그 생성
-        AboutDialog dialog = new AboutDialog(shell, version, bundleName, bundleDisplayName, vendor, description, qualifier, dialogIcon);
+        AboutDialog dialog = new AboutDialog(shell, version, bundleName, bundleDisplayName, vendor, runtimeInfo, dialogIcon);
         dialog.open();
 
         // 이미지 리소스 정리
@@ -81,96 +97,265 @@ public class AboutDialogHandler extends AbstractHandler {
     }
 
     /**
+     * Runtime 정보 수집
+     */
+    private RuntimeInfo collectRuntimeInfo(RuntimeManager manager) {
+        RuntimeInfo info = new RuntimeInfo();
+
+        // 기본 정보
+        info.status = manager.getStatus();
+        info.version = manager.getInstalledVersion();
+
+        // Runtime이 실행 중이면 health 엔드포인트에서 추가 정보 가져오기
+        if (info.status == RuntimeManager.RuntimeStatus.RUNNING) {
+            try {
+                URL url = new URL(manager.getRuntimeUrl() + "/health");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(2000);
+                conn.setReadTimeout(2000);
+                conn.setRequestMethod("GET");
+
+                if (conn.getResponseCode() == 200) {
+                    String response = readResponse(conn);
+                    info.provider = extractJsonValue(response, "provider");
+                    info.model = extractJsonValue(response, "model");
+                    info.llmStatus = extractJsonValue(response, "status");
+                    info.error = extractJsonValue(response, "error");
+
+                    // 버전 정보도 health에서 가져올 수 있으면 업데이트
+                    String healthVersion = extractJsonValue(response, "version");
+                    if (healthVersion != null) {
+                        info.version = healthVersion;
+                    }
+                }
+                conn.disconnect();
+            } catch (Exception e) {
+                // 무시 - 기본 정보만 사용
+            }
+        }
+
+        // 버전에서 빌드 날짜 파싱 (예: 2.1.0.202601210942 -> 2026-01-21 09:42)
+        if (info.version != null) {
+            info.buildDate = parseBuildDate(info.version);
+        }
+
+        return info;
+    }
+
+    private String readResponse(HttpURLConnection conn) {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            StringBuilder response = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                response.append(line);
+            }
+            return response.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String extractJsonValue(String json, String key) {
+        try {
+            String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
+            Pattern p = Pattern.compile(pattern);
+            Matcher m = p.matcher(json);
+            if (m.find()) {
+                return m.group(1);
+            }
+        } catch (Exception e) {
+            // 무시
+        }
+        return null;
+    }
+
+    private String parseBuildDate(String version) {
+        // 버전 형식: X.Y.Z.YYYYMMDDHHMM (예: 2.1.0.202601210942)
+        try {
+            Pattern p = Pattern.compile("\\.(\\d{12})$");
+            Matcher m = p.matcher(version);
+            if (m.find()) {
+                String timestamp = m.group(1);
+                String year = timestamp.substring(0, 4);
+                String month = timestamp.substring(4, 6);
+                String day = timestamp.substring(6, 8);
+                String hour = timestamp.substring(8, 10);
+                String minute = timestamp.substring(10, 12);
+                return year + "-" + month + "-" + day + " " + hour + ":" + minute;
+            }
+        } catch (Exception e) {
+            // 무시
+        }
+        return null;
+    }
+
+    /**
+     * Runtime 정보 DTO
+     */
+    private static class RuntimeInfo {
+        RuntimeManager.RuntimeStatus status;
+        String version;
+        String buildDate;
+        String provider;
+        String model;
+        String llmStatus;
+        String error;
+    }
+
+    /**
      * 정보를 보여주는 커스텀 다이얼로그
      */
     private class AboutDialog extends MessageDialog {
-        private String version;
+        private String pluginVersion;
         private String bundleName;
         private String bundleDisplayName;
         private String vendor;
-        private String description;
-        private String qualifier;
+        private RuntimeInfo runtimeInfo;
+        private Font boldFont;
 
-        public AboutDialog(Shell parentShell, String version, String bundleName, String bundleDisplayName, String vendor, String description, String qualifier, Image dialogIcon) {
+        public AboutDialog(Shell parentShell, String version, String bundleName, String bundleDisplayName,
+                String vendor, RuntimeInfo runtimeInfo, Image dialogIcon) {
             super(parentShell, "DAVIS-C 정보", dialogIcon, "", MessageDialog.NONE,
                   new String[] { "확인" }, 0);
-            this.version = version;
+            this.pluginVersion = version;
             this.bundleName = bundleName;
             this.bundleDisplayName = bundleDisplayName;
             this.vendor = vendor;
-            this.description = description;
-            this.qualifier = qualifier;
+            this.runtimeInfo = runtimeInfo;
         }
 
         @Override
         protected Control createCustomArea(Composite parent) {
             Composite composite = new Composite(parent, SWT.NONE);
-            composite.setLayout(new GridLayout(2, false));
+            composite.setLayout(new GridLayout(1, false));
             composite.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
 
-            // 플러그인 이름
-            Label nameLabel = new Label(composite, SWT.NONE);
-            nameLabel.setText("플러그인:");
-            nameLabel.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));
-
-            Label nameValue = new Label(composite, SWT.NONE);
-            nameValue.setText(bundleDisplayName != null ? bundleDisplayName : "DAVIS-C Eclipse Plugin");
-            nameValue.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-
-            // 버전
-            Label versionLabel = new Label(composite, SWT.NONE);
-            versionLabel.setText("버전:");
-            versionLabel.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));
-
-            Label versionValue = new Label(composite, SWT.NONE);
-            versionValue.setText(version != null ? version : "알 수 없음");
-            versionValue.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-
-            // Bundle ID
-            Label bundleLabel = new Label(composite, SWT.NONE);
-            bundleLabel.setText("Bundle ID:");
-            bundleLabel.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));
-
-            Label bundleValue = new Label(composite, SWT.NONE);
-            bundleValue.setText(bundleName != null ? bundleName : "알 수 없음");
-            bundleValue.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-
-            // 빌드 정보 (개발 환경 표시)
-            if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
-                Label buildLabel = new Label(composite, SWT.NONE);
-                buildLabel.setText("동작 환경:");
-                buildLabel.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));
-
-                Label buildValue = new Label(composite, SWT.NONE);
-                buildValue.setText("Debugging Mode");
-                buildValue.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+            // Bold 폰트 생성
+            FontData[] fontData = parent.getFont().getFontData();
+            for (FontData fd : fontData) {
+                fd.setStyle(SWT.BOLD);
             }
+            boldFont = new Font(parent.getDisplay(), fontData);
 
-            // 제공자
+            // 플러그인 정보 섹션
+            createSectionHeader(composite, "플러그인 정보");
+            Composite pluginSection = createSection(composite);
+            createInfoRow(pluginSection, "이름", bundleDisplayName != null ? bundleDisplayName : "DAVIS-C Eclipse Plugin");
+            createInfoRow(pluginSection, "버전", pluginVersion != null ? pluginVersion : "알 수 없음");
+            if (DevelopmentMode.getInstance().isInDevelopmentMode()) {
+                createInfoRow(pluginSection, "동작 환경", "Development Mode");
+            }
             if (vendor != null && !vendor.isEmpty()) {
-                Label vendorLabel = new Label(composite, SWT.NONE);
-                vendorLabel.setText("제공자:");
-                vendorLabel.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));
-
-                Label vendorValue = new Label(composite, SWT.NONE);
-                vendorValue.setText(vendor);
-                vendorValue.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+                createInfoRow(pluginSection, "제공자", vendor);
             }
 
-            // 설명
-            if (description != null && !description.isEmpty()) {
-                Label descLabel = new Label(composite, SWT.NONE);
-                descLabel.setText("설명:");
-                descLabel.setLayoutData(new GridData(SWT.LEFT, SWT.TOP, false, false));
-
-                Label descValue = new Label(composite, SWT.WRAP);
-                descValue.setText(description);
-                GridData descData = new GridData(SWT.FILL, SWT.TOP, true, false);
-                descData.widthHint = 300;
-                descValue.setLayoutData(descData);
+            // Runtime 정보 섹션
+            createSectionHeader(composite, "Runtime 정보");
+            Composite runtimeSection = createSection(composite);
+            createStatusRow(runtimeSection, "상태", getStatusDisplayText(runtimeInfo.status), getStatusColor(runtimeInfo.status));
+            if (runtimeInfo.version != null) {
+                createInfoRow(runtimeSection, "버전", runtimeInfo.version);
             }
+            if (runtimeInfo.buildDate != null) {
+                createInfoRow(runtimeSection, "빌드 날짜", runtimeInfo.buildDate);
+            }
+
+            // LLM 정보 섹션 (연결된 경우에만)
+            if (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && runtimeInfo.provider != null) {
+                createSectionHeader(composite, "LLM 정보");
+                Composite llmSection = createSection(composite);
+                createInfoRow(llmSection, "Provider", runtimeInfo.provider);
+                if (runtimeInfo.model != null) {
+                    createInfoRow(llmSection, "Model", runtimeInfo.model);
+                }
+                if (runtimeInfo.error != null && !runtimeInfo.error.isEmpty()) {
+                    createStatusRow(llmSection, "오류", runtimeInfo.error, Display.getDefault().getSystemColor(SWT.COLOR_RED));
+                }
+            }
+
+            // 리소스 정리를 위한 dispose listener
+            composite.addDisposeListener(e -> {
+                if (boldFont != null && !boldFont.isDisposed()) {
+                    boldFont.dispose();
+                }
+            });
 
             return composite;
+        }
+
+        private void createSectionHeader(Composite parent, String title) {
+            Label header = new Label(parent, SWT.NONE);
+            header.setText(title);
+            header.setFont(boldFont);
+            GridData gd = new GridData(SWT.FILL, SWT.CENTER, true, false);
+            gd.verticalIndent = 10;
+            header.setLayoutData(gd);
+
+            // 구분선
+            Label separator = new Label(parent, SWT.SEPARATOR | SWT.HORIZONTAL);
+            separator.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        }
+
+        private Composite createSection(Composite parent) {
+            Composite section = new Composite(parent, SWT.NONE);
+            section.setLayout(new GridLayout(2, false));
+            GridData gd = new GridData(SWT.FILL, SWT.FILL, true, false);
+            gd.horizontalIndent = 10;
+            section.setLayoutData(gd);
+            return section;
+        }
+
+        private void createInfoRow(Composite parent, String label, String value) {
+            Label labelWidget = new Label(parent, SWT.NONE);
+            labelWidget.setText(label + ":");
+            labelWidget.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));
+
+            Label valueWidget = new Label(parent, SWT.NONE);
+            valueWidget.setText(value != null ? value : "-");
+            GridData gd = new GridData(SWT.FILL, SWT.CENTER, true, false);
+            gd.widthHint = 250;
+            valueWidget.setLayoutData(gd);
+        }
+
+        private void createStatusRow(Composite parent, String label, String value, Color color) {
+            Label labelWidget = new Label(parent, SWT.NONE);
+            labelWidget.setText(label + ":");
+            labelWidget.setLayoutData(new GridData(SWT.LEFT, SWT.CENTER, false, false));
+
+            Label valueWidget = new Label(parent, SWT.NONE);
+            valueWidget.setText(value != null ? value : "-");
+            if (color != null) {
+                valueWidget.setForeground(color);
+            }
+            GridData gd = new GridData(SWT.FILL, SWT.CENTER, true, false);
+            gd.widthHint = 250;
+            valueWidget.setLayoutData(gd);
+        }
+
+        private String getStatusDisplayText(RuntimeManager.RuntimeStatus status) {
+            if (status == null) return "알 수 없음";
+            switch (status) {
+                case RUNNING: return "실행 중";
+                case STOPPED: return "중지됨";
+                case STARTING: return "시작 중...";
+                case STOPPING: return "종료 중...";
+                case RESTARTING: return "재시작 중...";
+                default: return status.name();
+            }
+        }
+
+        private Color getStatusColor(RuntimeManager.RuntimeStatus status) {
+            if (status == null) return null;
+            Display display = Display.getDefault();
+            switch (status) {
+                case RUNNING: return display.getSystemColor(SWT.COLOR_DARK_GREEN);
+                case STOPPED: return display.getSystemColor(SWT.COLOR_GRAY);
+                case STARTING:
+                case STOPPING:
+                case RESTARTING: return display.getSystemColor(SWT.COLOR_DARK_CYAN);
+                default: return null;
+            }
         }
     }
 }

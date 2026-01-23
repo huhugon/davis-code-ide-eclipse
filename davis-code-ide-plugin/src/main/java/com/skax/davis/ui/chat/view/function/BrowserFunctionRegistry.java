@@ -54,5 +54,10 @@ public class BrowserFunctionRegistry {
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
 		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");
 		new OpenUpdatePageFunction(browser, "davisOpenUpdatePage");
+
+		// Update functions (IDE-driven update architecture)
+		new CheckUpdateFunction(browser, "davisCheckUpdate");
+		new GetUpdateInfoFunction(browser, "davisGetUpdateInfo");
+		new StartUpdateFunction(browser, "davisStartUpdate", view);
 	}
 }

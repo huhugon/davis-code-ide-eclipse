@@ -68,6 +68,47 @@
                   name="com.skax.davis.ui.separator1"
                   visible="true">
             </separator>
+            <menu
+                  id="com.skax.davis.ui.menuBar.runtime"
+                  label="Runtime">
+               <command
+                     commandId="com.skax.davis.ui.commands.CheckForUpdates"
+                     label="업데이트 확인">
+               </command>
+               <command
+                     commandId="com.skax.davis.ui.commands.ReloadRuntime"
+                     label="재시작">
+               </command>
+               <separator
+                     name="com.skax.davis.ui.runtime.separator1"
+                     visible="true">
+               </separator>
+               <command
+                     commandId="com.skax.davis.ui.commands.InstallFromFile"
+                     label="로컬 파일로 설치...">
+               </command>
+               <separator
+                     name="com.skax.davis.ui.runtime.separator2"
+                     visible="true">
+               </separator>
+               <command
+                     commandId="com.skax.davis.ui.commands.ViewLogs"
+                     label="로그 보기">
+               </command>
+               <command
+                     commandId="com.skax.davis.ui.commands.OpenConfigFolder"
+                     label="설정 폴더 열기">
+               </command>
+            </menu>
+            <separator
+                  name="com.skax.davis.ui.separator2"
+                  visible="true">
+            </separator>
+            <command
+                  commandId="com.skax.davis.ui.commands.OpenDavisPreferences"
+                  id="com.skax.davis.ui.openSettings"
+                  label="설정...">
+            </command>
             <command
                   commandId="com.skax.davis.ui.commands.About"
                   id="com.skax.davis.ui.about"
@@ -225,6 +266,34 @@
             class="com.skax.davis.ui.handler.AboutDialogHandler"
             commandId="com.skax.davis.ui.commands.About">
       </handler>
+      <handler
+            class="com.skax.davis.ui.handler.ViewLogsHandler"
+            commandId="com.skax.davis.ui.commands.ViewLogs">
+      </handler>
+      <handler
+            class="com.skax.davis.ui.handler.OpenConfigFolderHandler"
+            commandId="com.skax.davis.ui.commands.OpenConfigFolder">
+      </handler>
+      <handler
+            class="com.skax.davis.ui.handler.InstallFromFileHandler"
+            commandId="com.skax.davis.ui.commands.InstallFromFile">
+      </handler>
+      <handler
+            class="com.skax.davis.ui.handler.CheckForUpdatesHandler"
+            commandId="com.skax.davis.ui.commands.CheckForUpdates">
+      </handler>
+      <handler
+            class="com.skax.davis.ui.handler.ReloadRuntimeHandler"
+            commandId="com.skax.davis.ui.commands.ReloadRuntime">
+      </handler>
+      <handler
+            class="com.skax.davis.ui.handler.OpenRuntimePreferencesHandler"
+            commandId="com.skax.davis.ui.commands.OpenRuntimePreferences">
+      </handler>
+      <handler
+            class="com.skax.davis.ui.handler.OpenDavisPreferencesHandler"
+            commandId="com.skax.davis.ui.commands.OpenDavisPreferences">
+      </handler>
    </extension>
    <extension
          point="org.eclipse.ui.commands">
@@ -269,6 +338,41 @@
             id="com.skax.davis.ui.commands.About"
             name="정보">
       </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.ViewLogs"
+            name="로그 보기">
+      </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.OpenConfigFolder"
+            name="설정 폴더 열기">
+      </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.InstallFromFile"
+            name="로컬 파일로 설치">
+      </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.CheckForUpdates"
+            name="업데이트 확인">
+      </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.ReloadRuntime"
+            name="Runtime 재시작">
+      </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.OpenRuntimePreferences"
+            name="Runtime 설정">
+      </command>
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.OpenDavisPreferences"
+            name="DAVIS 설정">
+      </command>
    </extension>
    <extension
          point="org.eclipse.e4.ui.css.swt.theme">
@@ -291,6 +395,18 @@
             class="com.skax.davis.ui.preference.DavisPreferencePage"
             id="com.skax.davis.ui.preference.DavisPreferencePage"
             name="DAVIS Code">
+      </page>
+      <page
+            category="com.skax.davis.ui.preference.DavisPreferencePage"
+            class="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
+            id="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
+            name="Runtime">
+      </page>
+      <page
+            category="com.skax.davis.ui.preference.DavisPreferencePage"
+            class="com.skax.davis.ui.preference.DavisLLMPreferencePage"
+            id="com.skax.davis.ui.preference.DavisLLMPreferencePage"
+            name="LLM 설정">
       </page>
    </extension>
 

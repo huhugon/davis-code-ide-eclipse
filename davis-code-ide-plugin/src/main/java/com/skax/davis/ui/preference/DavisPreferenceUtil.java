@@ -13,7 +13,15 @@ public class DavisPreferenceUtil {
 	private static final String ENV_RUNTIME_PORT = "DAVIS_RUNTIME_PORT";
 	private static final int DEFAULT_RUNTIME_PORT = 8000;
 
-	private static IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+	// Lazy initialization to ensure DavisCodeUI is ready
+	private static IPreferenceStore store;
+
+	private static IPreferenceStore getStore() {
+		if (store == null) {
+			store = DavisCodeUI.getDefault().getPreferenceStore();
+		}
+		return store;
+	}
 
 	/**
 	 * Resolve runtime port.
@@ -48,23 +56,23 @@ public class DavisPreferenceUtil {
 	}
 
 	public static String getLicenseKey() {
-		return store.getString(DavisPreferenceConstants.DAVIS_LICENSE_KEY);
+		return getStore().getString(DavisPreferenceConstants.DAVIS_LICENSE_KEY);
 	}
-	
+
 	public static String getApiKey() {
-		return store.getString(DavisPreferenceConstants.DAVIS_API_KEY);
+		return getStore().getString(DavisPreferenceConstants.DAVIS_API_KEY);
 	}
-	
+
 	public static boolean isDebugLogEnabled() {
-		return store.getBoolean(DavisPreferenceConstants.DEBUG_LOG_ENABLED);
+		return getStore().getBoolean(DavisPreferenceConstants.DEBUG_LOG_ENABLED);
 	}
 
 	public static boolean isRuntimeIfLogEnabled() {
-		return store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED);
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED);
 	}
-	
+
 	public static boolean isRuntimeIfLogSysoutEnabled() {
-		return store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
 	}
 
 	/**
@@ -72,16 +80,16 @@ public class DavisPreferenceUtil {
 	 * @return true if server session is enabled, false otherwise (default: false)
 	 */
 	public static boolean isUseServerSession() {
-		return store.getBoolean(DavisPreferenceConstants.TMP_USE_SERVER_SESSION);
+		return getStore().getBoolean(DavisPreferenceConstants.TMP_USE_SERVER_SESSION);
 	}
-	
-	
+
+
 	/**
 	 * Check if use of api key is enabled
 	 * @return true if use api key is enabled, false otherwise (default: false)
 	 */
 	public static boolean isTmpUseApiKey() {
-		return store.getBoolean(DavisPreferenceConstants.TMP_USE_API_KEY);
+		return getStore().getBoolean(DavisPreferenceConstants.TMP_USE_API_KEY);
 	}
 
 	/**
@@ -91,9 +99,9 @@ public class DavisPreferenceUtil {
 	public static boolean isTmpUseLicenseKey() {
 		return isTmpUseApiKey();
 	}
-	
+
 	public static boolean isDarkTheme() {
-		return store.getBoolean(DavisPreferenceConstants.DAVIS_DARK_THEME);
+		return getStore().getBoolean(DavisPreferenceConstants.DAVIS_DARK_THEME);
 	}
 
 	/**
@@ -102,8 +110,8 @@ public class DavisPreferenceUtil {
 	 */
 	public static String getAdminBackendUrl() {
 		// 기본값과 다른 경우에만 사용자가 설정한 것으로 간주
-		String url = store.getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
-		String defaultValue = store.getDefaultString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+		String url = getStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+		String defaultValue = getStore().getDefaultString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
 
 		// 기본값과 같거나 빈 문자열이면 설정되지 않은 것으로 간주
 		if (url == null || url.isBlank() || url.equals(defaultValue)) {
@@ -114,5 +122,29 @@ public class DavisPreferenceUtil {
 	}
 
 	// isStopRuntimeOnExit() 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+
+	/**
+	 * Check if runtime console window should be shown (Windows only)
+	 * @return true if console window should be shown, false otherwise (default: false)
+	 */
+	public static boolean isRuntimeShowConsole() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_SHOW_CONSOLE);
+	}
+
+	/**
+	 * Check if only stable versions should be downloaded
+	 * @return true if stable only, false for all versions including pre-release (default: true)
+	 */
+	public static boolean isRuntimeStableOnly() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_STABLE_ONLY);
+	}
+
+	/**
+	 * Check if auto update check is enabled on startup
+	 * @return true if auto update check is enabled (default: true)
+	 */
+	public static boolean isRuntimeAutoUpdateCheck() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK);
+	}
 
 }

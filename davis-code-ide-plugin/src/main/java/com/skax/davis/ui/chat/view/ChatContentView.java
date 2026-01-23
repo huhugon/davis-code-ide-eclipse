@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.eclipse.core.filesystem.EFS;
+import org.eclipse.core.filesystem.IFileStore;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
@@ -98,8 +100,10 @@ import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
@@ -212,6 +216,9 @@ public class ChatContentView implements
 	// LLM configuration status tracking
 	private boolean isLlmConfigured = true;
 	private String llmErrorMessage = null;
+
+	// Runtime status poller
+	private RuntimeStatusPoller runtimeStatusPoller = null;
 	
 	/**
 	 * Constructor for ChatContentView
@@ -511,10 +518,46 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Create browser
+	 * Create browser with Edge WebView2 preference on Windows
+	 * Edge WebView2 provides better CSS compatibility (gap, backdrop-filter, etc.)
+	 * Falls back to default browser if Edge is not available
 	 */
 	private Browser createBrowser(Composite parent) {
-		return new Browser(parent, SWT.NONE);
+		int style = SWT.NONE;
+
+		// Try to use Edge WebView2 on Windows for better CSS compatibility
+		// SWT.EDGE was added in SWT 4.16 (Eclipse 2020-06)
+		if (isWindows()) {
+			try {
+				// Use reflection to check if SWT.EDGE is available
+				java.lang.reflect.Field edgeField = SWT.class.getField("EDGE");
+				int edgeStyle = edgeField.getInt(null);
+				// Try creating with Edge first
+				try {
+					Browser edgeBrowser = new Browser(parent, edgeStyle);
+					logger.debug("Using Edge WebView2 browser");
+					return edgeBrowser;
+				} catch (Exception e) {
+					// Edge WebView2 runtime not installed, fall back to default
+					logger.debug("Edge WebView2 not available, falling back to default browser: " + e.getMessage());
+				}
+			} catch (NoSuchFieldException e) {
+				// SWT.EDGE not available in this SWT version
+				logger.debug("SWT.EDGE not available in this Eclipse version");
+			} catch (Exception e) {
+				logger.debug("Failed to check for Edge support: " + e.getMessage());
+			}
+		}
+
+		return new Browser(parent, style);
+	}
+
+	/**
+	 * Check if running on Windows
+	 */
+	private boolean isWindows() {
+		String osName = System.getProperty("os.name");
+		return osName != null && osName.toLowerCase().contains("win");
 	}
 
 	/**
@@ -994,6 +1037,294 @@ public class ChatContentView implements
 	private void initializeBrowserFunctions() {
 		// Register all browser functions using the centralized registry
 		BrowserFunctionRegistry.register(this.browser, this);
+
+		// Register runtime action browser function
+		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
+
+		// Register settings browser functions
+		new LoadSettingsBrowserFunction(this.browser, "davisLoadSettings");
+		new SaveSettingsBrowserFunction(this.browser, "davisSaveSettings");
+
+		// Register runtime preferences browser functions
+		new RuntimePreferencesBrowserFunction(this.browser, "davisGetRuntimePreferences");
+		new OpenRuntimePreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
+		new OpenPreferencesBrowserFunction(this.browser, "davisOpenPreferences");
+
+		// Start runtime status polling
+		this.runtimeStatusPoller = new RuntimeStatusPoller();
+		this.runtimeStatusPoller.start();
+	}
+
+	/**
+	 * BrowserFunction for handling runtime action button clicks
+	 */
+	private class RuntimeActionBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public RuntimeActionBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			if (arguments.length < 1) return null;
+
+			String action = String.valueOf(arguments[0]);
+			logger.info("Runtime action requested from browser: {}", action);
+
+			// Execute action in background
+			Display.getDefault().asyncExec(() -> {
+				executeRuntimeAction(action);
+			});
+
+			return null;
+		}
+	}
+
+	/**
+	 * BrowserFunction for loading settings.json
+	 */
+	private class LoadSettingsBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public LoadSettingsBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			try {
+				java.nio.file.Path settingsPath = java.nio.file.Paths.get(
+					System.getProperty("user.home"), ".davis-code", "settings.json");
+
+				if (java.nio.file.Files.exists(settingsPath)) {
+					return new String(java.nio.file.Files.readAllBytes(settingsPath), StandardCharsets.UTF_8);
+				}
+				return "{}";
+			} catch (Exception e) {
+				logger.error("Failed to load settings", e);
+				return "{}";
+			}
+		}
+	}
+
+	/**
+	 * BrowserFunction for saving settings.json
+	 */
+	private class SaveSettingsBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public SaveSettingsBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		@SuppressWarnings("unchecked")
+		public Object function(Object[] arguments) {
+			if (arguments.length < 1) return "error: no data";
+
+			try {
+				String jsonStr = String.valueOf(arguments[0]);
+				java.nio.file.Path settingsPath = java.nio.file.Paths.get(
+					System.getProperty("user.home"), ".davis-code", "settings.json");
+
+				// 디렉토리 생성
+				java.nio.file.Files.createDirectories(settingsPath.getParent());
+
+				// Jackson ObjectMapper 사용
+				com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+				// 기존 설정 로드 (있으면)
+				java.util.Map<String, Object> existingSettings = new java.util.HashMap<>();
+				if (java.nio.file.Files.exists(settingsPath)) {
+					String existing = new String(java.nio.file.Files.readAllBytes(settingsPath), StandardCharsets.UTF_8);
+					existingSettings = mapper.readValue(existing,
+						new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>(){});
+					if (existingSettings == null) {
+						existingSettings = new java.util.HashMap<>();
+					}
+				}
+
+				// 새 설정 병합
+				java.util.Map<String, Object> newSettings = mapper.readValue(jsonStr,
+					new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>(){});
+				if (newSettings != null) {
+					existingSettings.putAll(newSettings);
+				}
+
+				// 저장 (pretty print)
+				String output = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(existingSettings);
+				java.nio.file.Files.write(settingsPath, output.getBytes(StandardCharsets.UTF_8));
+
+				logger.info("Settings saved to: {}", settingsPath);
+
+				// Preference Store에도 admin_api_url 저장 (설치/업데이트용)
+				if (newSettings != null && newSettings.containsKey("admin_api_url")) {
+					String adminUrl = String.valueOf(newSettings.get("admin_api_url"));
+					org.eclipse.jface.preference.IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+					store.setValue(DavisPreferenceConstants.ADMIN_BACKEND_URL, adminUrl.replace("/api/", ""));
+					logger.debug("Admin Backend URL saved to preferences: {}", adminUrl);
+				}
+
+				return "success";
+			} catch (Exception e) {
+				logger.error("Failed to save settings", e);
+				return "error: " + e.getMessage();
+			}
+		}
+	}
+
+	/**
+	 * BrowserFunction for getting Runtime preferences from Eclipse Preferences
+	 * Returns JSON with stable_only, auto_update_check settings
+	 */
+	private class RuntimePreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public RuntimePreferencesBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			try {
+				boolean stableOnly = DavisPreferenceUtil.isRuntimeStableOnly();
+				boolean autoUpdateCheck = DavisPreferenceUtil.isRuntimeAutoUpdateCheck();
+
+				// JSON 형태로 반환
+				StringBuilder json = new StringBuilder();
+				json.append("{");
+				json.append("\"stable_only\":").append(stableOnly).append(",");
+				json.append("\"auto_update_check\":").append(autoUpdateCheck);
+				json.append("}");
+
+				logger.debug("Runtime preferences: {}", json.toString());
+				return json.toString();
+			} catch (Exception e) {
+				logger.error("Failed to get runtime preferences", e);
+				return "{\"stable_only\":true,\"auto_update_check\":true}";
+			}
+		}
+	}
+
+	/**
+	 * BrowserFunction for opening Eclipse Runtime Preferences page
+	 */
+	private class OpenRuntimePreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		private static final String RUNTIME_PREFERENCE_PAGE_ID = "com.skax.davis.ui.preference.DavisRuntimePreferencePage";
+
+		public OpenRuntimePreferencesBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			logger.debug("Opening Runtime preferences page from JavaScript");
+			Display.getDefault().asyncExec(() -> {
+				org.eclipse.swt.widgets.Shell shell = Display.getDefault().getActiveShell();
+				org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
+					shell, PlatformUI.getWorkbench().getPreferenceManager());
+				dialog.setSelectedNode(RUNTIME_PREFERENCE_PAGE_ID);
+				dialog.open();
+			});
+			return null;
+		}
+	}
+
+	/**
+	 * BrowserFunction for opening Eclipse DAVIS Code main Preferences page
+	 */
+	private class OpenPreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		private static final String DAVIS_PREFERENCE_PAGE_ID = "com.skax.davis.ui.preference.DavisPreferencePage";
+
+		public OpenPreferencesBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			logger.debug("Opening DAVIS Code preferences page from JavaScript");
+			Display.getDefault().asyncExec(() -> {
+				org.eclipse.swt.widgets.Shell shell = Display.getDefault().getActiveShell();
+				org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
+					shell, PlatformUI.getWorkbench().getPreferenceManager());
+				dialog.setSelectedNode(DAVIS_PREFERENCE_PAGE_ID);
+				dialog.open();
+			});
+			return null;
+		}
+	}
+
+	/**
+	 * Execute runtime action based on button click
+	 */
+	private void executeRuntimeAction(String action) {
+		// install/update 액션은 Admin Backend URL이 필요
+		if ("install".equals(action) || "update".equals(action)) {
+			String adminUrl = DavisPreferenceUtil.getAdminBackendUrl();
+			if (adminUrl == null || adminUrl.isEmpty()) {
+				// Eclipse Preferences 페이지 열기 (서버 주소 입력 필요)
+				SwtUtils.invokeOnDisplayThread(() -> {
+					MessageDialog.openInformation(
+						Display.getDefault().getActiveShell(),
+						"서버 주소 필요",
+						"Runtime 설치를 위해 서버 주소를 먼저 설정해주세요.");
+					org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
+						Display.getDefault().getActiveShell(),
+						PlatformUI.getWorkbench().getPreferenceManager());
+					dialog.setSelectedNode("com.skax.davis.ui.preference.DavisRuntimePreferencePage");
+					dialog.open();
+				}, this.browser);
+				return;
+			}
+		}
+
+		final RuntimeManager runtimeMgr = RuntimeManager.getInstance();
+
+		Job job = new Job("DAVIS Runtime " + action) {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				try {
+					switch (action) {
+						case "install":
+							monitor.setTaskName("Runtime 설치 중...");
+							runtimeMgr.downloadOnly(monitor);
+							runtimeMgr.start();
+							break;
+						case "start":
+							monitor.setTaskName("Runtime 시작 중...");
+							runtimeMgr.start();
+							break;
+						case "restart":
+							monitor.setTaskName("Runtime 리로드 중...");
+							runtimeMgr.restart();
+							break;
+						case "update":
+							monitor.setTaskName("Runtime 업데이트 중...");
+							runtimeMgr.stop();
+							runtimeMgr.downloadOnly(monitor);
+							runtimeMgr.start();
+							break;
+						default:
+							logger.warn("Unknown runtime action: {}", action);
+							return Status.CANCEL_STATUS;
+					}
+
+					// Force status update after action completes
+					if (runtimeStatusPoller != null) {
+						runtimeStatusPoller.forceUpdate();
+					}
+
+					// Try to reconnect WebSocket after runtime is ready
+					Display.getDefault().asyncExec(() -> {
+						if (chatViewFacade != null) {
+							chatViewFacade.retryConnection();
+						}
+					});
+
+					return Status.OK_STATUS;
+				} catch (Exception e) {
+					logger.error("Failed to execute runtime action: {}", action, e);
+					return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,
+						"Runtime " + action + " 실패: " + e.getMessage(), e);
+				}
+			}
+		};
+
+		job.setUser(true);
+		job.schedule();
 	}
 
 	private void createInputArea(Composite parent) {
@@ -1448,6 +1779,12 @@ public class ChatContentView implements
 	public void dispose() {
 		logger.debug("ChatContentView dispose for session: {}", this.csid);
 
+		// Stop runtime status poller
+		if (this.runtimeStatusPoller != null) {
+			this.runtimeStatusPoller.stop();
+			this.runtimeStatusPoller = null;
+		}
+
 		// Remove listener from websocket manager
 		if (this.websocketManager != null) {
 			this.websocketManager.removeListener(this);
@@ -1674,6 +2011,8 @@ public class ChatContentView implements
 					String message;
 					if (runtimeStatus == RuntimeManager.RuntimeStatus.STARTING) {
 						message = "Runtime 시작 중...";
+					} else if (runtimeStatus == RuntimeManager.RuntimeStatus.RESTARTING) {
+						message = "Runtime 리로드 중...";
 					} else if (runtimeStatus == RuntimeManager.RuntimeStatus.STOPPED) {
 						message = "Runtime 시작 대기 중...";
 					} else {
@@ -1695,10 +2034,7 @@ public class ChatContentView implements
 					// Update UI to reflect failed connection status
 					onConnectionStatusChanged(false);
 
-					// Show connection failed overlay
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("showConnectionFailedOverlay('Agent에 연결할 수 없습니다. Agent 상태를 확인해주세요.');");
-					}, this.browser);
+					// RuntimeStatusPoller가 상태를 표시하므로 별도 오버레이 불필요
 				}
 			} else {
 				logger.debug("Connection established successfully on attempt {}", retryCount + 1);
@@ -2533,32 +2869,48 @@ public class ChatContentView implements
 	
 	@Override
 	public void onConnectionStatusChanged(boolean isConnected) {
+		logger.debug("Connection status changed: {}", isConnected);
 
+		// RuntimeStatusPoller가 상태 표시를 담당하므로 즉시 갱신 트리거
+		if (runtimeStatusPoller != null) {
+			runtimeStatusPoller.forceUpdate();
+		}
+
+		// 연결 성공 시 "Agent 재연결 중" 배너 숨기기
 		if (isConnected) {
-			// Check LLM configuration status in background
-			new Thread(() -> {
-				checkLlmConfigurationStatus();
-
-				// Update UI on display thread
-				SwtUtils.invokeOnDisplayThread(() -> {
-					updateConnectionStatusUI(true);
-				}, this.browser);
-			}, "LLM-Status-Check").start();
-		} else {
+			logger.debug("Hiding connection checking message after successful reconnection");
 			SwtUtils.invokeOnDisplayThread(() -> {
-				updateConnectionStatusUI(false);
+				if (this.browser != null && !this.browser.isDisposed()) {
+					// 즉시 숨기기 + 100ms 후 재확인 (타이밍 이슈 방지)
+					this.browser.execute("hideConnectionCheckingMessage(); console.log('[Java] hideConnectionCheckingMessage called');");
+					Display.getDefault().timerExec(100, () -> {
+						if (this.browser != null && !this.browser.isDisposed()) {
+							this.browser.execute("hideConnectionCheckingMessage();");
+						}
+					});
+				}
 			}, this.browser);
 		}
 
 		// Enable/disable input based on connection status
 		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
 		if (!isProcessingMessage) {
-			// Input will be enabled/disabled after LLM status check completes
 			if (!isConnected) {
 				setInputEnabled(false);
+				// 서버 세션 모드: 연결 끊김 시 세션 상태 리셋 (재연결 시 세션 재초기화 위해)
+				if (DavisPreferenceUtil.isUseServerSession()) {
+					this.isChatSessionReady = false;
+					logger.debug("Server session state reset due to disconnection");
+				}
 				logger.debug("Input disabled due to disconnection");
+			} else {
+				// 재연결 성공 시 입력 활성화
+				// 서버 세션 모드에서는 chat_history_add 응답 후 활성화되므로 여기서는 비서버세션만 처리
+				if (!DavisPreferenceUtil.isUseServerSession()) {
+					setInputEnabled(true);
+					logger.debug("Input enabled after reconnection");
+				}
 			}
-			// When connected, setInputEnabled will be called after LLM status check
 		} else {
 			logger.debug("Skipping input status change during message processing. Connected: {}", isConnected);
 		}
@@ -2635,44 +2987,6 @@ public class ChatContentView implements
 		return null;
 	}
 
-	/**
-	 * Update connection status UI based on connection and LLM configuration status.
-	 */
-	private void updateConnectionStatusUI(boolean isConnected) {
-		if (this.browser == null || this.browser.isDisposed()) return;
-
-		String status;
-		String color;
-
-		if (!isConnected) {
-			status = "● 연결 끊김";
-			color = "#f85149";  // Red
-		} else if (!isLlmConfigured) {
-			status = "⚠ LLM 설정 필요";
-			color = "#d29922";  // Yellow/Orange
-		} else {
-			status = "● 연결됨";
-			color = "#3fb950";  // Green
-		}
-
-		this.browser.execute("document.getElementById('connection-status').textContent = '" + status + "';");
-		this.browser.execute("document.getElementById('connection-status').style.color = '" + color + "';");
-
-		// If reconnected successfully, hide temporary status messages and failure overlay
-		if (isConnected) {
-			this.browser.execute("hideTemporaryStatus();");
-			this.browser.execute("hideConnectionFailedOverlay();");
-			resetUIStateForReconnection();
-		}
-
-		// Enable/disable input based on both connection and LLM status
-		if (!isProcessingMessage) {
-			boolean inputEnabled = isConnected && isLlmConfigured;
-			setInputEnabled(inputEnabled);
-			logger.debug("Input enabled: {} (connected={}, llmConfigured={})", inputEnabled, isConnected, isLlmConfigured);
-		}
-	}
-
 	@Override
 	public void onConnectionError(Exception ex) {
 		logger.error("Connection error", ex);
@@ -2682,20 +2996,18 @@ public class ChatContentView implements
 	@Override
 	public void onReconnectFailed(int attemptCount) {
 		logger.error("All reconnection attempts failed after {} tries", attemptCount);
-		SwtUtils.invokeOnDisplayThread(() -> {
-			// Check if overlay already exists (manual retry case)
-			String jsCheck = "document.querySelector('.connection-failed-overlay') ? 'exists' : 'none'";
 
-			// Show different message for manual retry vs initial failure
-			String failedMsg = "Agent에 연결할 수 없습니다.<br>Runtime이 실행 중인지 확인하세요.";
-			if ("exists".equals(this.browser.evaluate(jsCheck))) {
-				// Overlay exists, this is a manual retry failure
-				this.browser.execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(failedMsg) + "');");
-			} else {
-				// Initial failure, show full overlay
-				this.browser.execute("showConnectionFailedOverlay('" + StringEscapeUtil.escapeJavaScript(failedMsg) + "');");
+		// 재연결 배너 숨기기
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("hideConnectionCheckingMessage();");
 			}
 		}, this.browser);
+
+		// RuntimeStatusPoller가 상태 표시를 담당 - 오버레이 없이 상태와 액션 버튼으로 처리
+		if (runtimeStatusPoller != null) {
+			runtimeStatusPoller.forceUpdate();
+		}
 	}
 
 	@Override
@@ -3460,12 +3772,11 @@ public class ChatContentView implements
 
 				if (result == 0) { // Open Settings button clicked
 					try {
-						org.eclipse.ui.dialogs.PreferencesUtil.createPreferenceDialogOn(
+						org.eclipse.jface.preference.PreferenceDialog prefDialog = new org.eclipse.jface.preference.PreferenceDialog(
 							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-							"com.skax.davis.ui.preference.DavisPreferencePage",
-							null,
-							null
-						).open();
+							PlatformUI.getWorkbench().getPreferenceManager());
+						prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
+						prefDialog.open();
 						logger.debug("Settings dialog opened from auth failure dialog");
 					} catch (Exception e) {
 						logger.error("Failed to open settings dialog from auth failure", e);
@@ -3509,6 +3820,313 @@ public class ChatContentView implements
 	@Override
 	public void setHistoryLoading(boolean flag) {
 		this.isHistoryLoading = flag;
+	}
+
+	// ================================================================================
+	// Runtime Status Poller
+	// ================================================================================
+
+	/**
+	 * Polls runtime status and updates ChatView status display.
+	 * Provides real-time runtime state information with action buttons.
+	 *
+	 * Polling strategy:
+	 * - RUNNING: No polling, rely on WebSocket connection status
+	 * - STARTING/STOPPING/RESTARTING: Poll every 1 second (fast state transitions)
+	 * - STOPPED/UNKNOWN: Poll every 10 seconds (detect external changes)
+	 */
+	private class RuntimeStatusPoller {
+		private static final int FAST_POLL_INTERVAL_MS = 1000;   // For transitional states
+		private static final int SLOW_POLL_INTERVAL_MS = 10000;  // For stable states
+		private volatile boolean disposed = false;
+		private Runnable statusUpdateRunnable;
+
+		// Current status info
+		private RuntimeStatus currentStatus = RuntimeStatus.UNKNOWN;
+		private String llmProvider = null;
+		private String llmModel = null;
+		private String llmError = null;
+
+		public void start() {
+			logger.debug("RuntimeStatusPoller starting for session: {}", csid);
+
+			// Initial update
+			new Thread(this::updateStatus, "ChatView-RuntimeStatus-Init").start();
+
+			// Schedule next poll
+			scheduleNextPoll();
+		}
+
+		private void scheduleNextPoll() {
+			if (disposed || browser == null || browser.isDisposed()) return;
+
+			int interval = getPollingInterval();
+			if (interval <= 0) {
+				// RUNNING state with WebSocket connected - no polling needed
+				// Will be triggered by forceUpdate() on connection status change
+				logger.debug("Skipping poll scheduling - relying on WebSocket for RUNNING state");
+				return;
+			}
+
+			statusUpdateRunnable = new Runnable() {
+				@Override
+				public void run() {
+					if (disposed) return;
+
+					new Thread(RuntimeStatusPoller.this::updateStatus, "ChatView-RuntimeStatus-Poll").start();
+
+					// Schedule next poll with dynamic interval
+					scheduleNextPoll();
+				}
+			};
+
+			Display.getDefault().timerExec(interval, statusUpdateRunnable);
+		}
+
+		private int getPollingInterval() {
+			// For RUNNING state, check WebSocket connection
+			if (currentStatus == RuntimeStatus.RUNNING) {
+				boolean wsConnected = websocketManager != null && websocketManager.isConnected();
+				if (wsConnected) {
+					// WebSocket connected - no need to poll, connection status provides real-time info
+					return 0;
+				}
+				// WebSocket not connected but status is RUNNING - poll to detect changes
+				return FAST_POLL_INTERVAL_MS;
+			}
+
+			// Transitional states - poll frequently
+			if (currentStatus == RuntimeStatus.STARTING ||
+				currentStatus == RuntimeStatus.STOPPING ||
+				currentStatus == RuntimeStatus.RESTARTING) {
+				return FAST_POLL_INTERVAL_MS;
+			}
+
+			// Stable states (STOPPED, UNKNOWN, etc.) - poll slowly
+			return SLOW_POLL_INTERVAL_MS;
+		}
+
+		public void stop() {
+			logger.debug("RuntimeStatusPoller stopping for session: {}", csid);
+			disposed = true;
+			if (statusUpdateRunnable != null) {
+				Display.getDefault().timerExec(-1, statusUpdateRunnable);
+			}
+		}
+
+		public void forceUpdate() {
+			new Thread(() -> {
+				updateStatus();
+				// Re-schedule polling after force update (state might have changed)
+				SwtUtils.invokeOnDisplayThread(this::scheduleNextPoll, browser);
+			}, "ChatView-RuntimeStatus-Force").start();
+		}
+
+		private void updateStatus() {
+			if (disposed) return;
+
+			RuntimeManager manager = RuntimeManager.getInstance();
+			RuntimeStatus newStatus = determineStatus(manager);
+			currentStatus = newStatus;  // Track current status for polling interval
+
+			// Update UI on display thread
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (disposed || browser == null || browser.isDisposed()) return;
+				updateRuntimeStatusUI(newStatus, llmProvider, llmModel, llmError);
+			}, browser);
+		}
+
+		private RuntimeStatus determineStatus(RuntimeManager manager) {
+			// Check if installed first
+			if (!manager.isInstalled()) {
+				// Even if not installed, check if an external runtime is running
+				// (e.g., running from source code)
+				RuntimeStatus externalHealthResult = checkHealthStatus(manager);
+				if (externalHealthResult == RuntimeStatus.RUNNING ||
+				    externalHealthResult == RuntimeStatus.DEGRADED ||
+				    externalHealthResult == RuntimeStatus.INCOMPATIBLE) {
+					logger.debug("External runtime detected (not installed but running)");
+					return externalHealthResult;
+				}
+				return RuntimeStatus.NOT_INSTALLED;
+			}
+
+			RuntimeManager.RuntimeStatus internalStatus = manager.getStatus();
+
+			switch (internalStatus) {
+				case STARTING:
+					// Check if Runtime is already up during STARTING state
+					RuntimeStatus startingHealthResult = checkHealthStatus(manager);
+					if (startingHealthResult == RuntimeStatus.RUNNING ||
+					    startingHealthResult == RuntimeStatus.DEGRADED ||
+					    startingHealthResult == RuntimeStatus.INCOMPATIBLE) {
+						// Runtime is actually running, sync manager status
+						manager.syncStatusFromHealth(true);
+						return startingHealthResult;
+					}
+					return RuntimeStatus.STARTING;
+				case RESTARTING:
+					// Check if Runtime is back up during RESTARTING state
+					RuntimeStatus restartingHealthResult = checkHealthStatus(manager);
+					if (restartingHealthResult == RuntimeStatus.RUNNING ||
+					    restartingHealthResult == RuntimeStatus.DEGRADED ||
+					    restartingHealthResult == RuntimeStatus.INCOMPATIBLE) {
+						// Runtime is back, sync manager status
+						manager.syncStatusFromHealth(true);
+						return restartingHealthResult;
+					}
+					// Health check failed but we're in RESTARTING state - stay in RESTARTING
+					return RuntimeStatus.RESTARTING;
+				case STOPPING:
+					return RuntimeStatus.STOPPING;
+				case STOPPED:
+					// Check if Runtime is externally running (e.g., self-restart completed)
+					RuntimeStatus stoppedHealthResult = checkHealthStatus(manager);
+					if (stoppedHealthResult == RuntimeStatus.RUNNING ||
+					    stoppedHealthResult == RuntimeStatus.DEGRADED ||
+					    stoppedHealthResult == RuntimeStatus.INCOMPATIBLE) {
+						manager.syncStatusFromHealth(true);
+						return stoppedHealthResult;
+					}
+					return RuntimeStatus.STOPPED;
+				case RUNNING:
+					return checkHealthStatus(manager);
+				default:
+					return RuntimeStatus.UNKNOWN;
+			}
+		}
+
+		private RuntimeStatus checkHealthStatus(RuntimeManager manager) {
+			HttpURLConnection conn = null;
+			try {
+				URL url = new URL(manager.getRuntimeUrl() + "/health");
+				conn = (HttpURLConnection) url.openConnection();
+				conn.setConnectTimeout(2000);
+				conn.setReadTimeout(2000);
+				conn.setRequestMethod("GET");
+
+				int responseCode = conn.getResponseCode();
+				if (responseCode == 200) {
+					String response = readResponse(conn);
+					parseLlmInfo(response);
+
+					// Check version compatibility
+					RuntimeManager.CompatibilityResult compat = manager.checkCompatibility();
+					if (!compat.compatible) {
+						return RuntimeStatus.INCOMPATIBLE;
+					}
+
+					// Check degraded status
+					if (response.contains("\"status\":\"degraded\"") ||
+					    response.contains("\"status\": \"degraded\"")) {
+						return RuntimeStatus.DEGRADED;
+					}
+					return RuntimeStatus.RUNNING;
+				}
+			} catch (Exception e) {
+				logger.debug("Health check failed: {}", e.getMessage());
+			} finally {
+				if (conn != null) {
+					conn.disconnect();
+				}
+			}
+			return RuntimeStatus.ERROR;
+		}
+
+		private String readResponse(HttpURLConnection conn) {
+			try (BufferedReader reader = new BufferedReader(
+					new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+				StringBuilder response = new StringBuilder();
+				String line;
+				while ((line = reader.readLine()) != null) {
+					response.append(line);
+				}
+				return response.toString();
+			} catch (Exception e) {
+				return "";
+			}
+		}
+
+		private void parseLlmInfo(String json) {
+			llmProvider = extractJsonValue(json, "provider");
+			llmModel = extractJsonValue(json, "model");
+			llmError = extractJsonValue(json, "error");
+		}
+
+		private String extractJsonValue(String json, String key) {
+			try {
+				String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
+				java.util.regex.Pattern p = java.util.regex.Pattern.compile(pattern);
+				java.util.regex.Matcher m = p.matcher(json);
+				if (m.find()) {
+					return m.group(1);
+				}
+			} catch (Exception e) {
+				// Ignore
+			}
+			return null;
+		}
+	}
+
+	/**
+	 * Update runtime status display in browser.
+	 */
+	private void updateRuntimeStatusUI(RuntimeStatus status, String provider, String model, String error) {
+		if (browser == null || browser.isDisposed()) return;
+
+		// Determine action based on status
+		String action;
+		String statusName = status.name();
+
+		// Use the status from determineStatus() directly
+		// determineStatus() already handles external runtime detection
+		switch (status) {
+			case NOT_INSTALLED:
+				action = "install";
+				break;
+			case STOPPED:
+				action = "start";
+				break;
+			case STARTING:
+			case STOPPING:
+			case RESTARTING:
+				action = "loading";
+				break;
+			case RUNNING:
+				action = "none";
+				break;
+			case DEGRADED:
+			case ERROR:
+				// DEGRADED: LLM 설정 필요, ERROR: 서버 주소 등 설정 문제 가능
+				// 사용자가 설정을 확인/수정할 수 있도록 settings 버튼 표시
+				action = "settings";
+				break;
+			case INCOMPATIBLE:
+				action = "update";
+				break;
+			default:
+				action = "loading";
+		}
+
+		String providerJs = provider != null ? "'" + StringEscapeUtil.escapeJavaScript(provider) + "'" : "null";
+		String modelJs = model != null ? "'" + StringEscapeUtil.escapeJavaScript(model) + "'" : "null";
+		String errorJs = error != null ? "'" + StringEscapeUtil.escapeJavaScript(error) + "'" : "null";
+
+		String js = String.format(
+			"updateRuntimeStatus('%s', '%s', %s, %s, %s);",
+			statusName, action, providerJs, modelJs, errorJs
+		);
+
+		browser.execute(js);
+	}
+
+	/**
+	 * Force immediate runtime status update
+	 */
+	public void forceRuntimeStatusUpdate() {
+		if (runtimeStatusPoller != null) {
+			runtimeStatusPoller.forceUpdate();
+		}
 	}
 
 }

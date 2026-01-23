@@ -8,15 +8,9 @@ import java.nio.charset.StandardCharsets;
 
 import org.eclipse.jface.action.ContributionItem;
 import org.eclipse.swt.SWT;
-import org.eclipse.swt.events.MouseAdapter;
-import org.eclipse.swt.events.MouseEvent;
 import org.eclipse.swt.events.PaintEvent;
 import org.eclipse.swt.graphics.Color;
-import org.eclipse.swt.graphics.Cursor;
-import org.eclipse.swt.graphics.Font;
-import org.eclipse.swt.graphics.FontData;
 import org.eclipse.swt.graphics.GC;
-import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Canvas;
@@ -24,7 +18,6 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
-import org.eclipse.swt.widgets.Menu;
 
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.logger.Logger;
@@ -51,8 +44,6 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 	private String runtimeVersion = null;  // 현재 Runtime 버전
 	private volatile boolean disposed = false;
 	private Runnable statusUpdateRunnable;
-	private Font smallFont;
-	private Cursor handCursor;
 
 	public StatusLineRuntimeContribution() {
 		super(ID);
@@ -61,7 +52,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 	@Override
 	public void fill(Composite parent) {
 		container = new Composite(parent, SWT.NONE);
-		GridLayout layout = new GridLayout(3, false);
+		GridLayout layout = new GridLayout(2, false);
 		layout.marginHeight = 0;
 		layout.marginWidth = 4;
 		layout.horizontalSpacing = 4;
@@ -80,50 +71,11 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		statusLabel.setText("DAVIS: Checking...");
 		statusLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
 
-		// Dropdown arrow
-		Label arrowLabel = new Label(container, SWT.NONE);
-		arrowLabel.setText("▼");
-		arrowLabel.setLayoutData(new GridData(SWT.CENTER, SWT.CENTER, false, false));
-
-		// Make arrow font smaller (dispose old font if exists)
-		if (smallFont != null && !smallFont.isDisposed()) {
-			smallFont.dispose();
-		}
-		FontData[] fontData = arrowLabel.getFont().getFontData();
-		for (FontData fd : fontData) {
-			fd.setHeight(fd.getHeight() - 2);
-		}
-		smallFont = new Font(Display.getDefault(), fontData);
-		arrowLabel.setFont(smallFont);
-
-		// Click listener for dropdown menu
-		MouseAdapter clickListener = new MouseAdapter() {
-			@Override
-			public void mouseDown(MouseEvent e) {
-				showStatusMenu();
-			}
-		};
-		container.addMouseListener(clickListener);
-		statusDot.addMouseListener(clickListener);
-		statusLabel.addMouseListener(clickListener);
-		arrowLabel.addMouseListener(clickListener);
-
-		// Hand cursor on hover (dispose old cursor if exists)
-		if (handCursor != null && !handCursor.isDisposed()) {
-			handCursor.dispose();
-		}
-		handCursor = new Cursor(Display.getDefault(), SWT.CURSOR_HAND);
-		container.setCursor(handCursor);
-		statusDot.setCursor(handCursor);
-		statusLabel.setCursor(handCursor);
-		arrowLabel.setCursor(handCursor);
-
 		// Tooltip
-		String tooltip = "DAVIS Runtime Status - Click for details";
+		String tooltip = "DAVIS Runtime Status";
 		container.setToolTipText(tooltip);
 		statusDot.setToolTipText(tooltip);
 		statusLabel.setToolTipText(tooltip);
-		arrowLabel.setToolTipText(tooltip);
 
 		// Start status polling
 		startStatusPolling();
@@ -153,6 +105,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 				return display.getSystemColor(SWT.COLOR_GRAY);
 			case STARTING:
 			case STOPPING:
+			case RESTARTING:
 				return display.getSystemColor(SWT.COLOR_DARK_CYAN);
 			case ERROR:
 				return display.getSystemColor(SWT.COLOR_DARK_RED);
@@ -229,10 +182,41 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 
 		switch (internalStatus) {
 			case STARTING:
+				// STARTING 상태에서도 health 체크를 해서 실제로 시작 완료되었는지 확인
+				// (예: self-restart 후 실제로 Runtime이 실행 중인 경우)
+				RuntimeStatus startingHealthResult = checkHealthStatus(manager);
+				if (startingHealthResult == RuntimeStatus.RUNNING ||
+				    startingHealthResult == RuntimeStatus.DEGRADED ||
+				    startingHealthResult == RuntimeStatus.INCOMPATIBLE) {
+					// Runtime이 실제로 실행 중이면 RuntimeManager 상태도 업데이트
+					manager.syncStatusFromHealth(true);
+					return startingHealthResult;
+				}
 				return RuntimeStatus.STARTING;
+			case RESTARTING:
+				// RESTARTING 상태에서 health 체크를 해서 실제로 재시작 완료되었는지 확인
+				RuntimeStatus restartingHealthResult = checkHealthStatus(manager);
+				if (restartingHealthResult == RuntimeStatus.RUNNING ||
+				    restartingHealthResult == RuntimeStatus.DEGRADED ||
+				    restartingHealthResult == RuntimeStatus.INCOMPATIBLE) {
+					// Runtime이 실제로 실행 중이면 RuntimeManager 상태도 업데이트
+					manager.syncStatusFromHealth(true);
+					return restartingHealthResult;
+				}
+				return RuntimeStatus.RESTARTING;
 			case STOPPING:
 				return RuntimeStatus.STOPPING;
 			case STOPPED:
+				// STOPPED 상태에서도 health 체크를 해서 외부에서 시작된 Runtime 감지
+				// (예: self-restart API로 재시작된 경우)
+				RuntimeStatus healthResult = checkHealthStatus(manager);
+				if (healthResult == RuntimeStatus.RUNNING ||
+				    healthResult == RuntimeStatus.DEGRADED ||
+				    healthResult == RuntimeStatus.INCOMPATIBLE) {
+					// Runtime이 실제로 실행 중이면 RuntimeManager 상태도 업데이트
+					manager.syncStatusFromHealth(true);
+					return healthResult;
+				}
 				return RuntimeStatus.STOPPED;
 			case RUNNING:
 				return checkHealthStatus(manager);
@@ -314,24 +298,6 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		return null;
 	}
 
-	private void showStatusMenu() {
-		if (container == null || container.isDisposed()) return;
-
-		Menu menu = StatusLineMenuCreator.createMenu(
-			container.getShell(),
-			currentStatus,
-			llmProvider,
-			llmModel,
-			llmError
-		);
-
-		// Show menu above the status line
-		Point location = container.toDisplay(0, 0);
-		location.y -= menu.getItemCount() * 22; // Approximate menu height
-		menu.setLocation(location);
-		menu.setVisible(true);
-	}
-
 	private void startStatusPolling() {
 		// Initial update
 		new Thread(() -> updateStatus(), "StatusLine-Init").start();
@@ -361,14 +327,6 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 			Display.getDefault().timerExec(-1, statusUpdateRunnable);
 		}
 
-		if (smallFont != null && !smallFont.isDisposed()) {
-			smallFont.dispose();
-		}
-
-		if (handCursor != null && !handCursor.isDisposed()) {
-			handCursor.dispose();
-		}
-
 		super.dispose();
 		logger.debug("StatusLine Runtime contribution disposed");
 	}
@@ -384,13 +342,15 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 	 * Runtime status enum
 	 */
 	public enum RuntimeStatus {
-		RUNNING("Running"),
+		RUNNING("Connected"),
 		DEGRADED("Degraded"),
 		INCOMPATIBLE("Update Required"),  // 버전 호환성 문제
 		STOPPED("Stopped"),
 		STARTING("Starting..."),
 		STOPPING("Stopping..."),
+		RESTARTING("Reloading..."),  // 설정 리로드 중
 		ERROR("Error"),
+		NOT_INSTALLED("Not Installed"),  // Runtime 미설치
 		UNKNOWN("Checking...");
 
 		private final String displayText;

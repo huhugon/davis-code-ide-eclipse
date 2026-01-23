@@ -97,7 +97,8 @@ public class MessageFactory {
             case "workspace/ack":
             case "chat/ack":
             case "chat_history/ack":
-            	// do-nothing...
+            case "system/update_available":
+            	// do-nothing - these are handled elsewhere or not displayed in chat
             	break;
             default:
                 // Handle system and workspace messages as info messages

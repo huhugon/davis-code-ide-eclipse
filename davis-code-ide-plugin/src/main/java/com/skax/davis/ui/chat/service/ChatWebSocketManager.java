@@ -19,7 +19,6 @@ import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.PlatformUI;
-import org.eclipse.ui.dialogs.PreferencesUtil;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
@@ -57,8 +56,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private boolean isConnected = false;
 
     private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private final int MAX_RECONNECT_ATTEMPTS = 3; // 최대 재시도 횟수 (네트워크 일시 장애 대응)
-    private final int RECONNECT_DELAY_SECONDS = 5; // 5초 간격
+    private final int MAX_RECONNECT_ATTEMPTS = 10; // 최대 재시도 횟수 (런타임 재시작 시 충분한 대기 시간 확보)
+    private final int RECONNECT_DELAY_SECONDS = 3; // 3초 간격
     private int reconnectAttempts = 0;
     private boolean isReconnecting = false;
 
@@ -209,12 +208,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
 	    				if (result == 0 || result == 1) {
 	    					// Then open settings dialog
-		                    PreferencesUtil.createPreferenceDialogOn(
+		                    org.eclipse.jface.preference.PreferenceDialog prefDialog = new org.eclipse.jface.preference.PreferenceDialog(
 		                        PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-		                        "com.skax.davis.ui.preference.DavisPreferencePage",
-		                        null,
-		                        null
-		                    ).open();
+		                        PlatformUI.getWorkbench().getPreferenceManager());
+		                    prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
+		                    prefDialog.open();
 
 		                    logger.debug("Settings dialog opened for License key configuration");
 	    				}
@@ -255,9 +253,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             if (runtimeStatus == RuntimeManager.RuntimeStatus.STOPPED) {
                 // Check if runtime is installed first
                 if (!runtimeManager.isInstalled()) {
-                    logger.error("Runtime is not installed. Please install Runtime from Settings.");
-                    notifyConnectionError("Runtime이 설치되지 않았습니다. 설정에서 Runtime을 설치해주세요.");
-                    showRuntimeNotInstalledDialog();
+                    logger.debug("Runtime is not installed. User can install via ChatView status button.");
+                    // RuntimeStatusPoller가 상태 표시 + [설치] 버튼 제공
                     return false;
                 }
 
@@ -324,14 +321,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         isConnected = false;
                         onConnectionEvent(false);
 
-                        // Attempt reconnection for unexpected disconnections
-                        // Code 1000 is normal closure, don't reconnect
-                        if (code != 1000) {
-                            logger.debug("Unexpected connection lost (code: {}), attempting reconnect", code);
-                            tryReconnect();
-                        } else {
-                            logger.debug("Normal WebSocket closure (code: 1000), no reconnect needed");
-                        }
+                        // 모든 연결 종료에 대해 재연결 시도 (런타임 재시작 시에도 대응)
+                        // Code 1000 (정상 종료)도 런타임 재시작일 수 있으므로 재연결 시도
+                        logger.debug("Connection closed (code: {}), attempting reconnect", code);
+                        tryReconnect();
                     }
 
                     @Override
@@ -781,11 +774,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     
     private void onReconnectFailed() {
         isReconnecting = false;
+        int finalAttemptCount = reconnectAttempts;  // Save before reset
         reconnectAttempts = 0;
         pendingMessage = null; // Clear pending message on final failure
 
         for (ChatEventListener listener : listeners) {
-            listener.onReconnectFailed(reconnectAttempts);
+            listener.onReconnectFailed(finalAttemptCount);
         }
 
         // Reset manual retry flag
@@ -799,26 +793,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         for (ChatEventListener listener : listeners) {
             listener.onConnectionError(new Exception(message));
         }
-    }
-
-    /**
-     * Show dialog when Runtime is not installed
-     * Status Line 메뉴를 안내 (Preferences에서 Runtime 관리 기능 제거됨)
-     */
-    private void showRuntimeNotInstalledDialog() {
-        Display.getDefault().asyncExec(() -> {
-            try {
-                MessageDialog.openInformation(
-                    PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-                    "Runtime 미설치",
-                    "DAVIS Runtime이 설치되지 않았습니다.\n\n" +
-                    "설치 방법:\n" +
-                    "1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
-                    "2. 메뉴에서 'Install Runtime' 선택");
-            } catch (Exception e) {
-                logger.error("Failed to show Runtime not installed dialog", e);
-            }
-        });
     }
 
     /**
@@ -987,10 +961,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         isConnected = false;
                         onConnectionEvent(false);
 
-                        if (remote || (code != 1000 && code != 1001)) {
-                            logger.debug("Unexpected connection lost (code: {}), attempting reconnect", code);
-                            tryReconnect();
-                        }
+                        // 모든 연결 종료에 대해 재연결 시도 (런타임 재시작 시에도 대응)
+                        logger.debug("Connection closed (code: {}), attempting reconnect", code);
+                        tryReconnect();
                     }
 
                     @Override

@@ -1,10 +1,10 @@
 package com.skax.davis.ui.chat.view.function;
 
+import org.eclipse.jface.preference.PreferenceDialog;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.PlatformUI;
-import org.eclipse.ui.dialogs.PreferencesUtil;
 
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -16,6 +16,7 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class OpenSettingsFunction extends BrowserFunction {
 
 	private static final Logger logger = LoggerFactory.getLogger(OpenSettingsFunction.class);
+	private static final String DAVIS_PREFERENCE_PAGE_ID = "com.skax.davis.ui.preference.DavisPreferencePage";
 
 	public OpenSettingsFunction(Browser browser, String name) {
 		super(browser, name);
@@ -26,12 +27,11 @@ public class OpenSettingsFunction extends BrowserFunction {
 		Display.getDefault().asyncExec(() -> {
 			try {
 				// Open DAVIS preference page
-				PreferencesUtil.createPreferenceDialogOn(
+				PreferenceDialog dialog = new PreferenceDialog(
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-					"com.skax.davis.ui.preference.DavisPreferencePage",
-					null,
-					null
-				).open();
+					PlatformUI.getWorkbench().getPreferenceManager());
+				dialog.setSelectedNode(DAVIS_PREFERENCE_PAGE_ID);
+				dialog.open();
 				logger.debug("Settings dialog opened");
 			} catch (Exception e) {
 				logger.error("Error opening settings dialog", e);

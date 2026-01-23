@@ -399,8 +399,112 @@ pre code {
     align-items: center;
 }
 
-#connection-status {
-    color: #3fb950;
+/* Runtime Status Container */
+#runtime-status-container {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#runtime-status {
+    font-size: 12px;
+    transition: color 0.2s;
+}
+
+/* Runtime Status Colors - matching StatusLineRuntimeContribution */
+#runtime-status.running { color: #3fb950; }      /* GREEN */
+#runtime-status.degraded { color: #d29922; }     /* YELLOW/AMBER */
+#runtime-status.incompatible { color: #a371f7; } /* MAGENTA/PURPLE */
+#runtime-status.stopped { color: #8b949e; }      /* GRAY */
+#runtime-status.starting,
+#runtime-status.stopping,
+#runtime-status.restarting { color: #2ea8ea; }   /* CYAN */
+#runtime-status.error { color: #f85149; }        /* RED */
+#runtime-status.unknown { color: #8b949e; }      /* GRAY */
+#runtime-status.not-installed { color: #8b949e; } /* GRAY */
+
+#runtime-status-info {
+    font-size: 11px;
+    color: #8b949e;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Status Spinner for in-progress states */
+.status-spinner {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border: 2px solid rgba(46, 168, 234, 0.3);
+    border-radius: 50%;
+    border-top-color: #2ea8ea;
+    -webkit-animation: spin 1s linear infinite;
+    animation: spin 1s linear infinite;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+
+/* Runtime Action Button */
+#runtime-action-btn {
+    padding: 3px 10px;
+    font-size: 11px;
+    border-radius: 4px;
+    cursor: pointer;
+    margin-left: 6px;
+    transition: all 0.2s;
+    border: none;
+}
+
+#runtime-action-btn.install {
+    background-color: #1f6feb;
+    color: white;
+}
+
+#runtime-action-btn.install:hover {
+    background-color: #388bfd;
+}
+
+#runtime-action-btn.start {
+    background-color: #238636;
+    color: white;
+}
+
+#runtime-action-btn.start:hover {
+    background-color: #2ea043;
+}
+
+#runtime-action-btn.restart {
+    background-color: #f85149;
+    color: white;
+}
+
+#runtime-action-btn.restart:hover {
+    background-color: #da3633;
+}
+
+#runtime-action-btn.update {
+    background-color: #d29922;
+    color: #1c2128;
+}
+
+#runtime-action-btn.update:hover {
+    background-color: #e3b341;
+}
+
+#runtime-action-btn.settings {
+    background-color: #8b949e;
+    color: #1c2128;
+}
+
+#runtime-action-btn.settings:hover {
+    background-color: #9ca3af;
+}
+
+#runtime-action-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 #button-group {
@@ -1994,7 +2098,7 @@ table tbody tr:hover {
     border-radius: 12px;
     box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
     width: 360px;
-    max-height: 500px;
+    max-height: calc(100vh - 100px);
     display: flex;
     flex-direction: column;
     color: #f0f0f0;
@@ -2005,6 +2109,7 @@ table tbody tr:hover {
 .version-content {
     padding: 16px;
     overflow-y: auto;
+    flex: 1;
 }
 
 .version-loading {
@@ -2098,6 +2203,25 @@ table tbody tr:hover {
     color: #f56565;
 }
 
+/* Version popup settings button */
+.version-settings-btn {
+    padding: 6px 12px;
+    font-size: 12px;
+    background: rgba(99, 102, 241, 0.2);
+    border: 1px solid rgba(99, 102, 241, 0.4);
+    border-radius: 4px;
+    color: #a5b4fc;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    width: 100%;
+}
+
+.version-settings-btn:hover {
+    background: rgba(99, 102, 241, 0.3);
+    border-color: rgba(99, 102, 241, 0.6);
+    color: #c7d2fe;
+}
+
 /* Update Section */
 .update-section {
     background: rgba(251, 191, 36, 0.1);
@@ -2180,6 +2304,43 @@ table tbody tr:hover {
 
 .update-action-btn.secondary:hover {
     background: #5a6a7a;
+}
+
+/* Version Popup Buttons */
+.version-btn {
+    flex: 1;
+    padding: 10px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    border: none;
+    font-weight: 500;
+    transition: background-color 0.2s;
+}
+
+.version-btn.primary {
+    background: #3182ce;
+    color: #ffffff;
+}
+
+.version-btn.primary:hover {
+    background: #2c5282;
+}
+
+.version-btn.secondary {
+    background: #4a5568;
+    color: #e2e8f0;
+    border: 1px solid #718096;
+}
+
+.version-btn.secondary:hover {
+    background: #5a6a7a;
+}
+
+.version-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
 }
 
 /* Auto Update Toggle */
@@ -2333,4 +2494,357 @@ table tbody tr:hover {
     50% {
         opacity: 0.5;
     }
+}
+
+/* =============================================================================
+   Download Progress Styles
+   ============================================================================= */
+
+.download-progress-container {
+    padding: 16px 0;
+}
+
+.download-version {
+    font-size: 14px;
+    font-weight: 500;
+    color: #e2e8f0;
+    margin-bottom: 12px;
+}
+
+.download-progress-bar-wrapper {
+    width: 100%;
+    height: 8px;
+    background: #2d3748;
+    border-radius: 4px;
+    overflow: hidden;
+    margin-bottom: 8px;
+}
+
+.download-progress-bar {
+    height: 100%;
+    background: linear-gradient(90deg, #3182ce, #63b3ed);
+    border-radius: 4px;
+    transition: width 0.3s ease;
+}
+
+.download-progress-info {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #a0aec0;
+}
+
+#downloadProgressText {
+    font-weight: 500;
+    color: #63b3ed;
+}
+
+#downloadSpeedText {
+    color: #718096;
+}
+
+.download-eta {
+    font-size: 11px;
+    color: #718096;
+    margin-top: 4px;
+    text-align: right;
+}
+
+/* Download Complete */
+.download-complete-container {
+    text-align: center;
+    padding: 16px 12px;
+}
+
+.download-complete-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    background: #48bb78;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #fff;
+}
+
+.download-complete-text {
+    font-size: 14px;
+    font-weight: 500;
+    color: #e2e8f0;
+    margin-bottom: 8px;
+}
+
+.download-complete-hint {
+    font-size: 12px;
+    color: #718096;
+}
+
+/* Download Error */
+.download-error-container {
+    text-align: center;
+    padding: 24px 16px;
+}
+
+.download-error-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    background: #f56565;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #fff;
+}
+
+.download-error-text {
+    font-size: 14px;
+    color: #fc8181;
+    margin-bottom: 8px;
+}
+
+/* =============================================================================
+   Install Progress Styles
+   ============================================================================= */
+
+.install-progress-container {
+    text-align: center;
+    padding: 32px 16px;
+}
+
+.install-spinner {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 16px;
+    border: 3px solid #2d3748;
+    border-top-color: #63b3ed;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.install-message {
+    font-size: 14px;
+    color: #a0aec0;
+}
+
+/* Install Complete */
+.install-complete-container {
+    text-align: center;
+    padding: 24px 16px;
+}
+
+.install-complete-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    background: #48bb78;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #fff;
+}
+
+.install-complete-text {
+    font-size: 14px;
+    font-weight: 500;
+    color: #e2e8f0;
+    margin-bottom: 8px;
+}
+
+.install-complete-hint {
+    font-size: 12px;
+    color: #718096;
+}
+
+/* Install Error */
+.install-error-container {
+    text-align: center;
+    padding: 24px 16px;
+}
+
+.install-error-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    background: #f56565;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #fff;
+}
+
+.install-error-text {
+    font-size: 14px;
+    color: #fc8181;
+    margin-bottom: 8px;
+}
+
+/* Restart UI */
+.restart-container {
+    text-align: center;
+    padding: 32px 16px;
+}
+
+.restart-spinner {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 16px;
+    border: 3px solid #2d3748;
+    border-top-color: #fbbf24;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
+
+.restart-message {
+    font-size: 14px;
+    color: #fbbf24;
+    margin-bottom: 8px;
+}
+
+.restart-hint {
+    font-size: 12px;
+    color: #718096;
+}
+
+/* Manual Install Guide (fallback for old Runtime) */
+.manual-install-container {
+    text-align: center;
+    padding: 24px 16px;
+}
+
+.manual-install-icon {
+    font-size: 32px;
+    margin-bottom: 12px;
+}
+
+.manual-install-text {
+    font-size: 14px;
+    color: #e2e8f0;
+    margin-bottom: 12px;
+}
+
+.manual-install-hint {
+    font-size: 12px;
+    color: #a0aec0;
+    line-height: 1.6;
+}
+
+/* Settings Popup */
+.settings-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 1000;
+    display: none;
+    justify-content: center;
+    align-items: center;
+}
+
+.settings-popup {
+    background: #2d3748;
+    border: 1px solid #4a5568;
+    border-radius: 12px;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    width: 400px;
+    max-width: 90%;
+    display: flex;
+    flex-direction: column;
+    color: #f0f0f0;
+    animation: bubbleIn 0.2s ease-out;
+}
+
+.settings-content {
+    padding: 20px;
+}
+
+.settings-group {
+    margin-bottom: 20px;
+}
+
+.settings-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: #e2e8f0;
+    margin-bottom: 6px;
+}
+
+.settings-input {
+    width: 100%;
+    padding: 10px 12px;
+    font-size: 13px;
+    background: #1a202c;
+    border: 1px solid #4a5568;
+    border-radius: 6px;
+    color: #f0f0f0;
+    box-sizing: border-box;
+}
+
+.settings-input:focus {
+    outline: none;
+    border-color: #63b3ed;
+}
+
+.settings-input::placeholder {
+    color: #718096;
+}
+
+.settings-hint {
+    display: block;
+    font-size: 11px;
+    color: #718096;
+    margin-top: 4px;
+}
+
+.settings-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 15px;
+    border-top: 1px solid #4a5568;
+}
+
+.settings-cancel-btn {
+    padding: 8px 16px;
+    font-size: 13px;
+    background: #4a5568;
+    border: none;
+    border-radius: 6px;
+    color: #e2e8f0;
+    cursor: pointer;
+}
+
+.settings-cancel-btn:hover {
+    background: #5a6578;
+}
+
+.settings-save-btn {
+    padding: 8px 16px;
+    font-size: 13px;
+    background: #3182ce;
+    border: none;
+    border-radius: 6px;
+    color: white;
+    cursor: pointer;
+}
+
+.settings-save-btn:hover {
+    background: #2c5282;
 }
