@@ -2,7 +2,7 @@ name: Eclipse Plugin CI/CD
 
 on:
   push:
-    branches: [main, develop, 'feature/**']
+    branches: [main, dev, staging, 'feature/**']
     tags: ['v*.*.*']
     paths-ignore:
       - '**.md'
@@ -10,7 +10,7 @@ on:
       - '.gitignore'
       - 'LICENSE'
   pull_request:
-    branches: [main, develop]
+    branches: [main, dev, staging]
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -161,12 +161,12 @@ jobs:
             -F "version=${{ steps.version.outputs.version }}" \
             -F "is_latest=${{ github.ref == 'refs/heads/main' }}"
 
-  # 개발 서버 자동 배포 (develop 브랜치 푸시 시)
+  # 개발 서버 자동 배포 (dev 브랜치 푸시 시)
   deploy-dev:
     name: Deploy to Dev Server
     needs: build
     runs-on: [self-hosted, macOS, ARM64]
-    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/dev' && github.event_name == 'push'
     env:
       # gh CLI용 SSL 인증서 설정
       GH_SSL_CERT_FILE: /etc/ssl/custom/SK_SSL.crt
@@ -252,6 +252,96 @@ jobs:
           echo ""
           echo "=========================================="
           echo "✅ Plugin Deployment to Dev Server Complete!"
+          echo "=========================================="
+          echo "Version: ${{ steps.download.outputs.version }}"
+          echo "Admin URL: ${ADMIN_API_URL}"
+
+  # Staging 서버 자동 배포 (staging 브랜치 푸시 시)
+  deploy-staging:
+    name: Deploy to Staging Server
+    needs: build
+    runs-on: [self-hosted, macOS, ARM64]
+    if: github.ref == 'refs/heads/staging' && github.event_name == 'push'
+    env:
+      GH_SSL_CERT_FILE: /etc/ssl/custom/SK_SSL.crt
+      ADMIN_API_URL: ${{ secrets.STAGING_ADMIN_API_URL }}
+      ADMIN_USER: ${{ secrets.STAGING_ADMIN_USER }}
+      ADMIN_PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Download Update Site artifact via gh CLI
+        id: download
+        run: |
+          echo "📥 Downloading Update Site artifact..."
+          mkdir -p ./artifacts
+
+          ARTIFACTS_JSON=$(gh api repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts)
+          ARTIFACT_NAME=$(echo "$ARTIFACTS_JSON" | jq -r '.artifacts[] | select(.name | startswith("update-site-")) | .name' | head -1)
+
+          if [ -z "$ARTIFACT_NAME" ]; then
+            echo "❌ No update-site artifact found"
+            exit 1
+          fi
+
+          echo "Found artifact: ${ARTIFACT_NAME}"
+          VERSION=$(echo "$ARTIFACT_NAME" | sed 's/update-site-//')
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+          gh run download ${{ github.run_id }} \
+            --name "${ARTIFACT_NAME}" \
+            --dir ./artifacts \
+            --repo ${{ github.repository }}
+
+          echo "✅ Download complete"
+          ls -la ./artifacts/
+
+      - name: Upload Plugin to Staging Admin
+        run: |
+          VERSION="${{ steps.download.outputs.version }}"
+          FILE=$(ls ./artifacts/davis-plugin-update-site-*.zip | head -1)
+
+          if [ -z "$FILE" ]; then
+            echo "❌ No update site zip file found"
+            exit 1
+          fi
+
+          echo "🔐 Logging in to Staging Admin..."
+          TOKEN=$(curl -s -X POST "${ADMIN_API_URL}/api/login" \
+            -H "Content-Type: application/json" \
+            -d "{\"user_id\": \"${ADMIN_USER}\", \"password\": \"${ADMIN_PASSWORD}\"}" \
+            | jq -r '.access_token')
+
+          if [ -z "$TOKEN" ] || [ "$TOKEN" == "null" ]; then
+            echo "❌ Failed to get JWT token"
+            exit 1
+          fi
+          echo "✅ JWT token acquired"
+
+          echo "📤 Uploading Plugin: ${FILE}"
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${ADMIN_API_URL}/api/deployments/eclipse/upload" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -F "file=@${FILE}" \
+            -F "version=${VERSION}" \
+            -F "is_latest=true" \
+            -F "is_stable=true")
+
+          HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "✅ Plugin uploaded to staging successfully"
+          else
+            echo "❌ Failed to upload Plugin (HTTP $HTTP_CODE)"
+            echo "$BODY"
+            exit 1
+          fi
+
+      - name: Deployment summary
+        run: |
+          echo ""
+          echo "=========================================="
+          echo "✅ Plugin Deployment to Staging Server Complete!"
           echo "=========================================="
           echo "Version: ${{ steps.download.outputs.version }}"
           echo "Admin URL: ${ADMIN_API_URL}"
