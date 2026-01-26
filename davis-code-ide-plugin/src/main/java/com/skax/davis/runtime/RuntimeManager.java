@@ -1545,11 +1545,13 @@ public class RuntimeManager {
             ProcessBuilder pb;
 
             if (Platform.OS_WIN32.equals(os)) {
-                // Windows: netstat -ano | findstr :PORT
-                pb = new ProcessBuilder("cmd", "/c", "netstat -ano | findstr :" + port);
+                // Windows: netstat -ano | findstr LISTENING | findstr :PORT
+                pb = new ProcessBuilder("cmd", "/c", "netstat -ano | findstr LISTENING | findstr :" + port);
             } else {
-                // macOS/Linux: lsof -i :PORT -t
-                pb = new ProcessBuilder("lsof", "-i", ":" + port, "-t");
+                // macOS/Linux: lsof -i :PORT -sTCP:LISTEN -t (LISTEN 상태인 서버 프로세스만 찾음)
+                // -sTCP:LISTEN 없이 실행하면 클라이언트(Eclipse WebSocket)도 포함되어
+                // Eclipse가 kill될 수 있음
+                pb = new ProcessBuilder("lsof", "-i", ":" + port, "-sTCP:LISTEN", "-t");
             }
 
             Process process = pb.start();
