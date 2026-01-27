@@ -108,8 +108,8 @@ public class RuntimeManager {
     }
 
     /**
-     * Get Admin Backend URL from preference store or default
-     * Priority: preference store > default (http://localhost:8001)
+     * Get Admin Backend URL from preference store
+     * Returns null if not configured (Standalone mode)
      *
      * 이 메서드는 매번 preference store에서 최신 값을 읽어옴 (캐싱 없음)
      * 이를 통해 preference 변경 시 별도 동기화 없이도 항상 최신 값 사용
@@ -117,7 +117,7 @@ public class RuntimeManager {
     private String getAdminApiUrl() {
         String url = DavisPreferenceUtil.getAdminBackendUrl();
         if (url == null || url.isBlank()) {
-            return DEFAULT_ADMIN_API_URL;
+            return null;  // Standalone 모드 - Admin 서버 미설정
         }
 
         // Remove trailing slash for consistent processing
@@ -133,11 +133,22 @@ public class RuntimeManager {
     }
 
     /**
+     * Check if running in standalone mode (no Admin server configured)
+     */
+    private boolean isStandaloneMode() {
+        return getAdminApiUrl() == null;
+    }
+
+    /**
      * Get base URL without /api path (e.g., http://localhost:8001)
      * Used for URL path manipulation
+     * @return Base URL or null if in standalone mode
      */
     private String getBaseUrl() {
         String apiUrl = getAdminApiUrl();
+        if (apiUrl == null) {
+            return null;  // Standalone 모드
+        }
         // Remove trailing slash and /api suffix
         String baseUrl = apiUrl.replaceAll("/+$", "");
         if (baseUrl.endsWith("/api")) {
@@ -364,9 +375,14 @@ public class RuntimeManager {
      * Admin API URL은 preference store에서 최신 값을 읽어 사용
      *
      * downloader를 캐싱하지 않고 매번 새로 생성하여 preference 변경이 즉시 반영되도록 함
+     * @return RuntimeDownloader or null if in standalone mode
      */
     private RuntimeDownloader getDownloader() {
         String adminApiUrl = getAdminApiUrl();
+        if (adminApiUrl == null) {
+            logger.debug("Standalone mode - RuntimeDownloader not available");
+            return null;
+        }
         RuntimeDownloader newDownloader = new RuntimeDownloader(adminApiUrl);
         logger.debug("RuntimeDownloader created with URL: " + adminApiUrl);
         return newDownloader;
@@ -429,8 +445,15 @@ public class RuntimeManager {
 
     /**
      * Runtime 다운로드 및 설치
+     * @throws Exception Standalone 모드에서는 Admin 서버 미설정 예외 발생
      */
     private void downloadAndInstall(IProgressMonitor monitor) throws Exception {
+        // Standalone 모드 체크
+        if (isStandaloneMode()) {
+            throw new Exception("Runtime 다운로드 불가: Admin 서버가 설정되지 않았습니다.\n" +
+                "Eclipse 설정 > DAVIS > Admin Backend URL을 설정해주세요.");
+        }
+
         monitor.beginTask("Runtime 다운로드 및 설치", 100);
 
         try {
@@ -688,6 +711,12 @@ public class RuntimeManager {
      */
     public boolean needsUpdate() {
         try {
+            // Standalone 모드에서는 업데이트 체크 불가
+            if (isStandaloneMode()) {
+                logger.debug("Standalone mode - update check skipped");
+                return false;
+            }
+
             // 로컬 버전 확인
             Path versionFile = runtimeHome.resolve(".version");
             if (!Files.exists(versionFile)) {
@@ -776,9 +805,15 @@ public class RuntimeManager {
 
     /**
      * 서버에서 사용 가능한 최신 Runtime 버전 반환
-     * @return 사용 가능한 최신 버전 문자열, 가져오기 실패 시 null
+     * @return 사용 가능한 최신 버전 문자열, Standalone 모드이거나 가져오기 실패 시 null
      */
     public String getAvailableVersion() {
+        // Standalone 모드에서는 버전 확인 불가
+        if (isStandaloneMode()) {
+            logger.debug("Standalone mode - available version check skipped");
+            return null;
+        }
+
         try {
             boolean stableOnly = isStableOnly();
             RuntimeManifest manifest = getDownloader().fetchManifest(stableOnly);
@@ -1107,11 +1142,17 @@ public class RuntimeManager {
             pb.environment().put("PORT", String.valueOf(runtimePort));
             pb.environment().put("HOST", "127.0.0.1");
 
-            // Admin API URL 환경 변수 전달
+            // Standalone 모드 및 Admin API URL 환경 변수 전달
             String adminApiUrl = getAdminApiUrl();
             if (adminApiUrl != null && !adminApiUrl.isEmpty()) {
+                // Connected 모드: Admin 서버 연결
+                pb.environment().put("STANDALONE_MODE", "false");
                 pb.environment().put("ADMIN_API_URL", adminApiUrl);
-                logger.debug("ADMIN_API_URL set to: " + adminApiUrl);
+                logger.debug("Connected mode - ADMIN_API_URL: " + adminApiUrl);
+            } else {
+                // Standalone 모드: Admin 서버 없이 독립 실행
+                pb.environment().put("STANDALONE_MODE", "true");
+                logger.debug("Standalone mode - No Admin server configured");
             }
 
             // 프로세스 시작
