@@ -255,6 +255,9 @@ jobs:
           echo "✅ JWT token acquired"
 
           echo "📤 Uploading Plugin: ${FILE}"
+          echo "Target URL: ${ADMIN_API_URL}/api/deployments/eclipse/upload"
+          echo "File size: $(ls -lh ${FILE} | awk '{print $5}')"
+
           RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${ADMIN_API_URL}/api/deployments/eclipse/upload" \
             -H "Authorization: Bearer ${TOKEN}" \
             -F "file=@${FILE}" \
@@ -265,11 +268,18 @@ jobs:
           HTTP_CODE=$(echo "$RESPONSE" | tail -1)
           BODY=$(echo "$RESPONSE" | sed '$d')
 
+          echo "HTTP Code: ${HTTP_CODE}"
+          echo "Response: ${BODY}"
+
+          if [ -z "$HTTP_CODE" ] || ! [[ "$HTTP_CODE" =~ ^[0-9]+$ ]]; then
+            echo "❌ Invalid HTTP response"
+            exit 1
+          fi
+
           if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
             echo "✅ Plugin uploaded successfully"
           else
             echo "❌ Failed to upload Plugin (HTTP $HTTP_CODE)"
-            echo "$BODY"
             exit 1
           fi
 
@@ -363,6 +373,9 @@ jobs:
           echo "✅ JWT token acquired"
 
           echo "📤 Uploading Plugin to Staging: ${FILE}"
+          echo "Target URL: ${ADMIN_API_URL}/api/deployments/eclipse/upload"
+          echo "File size: $(ls -lh ${FILE} | awk '{print $5}')"
+
           RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "${ADMIN_API_URL}/api/deployments/eclipse/upload" \
             -H "Authorization: Bearer ${TOKEN}" \
             -F "file=@${FILE}" \
@@ -372,6 +385,14 @@ jobs:
 
           HTTP_CODE=$(echo "$RESPONSE" | tail -1)
           BODY=$(echo "$RESPONSE" | sed '$d')
+
+          echo "HTTP Code: ${HTTP_CODE}"
+          echo "Response: ${BODY}"
+
+          if [ -z "$HTTP_CODE" ] || ! [[ "$HTTP_CODE" =~ ^[0-9]+$ ]]; then
+            echo "❌ Invalid HTTP response"
+            exit 1
+          fi
 
           if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
             echo "✅ Plugin uploaded to Staging successfully"
