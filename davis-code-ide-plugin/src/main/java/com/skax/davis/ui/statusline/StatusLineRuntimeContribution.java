@@ -40,6 +40,8 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 	private String llmProvider = null;
 	private String llmModel = null;
 	private String llmError = null;
+	private String llmStatusMessage = null;  // 상태 표시용 (한 줄)
+	private String llmSetupGuide = null;     // 툴팁용 (상세 가이드)
 	private String compatibilityWarning = null;  // 버전 호환성 경고 메시지
 	private String runtimeVersion = null;  // 현재 Runtime 버전
 	private volatile boolean disposed = false;
@@ -124,7 +126,12 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 			if (disposed || statusLabel == null || statusLabel.isDisposed()) return;
 
 			currentStatus = newStatus;
-			statusLabel.setText("DAVIS: " + newStatus.getDisplayText());
+			// DEGRADED 상태일 때 status_message 사용 (있으면)
+			String displayText = newStatus.getDisplayText();
+			if (newStatus == RuntimeStatus.DEGRADED && llmStatusMessage != null) {
+				displayText = llmStatusMessage;
+			}
+			statusLabel.setText("DAVIS: " + displayText);
 			statusDot.redraw();
 
 			// Update tooltip with details
@@ -152,8 +159,14 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		if (llmModel != null) {
 			tooltip.append("Model: ").append(llmModel).append("\n");
 		}
-		if (llmError != null && currentStatus == RuntimeStatus.DEGRADED) {
-			tooltip.append("Error: ").append(llmError).append("\n");
+		if (currentStatus == RuntimeStatus.DEGRADED) {
+			if (llmError != null) {
+				tooltip.append("Error: ").append(llmError).append("\n");
+			}
+			// 설정 가이드 추가
+			if (llmSetupGuide != null) {
+				tooltip.append("\n").append(llmSetupGuide).append("\n");
+			}
 		}
 
 		RuntimeManager manager = RuntimeManager.getInstance();
@@ -282,6 +295,8 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		llmProvider = extractJsonValue(json, "provider");
 		llmModel = extractJsonValue(json, "model");
 		llmError = extractJsonValue(json, "error");
+		llmStatusMessage = extractJsonValue(json, "status_message");
+		llmSetupGuide = extractJsonValue(json, "setup_guide");
 	}
 
 	private String extractJsonValue(String json, String key) {
