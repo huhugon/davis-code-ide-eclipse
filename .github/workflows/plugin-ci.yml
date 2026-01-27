@@ -128,10 +128,9 @@ jobs:
         uses: softprops/action-gh-release@v1
         with:
           name: Eclipse Plugin v${{ steps.version.outputs.version }}
+          generate_release_notes: true
           body: |
-            ## DAVIS Code Eclipse Plugin v${{ steps.version.outputs.version }}
-
-            ### Installation
+            ## Installation
 
             1. In Eclipse, go to **Help > Install New Software...**
             2. Click **Add...** and select **Archive...**
