@@ -154,7 +154,8 @@ jobs:
     needs: build
     runs-on:
       group: organization/Default
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    # main 브랜치는 태그를 통해서만 배포 (직접 푸시 시 스킵)
+    if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
       - name: Extract version
@@ -291,12 +292,13 @@ jobs:
           echo "Version: ${{ steps.download.outputs.version }}"
           echo "Admin URL: ${ADMIN_API_URL}"
 
-  # Staging 서버 배포 (staging/release/main 브랜치, 태그 푸시 시)
+  # Staging 서버 배포 (staging/release 브랜치, 태그 푸시 시)
+  # main 브랜치는 태그를 통해서만 배포 (직접 푸시 시 스킵)
   deploy-staging:
     name: Deploy to Staging Server
     needs: build
     runs-on: [self-hosted, macOS, ARM64]
-    if: (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     env:
       # gh CLI용 SSL 인증서 설정
       GH_SSL_CERT_FILE: /etc/ssl/custom/SK_SSL.crt
