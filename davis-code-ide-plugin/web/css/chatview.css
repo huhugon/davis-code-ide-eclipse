@@ -1,0 +1,2850 @@
+/* ChatView Custom Styles */
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html, body {
+    height: 100%;
+    width: 100%;
+    overflow-x: hidden;
+}
+
+body {
+    background-color: #1e1e1e;
+    color: #f0f0f0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.4;
+    display: flex;
+    flex-direction: column;
+    /* GPU acceleration for smoother rendering and to prevent artifacts on resize */
+    transform: translateZ(0);
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+}
+
+#header {
+    background-color: #1e1e1e;
+    padding: 10px 16px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+}
+
+#header-left {
+    display: flex;
+    align-items: center;
+    flex: 1;
+}
+
+#title {
+    font-weight: bold;
+    font-size: 14px;
+    color: #ffffff;
+}
+
+#subtitle {
+    color: #8b949e;
+    font-size: 12px;
+    margin-left: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 300px;
+}
+
+#header-actions {
+    display: flex;
+    gap: 8px;
+}
+
+#header-actions button {
+    background-color: #2d333b;
+    border: 1px solid #444c56;
+    border-radius: 6px;
+    color: #adbac7;
+    cursor: pointer;
+    padding: 8px 12px;
+    font-size: 14px;
+    min-width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#header-actions button:hover {
+    background-color: #3d4147;
+    border-color: #5a6168;
+}
+
+#new-chat-keep-session-btn {
+    background-color: #1f6feb;
+    border-color: #388bfd;
+    color: #ffffff;
+}
+
+#new-chat-keep-session-btn:hover {
+    background-color: #388bfd;
+    border-color: #58a6ff;
+}
+
+#content {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 16px;
+    width: 100%;
+}
+
+.status-message {
+    max-width: 600px;
+    margin: 0 auto;
+    text-align: center;
+}
+
+.temporary-status {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background-color: rgba(30, 30, 30, 0.95);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(4px);
+}
+
+.temporary-status .status-message {
+    margin: 8px auto;
+    padding: 8px 16px;
+    background-color: rgba(31, 111, 235, 0.15);
+    border: 1px solid #1f6feb;
+    border-radius: 6px;
+    color: #58a6ff;
+    font-size: 12px;
+}
+
+.connection-failed-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(0, 0, 0, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    backdrop-filter: blur(8px);
+    animation: fadeIn 0.2s ease-out;
+}
+
+.overlay-content {
+    background-color: #22272e;
+    border: 1px solid rgba(68, 76, 86, 0.5);
+    border-radius: 8px;
+    padding: 20px;
+    text-align: center;
+    max-width: 360px;
+    width: 90%;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    position: relative;
+    animation: slideUp 0.3s ease-out;
+}
+
+.overlay-header {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    margin-bottom: 12px;
+    position: relative;
+}
+
+.error-icon {
+    font-size: 32px;
+    margin-bottom: 4px;
+}
+
+.close-btn {
+    background: none;
+    border: none;
+    color: #6e7681;
+    cursor: pointer;
+    font-size: 16px;
+    padding: 2px;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    transition: all 0.15s ease;
+}
+
+.close-btn:hover {
+    background-color: rgba(68, 76, 86, 0.5);
+    color: #adbac7;
+    transform: scale(1.1);
+}
+
+.error-message {
+    color: #f0f6fc;
+    font-size: 13px;
+    line-height: 1.4;
+    margin-bottom: 16px;
+    font-weight: 400;
+}
+
+.overlay-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.overlay-actions button {
+    background-color: #2d333b;
+    border: 1px solid rgba(68, 76, 86, 0.8);
+    border-radius: 4px;
+    color: #adbac7;
+    cursor: pointer;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 400;
+    transition: all 0.15s ease;
+    min-width: 80px;
+}
+
+.overlay-actions button:hover {
+    background-color: #3d444d;
+    border-color: #586069;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+
+.overlay-actions .retry-btn {
+    background-color: #1f6feb;
+    border-color: #388bfd;
+    color: white;
+}
+
+.overlay-actions .retry-btn:hover {
+    background-color: #388bfd;
+    border-color: #58a6ff;
+}
+
+.overlay-actions .settings-btn {
+    background-color: transparent;
+    border-color: rgba(68, 76, 86, 0.5);
+    color: #8b949e;
+}
+
+.overlay-actions .settings-btn:hover {
+    background-color: rgba(68, 76, 86, 0.3);
+    border-color: #6e7681;
+    color: #adbac7;
+}
+
+.status-message h2 {
+    color: #58a6ff;
+    margin-bottom: 16px;
+}
+
+.status-message ul {
+    text-align: center;
+    margin: 16px 0;
+    padding-left: 0;
+    list-style-position: inside;
+}
+
+.status-message li {
+    margin-bottom: 8px;
+}
+
+.chat-bubble {
+    display: block;
+    width: 100%;
+    padding: 10px 14px;
+    margin: 6px 0;
+    border-radius: 8px;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+    max-width: 100%;
+}
+
+.chat-bubble.me {
+    background-color: #2d333b;
+    margin-left: 5%;
+    max-width: 95%;
+}
+
+.chat-bubble.you {
+    background-color: #1e1e1e;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    margin-right: 5%;
+    max-width: 95%;
+}
+
+/* Text block wrapper for incremental updates */
+.text-block {
+    /* Transparent wrapper - no visual styling */
+    display: block;
+	/*border: 1px solid rgba(255, 193, 7, 0.5);*/
+}
+
+.text-block.incomplete {
+    /* Optional: visual indicator for streaming paragraph */
+    /* opacity: 0.95; */
+}
+
+.codeBlock {
+    margin: 8px 0;
+    position: relative;
+}
+
+.codeBlockButtons {
+    position: absolute;
+    top: 12px;
+    right: 24px;
+    display: flex;
+    gap: 6px;
+    background-color: rgba(45, 51, 59, 0.9);
+    padding: 4px;
+    border-radius: 6px;
+    backdrop-filter: blur(4px);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.codeBlockButtons:hover {
+    opacity: 1;
+}
+
+.codeBlockButtons button {
+    background-color: #444c56;
+    border: 1px solid #586069;
+    border-radius: 4px;
+    color: #adbac7;
+    cursor: pointer;
+    font-size: 11px;
+    padding: 4px 8px;
+    font-weight: 500;
+    transition: all 0.2s ease;
+}
+
+.codeBlockButtons button:hover {
+    background-color: #586069;
+    border-color: #6a737d;
+    color: #ffffff;
+}
+
+.codeBlockButtons button:active {
+    transform: translateY(1px);
+}
+
+.new-file-btn {
+    background-color: #444c56 !important;
+    border-color: #586069 !important;
+    color: #adbac7 !important;
+}
+
+.new-file-btn:hover {
+    background-color: #586069 !important;
+    border-color: #6a737d !important;
+    color: #ffffff !important;
+}
+
+pre {
+    background-color: #161b22;
+    border: 1px solid #444c56;
+    border-radius: 5px;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-x: auto;
+    padding: 12px;
+    margin: 0;
+    white-space: pre;
+    word-wrap: normal;
+}
+
+code {
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    background-color: rgba(110, 118, 129, 0.4);
+    border-radius: 3px;
+    font-size: 12px;
+    padding: 0.1em 0.3em;
+}
+
+/* Code blocks inside pre elements should preserve whitespace */
+pre code {
+    background: transparent;
+    padding: 0;
+    white-space: pre;
+    word-wrap: normal;
+}
+
+#status-area {
+    background-color: #2d333b;
+    padding: 8px 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+/* Runtime Status Container */
+#runtime-status-container {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#runtime-status {
+    font-size: 12px;
+    transition: color 0.2s;
+}
+
+/* Runtime Status Colors - matching StatusLineRuntimeContribution */
+#runtime-status.running { color: #3fb950; }      /* GREEN */
+#runtime-status.degraded { color: #d29922; }     /* YELLOW/AMBER */
+#runtime-status.incompatible { color: #a371f7; } /* MAGENTA/PURPLE */
+#runtime-status.stopped { color: #8b949e; }      /* GRAY */
+#runtime-status.starting,
+#runtime-status.stopping,
+#runtime-status.restarting { color: #2ea8ea; }   /* CYAN */
+#runtime-status.error { color: #f85149; }        /* RED */
+#runtime-status.unknown { color: #8b949e; }      /* GRAY */
+#runtime-status.not-installed { color: #8b949e; } /* GRAY */
+
+#runtime-status-info {
+    font-size: 11px;
+    color: #8b949e;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Status Spinner for in-progress states */
+.status-spinner {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border: 2px solid rgba(46, 168, 234, 0.3);
+    border-radius: 50%;
+    border-top-color: #2ea8ea;
+    -webkit-animation: spin 1s linear infinite;
+    animation: spin 1s linear infinite;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+
+/* Runtime Action Button */
+#runtime-action-btn {
+    padding: 3px 10px;
+    font-size: 11px;
+    border-radius: 4px;
+    cursor: pointer;
+    margin-left: 6px;
+    transition: all 0.2s;
+    border: none;
+}
+
+#runtime-action-btn.install {
+    background-color: #1f6feb;
+    color: white;
+}
+
+#runtime-action-btn.install:hover {
+    background-color: #388bfd;
+}
+
+#runtime-action-btn.start {
+    background-color: #238636;
+    color: white;
+}
+
+#runtime-action-btn.start:hover {
+    background-color: #2ea043;
+}
+
+#runtime-action-btn.restart {
+    background-color: #f85149;
+    color: white;
+}
+
+#runtime-action-btn.restart:hover {
+    background-color: #da3633;
+}
+
+#runtime-action-btn.update {
+    background-color: #d29922;
+    color: #1c2128;
+}
+
+#runtime-action-btn.update:hover {
+    background-color: #e3b341;
+}
+
+#runtime-action-btn.settings {
+    background-color: #8b949e;
+    color: #1c2128;
+}
+
+#runtime-action-btn.settings:hover {
+    background-color: #9ca3af;
+}
+
+#runtime-action-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+#button-group {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+#file-btn {
+    background-color: #444c56;
+    color: white;
+    border: 1px solid #6e7681;
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+    position: relative;
+    margin-right: 8px;
+}
+
+#file-btn:hover {
+    background-color: #586069;
+}
+
+#file-btn.has-resources {
+    background-color: #1f2937;
+    border-color: #10b981;
+    color: #10b981;
+}
+
+.selected-resource {
+    font-size: 11px;
+    color: #8b949e;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: none;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    cursor: pointer;
+    padding: 2px 6px;
+    margin-right: 8px;
+    border-radius: 3px;
+    transition: all 0.2s ease;
+    border: 1px solid transparent;
+}
+
+.selected-resource.visible {
+    display: inline-block;
+}
+
+.selected-resource:hover {
+    background-color: rgba(56, 178, 172, 0.1);
+    border-color: rgba(56, 178, 172, 0.3);
+    /* color는 현재 상태 유지 - enabled/disabled 클래스에서 제어 */
+}
+
+.selected-resource::before {
+    content: "▶️ ";
+    margin-right: 2px;
+}
+
+.selected-resource.enabled {
+    color: #10b981;
+    border-color: rgba(16, 185, 129, 0.3);
+}
+
+.selected-resource.enabled:hover {
+    background-color: rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.5);
+    color: #10b981;  /* hover 시에도 초록색 유지 */
+}
+
+.selected-resource.disabled {
+    /* font color는 변경하지 않고 취소선만 표시 */
+    text-decoration: line-through;
+    color: #8b949e;  /* 명시적으로 회색 지정 */
+}
+
+/* toggle off 상태일 때 일시정지 아이콘으로 변경 */
+.selected-resource.disabled::before {
+    content: "⏸️ ";
+    margin-right: 2px;
+}
+
+.selected-resource.disabled:hover {
+    background-color: rgba(110, 118, 129, 0.1);
+    border-color: rgba(110, 118, 129, 0.3);
+    color: #8b949e;  /* hover 시에도 회색 유지 */
+}
+
+#file-btn.has-resources:hover {
+    background-color: #065f46;
+}
+
+#file-btn:disabled {
+    background-color: #484f58;
+    border-color: #6e7681;
+    color: #8b949e;
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+#file-btn.has-resources::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 8px;
+    height: 8px;
+    background: #10b981;
+    border-radius: 50%;
+    border: 2px solid #1e1e1e;
+}
+
+#send-btn {
+    background-color: #238636;
+    color: white;
+    border: 1px solid #30a14e;
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color 0.2s;
+}
+
+#send-btn:hover {
+    background-color: #2ea043;
+}
+
+#send-btn:disabled {
+    background-color: #484f58;
+    border-color: #6e7681;
+    color: #8b949e;
+    cursor: not-allowed;
+}
+
+#cancel-btn {
+    background-color: #f85149;
+    color: white;
+    border: 1px solid #f85149;
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color 0.2s;
+    margin-right: 8px;
+}
+
+#cancel-btn:hover {
+    background-color: #da3633;
+    border-color: #da3633;
+}
+
+#cancel-btn:disabled {
+    background-color: #484f58;
+    border-color: #6e7681;
+    color: #8b949e;
+    cursor: not-allowed;
+}
+
+.hidden {
+    display: none;
+}
+
+/* Markdown content styling */
+h1, h2, h3 {
+    color: #58a6ff;
+    margin: 16px 0 8px 0;
+}
+
+h1 { font-size: 18px; }
+h2 { font-size: 16px; }
+h3 { font-size: 14px; }
+
+p {
+    margin: 8px 0;
+    line-height: 1.6;
+}
+
+ul, ol {
+    margin: 8px 0;
+    padding-left: 24px;
+}
+
+li {
+    margin: 4px 0;
+}
+
+a {
+    color: #58a6ff;
+    text-decoration: none;
+}
+
+a:hover {
+    text-decoration: underline;
+}
+
+strong {
+    font-weight: bold;
+    color: #f0f6fc;
+}
+
+em {
+    font-style: italic;
+    color: #e6edf3;
+}
+
+/* Table styles for markdown */
+table {
+    border-collapse: collapse;
+    margin: 16px 0;
+    width: 100%;
+}
+
+table th,
+table td {
+    border: 1px solid #6e7681;
+    padding: 8px 12px;
+    text-align: left;
+}
+
+table th {
+    background-color: #3d444d;
+    color: #e6edf3;
+    font-weight: 600;
+}
+
+table tbody tr:nth-child(odd) {
+    background-color: rgba(30, 30, 30, 0.3);
+}
+
+table tbody tr:nth-child(even) {
+    background-color: rgba(45, 51, 59, 0.6);
+}
+
+table tbody tr:hover {
+    background-color: rgba(110, 118, 129, 0.25);
+}
+
+/* Notify message styles */
+.chat-bubble.notify {
+    width: 100%;
+    max-width: 100%;
+    margin: 6px 0;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border-left: 3px solid;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.chat-bubble.notify.info {
+    background-color: rgba(88, 166, 255, 0.15);
+    border-left-color: #58a6ff;
+}
+
+.chat-bubble.notify.warning {
+    background-color: rgba(243, 156, 18, 0.15);
+    border-left-color: #f39c12;
+}
+
+.chat-bubble.notify.error {
+    background-color: rgba(255, 200, 87, 0.2);
+    border-left-color: #ffc857;
+}
+
+.chat-bubble.notify.success {
+    background-color: rgba(63, 185, 80, 0.15);
+    border-left-color: #3fb950;
+}
+
+.notify-icon {
+    font-size: 16px;
+    flex-shrink: 0;
+    line-height: 1;
+    margin-right: 8px;
+}
+
+.chat-bubble.notify.error .notify-icon {
+    color: #ffc857;
+    font-weight: bold;
+    font-size: 18px;
+}
+
+.notify-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.notify-title {
+    font-weight: 600;
+    margin-bottom: 2px;
+    color: #f0f6fc;
+    font-size: 12px;
+}
+
+.notify-message {
+    color: #adbac7;
+    line-height: 1.4;
+    font-size: 12px;
+    word-break: break-word;
+}
+
+.notify-actions {
+    margin-top: 6px;
+    display: flex;
+    gap: 6px;
+}
+
+.notify-actions button {
+    background-color: transparent;
+    border: none;
+    border-radius: 3px;
+    color: #58a6ff;
+    padding: 2px 6px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    text-decoration: underline;
+}
+
+.notify-actions button:hover {
+    background-color: rgba(88, 166, 255, 0.1);
+    color: #79c0ff;
+}
+
+.notify-details {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.details-label {
+    font-size: 11px;
+    color: #8b949e;
+    margin-bottom: 4px;
+    font-weight: 500;
+}
+
+.details-content {
+    background-color: rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 4px;
+    padding: 8px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: #8b949e;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 150px;
+    overflow-y: auto;
+    font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+}
+
+/* Tool message styles */
+.chat-bubble.tool {
+    width: 95%;
+    max-width: 95%;
+    margin: 6px 0;
+    background-color: #22272e;
+    border: 1px solid #444c56;
+    border-radius: 0;
+    border-left: 3px solid #3498db;
+    padding: 0;
+    overflow: hidden;
+}
+
+.tool-header {
+    padding: 6px 12px;
+    background-color: #2d333b;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    user-select: none;
+    transition: background-color 0.2s;
+}
+
+.tool-header:hover {
+    background-color: #373e47;
+}
+
+.tool-icon {
+    font-size: 10px;
+    color: #8b949e;
+    transition: transform 0.2s;
+}
+
+.tool-icon.expanded {
+    transform: rotate(90deg);
+}
+
+.tool-name {
+    color: #58a6ff;
+    font-weight: 500;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+.tool-status {
+    margin-left: auto;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-weight: 600;
+}
+
+.tool-status.status-running,
+.tool-status.running {
+    background-color: rgba(251, 191, 36, 0.2);
+    color: #fbbf24;
+}
+
+.tool-status.status-success,
+.tool-status.success {
+    background-color: rgba(34, 197, 94, 0.2);
+    color: #22c55e;
+}
+
+.tool-status.status-error,
+.tool-status.error {
+    background-color: rgba(248, 113, 113, 0.2);
+    color: #f87171;
+}
+
+.tool-body {
+    border-top: 1px solid #444c56;
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.3s ease;
+}
+
+.tool-body.expanded {
+    max-height: 2000px;
+}
+
+.tool-section {
+    padding: 12px 16px;
+    border-bottom: 1px solid rgba(68, 76, 86, 0.5);
+}
+
+.tool-section:last-child {
+    border-bottom: none;
+}
+
+.tool-section-label {
+    color: #8b949e;
+    font-size: 11px;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+}
+
+.tool-section-content {
+    color: #adbac7;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.tool-section-content.type-code {
+    background-color: #161b22;
+    padding: 8px;
+    border-radius: 4px;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    overflow-x: auto;
+}
+
+.tool-section-content.type-json {
+    background-color: #161b22;
+    padding: 8px;
+    border-radius: 4px;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    overflow-x: auto;
+    white-space: pre;
+}
+
+.tool-section-content.type-metric {
+    color: #58a6ff;
+    font-weight: 600;
+    font-size: 14px;
+}
+
+/* Animation keyframes */
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes slideUp {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Override Prism.js styles to match our theme */
+.codeBlock pre[class*="language-"] {
+    background-color: #161b22 !important;
+    border: 1px solid #444c56 !important;
+    border-radius: 5px;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace !important;
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-x: auto;
+    padding: 12px;
+    margin: 0;
+    white-space: pre !important;
+    word-wrap: normal !important;
+    word-break: normal !important;
+}
+
+.codeBlock code[class*="language-"] {
+    background: transparent !important;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace !important;
+    font-size: inherit;
+    white-space: pre !important;
+    word-wrap: normal !important;
+    word-break: normal !important;
+}
+
+/* 리소스 관리 bubble 팝업 스타일 */
+.resource-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z-index: 1000;
+    display: none;
+    pointer-events: auto;
+}
+
+.resource-popup {
+    position: absolute;
+    bottom: 70px;
+    right: 20px;
+    background: #2d3748;
+    border: 1px solid #4a5568;
+    border-radius: 12px;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    width: 420px;
+    max-height: calc(100vh - 150px);
+    display: flex;
+    flex-direction: column;
+    color: #f0f0f0;
+    pointer-events: auto;
+    animation: bubbleIn 0.2s ease-out;
+}
+
+@keyframes bubbleIn {
+    from {
+        opacity: 0;
+        transform: translateY(-10px) scale(0.95);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+/* Loading spinner for connection status */
+.loading-spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 50%;
+    border-top-color: #58a6ff;
+    animation: spin 1s linear infinite;
+    margin-right: 8px;
+    vertical-align: middle;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.temporary-status .status-message {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.popup-header {
+    padding: 16px 20px 12px;
+    border-bottom: 1px solid #4a5568;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 52px;
+}
+
+.popup-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: #e2e8f0;
+    margin: 0;
+    flex: 1;
+    margin-right: 24px;
+    white-space: nowrap;
+}
+
+.popup-header .header-actions {
+    display: flex;
+    gap: 0px;
+    align-items: center;
+    flex-shrink: 0;
+    margin-left: auto;
+    min-width: 64px;
+    height: 32px;
+}
+
+.popup-header .clear-all-btn {
+    background: none;
+    border: none;
+    font-size: 16px;
+    cursor: pointer;
+    color: #f87171;
+    padding: 6px;
+    border-radius: 4px;
+    transition: all 0.2s;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.popup-header .clear-all-btn:hover {
+    background: rgba(248, 113, 113, 0.15);
+    opacity: 1;
+}
+
+.popup-header .clear-all-btn:disabled {
+    color: #6b7280;
+    cursor: not-allowed;
+    opacity: 0.3;
+}
+
+.popup-header .close-btn {
+    background: none;
+    border: none;
+    font-size: 16px;
+    cursor: pointer;
+    color: #9ca3af;
+    padding: 6px;
+    border-radius: 4px;
+    transition: all 0.2s;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.popup-header .close-btn:hover {
+    background: rgba(156, 163, 175, 0.15);
+    color: #f0f0f0;
+}
+
+.resource-popup .popup-body {
+    flex: 1;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 220px);
+    min-height: 200px;
+}
+
+.history-popup .popup-body {
+    /* IE11 호환: flex 대신 명시적 높이 */
+    height: 500px;
+    overflow: hidden;
+}
+
+.resource-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 0;
+    margin: 0;
+    min-height: 150px;
+    max-height: calc(100vh - 280px);
+}
+
+.resource-item {
+    display: flex;
+    align-items: center;
+    padding: 8px 16px;
+    transition: background-color 0.2s;
+    cursor: pointer;
+}
+
+.resource-item:hover {
+    background-color: rgba(56, 178, 172, 0.1);
+}
+
+.resource-icon {
+    font-size: 14px;
+    margin-right: 10px;
+    width: 16px;
+    text-align: center;
+}
+
+.resource-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.resource-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: #f0f0f0;
+    margin: 0;
+    white-space: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-width: 280px;
+    scrollbar-width: thin;
+    scrollbar-color: #4a5568 transparent;
+}
+
+.resource-name::-webkit-scrollbar {
+    height: 4px;
+}
+
+.resource-name::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.resource-name::-webkit-scrollbar-thumb {
+    background: #4a5568;
+    border-radius: 2px;
+}
+
+.resource-name::-webkit-scrollbar-thumb:hover {
+    background: #718096;
+}
+
+/* 선택영역이 있는 파일의 경우 스타일 변경 */
+.resource-name.has-selection {
+    color: #60a5fa;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12px;
+}
+
+.resource-actions {
+    display: flex;
+    gap: 4px;
+    margin-left: 8px;
+    opacity: 0;
+    transition: opacity 0.2s;
+}
+
+.resource-item:hover .resource-actions {
+    opacity: 1;
+}
+
+.action-btn {
+    padding: 4px 8px;
+    border: none;
+    border-radius: 4px;
+    background: rgba(75, 85, 99, 0.8);
+    cursor: pointer;
+    font-size: 11px;
+    transition: all 0.2s;
+    color: #e5e7eb;
+}
+
+.action-btn:hover {
+    background: #4b5563;
+}
+
+.detail-btn {
+    color: #60a5fa;
+}
+
+.detail-btn:hover {
+    background: rgba(96, 165, 250, 0.2);
+}
+
+.delete-btn {
+    color: #f87171;
+}
+
+.delete-btn:hover {
+    background: rgba(248, 113, 113, 0.2);
+}
+
+.empty-state {
+    text-align: center;
+    padding: 24px 16px;
+    color: #9ca3af;
+    font-size: 13px;
+}
+
+/* 상세정보 팝업 */
+.detail-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.7);
+    z-index: 1001;
+    display: none;
+}
+
+.detail-popup {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: #1e1e1e;
+    border: 1px solid #484f58;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+    width: 500px;
+    max-height: 400px;
+    color: #f0f0f0;
+}
+
+.detail-content {
+    padding: 20px;
+    overflow-y: auto;
+    max-height: 300px;
+}
+
+.detail-row {
+    display: flex;
+    margin-bottom: 12px;
+}
+
+.detail-label {
+    width: 100px;
+    font-weight: 600;
+    color: #8b949e;
+}
+
+.detail-value {
+    flex: 1;
+    color: #f0f0f0;
+    word-break: break-all;
+}
+
+/* Inline Code Diff Styles (msg 버블 내부) */
+.code-diff-container {
+    margin: 6px 0;
+}
+
+.inline-code-diff {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-left: 4px solid #fbbf24;
+    border-radius: 6px;
+    margin: 6px 0;
+    overflow: hidden;
+}
+
+/* Code Diff Bubble Styles (deprecated - 하위호환용) */
+.chat-bubble.code-diff {
+    background-color: #0d1117;
+    border: 1px solid #21262d;
+    border-left: 4px solid #58a6ff;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    padding: 0;
+    overflow: hidden;
+}
+
+.code-diff-header {
+    background-color: rgba(88, 166, 255, 0.1);
+    padding: 6px 12px;
+    border-bottom: 1px solid #30363d;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.code-diff-header:hover {
+    background-color: rgba(88, 166, 255, 0.15);
+}
+
+.code-diff-header .accordion-icon {
+    font-size: 12px;
+    color: #8b949e;
+    transition: transform 0.2s ease;
+    min-width: 12px;
+}
+
+.code-diff-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+}
+
+.code-diff-icon {
+    font-size: 16px;
+    min-width: 20px;
+}
+
+.code-diff-title {
+    font-weight: 600;
+    color: #fbbf24;
+    flex: 1;
+}
+
+.code-diff-actions {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.code-diff-actions .diff-action-btn {
+    background-color: #21262d;
+    color: #fbbf24;
+    border: 1px solid #fbbf24;
+    border-radius: 4px;
+    padding: 4px 12px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    font-weight: 500;
+}
+
+.code-diff-actions .diff-action-btn:hover {
+    background-color: #fbbf24;
+    color: #1e1e1e;
+    border-color: #fbbf24;
+}
+
+.code-diff-header-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.code-diff-header-actions .diff-button,
+.code-diff-header-actions .diff-ext-button {
+    padding: 6px 12px;
+    font-size: 11px;
+}
+
+.code-diff-timestamp {
+    font-size: 11px;
+    color: #8b949e;
+}
+
+.code-diff-content {
+    padding: 12px 16px;
+    transition: max-height 0.3s ease, opacity 0.2s ease;
+    overflow: hidden;
+}
+
+.code-diff-content.collapsed {
+    max-height: 0;
+    padding: 0 16px;
+    opacity: 0;
+}
+
+.code-diff-resource {
+    font-size: 11px;
+    color: #fbbf24;
+    margin-bottom: 8px;
+    padding: 4px 8px;
+    background-color: transparent;
+    border-radius: 0;
+    border-left: none;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    word-break: break-all;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.code-diff-code {
+    margin: 0;
+    padding: 12px;
+    background-color: #0d1117;
+    color: #f0f0f0;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre;
+    word-wrap: normal;
+    border: 1px solid #21262d;
+    border-radius: 4px;
+    max-height: 400px;
+    overflow-x: auto;
+    overflow-y: auto;
+}
+
+.code-diff-code code {
+    display: inline;
+    padding: 0;
+    background: transparent;
+    white-space: pre;
+    word-wrap: normal;
+}
+
+.code-diff-highlight {
+    background: transparent !important;
+}
+
+.code-diff-item {
+    display: flex;
+    align-items: flex-start;
+    margin-bottom: 16px;
+    gap: 12px;
+}
+
+.code-diff-item .item-label {
+    font-weight: 600;
+    color: #8b949e;
+    min-width: 80px;
+    font-size: 12px;
+}
+
+.code-diff-item .item-value {
+    flex: 1;
+    color: #f0f0f0;
+    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+    font-size: 12px;
+    background-color: #161b22;
+    padding: 8px 12px;
+    border-radius: 6px;
+    border: 1px solid #21262d;
+    word-break: break-all;
+}
+
+/* Code Diff Accordion Styles */
+.code-diff-accordion {
+    margin: 16px 0 0 0;
+    border: 1px solid #21262d;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.accordion-header {
+    background-color: #161b22;
+    padding: 12px 16px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    transition: background-color 0.2s ease;
+    border-bottom: 1px solid #21262d;
+}
+
+.accordion-header:hover {
+    background-color: #21262d;
+}
+
+.accordion-icon {
+    font-size: 12px;
+    color: #8b949e;
+    min-width: 12px;
+    transition: transform 0.2s ease;
+}
+
+.accordion-title {
+    font-weight: 500;
+    color: #f0f0f0;
+    font-size: 13px;
+}
+
+.accordion-content {
+    background-color: #0d1117;
+    max-height: 400px;
+    overflow-y: auto;
+}
+
+.code-content {
+    margin: 0;
+    padding: 16px;
+    background-color: #0d1117;
+    color: #f0f0f0;
+    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    border: none;
+    overflow-x: auto;
+}
+
+
+.diff-button, .diff-ext-button {
+    background-color: #21262d;
+    color: #f0f0f0;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 8px 16px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.diff-button:hover, .diff-ext-button:hover {
+    background-color: #30363d;
+    border-color: #58a6ff;
+}
+
+.diff-button:active, .diff-ext-button:active {
+    background-color: #0969da;
+    border-color: #0969da;
+}
+
+.diff-ext-button {
+    background-color: #21262d;
+    border-color: #30363d;
+}
+
+.diff-ext-button:hover {
+    background-color: #30363d;
+    border-color: #58a6ff;
+}
+
+.diff-ext-button:active {
+    background-color: #0969da;
+    border-color: #0969da;
+}
+
+/* Inline Tool Styles for New WebSocket Protocol */
+.tool-container {
+    margin: 6px 0;
+}
+
+.inline-tool {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-left: 3px solid #58a6ff;
+    border-radius: 6px;
+    margin: 6px 0;
+    overflow: hidden;
+}
+
+.tool-header {
+    background-color: #21262d;
+    padding: 6px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid #30363d;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.tool-header:hover {
+    background-color: #2b3139;
+}
+
+.tool-accordion-icon {
+    font-size: 12px;
+    color: #8b949e;
+    transition: transform 0.2s ease;
+}
+
+.tool-accordion-icon.expanded {
+    transform: rotate(90deg);
+}
+
+.tool-icon {
+    font-size: 14px;
+}
+
+.tool-name {
+    font-weight: 500;
+    color: #f0f0f0;
+    font-size: 13px;
+    flex: 1;
+}
+
+.tool-status {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-weight: 600;
+}
+
+.tool-status.running {
+    background-color: rgba(251, 191, 36, 0.2);
+    color: #fbbf24;
+}
+
+.tool-status.success {
+    background-color: rgba(34, 197, 94, 0.2);
+    color: #22c55e;
+}
+
+.tool-status.error {
+    background-color: rgba(248, 113, 113, 0.2);
+    color: #f87171;
+}
+
+.tool-content {
+    padding: 12px;
+    transition: max-height 0.3s ease, opacity 0.2s ease;
+    overflow: hidden;
+}
+
+.tool-content.collapsed {
+    max-height: 0;
+    padding: 0 12px;
+    opacity: 0;
+}
+
+.tool-query {
+    padding: 4px 0;
+    border-bottom: 1px solid #21262d;
+}
+
+.tool-query-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+    padding-left: 12px;
+}
+
+.tool-query-value {
+    font-size: 12px;
+    color: #c9d1d9;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    line-height: 1.4;
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+.tool-result {
+    padding: 4px 0;
+}
+
+.tool-result-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+    padding-left: 12px;
+}
+
+.tool-result-value {
+    font-size: 12px;
+    color: #c9d1d9;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    line-height: 1.4;
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+/* Agent Task Bubble Styles */
+.agent-task-container {
+    margin: 8px 0;
+}
+
+.inline-agent-task {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-left: 3px solid #a78bfa;
+    border-radius: 6px;
+    margin: 6px 0;
+    overflow: hidden;
+}
+
+.agent-task-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 0.2s;
+}
+
+.agent-task-header:hover {
+    background-color: #1c2128;
+}
+
+.task-accordion-icon {
+    font-size: 12px;
+    color: #8b949e;
+    transition: transform 0.2s;
+    min-width: 12px;
+}
+
+.task-icon {
+    font-size: 16px;
+}
+
+.task-message-start,
+.task-message-end {
+    flex: 1;
+    font-size: 13px;
+    color: #a78bfa;
+    font-weight: 500;
+}
+
+.task-message-end {
+    color: #22c55e;
+}
+
+.task-status {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-weight: 600;
+}
+
+.task-status.running {
+    background-color: #fbbf2420;
+    color: #fbbf24;
+}
+
+.task-status.success {
+    background-color: #22c55e20;
+    color: #22c55e;
+}
+
+.task-status.error {
+    background-color: #ef444420;
+    color: #ef4444;
+}
+
+.agent-task-content {
+    max-height: 500px;
+    overflow: auto;
+    transition: max-height 0.3s ease-out;
+    border-top: 1px solid #30363d;
+}
+
+.agent-task-content.collapsed {
+    max-height: 0;
+    overflow: hidden;
+    border-top: none;
+}
+
+.task-description,
+.task-params,
+.task-result,
+.task-error,
+.task-result-data,
+.task-duration {
+    padding: 4px 0;
+    border-bottom: 1px solid #21262d;
+}
+
+.task-description:last-child,
+.task-params:last-child,
+.task-result:last-child,
+.task-error:last-child,
+.task-result-data:last-child,
+.task-duration:last-child {
+    border-bottom: none;
+}
+
+.task-section-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+    padding-left: 12px;
+}
+
+.task-section-value {
+    font-size: 12px;
+    color: #c9d1d9;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    line-height: 1.4;
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+.task-error .task-section-value {
+    color: #ef4444;
+}
+
+.task-duration .task-section-value {
+    color: #a78bfa;
+    font-family: monospace;
+}
+
+/* Chat History Popup Styles */
+.history-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z-index: 1000;
+    display: none;
+    pointer-events: auto;
+}
+
+.history-popup {
+    position: absolute;
+    top: 70px;
+    right: 20px;
+    background: #2d3748;
+    border: 1px solid #4a5568;
+    border-radius: 12px;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    width: 420px;
+    max-height: 600px;
+    display: flex;
+    flex-direction: column;
+    color: #f0f0f0;
+    pointer-events: auto;
+    animation: bubbleIn 0.2s ease-out;
+}
+
+.history-list {
+    /* IE11 호환: flex 대신 명시적 높이 */
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 8px;
+}
+
+.history-item {
+    display: flex;
+    align-items: center;
+    padding: 12px;
+    margin-bottom: 4px;
+    background: #1a202c;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.2s;
+    gap: 12px;
+}
+
+.history-item:hover {
+    background: #4a5568;
+}
+
+.history-item:hover .history-title {
+    color: #ffffff;
+}
+
+.history-item:hover .history-date {
+    color: #cbd5e0;
+}
+
+.history-icon {
+    font-size: 20px;
+    flex-shrink: 0;
+}
+
+.history-info {
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.history-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: #e2e8f0;
+    margin-bottom: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.history-date {
+    font-size: 11px;
+    color: #a0aec0;
+}
+
+.history-delete-btn {
+    background: transparent;
+    border: none;
+    color: #718096;
+    font-size: 16px;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 4px;
+    transition: all 0.2s;
+    flex-shrink: 0;
+}
+
+.history-delete-btn:hover {
+    background: #e53e3e;
+    color: white;
+    transform: scale(1.1);
+}
+
+/* Inline confirmation for delete */
+.history-item.deleting {
+    background: #2d3748;
+    border: 1px solid #e53e3e;
+}
+
+.history-item.deleting .history-info {
+    opacity: 0.5;
+}
+
+.history-delete-actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.history-confirm-btn,
+.history-cancel-btn {
+    background: transparent;
+    border: 1px solid;
+    color: white;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 4px 12px;
+    border-radius: 4px;
+    transition: all 0.2s;
+    font-weight: 500;
+}
+
+.history-confirm-btn {
+    border-color: #e53e3e;
+    color: #e53e3e;
+}
+
+.history-confirm-btn:hover {
+    background: #e53e3e;
+    color: white;
+}
+
+.history-cancel-btn {
+    border-color: #718096;
+    color: #718096;
+}
+
+.history-cancel-btn:hover {
+    background: #718096;
+    color: white;
+}
+
+/* Empty state for history list */
+.history-list .empty-state {
+    padding: 40px 20px;
+    text-align: center;
+    color: #a0aec0;
+    font-size: 13px;
+}
+
+/* ================================================
+   Version Info Popup Styles
+   ================================================ */
+.version-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z-index: 1000;
+    display: none;
+    pointer-events: auto;
+}
+
+.version-popup {
+    position: absolute;
+    top: 70px;
+    right: 20px;
+    background: #2d3748;
+    border: 1px solid #4a5568;
+    border-radius: 12px;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    width: 360px;
+    max-height: calc(100vh - 100px);
+    display: flex;
+    flex-direction: column;
+    color: #f0f0f0;
+    pointer-events: auto;
+    animation: bubbleIn 0.2s ease-out;
+}
+
+.version-content {
+    padding: 16px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.version-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 30px;
+    color: #a0aec0;
+}
+
+.version-error {
+    padding: 20px;
+    text-align: center;
+    color: #f56565;
+}
+
+.version-error-icon {
+    font-size: 32px;
+    margin-bottom: 10px;
+}
+
+.version-error-message {
+    font-size: 13px;
+    margin-bottom: 15px;
+}
+
+.version-retry-btn {
+    background: #4a5568;
+    border: 1px solid #718096;
+    border-radius: 6px;
+    color: #e2e8f0;
+    cursor: pointer;
+    padding: 8px 16px;
+    font-size: 12px;
+}
+
+.version-retry-btn:hover {
+    background: #5a6a7a;
+}
+
+/* Version Info Rows */
+.version-info-section {
+    margin-bottom: 16px;
+}
+
+.version-info-section:last-child {
+    margin-bottom: 0;
+}
+
+.version-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #718096;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #4a5568;
+}
+
+.version-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 0;
+}
+
+.version-label {
+    font-size: 12px;
+    color: #a0aec0;
+}
+
+.version-value {
+    font-size: 12px;
+    color: #e2e8f0;
+    font-weight: 500;
+}
+
+.version-value.version-number {
+    font-family: monospace;
+    font-size: 13px;
+    color: #68d391;
+}
+
+.version-value.update-available {
+    color: #fbbf24;
+}
+
+.version-value.update-critical {
+    color: #f56565;
+}
+
+/* Version popup settings button */
+.version-settings-btn {
+    padding: 6px 12px;
+    font-size: 12px;
+    background: rgba(99, 102, 241, 0.2);
+    border: 1px solid rgba(99, 102, 241, 0.4);
+    border-radius: 4px;
+    color: #a5b4fc;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    width: 100%;
+}
+
+.version-settings-btn:hover {
+    background: rgba(99, 102, 241, 0.3);
+    border-color: rgba(99, 102, 241, 0.6);
+    color: #c7d2fe;
+}
+
+/* Update Section */
+.update-section {
+    background: rgba(251, 191, 36, 0.1);
+    border: 1px solid rgba(251, 191, 36, 0.3);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 12px;
+}
+
+.update-section.critical {
+    background: rgba(245, 101, 101, 0.1);
+    border-color: rgba(245, 101, 101, 0.3);
+}
+
+.update-section-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.update-section-icon {
+    font-size: 16px;
+}
+
+.update-section-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #fbbf24;
+}
+
+.update-section.critical .update-section-title {
+    color: #f56565;
+}
+
+.update-section-version {
+    font-size: 12px;
+    color: #e2e8f0;
+    margin-bottom: 8px;
+}
+
+.update-section-notes {
+    font-size: 11px;
+    color: #a0aec0;
+    line-height: 1.5;
+    max-height: 60px;
+    overflow-y: auto;
+    margin-bottom: 10px;
+}
+
+.update-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.update-action-btn {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    border: none;
+    font-weight: 500;
+}
+
+.update-action-btn.primary {
+    background: #fbbf24;
+    color: #1a202c;
+}
+
+.update-action-btn.primary:hover {
+    background: #f59e0b;
+}
+
+.update-action-btn.secondary {
+    background: #4a5568;
+    color: #e2e8f0;
+    border: 1px solid #718096;
+}
+
+.update-action-btn.secondary:hover {
+    background: #5a6a7a;
+}
+
+/* Version Popup Buttons */
+.version-btn {
+    flex: 1;
+    padding: 10px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    border: none;
+    font-weight: 500;
+    transition: background-color 0.2s;
+}
+
+.version-btn.primary {
+    background: #3182ce;
+    color: #ffffff;
+}
+
+.version-btn.primary:hover {
+    background: #2c5282;
+}
+
+.version-btn.secondary {
+    background: #4a5568;
+    color: #e2e8f0;
+    border: 1px solid #718096;
+}
+
+.version-btn.secondary:hover {
+    background: #5a6a7a;
+}
+
+.version-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+/* Auto Update Toggle */
+.auto-update-toggle {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-top: 1px solid #4a5568;
+    margin-top: 12px;
+}
+
+.auto-update-label {
+    font-size: 12px;
+    color: #a0aec0;
+}
+
+.toggle-switch {
+    position: relative;
+    width: 40px;
+    height: 20px;
+    background: #4a5568;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.toggle-switch.active {
+    background: #48bb78;
+}
+
+.toggle-switch::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    background: white;
+    border-radius: 50%;
+    transition: transform 0.2s;
+}
+
+.toggle-switch.active::after {
+    transform: translateX(20px);
+}
+
+/* ================================================
+   Update Banner Styles (Header notification)
+   ================================================ */
+.update-banner {
+    position: fixed;
+    top: 44px;
+    left: 0;
+    right: 0;
+    background: linear-gradient(90deg, rgba(251, 191, 36, 0.15), rgba(251, 191, 36, 0.05));
+    border-bottom: 1px solid rgba(251, 191, 36, 0.3);
+    z-index: 999;
+    animation: slideDown 0.3s ease-out;
+}
+
+.update-banner.critical {
+    background: linear-gradient(90deg, rgba(245, 101, 101, 0.15), rgba(245, 101, 101, 0.05));
+    border-color: rgba(245, 101, 101, 0.3);
+}
+
+.update-banner-content {
+    display: flex;
+    align-items: center;
+    padding: 8px 16px;
+    gap: 10px;
+}
+
+.update-icon {
+    font-size: 14px;
+}
+
+.update-text {
+    flex: 1;
+    font-size: 12px;
+    color: #fbbf24;
+}
+
+.update-banner.critical .update-text {
+    color: #f56565;
+}
+
+.update-details-btn {
+    background: rgba(251, 191, 36, 0.2);
+    border: 1px solid rgba(251, 191, 36, 0.4);
+    border-radius: 4px;
+    color: #fbbf24;
+    cursor: pointer;
+    padding: 4px 10px;
+    font-size: 11px;
+}
+
+.update-details-btn:hover {
+    background: rgba(251, 191, 36, 0.3);
+}
+
+.update-dismiss-btn {
+    background: transparent;
+    border: none;
+    color: #718096;
+    cursor: pointer;
+    font-size: 16px;
+    padding: 2px 6px;
+}
+
+.update-dismiss-btn:hover {
+    color: #a0aec0;
+}
+
+@keyframes slideDown {
+    from {
+        opacity: 0;
+        transform: translateY(-100%);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Version button notification badge */
+#version-btn {
+    position: relative;
+}
+
+#version-btn .notification-badge {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 8px;
+    height: 8px;
+    background: #fbbf24;
+    border-radius: 50%;
+    border: 2px solid #2d333b;
+}
+
+#version-btn .notification-badge.critical {
+    background: #f56565;
+    animation: pulse 1.5s infinite;
+}
+
+@keyframes pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.5;
+    }
+}
+
+/* =============================================================================
+   Download Progress Styles
+   ============================================================================= */
+
+.download-progress-container {
+    padding: 16px 0;
+}
+
+.download-version {
+    font-size: 14px;
+    font-weight: 500;
+    color: #e2e8f0;
+    margin-bottom: 12px;
+}
+
+.download-progress-bar-wrapper {
+    width: 100%;
+    height: 8px;
+    background: #2d3748;
+    border-radius: 4px;
+    overflow: hidden;
+    margin-bottom: 8px;
+}
+
+.download-progress-bar {
+    height: 100%;
+    background: linear-gradient(90deg, #3182ce, #63b3ed);
+    border-radius: 4px;
+    transition: width 0.3s ease;
+}
+
+.download-progress-info {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #a0aec0;
+}
+
+#downloadProgressText {
+    font-weight: 500;
+    color: #63b3ed;
+}
+
+#downloadSpeedText {
+    color: #718096;
+}
+
+.download-eta {
+    font-size: 11px;
+    color: #718096;
+    margin-top: 4px;
+    text-align: right;
+}
+
+/* Download Complete */
+.download-complete-container {
+    text-align: center;
+    padding: 16px 12px;
+}
+
+.download-complete-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    background: #48bb78;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #fff;
+}
+
+.download-complete-text {
+    font-size: 14px;
+    font-weight: 500;
+    color: #e2e8f0;
+    margin-bottom: 8px;
+}
+
+.download-complete-hint {
+    font-size: 12px;
+    color: #718096;
+}
+
+/* Download Error */
+.download-error-container {
+    text-align: center;
+    padding: 24px 16px;
+}
+
+.download-error-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    background: #f56565;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #fff;
+}
+
+.download-error-text {
+    font-size: 14px;
+    color: #fc8181;
+    margin-bottom: 8px;
+}
+
+/* =============================================================================
+   Install Progress Styles
+   ============================================================================= */
+
+.install-progress-container {
+    text-align: center;
+    padding: 32px 16px;
+}
+
+.install-spinner {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 16px;
+    border: 3px solid #2d3748;
+    border-top-color: #63b3ed;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.install-message {
+    font-size: 14px;
+    color: #a0aec0;
+}
+
+/* Install Complete */
+.install-complete-container {
+    text-align: center;
+    padding: 24px 16px;
+}
+
+.install-complete-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    background: #48bb78;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #fff;
+}
+
+.install-complete-text {
+    font-size: 14px;
+    font-weight: 500;
+    color: #e2e8f0;
+    margin-bottom: 8px;
+}
+
+.install-complete-hint {
+    font-size: 12px;
+    color: #718096;
+}
+
+/* Install Error */
+.install-error-container {
+    text-align: center;
+    padding: 24px 16px;
+}
+
+.install-error-icon {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 12px;
+    background: #f56565;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #fff;
+}
+
+.install-error-text {
+    font-size: 14px;
+    color: #fc8181;
+    margin-bottom: 8px;
+}
+
+/* Restart UI */
+.restart-container {
+    text-align: center;
+    padding: 32px 16px;
+}
+
+.restart-spinner {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 16px;
+    border: 3px solid #2d3748;
+    border-top-color: #fbbf24;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
+
+.restart-message {
+    font-size: 14px;
+    color: #fbbf24;
+    margin-bottom: 8px;
+}
+
+.restart-hint {
+    font-size: 12px;
+    color: #718096;
+}
+
+/* Manual Install Guide (fallback for old Runtime) */
+.manual-install-container {
+    text-align: center;
+    padding: 24px 16px;
+}
+
+.manual-install-icon {
+    font-size: 32px;
+    margin-bottom: 12px;
+}
+
+.manual-install-text {
+    font-size: 14px;
+    color: #e2e8f0;
+    margin-bottom: 12px;
+}
+
+.manual-install-hint {
+    font-size: 12px;
+    color: #a0aec0;
+    line-height: 1.6;
+}
+
+/* Settings Popup */
+.settings-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 1000;
+    display: none;
+    justify-content: center;
+    align-items: center;
+}
+
+.settings-popup {
+    background: #2d3748;
+    border: 1px solid #4a5568;
+    border-radius: 12px;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    width: 400px;
+    max-width: 90%;
+    display: flex;
+    flex-direction: column;
+    color: #f0f0f0;
+    animation: bubbleIn 0.2s ease-out;
+}
+
+.settings-content {
+    padding: 20px;
+}
+
+.settings-group {
+    margin-bottom: 20px;
+}
+
+.settings-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: #e2e8f0;
+    margin-bottom: 6px;
+}
+
+.settings-input {
+    width: 100%;
+    padding: 10px 12px;
+    font-size: 13px;
+    background: #1a202c;
+    border: 1px solid #4a5568;
+    border-radius: 6px;
+    color: #f0f0f0;
+    box-sizing: border-box;
+}
+
+.settings-input:focus {
+    outline: none;
+    border-color: #63b3ed;
+}
+
+.settings-input::placeholder {
+    color: #718096;
+}
+
+.settings-hint {
+    display: block;
+    font-size: 11px;
+    color: #718096;
+    margin-top: 4px;
+}
+
+.settings-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 15px;
+    border-top: 1px solid #4a5568;
+}
+
+.settings-cancel-btn {
+    padding: 8px 16px;
+    font-size: 13px;
+    background: #4a5568;
+    border: none;
+    border-radius: 6px;
+    color: #e2e8f0;
+    cursor: pointer;
+}
+
+.settings-cancel-btn:hover {
+    background: #5a6578;
+}
+
+.settings-save-btn {
+    padding: 8px 16px;
+    font-size: 13px;
+    background: #3182ce;
+    border: none;
+    border-radius: 6px;
+    color: white;
+    cursor: pointer;
+}
+
+.settings-save-btn:hover {
+    background: #2c5282;
+}

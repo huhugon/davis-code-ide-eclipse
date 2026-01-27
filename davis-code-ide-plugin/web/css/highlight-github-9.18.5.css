@@ -1,0 +1,109 @@
+/* Highlight.js GitHub Dark Theme for IE11 - Optimized for dark background */
+.hljs {
+    display: block;
+    background: #0d1117;
+    padding: .5em;
+    color: #c9d1d9;
+    overflow-x: auto;
+}
+
+/* Comments and meta */
+.hljs-comment,
+.hljs-meta {
+    color: #8b949e;
+}
+
+/* Variables, template variables, emphasis, quotes */
+.hljs-variable,
+.hljs-template-variable,
+.hljs-strong,
+.hljs-emphasis,
+.hljs-quote {
+    color: #ff7b72;
+}
+
+/* Keywords, selectors, types */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-type {
+    color: #ff7b72;
+}
+
+/* Literals, symbols, bullets, attributes */
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-attribute {
+    color: #79c0ff;
+}
+
+/* Sections, names */
+.hljs-section,
+.hljs-name {
+    color: #7ee787;
+}
+
+/* Tags */
+.hljs-tag {
+    color: #7ee787;
+}
+
+/* Titles, attrs, IDs, classes, pseudo */
+.hljs-title,
+.hljs-attr,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+    color: #d2a8ff;
+}
+
+/* Additions */
+.hljs-addition {
+    color: #aff5b4;
+    background-color: #033a16;
+}
+
+/* Deletions */
+.hljs-deletion {
+    color: #ffdcd7;
+    background-color: #67060c;
+}
+
+/* Links */
+.hljs-link {
+    text-decoration: underline;
+}
+
+/* Numbers - 밝은 파란색으로 가시성 향상 */
+.hljs-number {
+    color: #79c0ff;
+    font-weight: 500;
+}
+
+/* Strings - 밝은 하늘색 */
+.hljs-string {
+    color: #a5d6ff;
+}
+
+/* Built-ins, symbols */
+.hljs-built_in,
+.hljs-symbol {
+    color: #ffa657;
+}
+
+/* Doctags, formulas */
+.hljs-doctag,
+.hljs-formula {
+    color: #8b949e;
+}
+
+/* Emphasis */
+.hljs-emphasis {
+    font-style: italic;
+}
+
+/* Strong */
+.hljs-strong {
+    font-weight: bold;
+}

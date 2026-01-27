@@ -1,0 +1,150 @@
+package com.skax.davis.ui.preference;
+
+import org.eclipse.jface.preference.IPreferenceStore;
+
+import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
+
+public class DavisPreferenceUtil {
+
+	private static final Logger logger = LoggerFactory.getLogger(DavisPreferenceUtil.class);
+	private static final String SYSTEM_PROPERTY_PORT = "davis.runtime.port";
+	private static final String ENV_RUNTIME_PORT = "DAVIS_RUNTIME_PORT";
+	private static final int DEFAULT_RUNTIME_PORT = 8000;
+
+	// Lazy initialization to ensure DavisCodeUI is ready
+	private static IPreferenceStore store;
+
+	private static IPreferenceStore getStore() {
+		if (store == null) {
+			store = DavisCodeUI.getDefault().getPreferenceStore();
+		}
+		return store;
+	}
+
+	/**
+	 * Resolve runtime port.
+	 * Priority: eclipse.ini(-Ddavis.runtime.port) > env(DAVIS_RUNTIME_PORT) > default(8000)
+	 * Note: Legacy preference store is no longer used
+	 */
+	public static int getRuntimePort() {
+		String portStr = System.getProperty(SYSTEM_PROPERTY_PORT);
+		String source = "system property";
+
+		if (portStr == null || portStr.isBlank()) {
+			portStr = System.getenv(ENV_RUNTIME_PORT);
+			source = "environment variable";
+		}
+
+		// Legacy preference store 읽기 제거됨
+		// 기존에 저장된 preference 값은 무시됨
+
+		if (portStr == null || portStr.isBlank()) {
+			logger.debug("Using default runtime port {}", DEFAULT_RUNTIME_PORT);
+			return DEFAULT_RUNTIME_PORT;
+		}
+
+		try {
+			int port = Integer.parseInt(portStr.trim());
+			logger.debug("Runtime port resolved from {}: {}", source, port);
+			return port;
+		} catch (NumberFormatException e) {
+			logger.warn("Invalid runtime port value '{}' from {}, falling back to {}", portStr, source, DEFAULT_RUNTIME_PORT);
+			return DEFAULT_RUNTIME_PORT;
+		}
+	}
+
+	public static String getLicenseKey() {
+		return getStore().getString(DavisPreferenceConstants.DAVIS_LICENSE_KEY);
+	}
+
+	public static String getApiKey() {
+		return getStore().getString(DavisPreferenceConstants.DAVIS_API_KEY);
+	}
+
+	public static boolean isDebugLogEnabled() {
+		return getStore().getBoolean(DavisPreferenceConstants.DEBUG_LOG_ENABLED);
+	}
+
+	public static boolean isRuntimeIfLogEnabled() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED);
+	}
+
+	public static boolean isRuntimeIfLogSysoutEnabled() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
+	}
+
+	/**
+	 * Check if server-side chat session management is enabled
+	 * @return true if server session is enabled, false otherwise (default: false)
+	 */
+	public static boolean isUseServerSession() {
+		return getStore().getBoolean(DavisPreferenceConstants.TMP_USE_SERVER_SESSION);
+	}
+
+
+	/**
+	 * Check if use of api key is enabled
+	 * @return true if use api key is enabled, false otherwise (default: false)
+	 */
+	public static boolean isTmpUseApiKey() {
+		return getStore().getBoolean(DavisPreferenceConstants.TMP_USE_API_KEY);
+	}
+
+	/**
+	 * Check if use of license key is enabled (alias for isTmpUseApiKey)
+	 * @return true if use license key is enabled, false otherwise (default: false)
+	 */
+	public static boolean isTmpUseLicenseKey() {
+		return isTmpUseApiKey();
+	}
+
+	public static boolean isDarkTheme() {
+		return getStore().getBoolean(DavisPreferenceConstants.DAVIS_DARK_THEME);
+	}
+
+	/**
+	 * Get Admin Backend URL from preference store (사용자가 실제로 설정한 값만 반환)
+	 * @return Admin Backend URL or null if not set
+	 */
+	public static String getAdminBackendUrl() {
+		// 기본값과 다른 경우에만 사용자가 설정한 것으로 간주
+		String url = getStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+		String defaultValue = getStore().getDefaultString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+
+		// 기본값과 같거나 빈 문자열이면 설정되지 않은 것으로 간주
+		if (url == null || url.isBlank() || url.equals(defaultValue)) {
+			return null;
+		}
+
+		return url.trim();
+	}
+
+	// isStopRuntimeOnExit() 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+
+	/**
+	 * Check if runtime console window should be shown (Windows only)
+	 * @return true if console window should be shown, false otherwise (default: false)
+	 */
+	public static boolean isRuntimeShowConsole() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_SHOW_CONSOLE);
+	}
+
+	/**
+	 * Check if only stable versions should be downloaded
+	 * @return true if stable only, false for all versions including pre-release (default: true)
+	 */
+	public static boolean isRuntimeStableOnly() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_STABLE_ONLY);
+	}
+
+	/**
+	 * Check if auto update check is enabled on startup
+	 * @return true if auto update check is enabled (default: true)
+	 */
+	public static boolean isRuntimeAutoUpdateCheck() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK);
+	}
+
+}

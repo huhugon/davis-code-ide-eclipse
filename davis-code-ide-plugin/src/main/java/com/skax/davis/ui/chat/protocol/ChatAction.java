@@ -1,0 +1,44 @@
+package com.skax.davis.ui.chat.protocol;
+
+/**
+ * Constants for Chat domain actions
+ */
+public class ChatAction {
+
+    /** Client requests chat message */
+    public static final String CHAT_REQUEST = "chat_request";
+
+    /** Server indicates streaming start */
+    public static final String STREAM_START = "stream_start";
+
+    /** Server sends streaming chunk */
+    public static final String STREAM_CHUNK = "stream_chunk";
+
+    /** Server indicates streaming end */
+    public static final String STREAM_END = "stream_end";
+
+    /** Client requests streaming cancellation */
+    public static final String STREAM_CANCEL = "stream_cancel";
+
+    /** Server sends code diff information */
+    public static final String CODE_DIFF = "code_diff";
+
+    /** Server sends acknowledgment */
+    public static final String ACK = "ack";
+
+    /** Error occurred */
+    public static final String ERROR = "error";
+
+    public static final String CHAT_HISTORY_LIST = "chat_history_list";
+	public static final String CHAT_HISTORY_ADD = "chat_history_add";
+	public static final String CHAT_HISTORY_REMOVE = "chat_history_remove";
+	public static final String CHAT_HISTORY_LOAD = "chat_history_load";
+
+	public static final String AUTH_STATE = "auth_state";
+	public static final String AUTH_REQUEST = "auth_request";
+	
+
+    private ChatAction() {
+        // Utility class - prevent instantiation
+    }
+}

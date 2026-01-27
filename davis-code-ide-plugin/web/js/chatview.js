@@ -1,0 +1,5169 @@
+/* ChatView JavaScript Functions */
+
+// Element.closest polyfill for IE11
+if (!Element.prototype.closest) {
+    Element.prototype.closest = function(selector) {
+        var el = this;
+        while (el) {
+            if (el.matches && el.matches(selector)) {
+                return el;
+            }
+            el = el.parentElement;
+        }
+        return null;
+    };
+}
+
+// Element.matches polyfill for IE11
+if (!Element.prototype.matches) {
+    Element.prototype.matches = Element.prototype.msMatchesSelector ||
+                                 Element.prototype.webkitMatchesSelector;
+}
+
+// Console 로그를 Eclipse로 리다이렉트
+(function() {
+    // 원본 console 메서드들 백업
+    var originalConsole = {
+        log: console.log,
+        info: console.info,
+        warn: console.warn,
+        error: console.error,
+        debug: console.debug
+    };
+
+    // console.log를 Eclipse로 전달하는 함수
+    function sendToEclipse(level, args) {
+        var argsArray = Array.prototype.slice.call(args);
+        var message = argsArray.map(function(arg) {
+            if (typeof arg === 'object') {
+                try {
+                    return JSON.stringify(arg);
+                } catch (e) {
+                    return String(arg);
+                }
+            }
+            return String(arg);
+        }).join(' ');
+
+        // Eclipse로 전송
+        if (typeof eclipseConsoleLog === 'function') {
+            try {
+                eclipseConsoleLog(level, message);
+            } catch (e) {
+                // Eclipse 함수 호출 실패시 원본 콘솔로 폴백
+                originalConsole.error('Failed to send log to Eclipse:', e);
+            }
+        }
+
+        // 브라우저 콘솔에도 출력 (개발시 편의를 위해)
+        originalConsole[level === 'INFO' ? 'log' : level.toLowerCase()].apply(console, args);
+    }
+
+    // console 메서드들 오버라이드
+    console.log = function() { sendToEclipse('INFO', arguments); };
+    console.info = function() { sendToEclipse('INFO', arguments); };
+    console.warn = function() { sendToEclipse('WARN', arguments); };
+    console.error = function() { sendToEclipse('ERROR', arguments); };
+    console.debug = function() { sendToEclipse('DEBUG', arguments); };
+
+    console.info('Console redirection to Eclipse initialized');
+})();
+
+// Global error and unhandled promise rejection handler
+(function() {
+    // Global error event handler
+    window.addEventListener('error', function(event) {
+        var errorMsg = 'Uncaught Error: ' + event.message;
+        var errorDetails = 'File: ' + event.filename +
+                          ', Line: ' + event.lineno +
+                          ', Column: ' + event.colno;
+
+        if (event.error && event.error.stack) {
+            errorDetails += '\nStack: ' + event.error.stack;
+        }
+
+        console.error(errorMsg, errorDetails);
+
+        // Prevent default browser error handling
+        // event.preventDefault(); // 주석: 필요시 활성화
+
+        return false;
+    });
+
+    // Unhandled promise rejection handler
+    window.addEventListener('unhandledrejection', function(event) {
+        var reason = event.reason;
+        var errorMsg = 'Unhandled Promise Rejection: ';
+
+        if (reason && reason.message) {
+            errorMsg += reason.message;
+        } else {
+            errorMsg += String(reason);
+        }
+
+        if (reason && reason.stack) {
+            errorMsg += '\nStack: ' + reason.stack;
+        }
+
+        console.error(errorMsg);
+
+        // Prevent default unhandled rejection handling
+        // event.preventDefault(); // 주석: 필요시 활성화
+    });
+
+    console.info('Global error handlers initialized');
+})();
+
+// Prevent Ctrl + Mouse Wheel zoom
+(function() {
+    document.addEventListener('wheel', function(e) {
+        if (e.ctrlKey) {
+            e.preventDefault();
+        }
+    }, { passive: false });
+
+    console.info('Browser zoom prevention initialized');
+})();
+
+// Feature Flags
+var FEATURE_FLAGS = {
+    // Incremental message update: only update last incomplete text block
+    // true: New incremental update (optimized, less DOM redraw)
+    // false: Legacy full update (existing behavior)
+    INCREMENTAL_MESSAGE_UPDATE: false  // Default: false (legacy mode)
+};
+
+// Performance optimization variables
+var renderCodeTimeout = null;
+var scrollTimeout = null;
+var lastProcessedMessageElement = null; // [DEPRECATED] No longer used - kept for backward compatibility
+var updateParagraphCodeTimeout = null; // Debounce for code rendering in updateLastParagraph
+var lastScrollTime = 0; // For throttle + debounce hybrid scroll
+
+// Message update debounce variables
+var messageUpdateTimers = {};
+var pendingMessageUpdates = {};
+
+// Auto-scroll control variables
+var autoScrollEnabled = true;  // 자동 스크롤 활성화 상태
+var userScrolling = false;     // 사용자가 스크롤 중인지 여부
+var programmaticScroll = false; // 프로그램에 의한 스크롤인지 여부
+
+function showStatus(message) {
+    var content = document.getElementById('content');
+    content.innerHTML = '<div class="status-message"><p>' + message + '</p></div>';
+}
+
+function showTemporaryStatus(message) {
+    var content = document.getElementById('content');
+
+    // Remove any existing temporary status
+    var existingStatus = content.querySelector('.temporary-status');
+    if (existingStatus) {
+        existingStatus.parentNode.removeChild(existingStatus);
+    }
+
+    // Create temporary status message with loading spinner
+    var statusDiv = document.createElement('div');
+    statusDiv.className = 'temporary-status';
+    statusDiv.innerHTML = '<div class="status-message"><span class="loading-spinner"></span><p style="margin: 0;">' + message + '</p></div>';
+
+    // Insert at the top of content
+    content.insertBefore(statusDiv, content.firstChild);
+
+    // Auto-scroll to bottom to see the latest messages
+    content.scrollTop = content.scrollHeight;
+}
+
+function hideTemporaryStatus() {
+    var content = document.getElementById('content');
+    var existingStatus = content.querySelector('.temporary-status');
+    if (existingStatus) {
+        existingStatus.parentNode.removeChild(existingStatus);
+    }
+}
+
+function showConnectionCheckingMessage(message) {
+    console.debug('Showing connection checking message:', message);
+    showTemporaryStatus(message || '연결 확인 중...');
+}
+
+function hideConnectionCheckingMessage() {
+    console.debug('Hiding connection checking message');
+    hideTemporaryStatus();
+}
+
+// Global runtime status cache for version popup
+var currentRuntimeInfo = {
+    status: 'UNKNOWN',
+    provider: null,
+    model: null,
+    error: null
+};
+
+/**
+ * Update runtime status display
+ * Called from Java: ChatContentView.updateRuntimeStatusUI()
+ *
+ * @param {string} status - RUNNING, STOPPED, STARTING, STOPPING, RESTARTING, DEGRADED, INCOMPATIBLE, ERROR, UNKNOWN, NOT_INSTALLED
+ * @param {string} action - install, start, restart, update, settings, none, loading
+ * @param {string|null} provider - LLM provider name (e.g., "openrouter")
+ * @param {string|null} model - LLM model name (e.g., "gpt-4o-mini")
+ * @param {string|null} error - Error message if status is ERROR or DEGRADED
+ */
+function updateRuntimeStatus(status, action, provider, model, error) {
+    // Cache runtime info for version popup
+    currentRuntimeInfo.status = status;
+    currentRuntimeInfo.provider = provider;
+    currentRuntimeInfo.model = model;
+    currentRuntimeInfo.error = error;
+
+    var statusEl = document.getElementById('runtime-status');
+    var infoEl = document.getElementById('runtime-status-info');
+    var btn = document.getElementById('runtime-action-btn');
+
+    if (!statusEl) {
+        console.warn('runtime-status element not found');
+        return;
+    }
+
+    // Status text mapping
+    var statusTexts = {
+        'RUNNING': '연결됨',
+        'STOPPED': '중지됨',
+        'STARTING': '시작 중...',
+        'STOPPING': '종료 중...',
+        'RESTARTING': '리로드 중...',
+        'DEGRADED': '⚠ LLM 설정 필요',
+        'INCOMPATIBLE': '업데이트 필요',
+        'ERROR': '오류',
+        'UNKNOWN': '확인 중...',
+        'NOT_INSTALLED': '미설치'
+    };
+
+    // In-progress states that need spinner
+    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'UNKNOWN'];
+    var isInProgress = inProgressStates.indexOf(status) !== -1;
+
+    // Update status text and class
+    var statusText = statusTexts[status] || status;
+    if (isInProgress) {
+        // Show spinner for in-progress states
+        statusEl.innerHTML = '<span class="status-spinner"></span>' + statusText;
+    } else {
+        statusEl.textContent = '● ' + statusText;
+    }
+    statusEl.className = status.toLowerCase().replace('_', '-');
+
+    // Update info (error message only)
+    if (infoEl) {
+        if (error && (status === 'ERROR' || status === 'DEGRADED')) {
+            var truncatedError = error.length > 25 ? error.substring(0, 25) + '...' : error;
+            infoEl.textContent = truncatedError;
+            infoEl.style.display = 'inline';
+        } else {
+            infoEl.style.display = 'none';
+        }
+    }
+
+    // Update action button
+    if (btn) {
+        updateRuntimeActionButton(btn, action);
+    }
+
+    // Hide any existing connection failed overlay (replaced by status-based UI)
+    hideConnectionFailedOverlay();
+
+    // Enable/disable send button based on runtime status
+    // Only enable when runtime is RUNNING (DEGRADED means LLM not configured, so disable)
+    var canSend = (status === 'RUNNING');
+    setSendButtonEnabled(canSend);
+
+    console.debug('Runtime status updated: ' + status + ', action: ' + action + ', canSend: ' + canSend);
+}
+
+/**
+ * Update action button based on action type
+ */
+function updateRuntimeActionButton(btn, action) {
+    // Reset class
+    btn.className = '';
+
+    switch (action) {
+        case 'install':
+            btn.textContent = '설치';
+            btn.className = 'install';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('install'); };
+            break;
+        case 'start':
+            btn.textContent = '시작';
+            btn.className = 'start';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('start'); };
+            break;
+        case 'restart':
+            btn.textContent = '리로드';
+            btn.className = 'restart';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('restart'); };
+            break;
+        case 'update':
+            btn.textContent = '업데이트';
+            btn.className = 'update';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('update'); };
+            break;
+        case 'settings':
+            btn.textContent = '설정';
+            btn.className = 'settings';
+            btn.style.display = 'inline-block';
+            btn.disabled = false;
+            btn.onclick = function() { runtimeActionClicked('settings'); };
+            break;
+        case 'loading':
+        case 'none':
+        default:
+            btn.style.display = 'none';
+            break;
+    }
+}
+
+/**
+ * Called when user clicks action button
+ * Calls Java function via BrowserFunction or handles locally
+ */
+function runtimeActionClicked(action) {
+    console.info('Runtime action clicked: ' + action);
+
+    // Settings action opens Eclipse Preferences page
+    if (action === 'settings') {
+        if (typeof davisOpenRuntimePreferences === 'function') {
+            davisOpenRuntimePreferences();
+        } else {
+            console.warn('davisOpenRuntimePreferences not available, falling back to settings popup');
+            showSettingsPopup();
+        }
+        return;
+    }
+
+    // Other actions go to Java
+    if (typeof davisRuntimeAction === 'function') {
+        davisRuntimeAction(action);
+    } else {
+        console.warn('davisRuntimeAction function not available');
+    }
+}
+
+function showConnectionFailedOverlay(message) {
+    var content = document.getElementById('content');
+
+    // Remove any existing overlay
+    var existingOverlay = content.querySelector('.connection-failed-overlay');
+    if (existingOverlay) {
+        existingOverlay.parentNode.removeChild(existingOverlay);
+    }
+
+    // Create full-screen overlay
+    var overlayDiv = document.createElement('div');
+    overlayDiv.className = 'connection-failed-overlay';
+    overlayDiv.innerHTML = '<div class="overlay-content">' +
+        '<div class="overlay-header">' +
+            '<div class="error-icon">⚠️</div>' +
+            '<button onclick="hideConnectionFailedOverlay();" class="close-btn">✕</button>' +
+        '</div>' +
+        '<div class="error-message">' + message + '</div>' +
+        '<div class="overlay-actions">' +
+            '<button onclick="handleRetryConnection();" class="retry-btn">재연결</button>' +
+            '<button onclick="hideConnectionFailedOverlay(); davisClearChat();" class="new-chat-btn">새 채팅 시작</button>' +
+        '</div>' +
+    '</div>';
+
+    // Add overlay to content
+    content.appendChild(overlayDiv);
+}
+
+function handleRetryConnection() {
+    // Hide overlay immediately when retry is initiated
+    hideConnectionFailedOverlay();
+
+    // Call Java method to retry connection
+    davisRetryConnection();
+}
+
+function updateOverlayMessage(message) {
+    var overlay = document.querySelector('.connection-failed-overlay');
+    if (overlay) {
+        var messageElement = overlay.querySelector('.error-message');
+        if (messageElement) {
+            messageElement.innerHTML = message;
+        }
+    }
+}
+
+function hideConnectionFailedOverlay() {
+    var content = document.getElementById('content');
+    var existingOverlay = content.querySelector('.connection-failed-overlay');
+    if (existingOverlay) {
+        existingOverlay.parentNode.removeChild(existingOverlay);
+		setNewChatEnabled(true);
+    }
+}
+
+function showWelcomeMessage() {
+    var welcomeDiv = document.getElementById('welcome');
+    if (welcomeDiv) {
+        welcomeDiv.classList.remove('hidden');
+    }
+}
+
+function hideWelcomeMessage() {
+    var welcomeDiv = document.getElementById('welcome');
+    if (welcomeDiv) {
+        welcomeDiv.classList.add('hidden');
+    }
+}
+
+function showChatInterface() {
+    var welcomeDiv = document.getElementById('welcome');
+    if (welcomeDiv) {
+        welcomeDiv.classList.add('hidden');
+    }
+}
+
+function appendMessage(messageId, role) {
+    var content = document.getElementById('content');
+    var cssClass = role === 'user' ? 'chat-bubble me' : 'chat-bubble you';
+
+    var messageDiv = document.createElement('div');
+    messageDiv.id = 'message-' + messageId;
+    messageDiv.className = cssClass;
+
+    content.appendChild(messageDiv);
+    smoothScrollToBottom();
+}
+
+function setMessageHtml(messageId, messageHtml) {
+    // 대기 중인 업데이트 저장
+    pendingMessageUpdates[messageId] = messageHtml;
+
+    // 기존 타이머 취소
+    if (messageUpdateTimers[messageId]) {
+        clearTimeout(messageUpdateTimers[messageId]);
+    }
+
+    // 200ms 후 업데이트 (chunk가 계속 오면 계속 연기됨)
+    messageUpdateTimers[messageId] = setTimeout(function() {
+        var messageElement = document.getElementById('message-' + messageId);
+        if (messageElement) {
+            messageElement.innerHTML = pendingMessageUpdates[messageId];
+            renderCodeForElement(messageElement);
+            smoothScrollToBottom();
+        }
+        delete messageUpdateTimers[messageId];
+        delete pendingMessageUpdates[messageId];
+    }, 200);
+}
+
+function appendMessageChunk(messageId, chunk) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (messageElement) {
+        // Get current content and append new chunk
+        var currentContent = messageElement.textContent || '';
+        var newContent = currentContent + chunk;
+        messageElement.textContent = newContent;
+
+        // Process code blocks immediately
+        renderCodeForElement(messageElement);
+        debouncedScroll();
+    }
+}
+
+/**
+ * Set feature flag (called from Java side)
+ */
+function setFeatureFlag(flagName, enabled) {
+    if (FEATURE_FLAGS.hasOwnProperty(flagName)) {
+        FEATURE_FLAGS[flagName] = enabled;
+        console.log('Feature flag set: ' + flagName + ' = ' + enabled);
+    }
+}
+
+/**
+ * Update message content - legacy entry point (for backward compatibility)
+ * In incremental mode, Java will call completeParagraph/updateLastParagraph directly
+ */
+function updateMessageContent(messageId, htmlContent) {
+    updateMessageContentLegacy(messageId, htmlContent);
+}
+
+/**
+ * Legacy full update implementation (original behavior)
+ * Updates entire message innerHTML - causes full DOM redraw
+ */
+function updateMessageContentLegacy(messageId, htmlContent) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (messageElement) {
+        // Extract tool containers with their marker positions
+        var toolContainers = {};
+        var existingToolContainers = Array.prototype.slice.call(messageElement.querySelectorAll('.tool-container'));
+
+        existingToolContainers.forEach(function(container) {
+            var toolCallId = container.getAttribute('data-tool-call-id');
+            if (toolCallId) {
+                mapSet(toolContainers, toolCallId, container);
+                container.parentNode.removeChild(container);
+            }
+        });
+
+        // Extract code diff containers with their marker positions
+        var codeDiffContainers = {};
+        var existingCodeDiffs = Array.prototype.slice.call(messageElement.querySelectorAll('.code-diff-container'));
+
+        existingCodeDiffs.forEach(function(container) {
+            var codeDiffId = container.getAttribute('data-code-diff-id');
+            if (codeDiffId) {
+                mapSet(codeDiffContainers, codeDiffId, container);
+                container.parentNode.removeChild(container);
+            }
+        });
+
+        // Extract agent task containers with their marker positions
+        var agentTaskContainers = {};
+        var existingAgentTasks = Array.prototype.slice.call(messageElement.querySelectorAll('.agent-task-container'));
+
+        existingAgentTasks.forEach(function(container) {
+            var taskId = container.getAttribute('data-task-id');
+            if (taskId) {
+                mapSet(agentTaskContainers, taskId, container);
+                container.parentNode.removeChild(container);
+            }
+        });
+
+        // Update the message content
+        messageElement.innerHTML = htmlContent;
+
+        // Replace tool markers with actual tool containers
+        replaceToolMarkers(messageElement, toolContainers);
+
+        // Replace code diff markers with actual code diff containers
+        replaceCodeDiffMarkers(messageElement, codeDiffContainers);
+
+        // Replace agent task markers with actual agent task containers
+        replaceAgentTaskMarkers(messageElement, agentTaskContainers);
+
+        console.debug('✅ [Legacy] Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
+
+        // Process code blocks immediately (no debounce)
+        renderCodeForElement(messageElement);
+        debouncedScroll();
+    }
+}
+
+/**
+ * Complete current paragraph (Incremental mode)
+ * Called when a paragraph boundary is detected (double newline, marker, etc.)
+ * Simply marks the current incomplete block as complete.
+ * The next updateLastParagraph() will create a new incomplete block automatically.
+ */
+function completeParagraph(messageId) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    console.debug('🔄 [Incremental] Complete paragraph for message:', messageId);
+
+    // Find current incomplete block
+    var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+
+    if (incompleteBlock) {
+        // Mark current block as complete (finalize it)
+        incompleteBlock.classList.remove('incomplete');
+        incompleteBlock.classList.add('complete');
+        console.debug('✅ Paragraph completed, total blocks:', messageElement.querySelectorAll('.text-block').length);
+
+        // Log confirmed DOM content
+        
+		debugDom(incompleteBlock);
+
+        // Process code blocks in the completed block immediately
+        renderCodeForElement(incompleteBlock);
+    }
+
+    debouncedScroll();
+}
+
+/**
+ * Append a new complete paragraph to the message (Incremental mode - Code Block Split)
+ * Called when a code block ends with double newline (```\n\n), indicating a paragraph boundary
+ * This creates a new complete paragraph block, separate from the streaming paragraph updates
+ *
+ * @param {string} messageId - The message ID
+ * @param {string} paragraphHtml - The complete paragraph HTML content
+ */
+function appendNewParagraph(messageId, paragraphHtml) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    console.debug('📄 [Incremental] Append new complete paragraph for message:', messageId);
+
+    // Create a new complete paragraph block
+    var newParagraphBlock = document.createElement('div');
+    newParagraphBlock.className = 'text-block complete';
+    newParagraphBlock.innerHTML = paragraphHtml;
+
+    // Check if paragraph was already completed by completeParagraph (called from CODE_DIFF/AGENT_TASK/TOOL)
+    var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+    var completeBlocks = messageElement.querySelectorAll('.text-block.complete');
+
+    // If 1 complete block exists and no incomplete: this paragraph was already completed
+    // Skip adding duplicate paragraph
+    if (completeBlocks.length === 1 && !incompleteBlock) {
+        console.debug('⏭️ Skipping duplicate paragraph (already completed by completeParagraph)');
+        return;
+    }
+
+    // Add the new complete block
+    if (incompleteBlock) {
+        messageElement.insertBefore(newParagraphBlock, incompleteBlock);
+    } else {
+        messageElement.appendChild(newParagraphBlock);
+    }
+
+    console.debug('✅ New paragraph appended, total blocks:', messageElement.querySelectorAll('.text-block').length);
+
+    // Log confirmed DOM content
+	debugDom(newParagraphBlock);
+
+    // Process code blocks in the new paragraph immediately
+    renderCodeForElement(newParagraphBlock);
+
+    debouncedScroll();
+}
+
+
+/**
+ * Update the last incomplete paragraph (Incremental mode)
+ * Called when streaming chunks within the same paragraph
+ * Markers (AGENT_TASK, TOOL, CODE_DIFF) are handled separately via append*Incremental functions
+ *
+ * Uses morphdom for efficient DOM diffing to eliminate flickering
+ */
+function updateLastParagraph(messageId, paragraphHtml) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    console.debug('📝 [Incremental] Update last paragraph for message:', messageId);
+
+    // Find current incomplete block
+    var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+
+    if (incompleteBlock) {
+        // Use morphdom to update existing incomplete block
+        // This preserves DOM nodes (including highlighted code) and only updates changes
+        var tempDiv = document.createElement('div');
+        tempDiv.className = 'text-block incomplete';
+        tempDiv.innerHTML = paragraphHtml;
+
+        // morphdom with IE11-compatible syntax
+        if (typeof morphdom !== 'undefined') {
+            morphdom(incompleteBlock, tempDiv, {
+                childrenOnly: true,
+                onBeforeElUpdated: function(fromEl, toEl) {
+                    // Preserve already-highlighted code blocks if content is identical
+                    if (fromEl.tagName === 'CODE' &&
+                        fromEl.classList.contains('highlighted') &&
+                        fromEl.textContent === toEl.textContent) {
+                        return false; // Skip update - preserve highlighted element
+                    }
+                    return true; // Allow update
+                }
+            });
+        } else {
+            // Fallback to innerHTML if morphdom not loaded
+            incompleteBlock.innerHTML = paragraphHtml;
+        }
+
+        // Apply code highlighting only to new/changed elements
+        renderCodeForElement(incompleteBlock);
+    } else {
+        // First paragraph - create new block
+        var newBlock = document.createElement('div');
+        newBlock.className = 'text-block incomplete';
+        newBlock.innerHTML = paragraphHtml;
+        messageElement.appendChild(newBlock);
+        incompleteBlock = newBlock;
+
+        // Immediately apply code highlighting
+        renderCodeForElement(incompleteBlock);
+    }
+
+    debouncedScroll();
+}
+
+// ===================================================================
+// Incremental Mode: Direct Container Append (No Markers)
+// ===================================================================
+
+/**
+ * Append Agent Task container directly (Incremental mode)
+ */
+function appendAgentTaskIncremental(messageId, taskId, agentName, message, taskDescription, taskParamsJson) {
+    console.debug('🔧 [Incremental] Append AgentTask:', taskId);
+
+    // Complete current paragraph before adding container
+    completeParagraphSilent(messageId);
+
+    // Use existing addInlineAgentTask logic
+    addInlineAgentTask(messageId, taskId, agentName, message, taskDescription, taskParamsJson);
+}
+
+/**
+ * Update Agent Task result (Incremental mode)
+ */
+function updateAgentTaskIncremental(messageId, taskId, agentName, message, resultJson, success, error, duration) {
+    console.debug('🔧 [Incremental] Update AgentTask:', taskId);
+
+    // Use existing updateInlineAgentTask logic
+    updateInlineAgentTask(messageId, taskId, agentName, message, resultJson, success, error, duration);
+}
+
+/**
+ * Append Tool Start container directly (Incremental mode)
+ */
+function appendToolStartIncremental(messageId, toolCallId, toolName, query) {
+    console.debug('🔧 [Incremental] Append Tool Start:', toolCallId);
+
+    // Complete current paragraph before adding container
+    completeParagraphSilent(messageId);
+
+    // Use existing addInlineToolStart logic
+    addInlineToolStart(messageId, toolCallId, toolName, query);
+}
+
+/**
+ * Update Tool Result (Incremental mode)
+ */
+function updateToolResultIncremental(messageId, toolCallId, result, success) {
+    console.debug('🔧 [Incremental] Update Tool Result:', toolCallId);
+
+    // Use existing updateInlineToolResult logic
+    updateInlineToolResult(messageId, toolCallId, result, success);
+}
+
+/**
+ * Append Code Diff container directly (Incremental mode)
+ */
+function appendCodeDiffIncremental(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
+    console.debug('🔧 [Incremental] Append Code Diff:', codeDiffId, 'isDiffable:', isDiffable);
+
+    // Complete current paragraph before adding container
+    completeParagraphSilent(messageId);
+
+    // Use existing addInlineCodeDiff logic
+    addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable);
+}
+
+/**
+ * Complete current paragraph silently (without logging, for internal use)
+ */
+function completeParagraphSilent(messageId) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
+    if (incompleteBlock) {
+        incompleteBlock.classList.remove('incomplete');
+        incompleteBlock.classList.add('complete');
+        renderCodeForElement(incompleteBlock);
+    }
+}
+
+/**
+ * Highlight code blocks within a specific element
+ */
+function highlightCodeInBlock(blockElement) {
+    if (!blockElement) return;
+
+    var codeBlocks = blockElement.querySelectorAll('pre code');
+    if (codeBlocks.length > 0 && typeof Prism !== 'undefined') {
+        codeBlocks.forEach(function(codeBlock) {
+            Prism.highlightElement(codeBlock);
+        });
+    }
+}
+
+// Replace tool markers (<!--TOOL:toolCallId-->) with actual tool containers
+function replaceToolMarkers(messageElement, toolContainers) {
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var markersToReplace = [];
+    var node;
+
+    while (node = walker.nextNode()) {
+        var content = node.textContent.trim();
+        // IE11 compatible: use indexOf instead of startsWith
+        if (content.indexOf('TOOL:') === 0) {
+            var toolCallId = content.substring(5); // Remove 'TOOL:' prefix
+            var toolContainer = mapGet(toolContainers, toolCallId);
+
+            if (toolContainer) {
+                markersToReplace.push({ marker: node, container: toolContainer });
+            }
+        }
+    }
+
+    // Replace markers with containers
+    markersToReplace.forEach(function(item) {
+        item.marker.parentNode.replaceChild(item.container, item.marker);
+    });
+	
+	debouncedScroll();
+}
+
+// Replace code diff markers (<!--CODE_DIFF:codeDiffId-->) with actual code diff containers
+function replaceCodeDiffMarkers(messageElement, codeDiffContainers) {
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var markersToReplace = [];
+    var node;
+
+    while (node = walker.nextNode()) {
+        var content = node.textContent.trim();
+        // IE11 compatible: use indexOf instead of startsWith
+        if (content.indexOf('CODE_DIFF:') === 0) {
+            var codeDiffId = content.substring(10); // Remove 'CODE_DIFF:' prefix
+            var container = mapGet(codeDiffContainers, codeDiffId);
+
+            if (container) {
+                markersToReplace.push({ marker: node, container: container });
+            }
+        }
+    }
+
+    // Replace markers with containers
+    markersToReplace.forEach(function(item) {
+        item.marker.parentNode.replaceChild(item.container, item.marker);
+    });
+	
+	debouncedScroll();
+}
+
+/**
+ * Render code blocks for a specific element (incremental, immediate processing)
+ * @param {HTMLElement} element - The element to process (message or block)
+ */
+function renderCodeForElement(element) {
+    if (!element) return;
+
+    // 1. Apply syntax highlighting to code elements
+    var codeElements = element.querySelectorAll('pre code');
+    if (codeElements.length > 0 && typeof hljs !== 'undefined') {
+        Array.prototype.forEach.call(codeElements, function(codeEl) {
+            if (!codeEl.classList.contains('highlighted')) {
+                try {
+                    hljs.highlightBlock(codeEl);
+                    codeEl.classList.add('highlighted');
+                } catch (e) {
+                    console.warn('Highlight.js highlighting failed:', e.message);
+                    codeEl.classList.add('highlighted');
+                }
+            }
+        });
+    }
+
+    // 2. Add action buttons to pre elements
+    var preElements = element.querySelectorAll('pre');
+    Array.prototype.forEach.call(preElements, function(pre) {
+        // Skip if pre already has buttons or is inside code-diff
+        if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+            return;
+        }
+        addCodeActionButtons(pre);
+    });
+}
+
+// [DEPRECATED] Debounced render code function - use renderCodeForElement() instead
+function debouncedRenderCode() {
+    if (renderCodeTimeout) {
+        clearTimeout(renderCodeTimeout);
+    }
+    renderCodeTimeout = setTimeout(function() {
+        renderCodeIncremental();
+    }, 350);
+}
+
+// Debounced scroll function (throttle + debounce hybrid)
+function debouncedScroll() {
+    var currentTime = Date.now();
+    var timeSinceLastScroll = currentTime - lastScrollTime;
+
+    // Throttle: 최소 150ms마다 스크롤 보장 (빠른 청크에도 스크롤)
+    if (timeSinceLastScroll >= 150) {
+        lastScrollTime = currentTime;
+        smoothScrollToBottom();
+
+        // 타이머 취소 (이미 스크롤했으므로)
+        if (scrollTimeout) {
+            clearTimeout(scrollTimeout);
+            scrollTimeout = null;
+        }
+    } else {
+        // Debounce: 100ms 후 스크롤 (느린 청크)
+        if (scrollTimeout) {
+            clearTimeout(scrollTimeout);
+        }
+        scrollTimeout = setTimeout(function() {
+            lastScrollTime = Date.now();
+            smoothScrollToBottom();
+            scrollTimeout = null;
+        }, 100);
+    }
+}
+
+// [DEPRECATED] Incremental code rendering - use renderCodeForElement() instead
+// Kept for backward compatibility only
+function renderCodeIncremental() {
+    if (lastProcessedMessageElement) {
+        // Only highlight code within the last processed message
+        var codeElements = lastProcessedMessageElement.querySelectorAll('pre code');
+        if (codeElements.length > 0) {
+            // Highlight.js v9.18.5 (IE11 compatible - ES5 only)
+            if (typeof hljs !== 'undefined') {
+                Array.prototype.forEach.call(codeElements, function(element) {
+                    if (!element.classList.contains('highlighted')) {
+                        try {
+                            hljs.highlightBlock(element);
+                            element.classList.add('highlighted');
+                        } catch (e) {
+                            console.warn('Highlight.js highlighting failed:', e.message);
+                            element.classList.add('highlighted');
+                        }
+                    }
+                });
+            }
+
+            /* [DEPRECATED - IE11 비호환으로 Highlight.js v9.18.5로 교체]
+             * Prism.js: IE11 비호환 (최신 정규식 문법 사용)
+             * Highlight.js v10+: IE11 비호환 (ES6 문법: const, let, =>, class)
+             *
+            if (typeof Prism !== 'undefined') {
+                Array.prototype.forEach.call(codeElements, function(element) {
+                    if (!element.classList.contains('highlighted')) {
+                        try {
+                            Prism.highlightElement(element);
+                            element.classList.add('highlighted');
+                        } catch (e) {
+                            console.warn('Prism highlighting failed (possibly IE11 regex issue):', e.message);
+                            element.classList.add('highlighted');
+                        }
+                    }
+                });
+            }
+            */
+        }
+
+        // Add code action buttons only to new pre elements in this message
+        // Exclude code-diff-code (inline code diff 내부 pre)
+        var preElements = lastProcessedMessageElement.querySelectorAll('pre');
+        Array.prototype.forEach.call(preElements, function(pre) {
+            // Skip if pre already has buttons or is inside code-diff
+            if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+                return;
+            }
+            addCodeActionButtons(pre);
+        });
+
+        lastProcessedMessageElement = null;
+
+        // Scroll after rendering is complete (Double RAF for guarantee)
+        smoothScrollAfterRender();
+    }
+}
+
+// Full code rendering for initial page load or full refresh (history replay)
+function renderCode() {
+    console.debug('🔄 Full code rendering started');
+
+    // 1. Apply syntax highlighting to all code elements
+    var allCodeElements = document.querySelectorAll('pre code');
+    if (typeof hljs !== 'undefined' && allCodeElements.length > 0) {
+        Array.prototype.forEach.call(allCodeElements, function(codeEl) {
+            // Force re-highlight by removing highlighted class
+            codeEl.classList.remove('highlighted');
+            try {
+                hljs.highlightBlock(codeEl);
+                codeEl.classList.add('highlighted');
+            } catch (e) {
+                console.warn('Highlight.js highlighting failed:', e.message);
+                codeEl.classList.add('highlighted');
+            }
+        });
+    }
+
+    // 2. Add code action buttons to all code blocks (force recreation)
+    var allPres = document.querySelectorAll('pre');
+    Array.prototype.forEach.call(allPres, function(pre) {
+        // Skip code-diff internal pre
+        if (pre.classList.contains('code-diff-code')) {
+            return;
+        }
+
+        // Remove existing buttons if any
+        var existingButtons = pre.querySelector('.codeBlockButtons');
+        if (existingButtons) {
+            var codeBlock = pre.closest('.codeBlock');
+            if (codeBlock && codeBlock.parentNode) {
+                // Extract pre from codeBlock wrapper
+                codeBlock.parentNode.insertBefore(pre, codeBlock);
+                codeBlock.parentNode.removeChild(codeBlock);
+            }
+        }
+
+        // Add buttons
+        addCodeActionButtons(pre);
+    });
+
+    console.debug('✅ Full code rendering completed:', allPres.length, 'code blocks processed');
+}
+
+// Extract button creation to reduce code duplication
+function addCodeActionButtons(pre) {
+    var buttonsDiv = document.createElement('div');
+    buttonsDiv.className = 'codeBlockButtons';
+
+    var copyBtn = document.createElement('button');
+    copyBtn.textContent = 'Copy';
+    copyBtn.title = '코드 복사';
+    copyBtn.onclick = function() { davisCopyCode(pre.innerText); };
+
+    var insertBtn = document.createElement('button');
+    insertBtn.textContent = 'Insert';
+    insertBtn.title = '현재 에디터에 삽입';
+    insertBtn.onclick = function() { davisInsertCode(pre.innerText); };
+
+	/*
+    var diffBtn = document.createElement('button');
+    diffBtn.textContent = 'Diff-Pop';
+    diffBtn.title = '비교팝업';
+    diffBtn.onclick = function() { davisDiffCode("dialog", pre.innerText); };
+
+    var diffExtBtn = document.createElement('button');
+    diffExtBtn.textContent = 'Diff-Edit';
+    diffExtBtn.title = '비교에디터';
+    diffExtBtn.onclick = function() { davisDiffCode("editor", pre.innerText); };
+
+    var newFileBtn = document.createElement('button');
+    newFileBtn.textContent = 'New File';
+    newFileBtn.title = '새 파일로 생성';
+    newFileBtn.className = 'new-file-btn';
+    newFileBtn.onclick = function() {
+        var language = extractLanguageFromCodeBlock(pre);
+        davisCreateNewFile(pre.innerText, language);
+    };
+	*/
+
+    buttonsDiv.appendChild(copyBtn);
+    buttonsDiv.appendChild(insertBtn);
+    //buttonsDiv.appendChild(diffBtn);
+    //buttonsDiv.appendChild(diffExtBtn);
+    //buttonsDiv.appendChild(newFileBtn);
+
+    var codeBlock = document.createElement('div');
+    codeBlock.className = 'codeBlock';
+    pre.parentNode.insertBefore(codeBlock, pre);
+    codeBlock.appendChild(buttonsDiv);
+    codeBlock.appendChild(pre);
+}
+
+// Check if user is at the bottom of scroll
+function isScrolledToBottom() {
+    var content = document.getElementById('content');
+    if (!content) return true;
+
+    // 여유 범위: 하단에서 50px 이내면 "하단에 있다"고 판단
+    var threshold = 50;
+    var scrollPosition = content.scrollTop + content.clientHeight;
+    var scrollHeight = content.scrollHeight;
+
+    return scrollHeight - scrollPosition <= threshold;
+}
+
+// Smooth scroll with RAF for better performance
+function smoothScrollToBottom() {
+    // 자동 스크롤이 비활성화되어 있으면 스크롤하지 않음
+    if (!autoScrollEnabled) {
+        return;
+    }
+
+    var content = document.getElementById('content');
+    if (content) {
+        programmaticScroll = true; // 프로그램에 의한 스크롤 시작
+        requestAnimationFrame(function() {
+            content.scrollTop = content.scrollHeight;
+            // 스크롤 완료 후 플래그 해제
+            setTimeout(function() {
+                programmaticScroll = false;
+            }, 100);
+        });
+    }
+}
+
+// Smooth scroll with Double RAF for render completion guarantee
+function smoothScrollAfterRender() {
+    // 자동 스크롤이 비활성화되어 있으면 스크롤하지 않음
+    if (!autoScrollEnabled) {
+        return;
+    }
+
+    var content = document.getElementById('content');
+    if (content) {
+        programmaticScroll = true; // 프로그램에 의한 스크롤 시작
+        requestAnimationFrame(function() {
+            requestAnimationFrame(function() {
+                content.scrollTop = content.scrollHeight;
+                // 스크롤 완료 후 플래그 해제
+                setTimeout(function() {
+                    programmaticScroll = false;
+                }, 100);
+            });
+        });
+    }
+}
+
+function clearChat() {
+    var content = document.getElementById('content');
+    content.innerHTML = '';
+}
+
+// Message storage for notify and tool messages
+// ES5 compatible Map replacement using plain objects
+var messageStore = {
+    notify: {},
+    tool: {},
+    codeDiff: {}
+};
+
+// Helper functions for Map-like operations
+function mapSet(obj, key, value) {
+    obj[key] = value;
+}
+
+function mapGet(obj, key) {
+    return obj[key];
+}
+
+function mapSize(obj) {
+    return Object.keys(obj).length;
+}
+
+// Generate unique ID
+function generateMessageId(prefix) {
+    return prefix + '-' + Date.now() + '-' + Math.random().toString(36).substr(2, 9);
+}
+
+// Get icon for notify type
+function getNotifyIcon(type) {
+    var icons = {
+        info: 'ℹ️',
+        warning: '⚠️',
+        error: '⊗',
+        success: '✅'
+    };
+    return icons[type] || icons.info;
+}
+
+// Append notify message
+function appendNotifyMessage(notifyData) {
+    console.debug('DEBUG: appendNotifyMessage called with:', notifyData);
+    console.debug('DEBUG: typeof notifyData:', typeof notifyData);
+
+    // Handle both simple string and complex object
+    var data;
+    if (typeof notifyData === 'string') {
+        // Try to parse as JSON first, fallback to simple string
+        try {
+            data = JSON.parse(notifyData);
+            console.log('DEBUG: Parsed JSON data:', data);
+            if (!data.id) {
+                data.id = generateMessageId('notify');
+            }
+        } catch (e) {
+            console.log('DEBUG: JSON parse error, treating as simple string:', e);
+            // Not JSON, treat as simple string
+            data = {
+                id: generateMessageId('notify'),
+                type: 'info',
+                message: notifyData,
+                timestamp: new Date().toISOString()
+            };
+        }
+    } else {
+        data = notifyData;
+        if (!data.id) {
+            data.id = generateMessageId('notify');
+        }
+    }
+
+    console.log('DEBUG: Final data object:', data);
+
+    // Store in message store
+    mapSet(messageStore.notify, data.id, data);
+
+    // Render the notify message
+    renderNotifyMessage(data);
+    smoothScrollToBottom();
+}
+
+// Render notify message
+function renderNotifyMessage(data) {
+    var content = document.getElementById('content');
+
+    var messageDiv = document.createElement('div');
+    messageDiv.id = 'message-' + data.id;
+    messageDiv.className = 'chat-bubble notify ' + (data.type || 'info');
+
+    var html = '<div class="notify-icon">' + getNotifyIcon(data.type) + '</div>' +
+        '<div class="notify-content">';
+
+    if (data.title) {
+        html += '<div class="notify-title">' + data.title + '</div>';
+    }
+
+    html += '<div class="notify-message">' + data.message + '</div>';
+
+    if (data.actions && data.actions.length > 0) {
+        html += '<div class="notify-actions">';
+        data.actions.forEach(function(action) {
+            html += '<button onclick="handleNotifyAction(\'' + data.id + '\', \'' + action.action + '\')">' + action.label + '</button>';
+        });
+        html += '</div>';
+    }
+
+    html += '</div>';
+    messageDiv.innerHTML = html;
+
+    content.appendChild(messageDiv);
+}
+
+// Handle notify action button clicks
+function handleNotifyAction(notifyId, action) {
+    var data = mapGet(messageStore.notify, notifyId);
+    if (data) {
+        if (action === 'toggle_details') {
+            // Toggle additional details visibility
+            var detailsElement = document.getElementById('details-' + notifyId);
+            if (detailsElement) {
+                var isVisible = detailsElement.style.display !== 'none';
+                detailsElement.style.display = isVisible ? 'none' : 'block';
+
+                // Update button text
+                var button = document.querySelector('button[onclick="handleNotifyAction(\'' + notifyId + '\', \'toggle_details\')"]');
+                if (button) {
+                    button.textContent = isVisible ? '상세 보기' : '상세 숨기기';
+                }
+            }
+        } else {
+            // Call Java backend with action
+            if (window.davisHandleNotifyAction) {
+                window.davisHandleNotifyAction(notifyId, action);
+            }
+        }
+    }
+}
+
+// Append notify message with additional details (for error messages)
+function appendNotifyMessageWithDetails(notifyJsonString, additionalDetails) {
+    console.debug('DEBUG: appendNotifyMessageWithDetails called');
+    console.debug('DEBUG: notifyJsonString:', notifyJsonString);
+    console.debug('DEBUG: additionalDetails:', additionalDetails);
+
+    try {
+        var data = JSON.parse(notifyJsonString);
+        console.debug('DEBUG: Parsed notify data:', data);
+
+        // Store in message store
+        mapSet(messageStore.notify, data.id, data);
+
+        // Render the notify message with details section
+        renderNotifyMessageWithDetails(data, additionalDetails);
+        smoothScrollToBottom();
+    } catch (e) {
+        console.error('Error parsing notify message JSON:', e);
+        console.error('Failed notifyJsonString:', notifyJsonString);
+    }
+}
+
+// Render notify message with additional details
+function renderNotifyMessageWithDetails(data, additionalDetails) {
+    var content = document.getElementById('content');
+
+    var messageDiv = document.createElement('div');
+    messageDiv.id = 'message-' + data.id;
+    messageDiv.className = 'chat-bubble notify ' + (data.type || 'info');
+
+    var html = '<div class="notify-icon">' + getNotifyIcon(data.type) + '</div>' +
+        '<div class="notify-content">';
+
+    if (data.title) {
+        html += '<div class="notify-title">' + data.title + '</div>';
+    }
+
+    html += '<div class="notify-message">' + data.message + '</div>';
+
+    if (data.actions && data.actions.length > 0) {
+        html += '<div class="notify-actions">';
+        data.actions.forEach(function(action) {
+            html += '<button onclick="handleNotifyAction(\'' + data.id + '\', \'' + action.action + '\')">' + action.label + '</button>';
+        });
+        html += '</div>';
+    }
+
+    // Add details section (initially hidden)
+    html += '<div id="details-' + data.id + '" class="notify-details" style="display: none;">' +
+            '<div class="details-label">상세 오류 정보:</div>' +
+            '<pre class="details-content">' + escapeHtml(additionalDetails) + '</pre>' +
+        '</div>';
+
+    html += '</div>';
+    messageDiv.innerHTML = html;
+
+    content.appendChild(messageDiv);
+}
+
+// Append code diff bubble
+/* [DEPRECATED - Inline code diff로 대체됨]
+ * 독립 버블 방식의 code diff 함수들
+ * 하위호환을 위해 유지하지만 사용 권장하지 않음
+ * 대신 addInlineCodeDiff() 사용
+ */
+function appendCodeDiffBubble(newContent, resourcePath) {
+    console.warn('[DEPRECATED] appendCodeDiffBubble is deprecated. Use addInlineCodeDiff instead.');
+    try {
+        var messageId = generateMessageId('code-diff');
+
+        // Create code diff data
+        var codeDiffData = {
+            id: messageId,
+            type: 'code_diff',
+            title: 'AI 생성 소스 비교',
+            newContent: newContent,
+            resourcePath: resourcePath,
+            timestamp: new Date().toISOString()
+        };
+
+        // Store in message store
+        if (!messageStore.codeDiff) {
+            messageStore.codeDiff = {};
+        }
+        mapSet(messageStore.codeDiff, messageId, codeDiffData);
+
+        // Render the code diff bubble
+        renderCodeDiffBubble(codeDiffData);
+        smoothScrollToBottom();
+    } catch (e) {
+        console.error('Error creating code diff bubble:', e);
+    }
+}
+
+/*
+// Render code diff bubble [DEPRECATED]
+function renderCodeDiffBubble(data) {
+    var content = document.getElementById('content');
+
+    var messageDiv = document.createElement('div');
+    messageDiv.id = 'message-' + data.id;
+    messageDiv.className = 'chat-bubble code-diff';
+
+    var html = '<div class="code-diff-header">' +
+            '<div class="code-diff-left">' +
+                '<div class="code-diff-icon">💾</div>' +
+                '<div class="code-diff-title">' + data.title + '</div>' +
+            '</div>' +
+            '<div class="code-diff-header-actions">' +
+                '<button class="diff-button" onclick="openCodeDiff(\'' + data.id + '\')">Diff-Pop</button>' +
+                '<button class="diff-ext-button" onclick="openCodeDiffExt(\'' + data.id + '\')">Diff-Edit</button>' +
+            '</div>' +
+        '</div>' +
+        '<div class="code-diff-content">' +
+            '<div class="code-diff-item">' +
+                '<div class="item-label">Resource:</div>' +
+                '<div class="item-value">' + escapeHtml(data.resourcePath) + '</div>' +
+            '</div>' +
+            '<!-- Accordion for AI Code Content -->' +
+            '<div class="code-diff-accordion">' +
+                '<div class="accordion-header" onclick="toggleCodeDiffAccordion(\'' + data.id + '\')">' +
+                    '<span class="accordion-icon" id="accordion-icon-' + data.id + '">▶</span>' +
+                    '<span class="accordion-title">AI Generated Code</span>' +
+                '</div>' +
+                '<div class="accordion-content" id="accordion-content-' + data.id + '" style="display: none;">' +
+                    '<pre class="code-content">' + escapeHtml(data.newContent) + '</pre>' +
+                '</div>' +
+            '</div>' +
+        '</div>';
+
+    messageDiv.innerHTML = html;
+    content.appendChild(messageDiv);
+}
+*/
+
+// Toggle code diff accordion [DEPRECATED]
+function toggleCodeDiffAccordion(messageId) {
+    var accordionContent = document.getElementById('accordion-content-' + messageId);
+    var accordionIcon = document.getElementById('accordion-icon-' + messageId);
+
+    if (accordionContent && accordionIcon) {
+        var isHidden = accordionContent.style.display === 'none';
+
+        if (isHidden) {
+            accordionContent.style.display = 'block';
+            accordionIcon.textContent = '▼';
+        } else {
+            accordionContent.style.display = 'none';
+            accordionIcon.textContent = '▶';
+        }
+    }
+}
+
+// Handle code diff actions [DEPRECATED]
+/*
+function openCodeDiff(messageId) {
+    console.info('Opening code diff for message:', messageId);
+
+    if (!messageStore.codeDiff) {
+        console.error('Code diff message store not found');
+        return;
+    }
+
+    var codeDiffData = mapGet(messageStore.codeDiff, messageId);
+    if (!codeDiffData) {
+        console.error('Code diff data not found for ID:', messageId);
+        return;
+    }
+
+    // Call davisDiffCode with three parameters: editType, aiCode, resourcePath
+    if (typeof davisDiffCode === 'function') {
+        try {
+			davisDiffCode("dialog", codeDiffData.newContent, codeDiffData.resourcePath);
+        } catch (e) {
+            console.error('Error calling davisDiffCode for diff:', e);
+        }
+    } else {
+        console.error('davisDiffCode function not available');
+    }
+}
+
+function openCodeDiffExt(messageId) {
+    console.info('Opening code diff-ext for message:', messageId);
+
+    if (!messageStore.codeDiff) {
+        console.error('Code diff message store not found');
+        return;
+    }
+
+    var codeDiffData = mapGet(messageStore.codeDiff, messageId);
+    if (!codeDiffData) {
+        console.error('Code diff data not found for ID:', messageId);
+        return;
+    }
+
+    // Call davisDiffCode with three parameters: editType, aiCode, resourcePath
+    if (typeof davisDiffCode === 'function') {
+        try {
+            davisDiffCode("editor", codeDiffData.newContent, codeDiffData.resourcePath);
+        } catch (e) {
+            console.error('Error calling davisDiffCode for diff-ext:', e);
+        }
+    } else {
+        console.error('davisDiffCode function not available');
+    }
+}
+*/
+
+// Append tool message
+function appendToolMessage(toolData) {
+    // Ensure ID exists
+    if (!toolData.id) {
+        toolData.id = generateMessageId('tool');
+    }
+
+    // Default values
+    if (toolData.expanded === undefined) {
+        toolData.expanded = false;
+    }
+    if (!toolData.status) {
+        toolData.status = 'running';
+    }
+
+    // Store in message store
+    mapSet(messageStore.tool, toolData.id, toolData);
+
+    // Render the tool message
+    renderToolMessage(toolData);
+    smoothScrollToBottom();
+}
+
+// Render tool message
+function renderToolMessage(data) {
+    var content = document.getElementById('content');
+
+    var messageDiv = document.createElement('div');
+    messageDiv.id = 'message-' + data.id;
+    messageDiv.className = 'chat-bubble tool';
+
+    var html = '<div class="tool-header" onclick="toggleTool(\'' + data.id + '\')">' +
+            '<span class="tool-icon ' + (data.expanded ? 'expanded' : '') + '">▶</span>' +
+            '<span class="tool-name">[' + data.toolName + ']</span>' +
+            '<span class="tool-status status-' + data.status + '">' + data.status + '</span>' +
+        '</div>' +
+        '<div class="tool-body ' + (data.expanded ? 'expanded' : '') + '" id="tool-body-' + data.id + '">';
+
+    if (data.sections && data.sections.length > 0) {
+        data.sections.forEach(function(section) {
+            html += renderToolSection(section);
+        });
+    }
+
+    html += '</div>';
+    messageDiv.innerHTML = html;
+
+    content.appendChild(messageDiv);
+}
+
+// Render tool section
+function renderToolSection(section) {
+    var contentHtml = '';
+
+    if (section.type === 'json') {
+        contentHtml = JSON.stringify(section.content, null, 2);
+    } else if (section.type === 'code') {
+        contentHtml = escapeHtml(section.content);
+    } else {
+        contentHtml = section.content;
+    }
+
+    return '<div class="tool-section">' +
+            '<div class="tool-section-label">' + section.label + '</div>' +
+            '<div class="tool-section-content type-' + (section.type || 'text') + '">' +
+                contentHtml +
+            '</div>' +
+        '</div>';
+}
+
+// Toggle tool expansion
+function toggleTool(toolId) {
+    var data = mapGet(messageStore.tool, toolId);
+    if (data) {
+        data.expanded = !data.expanded;
+
+        // Update UI
+        var toolBody = document.getElementById('tool-body-' + toolId);
+        var toolIcon = document.querySelector('#message-' + toolId + ' .tool-icon');
+
+        if (toolBody) {
+            toolBody.classList.toggle('expanded');
+        }
+        if (toolIcon) {
+            toolIcon.classList.toggle('expanded');
+        }
+    }
+}
+
+// Update tool message status
+function updateToolStatus(toolId, status) {
+    var data = mapGet(messageStore.tool, toolId);
+    if (data) {
+        data.status = status;
+
+        // Update UI
+        var statusElement = document.querySelector('#message-' + toolId + ' .tool-status');
+        if (statusElement) {
+            statusElement.className = 'tool-status status-' + status;
+            statusElement.textContent = status;
+        }
+    }
+}
+
+// Add tool section to existing tool message
+function addToolSection(toolId, section) {
+    var data = mapGet(messageStore.tool, toolId);
+    if (data) {
+        if (!data.sections) {
+            data.sections = [];
+        }
+        data.sections.push(section);
+
+        // Update UI
+        var toolBody = document.getElementById('tool-body-' + toolId);
+        if (toolBody) {
+            var sectionHtml = renderToolSection(section);
+            toolBody.insertAdjacentHTML('beforeend', sectionHtml);
+        }
+    }
+}
+
+// Helper function to escape HTML
+function escapeHtml(text) {
+    var map = {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#039;'
+    };
+    return text.replace(/[&<>"']/g, function(m) { return map[m]; });
+}
+
+// Thinking status control functions
+var baseRuntimeStatus = '';
+
+function showThinkingStatus() {
+    var runtimeStatus = document.getElementById('runtime-status');
+    if (runtimeStatus) {
+        // Store base status if not already stored
+        if (!baseRuntimeStatus) {
+            baseRuntimeStatus = runtimeStatus.textContent;
+        }
+        // Add thinking indicator to runtime status
+        runtimeStatus.textContent = baseRuntimeStatus + ' 🤔 생각중...';
+    }
+}
+
+function hideThinkingStatus() {
+    var runtimeStatus = document.getElementById('runtime-status');
+    if (runtimeStatus && baseRuntimeStatus) {
+        // Restore base runtime status
+        runtimeStatus.textContent = baseRuntimeStatus;
+    }
+}
+
+// Initialize
+document.addEventListener('DOMContentLoaded', function() {
+    showWelcomeMessage();
+
+    // Add event listener for send button in status area
+    var sendBtn = document.getElementById('send-btn');
+    if (sendBtn) {
+        sendBtn.onclick = function() {
+            davisSendMessage();
+        };
+    }
+
+    // Add event listener for history button
+    var historyBtn = document.getElementById('history-btn');
+    if (historyBtn) {
+        historyBtn.onclick = function() {
+            showHistoryPopup();
+        };
+    }
+
+    // Add event listener for new chat button
+    var newChatBtn = document.getElementById('new-chat-btn');
+    if (newChatBtn) {
+        newChatBtn.onclick = function() {
+            clearChat();
+            showWelcomeMessage();
+            davisClearChat(); // Call Java method to clear chat state
+        };
+    }
+
+    // Add event listener for new chat with keep session button
+    var newChatKeepSessionBtn = document.getElementById('new-chat-keep-session-btn');
+    if (newChatKeepSessionBtn) {
+        newChatKeepSessionBtn.onclick = function() {
+            davisClearChatKeepSession(); // Call Java method to clear chat but keep session
+        };
+    }
+
+    // Add event listener for settings button (opens Eclipse DAVIS Code main Preferences)
+    var settingsBtn = document.getElementById('settings-btn');
+    if (settingsBtn) {
+        settingsBtn.onclick = function() {
+            if (typeof davisOpenPreferences === 'function') {
+                davisOpenPreferences();
+            } else {
+                console.warn('davisOpenPreferences not available');
+            }
+        };
+    }
+
+    // Add event listener for version button
+    var versionBtn = document.getElementById('version-btn');
+    if (versionBtn) {
+        versionBtn.onclick = function() {
+            showVersionPopup();
+        };
+    }
+
+    // Add event listener for file button
+    var fileBtn = document.getElementById('file-btn');
+    if (fileBtn) {
+        fileBtn.onclick = function() {
+            showResourcePopup(); // Show web-based resource management popup
+        };
+    }
+
+    // Add event listener for debug-dom button
+    var debugDomBtn = document.getElementById('debug-dom-btn');
+    if (debugDomBtn) {
+        debugDomBtn.onclick = function() {
+            debugPrintDomHtml();
+        };
+    }
+
+    // 초기 파일 버튼 상태 설정 (실제 리소스 데이터로)
+    try {
+        var resourcesJson = getResourceList();
+        if (resourcesJson && resourcesJson !== 'undefined') {
+            currentResources = JSON.parse(resourcesJson) || [];
+        } else {
+            currentResources = [];
+        }
+        updateFileButtonState();
+    } catch (error) {
+        console.error('Failed to load initial resources for button state:', error);
+        currentResources = [];
+        updateFileButtonState();
+    }
+
+    // Add scroll event listener to detect user manual scrolling
+    var content = document.getElementById('content');
+    if (content) {
+        var scrollDebounceTimer = null;
+        var lastScrollTop = 0;
+
+        // 스크롤 위치 체크 함수
+        function checkScrollPosition() {
+            // 사용자가 맨 아래로 스크롤했는지 확인
+            if (isScrolledToBottom()) {
+                // 맨 아래에 있으면 자동 스크롤 재개
+                if (!autoScrollEnabled) {
+                    autoScrollEnabled = true;
+                    console.debug('Auto-scroll re-enabled (user scrolled to bottom)');
+                }
+            } else {
+                // 맨 아래가 아니면 자동 스크롤 중지
+                if (autoScrollEnabled) {
+                    autoScrollEnabled = false;
+                    console.debug('Auto-scroll disabled (user scrolled up)');
+                }
+            }
+        }
+
+        // scroll 이벤트: 모든 스크롤 방식 (휠, 스크롤바, 키보드 등)
+        content.addEventListener('scroll', function() {
+            // 프로그램에 의한 스크롤이면 무시
+            if (programmaticScroll) {
+                return;
+            }
+
+            var currentScrollTop = content.scrollTop;
+
+            // 위로 스크롤 감지 (이전 위치보다 작으면 위로 스크롤)
+            if (currentScrollTop < lastScrollTop) {
+                // 위로 스크롤 중 - 자동 스크롤 즉시 중지
+                if (autoScrollEnabled) {
+                    autoScrollEnabled = false;
+                    console.debug('Auto-scroll disabled immediately (scrolled up)');
+                }
+            }
+
+            // 현재 위치 저장
+            lastScrollTop = currentScrollTop;
+
+            // 스크롤 중임을 표시
+            userScrolling = true;
+
+            // Debounce: 스크롤이 멈춘 후 150ms 후에 위치 재확인
+            if (scrollDebounceTimer) {
+                clearTimeout(scrollDebounceTimer);
+            }
+
+            scrollDebounceTimer = setTimeout(function() {
+                userScrolling = false;
+                checkScrollPosition();
+            }, 150);
+        });
+
+        // wheel 이벤트: 마우스 휠 스크롤 즉시 감지
+        content.addEventListener('wheel', function(e) {
+            // 휠 방향 확인 (deltaY > 0: 아래로, deltaY < 0: 위로)
+            if (e.deltaY < 0) {
+                // 위로 스크롤 중 - 자동 스크롤 즉시 중지
+                if (autoScrollEnabled) {
+                    autoScrollEnabled = false;
+                    console.debug('Auto-scroll disabled immediately (wheel up)');
+                }
+            }
+            // 아래로 스크롤은 scroll 이벤트에서 처리 (debounce 적용)
+        });
+
+        console.debug('Scroll and wheel event listeners attached to content');
+    }
+});
+
+// 리소스 관리 팝업 관련 전역 변수
+var currentResources = [];
+
+// Active editor 관련 전역 변수
+var activeEditorEnabled = true; // 기본 on 상태
+var currentEditorInfo = null; // { fileName, filePath, selectionStart, selectionEnd }
+
+// 리소스 관리 팝업 함수들
+function showResourcePopup() {
+    document.getElementById('resourceOverlay').style.display = 'block';
+    loadResources();
+}
+
+function closeResourcePopup() {
+    //console.debug('=== closeResourcePopup function called ===');
+    document.getElementById('resourceOverlay').style.display = 'none';
+}
+
+function closeDetailPopup() {
+    document.getElementById('detailOverlay').style.display = 'none';
+}
+
+// 리소스 로드
+function loadResources() {
+    try {
+        var resourcesJson = getResourceList();
+        if (resourcesJson && resourcesJson !== 'undefined') {
+            currentResources = JSON.parse(resourcesJson) || [];
+        } else {
+            currentResources = [];
+        }
+        renderResourceList();
+    } catch (error) {
+        console.error('Failed to load resources:', error);
+        currentResources = [];
+        renderResourceList();
+    }
+}
+
+// 리소스 목록 렌더링
+function renderResourceList() {
+    var listContainer = document.getElementById('resourceList');
+    var clearAllBtn = document.getElementById('clearAllBtn');
+
+    if (clearAllBtn) {
+        clearAllBtn.disabled = currentResources.length === 0;
+    }
+
+    // 파일 버튼 상태 업데이트
+    updateFileButtonState();
+
+    if (currentResources.length === 0) {
+        if (listContainer) {
+            listContainer.innerHTML = '<div class="empty-state">등록된 리소스가 없습니다.</div>';
+        }
+        return;
+    }
+
+    if (!listContainer) {
+        console.error('listContainer is null!');
+        return;
+    }
+
+    listContainer.innerHTML = currentResources.map(function(resource, index) {
+        // 선택영역이 있는 경우 파일명에 추가 표시
+        var displayName = escapeHtml(resource.name);
+        var hasSelection = resource.selectionStart !== null && resource.selectionEnd !== null;
+        var nameClass = hasSelection ? 'resource-name has-selection' : 'resource-name';
+
+        if (hasSelection) {
+            displayName += ':' + resource.selectionStart + ':' + resource.selectionEnd;
+        }
+
+        return '<div class="resource-item" onclick="showResourceDetail(' + index + ')">' +
+            '<div class="resource-icon">' + (resource.type === 'FILE' ? '📄' : '📁') + '</div>' +
+            '<div class="resource-info">' +
+                '<div class="' + nameClass + '" title="' + escapeHtml(resource.name) + '">' + displayName + '</div>' +
+            '</div>' +
+            '<div class="resource-actions">' +
+                '<button class="action-btn detail-btn" onclick="event.stopPropagation(); showResourceDetail(' + index + ')">상세</button>' +
+                '<button class="action-btn delete-btn" onclick="event.stopPropagation(); deleteResource(' + index + ')">✕</button>' +
+            '</div>' +
+        '</div>';
+    }).join('');
+}
+
+// 파일 버튼 상태 업데이트
+function updateFileButtonState() {
+    var fileBtn = document.getElementById('file-btn');
+    if (fileBtn) {
+        if (currentResources.length > 0) {
+            fileBtn.classList.add('has-resources');
+            fileBtn.disabled = false;
+        } else {
+            fileBtn.classList.remove('has-resources');
+            fileBtn.disabled = false; // 리소스가 없어도 버튼은 활성화 (리소스 추가를 위해)
+        }
+    }
+}
+
+// 백엔드에서 호출되는 실시간 업데이트 함수들
+function updateFileButtonStateFromBackend() {
+    console.debug('updateFileButtonStateFromBackend called');
+    try {
+        var resourcesJson = getResourceList();
+        if (resourcesJson && resourcesJson !== 'undefined') {
+            currentResources = JSON.parse(resourcesJson) || [];
+        } else {
+            currentResources = [];
+        }
+        updateFileButtonState();
+        console.debug('File button state updated from backend, resources count:', currentResources.length);
+    } catch (error) {
+        console.error('Failed to update file button state from backend:', error);
+    }
+}
+
+function refreshResourcePopupIfOpen() {
+    console.debug('refreshResourcePopupIfOpen called');
+    var resourceOverlay = document.getElementById('resourceOverlay');
+    if (resourceOverlay && resourceOverlay.style.display === 'block') {
+        console.debug('Resource popup is open, refreshing...');
+        loadResources();
+    } else {
+        console.debug('Resource popup is not open, skipping refresh');
+    }
+}
+
+// 상세정보 표시
+function showResourceDetail(index) {
+    var resource = currentResources[index];
+    if (!resource) return;
+
+    var detailContent = document.getElementById('detailContent');
+
+    var selectionInfo = '';
+    if (resource.selectionStart !== null && resource.selectionEnd !== null) {
+        var selectionLength = resource.selectionEnd - resource.selectionStart;
+        selectionInfo = '<div class="detail-row">' +
+            '<div class="detail-label">선택영역:</div>' +
+            '<div class="detail-value">' + resource.selectionStart + '~' + resource.selectionEnd + ' (' + selectionLength + ')</div>' +
+        '</div>';
+        console.debug('Resource has selection:', resource.name, 'start:', resource.selectionStart, 'end:', resource.selectionEnd);
+    } else {
+        console.debug('Resource has no selection:', resource.name);
+    }
+
+    detailContent.innerHTML = '<div class="detail-row">' +
+            '<div class="detail-label">타입:</div>' +
+            '<div class="detail-value">' + (resource.type === 'FILE' ? '파일' : '폴더') + '</div>' +
+        '</div>' +
+        '<div class="detail-row">' +
+            '<div class="detail-label">이름:</div>' +
+            '<div class="detail-value">' + escapeHtml(resource.name) + '</div>' +
+        '</div>' +
+        '<div class="detail-row">' +
+            '<div class="detail-label">프로젝트:</div>' +
+            '<div class="detail-value">' + escapeHtml(resource.projectName || 'N/A') + '</div>' +
+        '</div>' +
+        '<div class="detail-row">' +
+            '<div class="detail-label">상대 경로:</div>' +
+            '<div class="detail-value">' + escapeHtml(resource.relativePath) + '</div>' +
+        '</div>' +
+        '<div class="detail-row">' +
+            '<div class="detail-label">절대 경로:</div>' +
+            '<div class="detail-value">' + escapeHtml(resource.absolutePath) + '</div>' +
+        '</div>' +
+        selectionInfo;
+
+    document.getElementById('detailOverlay').style.display = 'block';
+}
+
+// 리소스 삭제
+function deleteResource(index) {
+    var resource = currentResources[index];
+    if (!resource) return;
+
+    //if (confirm('\'' + resource.name + '\' 리소스를 삭제하시겠습니까?')) {
+        try {
+            var resourceJson = JSON.stringify(resource);
+            var success = removeResource(resourceJson);
+            if (success) {
+                // Backend will notify via onResourceRemoved callback
+                // which calls refreshResourcePopupIfOpen() -> loadResources() -> renderResourceList()
+                // DO NOT manipulate currentResources array directly to avoid index mismatch
+                console.debug('Resource delete request sent to backend');
+            } else {
+                alert('리소스 삭제에 실패했습니다.');
+            }
+        } catch (error) {
+            console.error('Failed to delete resource:', error);
+            alert('리소스 삭제에 실패했습니다.');
+        }
+    //}
+}
+
+// 전체 삭제
+function clearAllResources() {
+    console.debug('=== clearAllResources function called ===');
+    console.debug('currentResources.length:', currentResources.length);
+
+    if (currentResources.length === 0) {
+        console.debug('No resources to clear');
+        alert('삭제할 리소스가 없습니다.');
+        return;
+    }
+
+    if (confirm('모든 리소스 ' + currentResources.length + '개를 삭제하시겠습니까?')) {
+        try {
+            console.debug('User confirmed deletion, calling clearAllResourceList...');
+
+            // 먼저 UI를 즉시 업데이트해보자
+            currentResources = [];
+            renderResourceList();
+            console.debug('UI updated first');
+
+            // 그 다음 백엔드 호출
+            var success = clearAllResourceList();
+            console.debug('clearAllResourceList result:', success);
+
+            if (!success) {
+                console.error('clearAllResourceList returned false');
+                // 실패시 UI 복원은 일단 생략
+                alert('전체 삭제에 실패했습니다.');
+            } else {
+                console.debug('Resources cleared successfully');
+                // Close popup after clearing
+                closeResourcePopup();
+            }
+        } catch (error) {
+            console.error('Failed to clear all resources:', error);
+            alert('전체 삭제에 실패했습니다: ' + error.message);
+        }
+    } else {
+        console.debug('User cancelled deletion');
+    }
+}
+
+// HTML 이스케이핑 함수
+function escapeHtml(text) {
+    if (!text) return '';
+    var div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// 오버레이 클릭시 팝업 닫기 이벤트 추가
+document.addEventListener('DOMContentLoaded', function() {
+    // 리소스 오버레이 클릭 이벤트 (bubble 팝업이므로 아무 곳이나 클릭하면 닫기)
+    var resourceOverlay = document.getElementById('resourceOverlay');
+    if (resourceOverlay) {
+        resourceOverlay.addEventListener('click', function(e) {
+            // 팝업 내부가 아닌 곳을 클릭했을 때만 닫기
+            if (!e.target.closest('.resource-popup')) {
+                closeResourcePopup();
+            }
+        });
+    }
+
+    // 상세정보 오버레이 클릭 이벤트
+    var detailOverlay = document.getElementById('detailOverlay');
+    if (detailOverlay) {
+        detailOverlay.addEventListener('click', function(e) {
+            if (e.target === this) {
+                closeDetailPopup();
+            }
+        });
+    }
+
+    // ESC 키로 팝업 닫기
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            if (document.getElementById('detailOverlay').style.display === 'block') {
+                closeDetailPopup();
+            } else if (document.getElementById('resourceOverlay').style.display === 'block') {
+                closeResourcePopup();
+            }
+        }
+    });
+});
+
+// Functions to handle selected-resource display
+function updateSelectedResource(resourceName, resourcePath, selectionStart, selectionEnd) {
+    var selectedResourceElement = document.getElementById('selected-resource');
+    if (selectedResourceElement) {
+        // 에디터 정보 저장
+        currentEditorInfo = {
+            fileName: resourceName,
+            filePath: resourcePath,
+            selectionStart: selectionStart,
+            selectionEnd: selectionEnd
+        };
+
+        // 표시 텍스트 생성
+        var displayText = resourceName;
+        if (selectionStart !== undefined && selectionEnd !== undefined && selectionStart !== null && selectionEnd !== null) {
+            displayText = resourceName + ':' + selectionStart + ':' + selectionEnd;
+        }
+
+        selectedResourceElement.textContent = displayText;
+        selectedResourceElement.title = '클릭: 토글 (on/off) | 더블클릭: 리소스 목록에 추가 - ' + resourcePath;
+        selectedResourceElement.classList.add('visible');
+
+        // 토글 상태 반영
+        if (activeEditorEnabled) {
+            selectedResourceElement.classList.remove('disabled');
+            selectedResourceElement.classList.add('enabled');
+        } else {
+            selectedResourceElement.classList.remove('enabled');
+            selectedResourceElement.classList.add('disabled');
+        }
+
+        // Remove existing listeners if any
+        selectedResourceElement.onclick = null;
+        selectedResourceElement.ondblclick = null;
+
+        var clickTimer = null;
+
+        // Single click handler - toggle on/off
+        selectedResourceElement.onclick = function() {
+            if (clickTimer !== null) {
+                // This is part of a double click, ignore single click
+                return;
+            }
+
+            clickTimer = setTimeout(function() {
+                toggleActiveEditor();
+                clickTimer = null;
+            }, 300); // 300ms delay to check for double click
+        };
+
+        // Double click handler - add to resource list
+		/*
+        selectedResourceElement.ondblclick = function() {
+            if (clickTimer !== null) {
+                clearTimeout(clickTimer);
+                clickTimer = null;
+            }
+            addSelectedResourceToList(resourcePath);
+        };
+		*/
+
+        console.debug('Updated selected resource display:', displayText, 'enabled:', activeEditorEnabled);
+    }
+}
+
+function clearSelectedResource() {
+    var selectedResourceElement = document.getElementById('selected-resource');
+    if (selectedResourceElement) {
+        selectedResourceElement.textContent = '';
+        selectedResourceElement.title = '';
+        selectedResourceElement.classList.remove('visible', 'enabled', 'disabled');
+        selectedResourceElement.onclick = null;
+        selectedResourceElement.ondblclick = null;
+
+        // 상태 초기화 - activeEditorEnabled는 유지 (이전 토글 상태 보존)
+        // activeEditorEnabled = true;  // 제거: 토글 상태를 항상 유지
+        currentEditorInfo = null;
+
+        console.debug('Cleared selected resource display (toggle state preserved)');
+    }
+}
+
+function toggleActiveEditor() {
+    activeEditorEnabled = !activeEditorEnabled;
+    var selectedResourceElement = document.getElementById('selected-resource');
+
+    if (selectedResourceElement) {
+        if (activeEditorEnabled) {
+            selectedResourceElement.classList.remove('disabled');
+            selectedResourceElement.classList.add('enabled');
+            console.debug('Active editor enabled');
+        } else {
+            selectedResourceElement.classList.remove('enabled');
+            selectedResourceElement.classList.add('disabled');
+            console.debug('Active editor disabled');
+        }
+    }
+}
+
+function openResourceInEditor(resourcePath) {
+    // Call Java function to open resource in editor
+    if (typeof openFileInEditor === 'function') {
+        openFileInEditor(resourcePath);
+        console.info('Opening resource in editor:', resourcePath);
+
+        // Show brief feedback
+        var selectedResourceElement = document.getElementById('selected-resource');
+        if (selectedResourceElement) {
+            var originalText = selectedResourceElement.textContent;
+            var originalTitle = selectedResourceElement.title;
+
+            // Show opened feedback
+            selectedResourceElement.textContent = '📖 열림';
+            selectedResourceElement.style.color = '#58a6ff';
+
+            setTimeout(function() {
+                selectedResourceElement.textContent = originalText;
+                selectedResourceElement.title = originalTitle;
+                selectedResourceElement.style.color = '';
+            }, 1000);
+        }
+    } else {
+        console.error('openFileInEditor function not available');
+    }
+}
+
+function addSelectedResourceToList(resourcePath) {
+    // Call Java function to add resource to list
+    if (typeof addResourceByPath === 'function') {
+        addResourceByPath(resourcePath);
+        console.debug('Adding resource to list:', resourcePath);
+
+        // Show brief feedback
+        var selectedResourceElement = document.getElementById('selected-resource');
+        if (selectedResourceElement) {
+            var originalText = selectedResourceElement.textContent;
+            var originalTitle = selectedResourceElement.title;
+
+            // Show added feedback
+            selectedResourceElement.textContent = '✓ 추가됨';
+            selectedResourceElement.style.color = '#10b981';
+
+            setTimeout(function() {
+                selectedResourceElement.textContent = originalText;
+                selectedResourceElement.title = originalTitle;
+                selectedResourceElement.style.color = '';
+            }, 1000);
+        }
+    } else {
+        console.error('addResourceByPath function not available');
+    }
+}
+
+// Detect programming language from file path
+function detectLanguageFromPath(path) {
+    if (!path) return null;
+
+    var extension = path.substring(path.lastIndexOf('.') + 1).toLowerCase();
+
+    var languageMap = {
+        'java': 'java',
+        'js': 'javascript',
+        'jsx': 'javascript',
+        'ts': 'typescript',
+        'tsx': 'typescript',
+        'py': 'python',
+        'rb': 'ruby',
+        'php': 'php',
+        'c': 'c',
+        'cpp': 'cpp',
+        'cc': 'cpp',
+        'cxx': 'cpp',
+        'h': 'cpp',
+        'hpp': 'cpp',
+        'cs': 'csharp',
+        'go': 'go',
+        'rs': 'rust',
+        'swift': 'swift',
+        'kt': 'kotlin',
+        'scala': 'scala',
+        'sh': 'bash',
+        'bash': 'bash',
+        'zsh': 'bash',
+        'ps1': 'powershell',
+        'sql': 'sql',
+        'xml': 'xml',
+        'html': 'html',
+        'htm': 'html',
+        'css': 'css',
+        'scss': 'scss',
+        'sass': 'sass',
+        'less': 'less',
+        'json': 'json',
+        'yaml': 'yaml',
+        'yml': 'yaml',
+        'md': 'markdown',
+        'markdown': 'markdown'
+    };
+
+    return languageMap[extension] || null;
+}
+
+// Inline code diff functions
+function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
+    console.debug('🔍 addInlineCodeDiff called:', {
+        messageId: messageId,
+        codeDiffId: codeDiffId,
+        resourcePath: resourcePath,
+        contentLength: newContent ? newContent.length : 0,
+        isDiffable: isDiffable
+    });
+
+    // Try with 'message-' prefix first, then without
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) {
+        messageElement = document.getElementById(messageId);
+    }
+
+    if (!messageElement) {
+        console.error('❌ Message element not found for code diff:', messageId);
+        console.debug('Tried IDs:', ['message-' + messageId, messageId]);
+        return;
+    }
+
+    console.debug('✅ Message element found for code diff:', messageElement);
+
+    // Create code diff container
+    var container = document.createElement('div');
+    container.className = 'code-diff-container';
+    container.setAttribute('data-code-diff-id', codeDiffId);
+
+    // Detect language from resourcePath extension
+    var language = detectLanguageFromPath(resourcePath);
+    var languageClass = language ? ' language-' + language : '';
+
+    // Create inline code diff structure
+    // Hide diff actions if resource is not diffable
+    var diffActionsStyle = (isDiffable === false || isDiffable === 'false') ? ' style="display:none;"' : '';
+
+    var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
+        '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
+            '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▼</span>' +
+            '<span class="code-diff-icon">💾</span>' +
+            '<span class="code-diff-title">AI Generated Code</span>' +
+            '<div class="code-diff-actions"' + diffActionsStyle + '>' +
+                '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff-Pop</button>' +
+				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffExt(\'' + codeDiffId + '\')">Diff-Edit</button>' +
+				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffAutoSave(\'' + codeDiffId + '\')">Save-For-New</button>' +
+            '</div>' +
+        '</div>' +
+        '<div class="code-diff-content" id="code-diff-content-' + codeDiffId + '">' +
+            '<div class="code-diff-resource"><span style="color: #6e7681;">📄</span><span>' + escapeHtml(resourcePath) + '</span></div>' +
+            '<div class="codeBlock">' +
+                '<div class="codeBlockButtons">' +
+                    '<button onclick="event.stopPropagation(); davisCopyCodeById(\'' + codeDiffId + '\')">Copy</button>' +
+                    '<button onclick="event.stopPropagation(); davisInsertCodeById(\'' + codeDiffId + '\')">Insert</button>' +
+                '</div>' +
+                '<pre class="code-diff-code"><code class="code-diff-highlight' + languageClass + '">' + escapeHtml(newContent) + '</code></pre>' +
+            '</div>' +
+        '</div>' +
+    '</div>';
+
+    container.innerHTML = html;
+
+    // Store data for later use
+    mapSet(messageStore.codeDiff, codeDiffId, {
+        id: codeDiffId,
+        newContent: newContent,
+        resourcePath: resourcePath,
+        messageId: messageId
+    });
+
+    // Find marker and replace, or append
+    var marker = findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container);
+    if (!marker) {
+        console.debug('📍 No CODE_DIFF marker found, appending at end of message');
+        messageElement.appendChild(container);
+    } else {
+        console.debug('📍 Code diff positioned at marker location');
+    }
+
+    // Apply syntax highlighting to code-diff-highlight elements
+    applyCodeDiffHighlighting(codeDiffId);
+
+    console.debug('✅ Code diff element added successfully');
+}
+
+// Apply syntax highlighting to code diff content
+function applyCodeDiffHighlighting(codeDiffId) {
+    var codeElement = document.querySelector('#inline-code-diff-' + codeDiffId + ' .code-diff-highlight');
+    if (codeElement && typeof hljs !== 'undefined') {
+        try {
+            hljs.highlightBlock(codeElement);
+            console.debug('✅ Syntax highlighting applied to code diff:', codeDiffId);
+        } catch (e) {
+            console.warn('Failed to apply syntax highlighting to code diff:', e.message);
+        }
+    }
+}
+
+// Find and replace code diff marker with container
+function findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container) {
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var node;
+    while (node = walker.nextNode()) {
+        var content = node.textContent.trim();
+        if (content === 'CODE_DIFF:' + codeDiffId) {
+            node.parentNode.replaceChild(container, node);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Toggle code diff accordion
+function toggleCodeDiff(codeDiffId) {
+    var content = document.getElementById('code-diff-content-' + codeDiffId);
+    var icon = document.getElementById('code-diff-icon-' + codeDiffId);
+
+    if (!content || !icon) {
+        console.error('❌ Code diff content or icon not found for:', codeDiffId);
+        return;
+    }
+
+    var isCollapsed = content.classList.contains('collapsed');
+
+    if (isCollapsed) {
+        // Expand
+        content.classList.remove('collapsed');
+        icon.textContent = '▼';
+        console.debug('🔽 Code diff expanded:', codeDiffId);
+    } else {
+        // Collapse
+        content.classList.add('collapsed');
+        icon.textContent = '▶';
+        console.debug('🔼 Code diff collapsed:', codeDiffId);
+    }
+}
+
+// Open code diff in dialog
+function openInlineCodeDiff(codeDiffId) {
+    console.info('Opening code diff (dialog) for:', codeDiffId);
+
+    var data = mapGet(messageStore.codeDiff, codeDiffId);
+    if (!data) {
+        console.error('Code diff data not found for ID:', codeDiffId);
+        return;
+    }
+
+    if (typeof davisDiffCode === 'function') {
+        try {
+            //davisDiffCode("multi-dialog", data.newContent, data.resourcePath);
+			davisDiffCode("dialog", data.newContent, data.resourcePath);
+        } catch (e) {
+            console.error('Error calling davisDiffCode for dialog:', e);
+        }
+    } else {
+        console.error('davisDiffCode function not available');
+    }
+}
+
+// Open code diff in external editor
+function openInlineCodeDiffExt(codeDiffId) {
+    console.info('Opening code diff (editor) for:', codeDiffId);
+
+    var data = mapGet(messageStore.codeDiff, codeDiffId);
+    if (!data) {
+        console.error('Code diff data not found for ID:', codeDiffId);
+        return;
+    }
+
+    if (typeof davisDiffCode === 'function') {
+        try {
+            davisDiffCode("editor", data.newContent, data.resourcePath);
+        } catch (e) {
+            console.error('Error calling davisDiffCode for editor:', e);
+        }
+    } else {
+        console.error('davisDiffCode function not available');
+    }
+}
+
+// auto save
+function openInlineCodeDiffAutoSave(codeDiffId) {
+    console.info('Opening code diff (davisDiffCodeAutoSave) for:', codeDiffId);
+
+    var data = mapGet(messageStore.codeDiff, codeDiffId);
+    if (!data) {
+        console.error('Code diff data not found for ID:', codeDiffId);
+        return;
+    }
+
+    if (typeof davisDiffCodeAutoSave === 'function') {
+        try {
+            davisDiffCodeAutoSave("dialog", data.newContent, data.resourcePath);
+        } catch (e) {
+            console.error('Error calling davisDiffCodeAutoSave for editor:', e);
+        }
+    } else {
+        console.error('davisDiffCodeAutoSave function not available');
+    }
+}
+
+// Inline tool functions for new WebSocket protocol
+function addInlineToolStart(messageId, toolCallId, toolName, query) {
+    console.debug('🔧 addInlineToolStart called:', {
+        messageId: messageId,
+        toolCallId: toolCallId,
+        toolName: toolName,
+        query: query
+    });
+
+    // Try with 'message-' prefix first, then without
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) {
+        messageElement = document.getElementById(messageId);
+    }
+
+    if (!messageElement) {
+        console.error('❌ Message element not found:', messageId);
+        console.debug('Tried IDs:', ['message-' + messageId, messageId]);
+        var allElementsWithIds = Array.prototype.slice.call(document.querySelectorAll('[id]'));
+        console.debug('Available elements with IDs:', allElementsWithIds.map(function(el) { return el.id; }));
+        return;
+    }
+
+    console.debug('✅ Message element found:', messageElement);
+
+    // Create tool container
+    var toolContainer = document.createElement('div');
+    toolContainer.className = 'tool-container';
+    toolContainer.setAttribute('data-tool-call-id', toolCallId);
+
+    // Create inline tool element
+    var toolElement = document.createElement('div');
+    toolElement.className = 'inline-tool';
+    toolElement.id = 'inline-tool-' + toolCallId;
+
+    var queryHtml = '';
+    if (query) {
+        queryHtml = '<div class="tool-query">' +
+                '<div class="tool-query-label">Query:</div>' +
+                '<div class="tool-query-value">' + escapeHtml(query) + '</div>' +
+            '</div>';
+    }
+
+    var toolHtml = '<div class="tool-header" onclick="toggleToolAccordion(\'' + toolCallId + '\')">' +
+            '<span class="tool-accordion-icon">▶</span>' +
+            '<span class="tool-icon"> 🔧 </span>' +
+            '<span class="tool-name">' + escapeHtml(toolName) + '</span>' +
+            '<span class="tool-status running">실행 중...</span>' +
+        '</div>' +
+        '<div class="tool-content collapsed" id="tool-content-' + toolCallId + '">' +
+            queryHtml +
+            '<div class="tool-result" style="display: none;"></div>' +
+        '</div>';
+
+    toolElement.innerHTML = toolHtml;
+    toolContainer.appendChild(toolElement);
+
+    // Look for the marker in the message and replace it, or append at the end
+    var marker = findAndReplaceToolMarker(messageElement, toolCallId, toolContainer);
+    if (!marker) {
+        console.debug('📍 No marker found, appending tool at end of message');
+        messageElement.appendChild(toolContainer);
+    } else {
+        console.debug('📍 Tool positioned at marker location');
+    }
+
+    console.debug('✅ Tool element added successfully');
+}
+
+// Toggle tool accordion
+function toggleToolAccordion(toolCallId) {
+    var toolContent = document.getElementById('tool-content-' + toolCallId);
+    var accordionIcon = document.querySelector('#inline-tool-' + toolCallId + ' .tool-accordion-icon');
+
+    if (!toolContent || !accordionIcon) {
+        console.error('❌ Tool content or icon not found for:', toolCallId);
+        return;
+    }
+
+    var isCollapsed = toolContent.classList.contains('collapsed');
+
+    if (isCollapsed) {
+        // Expand
+        toolContent.classList.remove('collapsed');
+        accordionIcon.classList.add('expanded');
+        accordionIcon.textContent = '▼';
+        console.debug('🔽 Tool expanded:', toolCallId);
+    } else {
+        // Collapse
+        toolContent.classList.add('collapsed');
+        accordionIcon.classList.remove('expanded');
+        accordionIcon.textContent = '▶';
+        console.debug('🔼 Tool collapsed:', toolCallId);
+    }
+}
+
+// Find and replace tool marker with container
+function findAndReplaceToolMarker(messageElement, toolCallId, toolContainer) {
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var node;
+    while (node = walker.nextNode()) {
+        var content = node.textContent.trim();
+        if (content === 'TOOL:' + toolCallId) {
+            node.parentNode.replaceChild(toolContainer, node);
+            return true;
+        }
+    }
+    return false;
+}
+
+function updateInlineToolResult(messageId, toolCallId, result, success) {
+    console.debug('🔄 updateInlineToolResult called:', {
+        messageId: messageId,
+        toolCallId: toolCallId,
+        result: result,
+        success: success
+    });
+
+    var toolElement = document.getElementById('inline-tool-' + toolCallId);
+
+    // Fallback: if tool element not found, create a new tool call bubble
+    if (!toolElement) {
+        console.warn('🔍 Tool element not found, creating fallback tool bubble');
+
+        // Try to find message element
+        var messageElement = document.getElementById('message-' + messageId);
+        if (!messageElement) {
+            messageElement = document.getElementById(messageId);
+        }
+
+        if (messageElement) {
+            // Create fallback tool call
+            addInlineToolStart(messageId, toolCallId, 'Tool Call', 'Result received without matching call');
+            toolElement = document.getElementById('inline-tool-' + toolCallId);
+        } else {
+            console.error('❌ Message element not found for fallback:', messageId);
+            return;
+        }
+    }
+
+    if (!toolElement) {
+        console.error('❌ Unable to create or find tool element for ID:', 'inline-tool-' + toolCallId);
+        return;
+    }
+
+    console.debug('✅ Tool element found/created:', toolElement);
+
+    // Update status
+    var statusElement = toolElement.querySelector('.tool-status');
+    if (statusElement) {
+        statusElement.textContent = success ? '완료' : '실패';
+        statusElement.className = success ? 'tool-status success' : 'tool-status error';
+        console.debug('✅ Status updated:', statusElement.textContent);
+    }
+
+    // Update result
+    var resultElement = toolElement.querySelector('.tool-result');
+    if (resultElement) {
+        var resultText = result || (success ? '작업이 완료되었습니다.' : '작업이 실패했습니다.');
+        resultElement.innerHTML = '<div class="tool-result-label">Result:</div>' +
+            '<div class="tool-result-value">' + escapeHtml(resultText) + '</div>';
+        resultElement.style.display = 'block'; // 결과가 업데이트될 때만 보이게 함
+        console.debug('✅ Result updated and shown:', resultText);
+    }
+}
+
+// Cancel button functions
+function showCancelButton() {
+    var cancelBtn = document.getElementById('cancel-btn');
+    if (cancelBtn) {
+        cancelBtn.style.display = 'inline-block';
+        console.debug('Cancel button shown');
+    }
+}
+
+function hideCancelButton() {
+    var cancelBtn = document.getElementById('cancel-btn');
+    if (cancelBtn) {
+        cancelBtn.style.display = 'none';
+        console.debug('Cancel button hidden');
+    }
+}
+
+// Language to file extension mapping
+var languageToExtension = {
+    'java': '.java',
+    'python': '.py',
+    'py': '.py',
+    'javascript': '.js',
+    'js': '.js',
+    'typescript': '.ts',
+    'ts': '.ts',
+    'html': '.html',
+    'css': '.css',
+    'json': '.json',
+    'xml': '.xml',
+    'sql': '.sql',
+    'shell': '.sh',
+    'bash': '.sh',
+    'yaml': '.yml',
+    'yml': '.yml',
+    'c': '.c',
+    'cpp': '.cpp',
+    'go': '.go',
+    'rust': '.rs',
+    'php': '.php'
+};
+
+// Extract language information from code block
+function extractLanguageFromCodeBlock(pre) {
+    // Method 1: Check code element's class
+    var codeElement = pre.querySelector('code');
+    if (codeElement && codeElement.className) {
+        var match = codeElement.className.match(/language-(\w+)/);
+        if (match) {
+            console.debug('Language extracted from code element:', match[1]);
+            return match[1].toLowerCase();
+        }
+    }
+
+    // Method 2: Check pre element's class
+    if (pre.className) {
+        var match = pre.className.match(/language-(\w+)/);
+        if (match) {
+            console.debug('Language extracted from pre element:', match[1]);
+            return match[1].toLowerCase();
+        }
+    }
+
+    console.debug('No language information found, will use .source extension');
+    return null;
+}
+
+// Copy code by code diff ID
+function davisCopyCodeById(codeDiffId) {
+    var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
+    if (codeDiffData && codeDiffData.newContent) {
+        davisCopyCode(codeDiffData.newContent);
+    } else {
+        console.error('Code diff data not found for ID:', codeDiffId);
+    }
+}
+
+// Insert code by code diff ID
+function davisInsertCodeById(codeDiffId) {
+    var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
+    if (codeDiffData && codeDiffData.newContent) {
+        davisInsertCode(codeDiffData.newContent);
+    } else {
+        console.error('Code diff data not found for ID:', codeDiffId);
+    }
+}
+
+// Get file extension from language
+function getFileExtension(language) {
+    var extension = languageToExtension[language] || '.source';
+    console.debug('Language: ' + language + ' -> Extension: ' + extension);
+    return extension;
+}
+
+// New File creation function
+function davisCreateNewFile(codeContent, language) {
+    console.debug('🆕 New File creation requested with content length:', codeContent.length, 'language:', language);
+
+    try {
+        // Call Java BrowserFunction to show new file wizard with language info
+        if (typeof showNewFileWizard === 'function') {
+            showNewFileWizard(codeContent, language);
+        } else {
+            console.error('showNewFileWizard function not available');
+        }
+    } catch (error) {
+        console.error('Error creating new file:', error);
+    }
+}
+
+// Initialize cancel button event listener
+document.addEventListener('DOMContentLoaded', function() {
+    var cancelBtn = document.getElementById('cancel-btn');
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', function() {
+            console.debug('Cancel button clicked');
+            if (typeof davisCancelStream === 'function') {
+                davisCancelStream();
+            } else {
+                console.error('davisCancelStream function not available');
+            }
+        });
+    }
+});
+
+// Send button enable/disable function (also controls history button)
+// Note: New chat button is always enabled to allow reconnection attempts
+function setSendButtonEnabled(enabled) {
+    var sendBtn = document.getElementById('send-btn');
+    if (sendBtn) {
+        sendBtn.disabled = !enabled;
+        console.debug('Send button enabled:', enabled);
+    }
+
+    var newChatBtn = document.getElementById('new-chat-btn');
+    if (newChatBtn) {
+        // Always keep new chat button enabled for reconnection
+        newChatBtn.disabled = false;
+        console.debug('New chat button always enabled for reconnection');
+    }
+
+    var historyBtn = document.getElementById('history-btn');
+    if (historyBtn) {
+        historyBtn.disabled = !enabled;
+        console.debug('History button enabled:', enabled);
+    }
+}
+
+
+// Send button enable/disable function (also controls new chat and history buttons)
+function setNewChatEnabled(enabled) {
+    var newChatBtn = document.getElementById('new-chat-btn');
+    if (newChatBtn) {
+        newChatBtn.disabled = !enabled;
+        console.debug('New chat button enabled:', enabled);
+    }
+}
+
+// Show/hide history button
+function setHistoryButtonVisible(visible) {
+    var historyBtn = document.getElementById('history-btn');
+    if (historyBtn) {
+        historyBtn.style.display = visible ? '' : 'none';
+        console.debug('History button visible:', visible);
+    }
+}
+
+
+// Browser restrictions function
+function disableBrowserRestrictions() {
+    console.debug('Applying browser restrictions...');
+
+    // Disable right-click context menu
+    document.addEventListener('contextmenu', function(e) {
+        e.preventDefault();
+        return false;
+    });
+
+    // Disable keyboard shortcuts
+    document.addEventListener('keydown', function(e) {
+        // Block F5, Ctrl+R, Ctrl+Shift+I, Ctrl+U, F12
+        if (e.key === 'F5' ||
+            (e.ctrlKey && e.key === 'r') ||
+            (e.ctrlKey && e.key === 'R') ||
+            (e.ctrlKey && e.shiftKey && e.key === 'I') ||
+            (e.ctrlKey && e.shiftKey && e.key === 'i') ||
+            (e.ctrlKey && e.key === 'u') ||
+            (e.ctrlKey && e.key === 'U') ||
+            e.key === 'F12') {
+
+            e.preventDefault();
+            e.stopPropagation();
+            return false;
+        }
+    });
+
+    // Disable text selection (optional - commented out by default)
+    // document.onselectstart = function() { return false; };
+    // document.onmousedown = function() { return false; };
+
+    console.info('Browser restrictions applied successfully');
+}
+
+/**
+ * Add inline agent task bubble (agent_task_start)
+ * @param {string} messageId - Message ID to attach agent task to
+ * @param {string} taskId - Unique task ID
+ * @param {string} agentName - Agent name
+ * @param {string} message - Task start message text
+ * @param {string} taskDescription - Task description (optional)
+ * @param {string} taskParamsJson - Task parameters as JSON string (optional)
+ */
+function addInlineAgentTask(messageId, taskId, agentName, message, taskDescription, taskParamsJson) {
+    console.debug('🤖 Adding inline agent task:', {
+        messageId: messageId,
+        taskId: taskId,
+        agentName: agentName,
+        message: message,
+        taskDescription: taskDescription,
+        taskParamsJson: taskParamsJson
+    });
+
+    // Find message element
+    var messageElement = document.getElementById(messageId);
+    if (!messageElement) {
+        messageElement = document.getElementById('message-' + messageId);
+    }
+    if (!messageElement) {
+        console.warn('⚠️ Message element not found for agent task:', messageId);
+        return;
+    }
+
+    // Create agent task container
+    var taskContainer = document.createElement('div');
+    taskContainer.className = 'agent-task-container';
+    taskContainer.setAttribute('data-task-id', taskId);
+
+    // Create inline agent task element
+    var taskElement = document.createElement('div');
+    taskElement.className = 'inline-agent-task';
+    taskElement.id = 'inline-agent-task-' + taskId;
+
+    // Build display message: agentName + message
+    var displayMessage = '[' + escapeHtml(agentName) + '] ' + escapeHtml(message);
+
+    var taskHtml = '<div class="agent-task-header" onclick="toggleAgentTask(\'' + taskId + '\')">' +
+            '<span class="task-accordion-icon" id="task-icon-' + taskId + '">▶</span>' +
+            '<span class="task-icon">⚙️</span>' +
+            '<span class="task-message-start">' + displayMessage + '</span>' +
+            '<span class="task-message-end" style="display:none"></span>' +
+            '<span class="task-status running">실행 중...</span>' +
+        '</div>' +
+        '<div class="agent-task-content collapsed" id="task-content-' + taskId + '">';
+
+    // Add task description if provided
+    if (taskDescription && taskDescription.trim() !== '') {
+        taskHtml += '<div class="task-description">' +
+                //'<div class="task-section-label">설명:</div>' +
+                '<div class="task-section-value">' + escapeHtml(taskDescription) + '</div>' +
+            '</div>';
+    }
+
+    // Add task params if provided
+    if (taskParamsJson && taskParamsJson !== 'null') {
+        taskHtml += '<div class="task-params">' +
+                '<div class="task-section-label">Parameters:</div>' +
+                '<div class="task-section-value">' + escapeHtml(taskParamsJson) + '</div>' +
+            '</div>';
+    }
+
+    // Result area (will be filled on task_end)
+    taskHtml += '<div class="task-result" style="display:none;"></div>' +
+        '</div>';
+
+    taskElement.innerHTML = taskHtml;
+    taskContainer.appendChild(taskElement);
+
+    // Look for the marker in the message and replace it, or append at the end
+    var marker = findAndReplaceAgentTaskMarker(messageElement, taskId, taskContainer);
+    if (!marker) {
+        console.debug('📍 No agent task marker found, appending task at end of message');
+        messageElement.appendChild(taskContainer);
+    } else {
+        console.debug('📍 Agent task positioned at marker location');
+    }
+	
+	debouncedScroll();
+}
+
+/**
+ * Update inline agent task bubble (agent_task_end)
+ * @param {string} messageId - Message ID
+ * @param {string} taskId - Task ID to update
+ * @param {string} agentName - Agent name
+ * @param {string} message - Completion message text
+ * @param {string} resultJson - Result as JSON string (optional)
+ * @param {boolean} success - Task success status
+ * @param {string} error - Error message (optional)
+ * @param {number} duration - Task duration in seconds (optional)
+ */
+function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson, success, error, duration) {
+    console.debug('🔄 Updating inline agent task:', {
+        messageId: messageId,
+        taskId: taskId,
+        agentName: agentName,
+        message: message,
+        resultJson: resultJson,
+        success: success,
+        error: error,
+        duration: duration
+    });
+
+    var taskElement = document.getElementById('inline-agent-task-' + taskId);
+    if (!taskElement) {
+        console.warn('⚠️ Agent task element not found for update:', taskId);
+        return;
+    }
+
+    var startMsg = taskElement.querySelector('.task-message-start');
+    var endMsg = taskElement.querySelector('.task-message-end');
+    var statusElement = taskElement.querySelector('.task-status');
+    var resultElement = taskElement.querySelector('.task-result');
+
+    // Build display message: agentName + message
+    var displayMessage = '[' + escapeHtml(agentName) + '] ' + escapeHtml(message);
+
+    // Hide start message and show end message
+    if (startMsg) {
+        startMsg.style.display = 'none';
+    }
+    if (endMsg) {
+        endMsg.textContent = displayMessage;
+        endMsg.style.display = 'inline';
+    }
+
+    // Update status
+    if (statusElement) {
+        statusElement.textContent = success ? '완료' : '실패';
+        statusElement.className = success ? 'task-status success' : 'task-status error';
+    }
+
+    // Update result area
+    if (resultElement) {
+        var resultHtml = '';
+
+        if (error && error !== 'null') {
+            resultHtml += '<div class="task-error">' +
+                    '<div class="task-section-label">Error:</div>' +
+                    '<div class="task-section-value">' + escapeHtml(error) + '</div>' +
+                '</div>';
+        }
+
+        if (resultJson && resultJson !== 'null') {
+            resultHtml += '<div class="task-result-data">' +
+                    '<div class="task-section-label">Result:</div>' +
+                    '<div class="task-section-value">' + escapeHtml(resultJson) + '</div>' +
+                '</div>';
+        }
+
+        if (duration !== null && duration !== 'null') {
+            resultHtml += '<div class="task-duration">' +
+                    '<div class="task-section-label">Duration:</div>' +
+                    '<div class="task-section-value">' + duration + 's</div>' +
+                '</div>';
+        }
+
+        if (resultHtml !== '') {
+            resultElement.innerHTML = resultHtml;
+            resultElement.style.display = 'block';
+        }
+    }
+
+	debouncedScroll();
+	
+    console.debug('✅ Agent task updated successfully:', taskId);
+}
+
+/**
+ * Toggle agent task accordion
+ * @param {string} taskId - Task ID
+ */
+function toggleAgentTask(taskId) {
+    var taskContent = document.getElementById('task-content-' + taskId);
+    var accordionIcon = document.getElementById('task-icon-' + taskId);
+
+    if (!taskContent || !accordionIcon) {
+        console.error('❌ Task content or icon not found for:', taskId);
+        return;
+    }
+
+    var isCollapsed = taskContent.classList.contains('collapsed');
+
+    if (isCollapsed) {
+        // Expand
+        taskContent.classList.remove('collapsed');
+        accordionIcon.textContent = '▼';
+        console.debug('🔽 Agent task expanded:', taskId);
+    } else {
+        // Collapse
+        taskContent.classList.add('collapsed');
+        accordionIcon.textContent = '▶';
+        console.debug('🔼 Agent task collapsed:', taskId);
+    }
+}
+
+/**
+ * Find and replace agent task marker with actual task container
+ * @param {Element} messageElement - Message element to search in
+ * @param {string} taskId - Task ID to match
+ * @param {Element} taskContainer - Task container element to insert
+ * @returns {boolean} True if marker was found and replaced
+ */
+function findAndReplaceAgentTaskMarker(messageElement, taskId, taskContainer) {
+    var markerText = 'AGENT_TASK:' + taskId;
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var node;
+    while (node = walker.nextNode()) {
+        if (node.nodeValue.indexOf(markerText) !== -1) {
+            node.parentNode.replaceChild(taskContainer, node);
+            return true;
+        }
+    }
+	
+    return false;
+}
+
+/**
+ * Replace agent task markers with saved agent task containers
+ * @param {Element} messageElement - Message element
+ * @param {Object} agentTaskMap - Map of taskId to agent task container elements
+ */
+function replaceAgentTaskMarkers(messageElement, agentTaskMap) {
+    var markersToReplace = [];
+    var walker = document.createTreeWalker(
+        messageElement,
+        NodeFilter.SHOW_COMMENT,
+        null,
+        false
+    );
+
+    var node;
+    while (node = walker.nextNode()) {
+        if (node.nodeValue.indexOf('AGENT_TASK:') === 0) {
+            var taskId = node.nodeValue.substring('AGENT_TASK:'.length);
+            markersToReplace.push({ node: node, taskId: taskId });
+        }
+    }
+
+    // Replace markers with saved containers
+    Array.prototype.forEach.call(markersToReplace, function(item) {
+        var container = agentTaskMap[item.taskId];
+        if (container) {
+            item.node.parentNode.replaceChild(container, item.node);
+        }
+    });
+	
+	debouncedScroll();
+}
+
+// Chat history popup functions
+function showHistoryPopup() {
+    console.debug('showHistoryPopup called');
+    document.getElementById('historyOverlay').style.display = 'block';
+    loadChatHistory();
+}
+
+function closeHistoryPopup() {
+    console.debug('closeHistoryPopup called');
+    document.getElementById('historyOverlay').style.display = 'none';
+}
+
+function loadChatHistory() {
+	getChatHistory();
+}
+
+function loadChatHistoryReturn(historyListJson) {
+    try {
+        console.debug('★★★ Chat history JSON:', historyListJson);
+        console.debug('★★★ Type of historyListJson:', typeof historyListJson);
+
+        var sessions = [];
+        if (historyListJson && historyListJson !== 'undefined' && historyListJson !== '[]') {
+            sessions = JSON.parse(historyListJson) || [];
+            console.debug('★★★ Parsed sessions:', sessions);
+            console.debug('★★★ Sessions length:', sessions.length);
+        } else {
+            console.debug('★★★ No history data or empty array');
+        }
+
+        renderChatHistoryList(sessions);
+    } catch (error) {
+        console.error('★★★ Failed to load chat history:', error);
+        renderChatHistoryList([]);
+    }
+}
+
+function renderChatHistoryList(sessions) {
+    var listContainer = document.getElementById('historyList');
+    console.info('★★★ renderChatHistoryList called with sessions:', sessions);
+    console.info('★★★ listContainer:', listContainer);
+
+    if (!listContainer) {
+        console.error('★★★ historyList element not found!');
+        return;
+    }
+
+    if (sessions.length === 0) {
+        console.info('★★★ No sessions, showing empty state');
+        listContainer.innerHTML = '<div class="empty-state">저장된 채팅 세션이 없습니다.</div>';
+        return;
+    }
+
+    console.info('★★★ Rendering', sessions.length, 'sessions');
+    var html = sessions.map(function(session) {
+        // Support both field naming conventions: chat_id/id, updated_at/created_at
+        var sessionId = session.chat_id || session.id;
+        var sessionTitle = session.title || 'Untitled';
+        var timestamp = session.updated_at || session.created_at;
+        var date = new Date(timestamp);
+        var dateStr = formatDate(date);
+        var fullDateTime = formatFullDateTime(date);
+        console.info('★★★ Rendering session:', sessionId, sessionTitle, dateStr);
+
+        return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
+            '<div class="history-icon">💬</div>' +
+            '<div class="history-info" onclick="handleSessionClick(\'' + escapeHtml(sessionId) + '\')">' +
+                '<div class="history-title">' + escapeHtml(sessionTitle) + '</div>' +
+                '<div class="history-date" title="' + fullDateTime + '">' + dateStr + '</div>' +
+            '</div>' +
+            '<button class="history-delete-btn" onclick="event.stopPropagation(); handleSessionDelete(\'' + escapeHtml(sessionId) + '\');" title="삭제">🗑️</button>' +
+        '</div>';
+    }).join('');
+
+    console.info('★★★ Generated HTML length:', html.length);
+    listContainer.innerHTML = html;
+    console.info('★★★ Render complete');
+}
+
+function formatDate(date) {
+    var now = new Date();
+    var diffMs = now - date;
+    var diffMins = Math.floor(diffMs / 60000);
+    var diffHours = Math.floor(diffMs / 3600000);
+    var diffDays = Math.floor(diffMs / 86400000);
+
+    if (diffMins < 60) {
+        return diffMins + '분 전';
+    } else if (diffHours < 24) {
+        return diffHours + '시간 전';
+    } else if (diffDays < 7) {
+        return diffDays + '일 전';
+    } else {
+        var year = date.getFullYear();
+        var month = ('0' + (date.getMonth() + 1)).slice(-2);
+        var day = ('0' + date.getDate()).slice(-2);
+        return year + '-' + month + '-' + day;
+    }
+}
+
+function formatFullDateTime(date) {
+    var year = date.getFullYear();
+    var month = ('0' + (date.getMonth() + 1)).slice(-2);
+    var day = ('0' + date.getDate()).slice(-2);
+    var hours = ('0' + date.getHours()).slice(-2);
+    var minutes = ('0' + date.getMinutes()).slice(-2);
+    var seconds = ('0' + date.getSeconds()).slice(-2);
+    return year + '-' + month + '-' + day + ' ' + hours + ':' + minutes + ':' + seconds;
+}
+
+function handleSessionClick(sessionId) {
+    console.info('Session clicked:', sessionId);
+
+    // Get session title from the clicked element's HTML
+    var historyItem = document.getElementById('history-item-' + sessionId);
+    var sessionTitle = '새 채팅';
+    if (historyItem) {
+        var titleElement = historyItem.querySelector('.history-title');
+        if (titleElement) {
+            sessionTitle = titleElement.textContent;
+        }
+    }
+
+    // Update subtitle with session title
+    var subtitleElement = document.getElementById('subtitle');
+    if (subtitleElement) {
+        subtitleElement.textContent = sessionTitle;
+        console.debug('Subtitle updated to:', sessionTitle);
+    }
+
+    // Close popup first
+    closeHistoryPopup();
+
+    // Call Java function to clear chat and reconnect with session
+    if (typeof davisClearChatKeepSession === 'function') {
+        try {
+            davisClearChatKeepSession(sessionId);
+            console.debug('Clear chat and keep session:', sessionId);
+        } catch (error) {
+            console.error('Failed to clear chat and keep session:', error);
+        }
+    } else {
+        console.error('davisClearChatKeepSession function not available');
+    }
+}
+
+/**
+ * Show inline confirmation buttons when delete is clicked
+ */
+function handleSessionDelete(sessionId) {
+    console.info('Session delete clicked:', sessionId);
+
+    var itemElement = document.getElementById('history-item-' + sessionId);
+    if (!itemElement) {
+        console.error('Item element not found:', sessionId);
+        return;
+    }
+
+    // Check if already in deleting state
+    if (itemElement.className.indexOf('deleting') !== -1) {
+        console.debug('Already in deleting state, ignoring');
+        return;
+    }
+
+    // Add deleting class for styling
+    itemElement.className = itemElement.className + ' deleting';
+
+    // Find and hide the delete button
+    var deleteBtn = itemElement.querySelector('.history-delete-btn');
+    if (deleteBtn) {
+        deleteBtn.style.display = 'none';
+    }
+
+    // Create confirmation buttons container
+    var actionsDiv = document.createElement('div');
+    actionsDiv.className = 'history-delete-actions';
+    actionsDiv.innerHTML =
+        '<button class="history-confirm-btn" onclick="event.stopPropagation(); confirmSessionDelete(\'' + escapeHtml(sessionId) + '\');">확인</button>' +
+        '<button class="history-cancel-btn" onclick="event.stopPropagation(); cancelSessionDelete(\'' + escapeHtml(sessionId) + '\');">취소</button>';
+
+    // Append confirmation buttons
+    itemElement.appendChild(actionsDiv);
+}
+
+/**
+ * Confirm and execute deletion
+ */
+function confirmSessionDelete(sessionId) {
+    console.info('Session delete confirmed:', sessionId);
+
+    // Remove from UI first (IE11 compatible)
+    var itemElement = document.getElementById('history-item-' + sessionId);
+    if (itemElement && itemElement.parentNode) {
+        itemElement.parentNode.removeChild(itemElement);
+        console.debug('Removed session from UI:', sessionId);
+    }
+
+    // Call Java function to delete session
+    if (typeof davisRemoveChatSession === 'function') {
+        try {
+            davisRemoveChatSession(sessionId);
+            console.debug('Remove chat session:', sessionId);
+        } catch (error) {
+            console.error('Failed to remove chat session:', error);
+        }
+    } else {
+        console.error('davisRemoveChatSession function not available');
+    }
+}
+
+/**
+ * Cancel deletion and restore original state
+ */
+function cancelSessionDelete(sessionId) {
+    console.info('Session delete cancelled:', sessionId);
+
+    var itemElement = document.getElementById('history-item-' + sessionId);
+    if (!itemElement) {
+        console.error('Item element not found:', sessionId);
+        return;
+    }
+
+    // Remove deleting class
+    itemElement.className = itemElement.className.replace(' deleting', '').replace('deleting', '');
+
+    // Remove confirmation buttons
+    var actionsDiv = itemElement.querySelector('.history-delete-actions');
+    if (actionsDiv && actionsDiv.parentNode) {
+        actionsDiv.parentNode.removeChild(actionsDiv);
+    }
+
+    // Show the delete button again
+    var deleteBtn = itemElement.querySelector('.history-delete-btn');
+    if (deleteBtn) {
+        deleteBtn.style.display = '';
+    }
+}
+
+// Initialize history overlay click event and ESC key handler
+document.addEventListener('DOMContentLoaded', function() {
+    var historyOverlay = document.getElementById('historyOverlay');
+    if (historyOverlay) {
+        historyOverlay.addEventListener('click', function(e) {
+            // IE11 compatible: check if click is outside popup
+            var target = e.target || e.srcElement;
+            var historyPopup = document.querySelector('.history-popup');
+
+            // Only close if clicked outside the popup content
+            if (historyPopup && !historyPopup.contains(target)) {
+                closeHistoryPopup();
+            }
+        });
+    }
+
+    // Add ESC key handler for history popup (updating existing ESC handler)
+    var existingKeyHandler = document.querySelector('[data-esc-handler]');
+    if (!existingKeyHandler) {
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                var historyOverlay = document.getElementById('historyOverlay');
+                var detailOverlay = document.getElementById('detailOverlay');
+                var resourceOverlay = document.getElementById('resourceOverlay');
+                var versionOverlay = document.getElementById('versionOverlay');
+
+                if (versionOverlay && versionOverlay.style.display === 'block') {
+                    closeVersionPopup();
+                } else if (historyOverlay && historyOverlay.style.display === 'block') {
+                    closeHistoryPopup();
+                } else if (detailOverlay && detailOverlay.style.display === 'block') {
+                    closeDetailPopup();
+                } else if (resourceOverlay && resourceOverlay.style.display === 'block') {
+                    closeResourcePopup();
+                }
+            }
+        });
+        // Mark that we've added the handler
+        document.body.setAttribute('data-esc-handler', 'true');
+    }
+});
+
+function debugDom(block) {
+
+	// 4 debug
+	if(true) return;
+
+	var html = block.innerHTML;//.substring(0, 200);
+
+	if (block.innerHTML.length > 200) {
+	            html += '...';
+    }
+    console.debug('📌 [Confirmed] Paragraph DOM:', {
+        length: block.innerHTML.length,
+        textLength: block.textContent.length,
+        preview: html
+    });
+}
+
+/**
+ * Debug function to print entire DOM HTML structure
+ * Logs the complete HTML content of the chat messages container
+ */
+function debugPrintDomHtml() {
+    console.debug('========== [DEBUG] DOM HTML START ==========');
+
+    var content = document.getElementById('content');
+    if (content) {
+        var htmlContent = content.innerHTML;
+
+        console.debug('📋 [DEBUG] Content DOM:');
+        console.debug('Total length:', htmlContent.length);
+        console.debug('Total children:', content.children.length);
+        console.debug('');
+        console.debug('Full HTML:');
+        console.debug(htmlContent);
+        console.debug('');
+
+        // Also log message structure
+        var messages = content.querySelectorAll('.message');
+        console.debug('Total messages:', messages.length);
+
+        Array.prototype.forEach.call(messages, function(msg, idx) {
+            console.debug('  Message', idx + ':', msg.id, '- role:', msg.className);
+        });
+
+        // Log text-block structure
+        var textBlocks = content.querySelectorAll('.text-block');
+        console.debug('');
+        console.debug('Total text-blocks:', textBlocks.length);
+
+        Array.prototype.forEach.call(textBlocks, function(block, index) {
+            var status = block.classList.contains('complete') ? 'complete' : 'incomplete';
+            var parentMsg = block.closest('.message');
+            var msgId = parentMsg ? parentMsg.id : 'unknown';
+            console.debug('  Block', index + ':', status, '- parent:', msgId, '- length:', block.innerHTML.length);
+        });
+    } else {
+        console.error('content element not found');
+    }
+
+    console.debug('========== [DEBUG] DOM HTML END ==========');
+}
+
+/* ================================================
+   Version Info Popup Functions
+   ================================================ */
+
+// Version info cache
+var cachedVersionInfo = null;
+var lastVersionFetchTime = 0;
+var VERSION_CACHE_TTL = 60000; // 1 minute cache
+
+// Update notification state
+var pendingUpdate = null;
+var updateBannerDismissed = false;
+
+/**
+ * Show the version info popup
+ */
+function showVersionPopup() {
+    var overlay = document.getElementById('versionOverlay');
+    if (overlay) {
+        // IE11 호환: position 스타일을 명시적으로 설정
+        overlay.style.position = 'fixed';
+        overlay.style.top = '0';
+        overlay.style.left = '0';
+        overlay.style.width = '100%';
+        overlay.style.height = '100%';
+        overlay.style.zIndex = '1000';
+        overlay.style.display = 'block';
+
+        // version-popup 스타일도 명시적으로 설정
+        var popup = overlay.querySelector('.version-popup');
+        if (popup) {
+            popup.style.position = 'absolute';
+            popup.style.top = '70px';
+            popup.style.right = '20px';
+        }
+
+        fetchVersionInfo();
+    }
+}
+
+/**
+ * Close the version info popup
+ */
+function closeVersionPopup() {
+    var overlay = document.getElementById('versionOverlay');
+    if (overlay) {
+        overlay.style.display = 'none';
+    }
+}
+
+/**
+ * Open Runtime Preferences from version popup
+ * Closes version popup first, then opens Eclipse Preferences page
+ */
+function openSettingsFromVersionPopup() {
+    closeVersionPopup();
+    // Open Eclipse Preferences instead of JavaScript settings popup
+    if (typeof davisOpenRuntimePreferences === 'function') {
+        davisOpenRuntimePreferences();
+    } else {
+        console.warn('davisOpenRuntimePreferences not available, falling back to settings popup');
+        showSettingsPopup();
+    }
+}
+
+/**
+ * Show the settings popup
+ */
+function showSettingsPopup() {
+    var overlay = document.getElementById('settingsOverlay');
+    if (overlay) {
+        overlay.style.display = 'flex';
+        loadSettingsToPopup();
+    }
+}
+
+/**
+ * Close the settings popup
+ */
+function closeSettingsPopup() {
+    var overlay = document.getElementById('settingsOverlay');
+    if (overlay) {
+        overlay.style.display = 'none';
+    }
+}
+
+/**
+ * Load settings from file and populate popup fields
+ */
+function loadSettingsToPopup() {
+    // Java BrowserFunction 호출하여 settings.json 로드
+    if (typeof davisLoadSettings === 'function') {
+        var settingsJson = davisLoadSettings();
+        try {
+            var settings = JSON.parse(settingsJson || '{}');
+
+            var serverUrlInput = document.getElementById('settings-server-url');
+            var apiKeyInput = document.getElementById('settings-api-key');
+            var stableOnlyCheckbox = document.getElementById('settings-stable-only');
+
+            if (serverUrlInput) {
+                serverUrlInput.value = settings.admin_api_url || '';
+            }
+            if (apiKeyInput) {
+                apiKeyInput.value = settings.openrouter_api_key || '';
+            }
+            if (stableOnlyCheckbox) {
+                // stable_only 기본값은 true (체크됨)
+                stableOnlyCheckbox.checked = settings.stable_only !== false;
+            }
+        } catch (e) {
+            console.error('Failed to parse settings:', e);
+        }
+    } else {
+        console.warn('davisLoadSettings function not available');
+    }
+}
+
+/**
+ * Save settings from popup to file
+ */
+function saveSettings() {
+    var serverUrlInput = document.getElementById('settings-server-url');
+    var apiKeyInput = document.getElementById('settings-api-key');
+    var stableOnlyCheckbox = document.getElementById('settings-stable-only');
+
+    var serverUrl = serverUrlInput ? serverUrlInput.value.trim() : '';
+    var apiKey = apiKeyInput ? apiKeyInput.value.trim() : '';
+    var stableOnly = stableOnlyCheckbox ? stableOnlyCheckbox.checked : true;
+
+    // Validate server URL
+    if (serverUrl && !serverUrl.match(/^https?:\/\//)) {
+        alert('서버 주소는 http:// 또는 https://로 시작해야 합니다.');
+        serverUrlInput.focus();
+        return;
+    }
+
+    // Build settings object
+    var settings = {};
+    if (serverUrl) {
+        // Ensure URL ends with /api/ (IE11 호환: endsWith() 대신 slice() 사용)
+        if (serverUrl.slice(-1) !== '/') {
+            serverUrl += '/';
+        }
+        if (serverUrl.slice(-4) !== 'api/') {
+            serverUrl += 'api/';
+        }
+        settings.admin_api_url = serverUrl;
+    }
+    if (apiKey) {
+        settings.openrouter_api_key = apiKey;
+    }
+    settings.stable_only = stableOnly;
+
+    // Java BrowserFunction 호출하여 settings.json 저장
+    if (typeof davisSaveSettings === 'function') {
+        var result = davisSaveSettings(JSON.stringify(settings));
+        if (result === 'success') {
+            closeSettingsPopup();
+            console.info('Settings saved successfully');
+        } else {
+            alert('설정 저장 실패: ' + result);
+        }
+    } else {
+        console.warn('davisSaveSettings function not available');
+        alert('설정 저장 기능을 사용할 수 없습니다.');
+    }
+}
+
+/**
+ * Fetch version info from Runtime API
+ */
+function fetchVersionInfo() {
+    var content = document.getElementById('versionContent');
+    if (!content) return;
+
+    // Check if Runtime is not in a state where we can fetch version info
+    var status = currentRuntimeInfo.status;
+    if (status !== 'RUNNING' && status !== 'DEGRADED') {
+        console.info('[Version] Runtime not running (status: ' + status + '), showing status only');
+        renderVersionInfoWithoutApi();
+        return;
+    }
+
+    // Show loading state
+    content.innerHTML = '<div class="version-loading">' +
+        '<span class="loading-spinner"></span>' +
+        '<span>정보 로딩 중...</span>' +
+        '</div>';
+
+    // Get runtime URL from Eclipse
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+            console.info('[Version] getRuntimeUrl returned: ' + runtimeUrl);
+        } else {
+            console.warn('[Version] getRuntimeUrl function not available');
+        }
+    } catch (e) {
+        console.error('[Version] Failed to get runtime URL:', e);
+    }
+
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+        console.info('[Version] Using fallback URL: ' + runtimeUrl);
+    }
+
+    // Check cache for version info
+    var now = Date.now();
+    if (cachedVersionInfo && (now - lastVersionFetchTime) < VERSION_CACHE_TTL) {
+        console.info('[Version] Using cached version info');
+        renderVersionInfo(cachedVersionInfo);
+        // Still fetch update check info even when using cache
+        fetchUpdateCheckInfo(runtimeUrl);
+        return;
+    }
+
+    // Fetch version info
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', runtimeUrl + '/info', true);
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    cachedVersionInfo = data;
+                    lastVersionFetchTime = Date.now();
+                    renderVersionInfo(data);
+
+                    // Also fetch update check info
+                    fetchUpdateCheckInfo(runtimeUrl);
+                } catch (e) {
+                    showVersionError('응답 파싱 실패: ' + e.message);
+                }
+            } else {
+                showVersionError('서버 응답 오류 (HTTP ' + xhr.status + ')');
+            }
+        }
+    };
+
+    xhr.onerror = function() {
+        // Check current status - might have changed during request
+        if (currentRuntimeInfo.status !== 'RUNNING' && currentRuntimeInfo.status !== 'DEGRADED') {
+            renderVersionInfoWithoutApi();
+        } else {
+            showVersionError('네트워크 오류가 발생했습니다');
+        }
+    };
+
+    xhr.ontimeout = function() {
+        showVersionError('요청 시간이 초과되었습니다');
+    };
+
+    xhr.send();
+}
+
+/**
+ * Fetch update check info from Runtime API
+ */
+function fetchUpdateCheckInfo(runtimeUrl) {
+    // Eclipse Preferences에서 stable_only 값 가져오기
+    var stableOnly = true;
+    if (typeof davisGetRuntimePreferences === 'function') {
+        try {
+            var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
+            stableOnly = prefs.stable_only !== false;
+        } catch (e) {
+            console.warn('Failed to load stable_only setting from preferences:', e);
+        }
+    }
+
+    var xhr = new XMLHttpRequest();
+    var url = runtimeUrl + '/updates/check?stable_only=' + stableOnly;
+    xhr.open('GET', url, true);
+    xhr.timeout = 15000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    renderUpdateSection(data);
+
+                    // Show update banner if update available
+                    if (data.update_available && !updateBannerDismissed) {
+                        pendingUpdate = data;
+                        showUpdateBanner(data);
+                    }
+                } catch (e) {
+                    console.error('Failed to parse update check response:', e);
+                }
+            }
+        }
+    };
+
+    xhr.send();
+}
+
+/**
+ * Render version info in the popup
+ */
+function renderVersionInfo(data) {
+    var content = document.getElementById('versionContent');
+    if (!content) return;
+
+    var html = '';
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var rowStyle = 'display: table; width: 100%; padding: 6px 0;';
+    var labelStyle = 'display: table-cell; font-size: 12px; color: #a0aec0; width: 40%;';
+    var valueStyle = 'display: table-cell; font-size: 12px; color: #e2e8f0; font-weight: 500; text-align: right;';
+    var versionValueStyle = valueStyle + ' font-family: monospace; font-size: 13px; color: #68d391;';
+
+    // Runtime status section
+    html += '<div class="version-info-section" style="' + sectionStyle + '">';
+    html += '<div class="version-section-title" style="' + titleStyle + '">Runtime 상태</div>';
+    html += '<div class="version-row" style="' + rowStyle + '">';
+    html += '<span class="version-label" style="' + labelStyle + '">상태</span>';
+    html += '<span class="version-value" style="' + valueStyle + '">' + getRuntimeStatusLabel(currentRuntimeInfo.status) + '</span>';
+    html += '</div>';
+
+    if (currentRuntimeInfo.provider) {
+        html += '<div class="version-row" style="' + rowStyle + '">';
+        html += '<span class="version-label" style="' + labelStyle + '">LLM Provider</span>';
+        html += '<span class="version-value" style="' + valueStyle + '">' + escapeHtml(currentRuntimeInfo.provider) + '</span>';
+        html += '</div>';
+    }
+
+    if (currentRuntimeInfo.model) {
+        html += '<div class="version-row" style="' + rowStyle + '">';
+        html += '<span class="version-label" style="' + labelStyle + '">LLM Model</span>';
+        html += '<span class="version-value" style="' + valueStyle + '">' + escapeHtml(currentRuntimeInfo.model) + '</span>';
+        html += '</div>';
+    }
+
+    if (currentRuntimeInfo.error && (currentRuntimeInfo.status === 'ERROR' || currentRuntimeInfo.status === 'DEGRADED')) {
+        html += '<div class="version-row" style="' + rowStyle + '">';
+        html += '<span class="version-label" style="' + labelStyle + '">오류</span>';
+        html += '<span class="version-value" style="' + valueStyle + ' color: #f56565;">' + escapeHtml(currentRuntimeInfo.error) + '</span>';
+        html += '</div>';
+    }
+
+    // Settings button
+    html += '<div class="version-row" style="margin-top: 10px;">';
+    html += '<button class="version-settings-btn" onclick="openSettingsFromVersionPopup()" style="padding: 6px 12px; font-size: 12px; background: rgba(99, 102, 241, 0.2); border: 1px solid rgba(99, 102, 241, 0.4); border-radius: 4px; color: #a5b4fc; cursor: pointer; width: 100%;">⚙ Runtime 설정</button>';
+    html += '</div>';
+    html += '</div>';
+
+    // Current version section
+    html += '<div class="version-info-section" style="' + sectionStyle + '">';
+    html += '<div class="version-section-title" style="' + titleStyle + '">Runtime 버전</div>';
+    html += '<div class="version-row" style="' + rowStyle + '">';
+    html += '<span class="version-label" style="' + labelStyle + '">버전</span>';
+    html += '<span class="version-value version-number" style="' + versionValueStyle + '">' + escapeHtml(data.version || 'Unknown') + '</span>';
+    html += '</div>';
+
+    // Parse build date from version string (e.g., 2.1.0.202601210942 -> 2026-01-21 09:42)
+    var buildDate = parseBuildDateFromVersion(data.version);
+    if (buildDate) {
+        html += '<div class="version-row" style="' + rowStyle + '">';
+        html += '<span class="version-label" style="' + labelStyle + '">빌드 날짜</span>';
+        html += '<span class="version-value" style="' + valueStyle + '">' + buildDate + '</span>';
+        html += '</div>';
+    }
+    html += '</div>';
+
+    // Update section placeholder (will be filled by fetchUpdateCheckInfo)
+    html += '<div id="updateSection"></div>';
+
+    // Auto-update toggle (for manual installations)
+    if (data.installation_type === 'manual' && data.update && data.update.enabled) {
+        html += '<div class="auto-update-toggle">';
+        html += '<span class="auto-update-label">자동 업데이트 활성화</span>';
+        html += '<div class="toggle-switch" onclick="toggleAutoUpdate(this)" data-enabled="false"></div>';
+        html += '</div>';
+    }
+
+    content.innerHTML = html;
+}
+
+/**
+ * Render update section in version popup
+ */
+function renderUpdateSection(data) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var rowStyle = 'display: table; width: 100%; padding: 6px 0;';
+    var labelStyle = 'display: table-cell; font-size: 12px; color: #a0aec0; width: 40%;';
+    var valueStyle = 'display: table-cell; font-size: 12px; color: #e2e8f0; font-weight: 500; text-align: right;';
+
+    if (!data.update_available) {
+        container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+            '<div class="version-section-title" style="' + titleStyle + '">업데이트 상태</div>' +
+            '<div class="version-row" style="' + rowStyle + '">' +
+            '<span class="version-label" style="' + labelStyle + '">상태</span>' +
+            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">최신 버전입니다</span>' +
+            '</div>' +
+            '</div>';
+        return;
+    }
+
+    var latest = data.latest || {};
+    var isCritical = latest.is_critical || false;
+    var bgColor = isCritical ? 'rgba(245, 101, 101, 0.1)' : 'rgba(251, 191, 36, 0.1)';
+    var borderColor = isCritical ? 'rgba(245, 101, 101, 0.3)' : 'rgba(251, 191, 36, 0.3)';
+    var titleColor = isCritical ? '#f56565' : '#fbbf24';
+
+    var html = '<div class="update-section" style="background: ' + bgColor + '; border: 1px solid ' + borderColor + '; border-radius: 8px; padding: 12px; margin-top: 12px;">';
+    html += '<div class="update-section-header" style="margin-bottom: 8px;">';
+    html += '<span class="update-section-icon" style="font-size: 16px; margin-right: 8px;">' + (isCritical ? '⚠️' : '🆕') + '</span>';
+    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
+    html += '</div>';
+
+    html += '<div class="update-section-version" style="font-size: 12px; color: #e2e8f0; margin-bottom: 8px;">';
+    html += '<strong>' + escapeHtml(latest.version || 'Unknown') + '</strong>';
+    if (latest.release_date) {
+        html += ' <span style="color: #718096;">(' + formatDate(latest.release_date) + ')</span>';
+    }
+    html += '</div>';
+
+    if (latest.release_notes) {
+        html += '<div class="update-section-notes" style="font-size: 11px; color: #a0aec0; line-height: 1.5; max-height: 60px; overflow-y: auto; margin-bottom: 10px;">' + escapeHtml(latest.release_notes) + '</div>';
+    }
+
+    html += '<div class="update-actions" style="margin-top: 10px;">';
+    html += '<button class="update-action-btn secondary" onclick="dismissUpdateBanner(true)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500; margin-right: 8px;">나중에</button>';
+    html += '<button class="update-action-btn primary" onclick="startDownload(event)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: none; background: #fbbf24; color: #1a202c; font-weight: 500;">다운로드</button>';
+    html += '</div>';
+    html += '</div>';
+
+    container.innerHTML = html;
+}
+
+/**
+ * Render version info without API call (when Runtime is not running)
+ */
+function renderVersionInfoWithoutApi() {
+    var content = document.getElementById('versionContent');
+    if (!content) return;
+
+    var html = '';
+
+    // Runtime status section
+    html += '<div class="version-info-section">';
+    html += '<div class="version-section-title">Runtime 상태</div>';
+    html += '<div class="version-row">';
+    html += '<span class="version-label">상태</span>';
+    html += '<span class="version-value">' + getRuntimeStatusLabel(currentRuntimeInfo.status) + '</span>';
+    html += '</div>';
+
+    if (currentRuntimeInfo.error) {
+        html += '<div class="version-row">';
+        html += '<span class="version-label">오류</span>';
+        html += '<span class="version-value" style="color: #f56565;">' + escapeHtml(currentRuntimeInfo.error) + '</span>';
+        html += '</div>';
+    }
+
+    // Settings button
+    html += '<div class="version-row" style="margin-top: 10px;">';
+    html += '<button class="version-settings-btn" onclick="openSettingsFromVersionPopup()">⚙ Runtime 설정</button>';
+    html += '</div>';
+    html += '</div>';
+
+    // Message based on status
+    html += '<div class="version-info-section">';
+    html += '<div class="version-section-title">Runtime 버전</div>';
+
+    var statusMessage = '';
+    switch (currentRuntimeInfo.status) {
+        case 'STARTING':
+            statusMessage = 'Runtime이 시작 중입니다. 잠시 후 다시 확인해주세요.';
+            break;
+        case 'RESTARTING':
+            statusMessage = 'Runtime이 리로드 중입니다. 잠시 후 다시 확인해주세요.';
+            break;
+        case 'STOPPING':
+            statusMessage = 'Runtime이 종료 중입니다.';
+            break;
+        case 'STOPPED':
+            statusMessage = 'Runtime이 중지된 상태입니다. 시작 후 확인할 수 있습니다.';
+            break;
+        case 'NOT_INSTALLED':
+            statusMessage = 'Runtime이 설치되지 않았습니다.';
+            break;
+        case 'ERROR':
+            statusMessage = 'Runtime에 오류가 발생했습니다.';
+            break;
+        default:
+            statusMessage = 'Runtime 상태를 확인할 수 없습니다.';
+    }
+
+    html += '<div class="version-row">';
+    html += '<span class="version-value" style="color: #a0aec0;">' + statusMessage + '</span>';
+    html += '</div>';
+
+    // Show cached version if available
+    if (cachedVersionInfo && cachedVersionInfo.version) {
+        html += '<div class="version-row" style="margin-top: 8px;">';
+        html += '<span class="version-label">마지막 확인 버전</span>';
+        html += '<span class="version-value version-number">' + escapeHtml(cachedVersionInfo.version) + '</span>';
+        html += '</div>';
+    }
+
+    html += '</div>';
+
+    content.innerHTML = html;
+}
+
+/**
+ * Show error in version popup
+ */
+function showVersionError(message) {
+    var content = document.getElementById('versionContent');
+    if (!content) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    content.innerHTML = '<div class="version-error" style="padding: 20px; text-align: center; color: #f56565;">' +
+        '<div class="version-error-icon" style="font-size: 32px; margin-bottom: 10px;">⚠️</div>' +
+        '<div class="version-error-message" style="font-size: 13px; margin-bottom: 15px;">' + escapeHtml(message) + '</div>' +
+        '<button class="version-retry-btn" onclick="fetchVersionInfo()" style="background: #4a5568; border: 1px solid #718096; border-radius: 6px; color: #e2e8f0; cursor: pointer; padding: 8px 16px; font-size: 12px;">다시 시도</button>' +
+        '</div>';
+}
+
+/**
+ * Show update banner at top of chat
+ */
+function showUpdateBanner(data) {
+    var banner = document.getElementById('updateBanner');
+    if (!banner) return;
+
+    var latest = data.latest || {};
+    var isCritical = latest.is_critical || false;
+
+    if (isCritical) {
+        banner.className = 'update-banner critical';
+        banner.style.background = 'rgba(245, 101, 101, 0.15)';
+        banner.style.borderColor = 'rgba(245, 101, 101, 0.3)';
+    } else {
+        banner.className = 'update-banner';
+        banner.style.background = 'rgba(251, 191, 36, 0.15)';
+        banner.style.borderColor = 'rgba(251, 191, 36, 0.3)';
+    }
+
+    // IE11 호환: position 스타일 명시적으로 설정
+    banner.style.position = 'fixed';
+    banner.style.top = '44px';
+    banner.style.left = '0';
+    banner.style.right = '0';
+    banner.style.zIndex = '999';
+
+    var textEl = banner.querySelector('.update-text');
+    if (textEl) {
+        textEl.textContent = '새 버전 ' + (latest.version || '') + ' 이(가) 있습니다!';
+        textEl.style.color = isCritical ? '#f56565' : '#fbbf24';
+    }
+
+    banner.style.display = 'block';
+
+    // Add notification badge to version button
+    addVersionNotificationBadge(isCritical);
+}
+
+/**
+ * Dismiss update banner and optionally close popup
+ */
+function dismissUpdateBanner(closePopup) {
+    var banner = document.getElementById('updateBanner');
+    if (banner) {
+        banner.style.display = 'none';
+    }
+    updateBannerDismissed = true;
+
+    // Remove notification badge
+    removeVersionNotificationBadge();
+
+    // Close popup if requested (when called from inside popup)
+    if (closePopup) {
+        closeVersionPopup();
+    }
+}
+
+/**
+ * Add notification badge to version button
+ */
+function addVersionNotificationBadge(isCritical) {
+    var btn = document.getElementById('version-btn');
+    if (!btn) return;
+
+    // Remove existing badge
+    var existing = btn.querySelector('.notification-badge');
+    if (existing) {
+        existing.parentNode.removeChild(existing);
+    }
+
+    var badge = document.createElement('span');
+    badge.className = 'notification-badge' + (isCritical ? ' critical' : '');
+    btn.appendChild(badge);
+}
+
+/**
+ * Remove notification badge from version button
+ */
+function removeVersionNotificationBadge() {
+    var btn = document.getElementById('version-btn');
+    if (!btn) return;
+
+    var badge = btn.querySelector('.notification-badge');
+    if (badge) {
+        badge.parentNode.removeChild(badge);
+    }
+}
+
+/**
+ * Toggle auto-update setting
+ */
+function toggleAutoUpdate(toggleEl) {
+    if (!toggleEl) return;
+
+    var isEnabled = toggleEl.getAttribute('data-enabled') === 'true';
+    var newState = !isEnabled;
+
+    // Get runtime URL
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    var endpoint = newState ? '/updates/enable-auto' : '/updates/disable-auto';
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', runtimeUrl + endpoint, true);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                toggleEl.setAttribute('data-enabled', newState ? 'true' : 'false');
+                if (newState) {
+                    toggleEl.classList.add('active');
+                } else {
+                    toggleEl.classList.remove('active');
+                }
+                // Invalidate cache
+                cachedVersionInfo = null;
+                console.info('Auto-update ' + (newState ? 'enabled' : 'disabled'));
+            } else {
+                console.error('Failed to toggle auto-update:', xhr.status);
+                alert('자동 업데이트 설정 변경에 실패했습니다.');
+            }
+        }
+    };
+
+    xhr.send();
+}
+
+/**
+ * Open update page (delegate to Eclipse)
+ */
+function openUpdatePage() {
+    try {
+        if (typeof davisOpenUpdatePage === 'function') {
+            davisOpenUpdatePage();
+        } else {
+            console.warn('davisOpenUpdatePage not available');
+            // Fallback: just close popup
+            closeVersionPopup();
+        }
+    } catch (e) {
+        console.error('Failed to open update page:', e);
+    }
+}
+
+/**
+ * Handle WebSocket system message for updates
+ * Called from Eclipse when update notification received
+ */
+function handleUpdateNotification(data) {
+    if (data && data.subtype === 'update_available') {
+        var updateData = data.data || {};
+        pendingUpdate = {
+            update_available: true,
+            latest: {
+                version: updateData.latest_version,
+                release_date: updateData.release_date,
+                release_notes: updateData.release_notes,
+                is_critical: updateData.is_critical
+            }
+        };
+
+        if (!updateBannerDismissed) {
+            showUpdateBanner(pendingUpdate);
+        }
+
+        // Invalidate cache
+        cachedVersionInfo = null;
+    }
+}
+
+// Helper functions
+function escapeHtml(text) {
+    if (!text) return '';
+    var div = document.createElement('div');
+    div.appendChild(document.createTextNode(text));
+    return div.innerHTML;
+}
+
+function formatDate(dateStr) {
+    if (!dateStr) return '';
+    try {
+        var date = new Date(dateStr);
+        var year = date.getFullYear();
+        var month = ('0' + (date.getMonth() + 1)).slice(-2);
+        var day = ('0' + date.getDate()).slice(-2);
+        return year + '-' + month + '-' + day;
+    } catch (e) {
+        return dateStr;
+    }
+}
+
+/**
+ * Parse build date from version string and convert UTC to KST
+ * Version format: X.Y.Z.YYYYMMDDHHMM (e.g., 2.1.0.202601210942)
+ * Timestamp is in UTC, returns KST formatted date string (e.g., 2026-01-21 18:42)
+ */
+function parseBuildDateFromVersion(version) {
+    if (!version) return '';
+    // Extract timestamp from version (last part after the last dot)
+    var parts = version.split('.');
+    if (parts.length < 4) return '';
+
+    var timestamp = parts[parts.length - 1];
+    // Timestamp format: YYYYMMDDHHMM (12 digits)
+    if (timestamp.length !== 12) return '';
+
+    var year = parseInt(timestamp.substring(0, 4), 10);
+    var month = parseInt(timestamp.substring(4, 6), 10) - 1; // JS months are 0-indexed
+    var day = parseInt(timestamp.substring(6, 8), 10);
+    var hour = parseInt(timestamp.substring(8, 10), 10);
+    var minute = parseInt(timestamp.substring(10, 12), 10);
+
+    // Create UTC date and add 9 hours for KST
+    var utcDate = new Date(Date.UTC(year, month, day, hour, minute));
+    var kstDate = new Date(utcDate.getTime() + (9 * 60 * 60 * 1000));
+
+    var kstYear = kstDate.getUTCFullYear();
+    var kstMonth = ('0' + (kstDate.getUTCMonth() + 1)).slice(-2);
+    var kstDay = ('0' + kstDate.getUTCDate()).slice(-2);
+    var kstHour = ('0' + kstDate.getUTCHours()).slice(-2);
+    var kstMinute = ('0' + kstDate.getUTCMinutes()).slice(-2);
+
+    return kstYear + '-' + kstMonth + '-' + kstDay + ' ' + kstHour + ':' + kstMinute;
+}
+
+function getInstallationTypeLabel(type) {
+    var labels = {
+        'auto': '자동 업데이트',
+        'manual': '수동 설치',
+        'unknown': '알 수 없음'
+    };
+    return labels[type] || type || '알 수 없음';
+}
+
+function getRuntimeStatusLabel(status) {
+    var labels = {
+        'RUNNING': '● 연결됨',
+        'STOPPED': '○ 중지됨',
+        'STARTING': '◐ 시작 중...',
+        'STOPPING': '◑ 종료 중...',
+        'RESTARTING': '↻ 리로드 중...',
+        'DEGRADED': '⚠ LLM 설정 필요',
+        'INCOMPATIBLE': '⬆ 업데이트 필요',
+        'ERROR': '✕ 오류',
+        'UNKNOWN': '? 확인 중...',
+        'NOT_INSTALLED': '○ 미설치'
+    };
+    return labels[status] || status || '알 수 없음';
+}
+
+function getUpdateModeLabel(mode) {
+    var labels = {
+        'auto': '자동',
+        'manual': '수동',
+        'disabled': '비활성화'
+    };
+    return labels[mode] || mode || '알 수 없음';
+}
+
+// Initialize version overlay click handler and auto-update check
+document.addEventListener('DOMContentLoaded', function() {
+    var versionOverlay = document.getElementById('versionOverlay');
+    if (versionOverlay) {
+        versionOverlay.addEventListener('click', function(e) {
+            var target = e.target || e.srcElement;
+            var versionPopup = document.querySelector('.version-popup');
+            if (versionPopup && !versionPopup.contains(target)) {
+                closeVersionPopup();
+            }
+        });
+    }
+
+    // Auto-check for updates after page load (with delay)
+    // Check Eclipse Preferences first to see if auto update check is enabled
+    setTimeout(function() {
+        var autoUpdateEnabled = true;
+        if (typeof davisGetRuntimePreferences === 'function') {
+            try {
+                var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
+                autoUpdateEnabled = prefs.auto_update_check !== false;
+                console.info('[Version] Auto update check setting: ' + autoUpdateEnabled);
+            } catch (e) {
+                console.warn('[Version] Failed to get runtime preferences:', e);
+            }
+        }
+
+        if (autoUpdateEnabled) {
+            checkForUpdatesInBackground();
+        } else {
+            console.info('[Version] Auto update check is disabled in preferences, skipping');
+        }
+    }, 3000); // 3초 후 설정 확인 및 백그라운드 업데이트 체크
+});
+
+/**
+ * Check for updates in background (without opening popup)
+ * Shows banner if update is available
+ */
+function checkForUpdatesInBackground() {
+    console.info('[Version] Background update check started');
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Version] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    // Get stable_only setting from Eclipse Preferences
+    var stableOnly = true;
+    if (typeof davisGetRuntimePreferences === 'function') {
+        try {
+            var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
+            stableOnly = prefs.stable_only !== false;
+            console.info('[Version] stable_only setting: ' + stableOnly);
+        } catch (e) {
+            console.warn('[Version] Failed to get stable_only setting:', e);
+        }
+    }
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', runtimeUrl + '/updates/check?stable_only=' + stableOnly, true);
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4 && xhr.status === 200) {
+            try {
+                var data = JSON.parse(xhr.responseText);
+                console.info('[Version] Background check result: update_available=' + data.update_available);
+
+                if (data.update_available && !updateBannerDismissed) {
+                    pendingUpdate = data;
+                    showUpdateBanner(data);
+                }
+            } catch (e) {
+                console.error('[Version] Background check parse error:', e);
+            }
+        }
+    };
+
+    xhr.onerror = function() {
+        console.warn('[Version] Background check failed (network error)');
+    };
+
+    xhr.send();
+}
+
+// =============================================================================
+// Download Progress Functions
+// =============================================================================
+
+var downloadInProgress = false;
+var currentDownloadVersion = null;
+
+/**
+ * Start downloading the update
+ * IDE 주도 업데이트 아키텍처: Java UpdateManager를 통해 다운로드/설치 수행
+ */
+function startDownload(event) {
+    // 이벤트 버블링 방지 (IE 호환)
+    var e = event || window.event;
+    if (e && e.stopPropagation) {
+        e.stopPropagation();
+    }
+
+    console.info('[Download] startDownload() called - delegating to Java UpdateManager');
+
+    // IDE 주도 업데이트: Java의 UpdateManager를 통해 다운로드/설치 수행
+    if (typeof davisStartUpdate === 'function') {
+        console.info('[Download] Calling davisStartUpdate()');
+        davisStartUpdate();
+        // 배너 닫기
+        closeVersionPopup();
+    } else {
+        console.warn('[Download] davisStartUpdate not available, fallback to preferences');
+        openUpdatePage();
+    }
+}
+
+/**
+ * Cancel the download
+ */
+function cancelDownload() {
+    if (!downloadInProgress) {
+        console.warn('[Download] No download in progress');
+        return;
+    }
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Download] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    console.info('[Download] Cancelling download...');
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', runtimeUrl + '/updates/cancel', true);
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4 && xhr.status === 200) {
+            console.info('[Download] Download cancel requested');
+        }
+    };
+
+    xhr.send();
+}
+
+/**
+ * Handle download progress WebSocket message
+ * Called from Eclipse when download_progress received
+ */
+function handleDownloadProgress(data) {
+    if (!data || !data.data) return;
+
+    var progress = data.data;
+    console.info('[Download] Progress: ' + progress.status + ' ' + progress.progress_percent + '%');
+
+    // Update UI based on status
+    switch (progress.status) {
+        case 'downloading':
+            downloadInProgress = true;
+            updateDownloadProgressUI(progress);
+            break;
+        case 'verifying':
+            updateDownloadStatusText('체크섬 검증 중...');
+            break;
+        case 'completed':
+            downloadInProgress = false;
+            showDownloadComplete(progress);
+            break;
+        case 'failed':
+            downloadInProgress = false;
+            showDownloadError(progress.error || '다운로드 실패');
+            break;
+        case 'cancelled':
+            downloadInProgress = false;
+            hideDownloadProgressUI();
+            break;
+    }
+}
+
+var downloadStatusPollInterval = null;
+
+/**
+ * Show download progress UI in update section
+ */
+function showDownloadProgressUI(version) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">다운로드 중</div>' +
+        '<div class="download-progress-container" style="padding: 16px 0;">' +
+        '<div class="download-version" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 12px;">버전 ' + (version || '') + '</div>' +
+        '<div class="download-progress-bar-wrapper" style="width: 100%; height: 8px; background: #2d3748; border-radius: 4px; overflow: hidden; margin-bottom: 8px;">' +
+        '<div class="download-progress-bar" id="downloadProgressBar" style="width: 0%; height: 100%; background: #3182ce; border-radius: 4px;"></div>' +
+        '</div>' +
+        '<div class="download-progress-info" style="font-size: 12px; color: #a0aec0;">' +
+        '<span id="downloadProgressText" style="font-weight: 500; color: #63b3ed;">0%</span>' +
+        '<span id="downloadSpeedText" style="color: #718096; margin-left: 10px;"></span>' +
+        '</div>' +
+        '<div class="download-eta" id="downloadEta" style="font-size: 11px; color: #718096; margin-top: 4px; text-align: right;"></div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px;">' +
+        '<button class="version-btn secondary" onclick="cancelDownload()" style="' + btnSecondaryStyle + '">취소</button>' +
+        '</div>' +
+        '</div>';
+
+    // Start polling for download status
+    startDownloadStatusPolling();
+}
+
+/**
+ * Poll download status from server
+ */
+function startDownloadStatusPolling() {
+    if (downloadStatusPollInterval) {
+        clearInterval(downloadStatusPollInterval);
+    }
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {}
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    // Poll every 500ms
+    downloadStatusPollInterval = setInterval(function() {
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', runtimeUrl + '/updates/status', true);
+        xhr.timeout = 5000;
+
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === 4 && xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    handleDownloadStatusPoll(data);
+                } catch (e) {
+                    console.error('[Download] Poll parse error:', e);
+                }
+            }
+        };
+
+        xhr.send();
+    }, 500);
+
+    console.info('[Download] Status polling started');
+}
+
+/**
+ * Handle polled download status
+ */
+function handleDownloadStatusPoll(data) {
+    if (!data) return;
+
+    switch (data.status) {
+        case 'downloading':
+            updateDownloadProgressUI(data);
+            break;
+        case 'completed':
+            stopDownloadStatusPolling();
+            downloadInProgress = false;
+            showDownloadComplete(data);
+            break;
+        case 'failed':
+            stopDownloadStatusPolling();
+            downloadInProgress = false;
+            showDownloadError(data.error || '다운로드 실패');
+            break;
+        case 'idle':
+            // Still waiting to start
+            break;
+    }
+}
+
+/**
+ * Stop polling download status
+ */
+function stopDownloadStatusPolling() {
+    if (downloadStatusPollInterval) {
+        clearInterval(downloadStatusPollInterval);
+        downloadStatusPollInterval = null;
+        console.info('[Download] Status polling stopped');
+    }
+}
+
+/**
+ * Update download progress UI
+ */
+function updateDownloadProgressUI(progress) {
+    var progressBar = document.getElementById('downloadProgressBar');
+    var progressText = document.getElementById('downloadProgressText');
+    var speedText = document.getElementById('downloadSpeedText');
+    var etaText = document.getElementById('downloadEta');
+
+    if (progressBar) {
+        progressBar.style.width = progress.progress_percent + '%';
+    }
+
+    if (progressText) {
+        progressText.textContent = Math.round(progress.progress_percent) + '%';
+    }
+
+    if (speedText && progress.download_speed_bps > 0) {
+        speedText.textContent = formatSpeed(progress.download_speed_bps);
+    }
+
+    if (etaText && progress.eta_seconds !== null && progress.eta_seconds !== undefined) {
+        etaText.textContent = '남은 시간: ' + formatEta(progress.eta_seconds);
+    }
+}
+
+/**
+ * Update download status text
+ */
+function updateDownloadStatusText(text) {
+    var progressText = document.getElementById('downloadProgressText');
+    if (progressText) {
+        progressText.textContent = text;
+    }
+}
+
+/**
+ * Show download complete UI with install button
+ */
+function showDownloadComplete(progress) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    currentDownloadVersion = progress.version;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500; margin-right: 8px;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">다운로드 완료</div>' +
+        '<div class="download-complete-container" style="text-align: center; padding: 16px 12px;">' +
+        '<div class="download-complete-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #48bb78; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✓</div>' +
+        '<div class="download-complete-text" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 8px;">버전 ' + (progress.version || '') + ' 다운로드 완료</div>' +
+        '<div class="download-complete-hint" style="font-size: 12px; color: #718096;">설치 버튼을 클릭하여 업데이트를 적용하세요.</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">나중에</button>' +
+        '<button class="version-btn primary" onclick="startInstall(event)" style="' + btnPrimaryStyle + '">설치</button>' +
+        '</div>' +
+        '</div>';
+
+    // Hide update banner
+    dismissUpdateBanner(false);
+}
+
+/**
+ * Show download error
+ */
+function showDownloadError(message) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500; margin-right: 8px;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">다운로드 오류</div>' +
+        '<div class="download-error-container" style="text-align: center; padding: 24px 16px;">' +
+        '<div class="download-error-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #f56565; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✕</div>' +
+        '<div class="download-error-text" style="font-size: 14px; color: #fc8181; margin-bottom: 8px;">' + escapeHtml(message) + '</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn primary" onclick="startDownload(event)" style="' + btnPrimaryStyle + '">다시 시도</button>' +
+        '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">닫기</button>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Hide download progress UI
+ */
+function hideDownloadProgressUI() {
+    // Re-render update section with original state
+    if (pendingUpdate) {
+        renderUpdateSection(pendingUpdate);
+    }
+}
+
+/**
+ * Format download speed
+ */
+function formatSpeed(bytesPerSecond) {
+    if (bytesPerSecond < 1024) {
+        return bytesPerSecond + ' B/s';
+    } else if (bytesPerSecond < 1024 * 1024) {
+        return (bytesPerSecond / 1024).toFixed(1) + ' KB/s';
+    } else {
+        return (bytesPerSecond / (1024 * 1024)).toFixed(1) + ' MB/s';
+    }
+}
+
+/**
+ * Format ETA in seconds to human readable format
+ */
+function formatEta(seconds) {
+    if (seconds < 60) {
+        return seconds + '초';
+    } else if (seconds < 3600) {
+        var mins = Math.floor(seconds / 60);
+        var secs = seconds % 60;
+        return mins + '분 ' + secs + '초';
+    } else {
+        var hours = Math.floor(seconds / 3600);
+        var mins = Math.floor((seconds % 3600) / 60);
+        return hours + '시간 ' + mins + '분';
+    }
+}
+
+/**
+ * Escape HTML characters
+ */
+function escapeHtml(text) {
+    var div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// =============================================================================
+// Install Functions
+// =============================================================================
+
+var installInProgress = false;
+
+/**
+ * Start installing the downloaded update
+ */
+function startInstall(event) {
+    // 이벤트 버블링 방지 (overlay 클릭 핸들러가 팝업을 닫는 것 방지)
+    var e = event || window.event;
+    if (e && e.stopPropagation) {
+        e.stopPropagation();
+    }
+
+    if (installInProgress) {
+        console.warn('[Install] Install already in progress');
+        return;
+    }
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Install] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    console.info('[Install] Starting installation...');
+    installInProgress = true;
+    showInstallProgressUI('설치 준비 중...');
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', runtimeUrl + '/updates/install', true);
+    xhr.timeout = 120000; // 2분 타임아웃
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    if (data.success) {
+                        console.info('[Install] Install completed: ' + data.version);
+                        showInstallComplete(data.version);
+                    } else {
+                        installInProgress = false;
+                        showInstallError(data.message || '설치 실패');
+                    }
+                } catch (e) {
+                    installInProgress = false;
+                    console.error('[Install] Parse error:', e);
+                    showInstallError('응답 파싱 오류');
+                }
+            } else if (xhr.status === 404) {
+                // 구버전 Runtime - 설치 API 미지원
+                installInProgress = false;
+                console.info('[Install] API not available (404), show manual install guide');
+                showManualInstallGuide();
+            } else {
+                installInProgress = false;
+                try {
+                    var error = JSON.parse(xhr.responseText);
+                    showInstallError(error.detail ? error.detail.message : '설치 실패');
+                } catch (e) {
+                    showInstallError('설치 실패: HTTP ' + xhr.status);
+                }
+            }
+        }
+    };
+
+    xhr.onerror = function() {
+        installInProgress = false;
+        showInstallError('네트워크 오류');
+    };
+
+    xhr.ontimeout = function() {
+        installInProgress = false;
+        showInstallError('설치 시간 초과');
+    };
+
+    xhr.send();
+}
+
+/**
+ * Handle install progress WebSocket message
+ */
+function handleInstallProgress(data) {
+    if (!data || !data.data) return;
+
+    var progress = data.data;
+    console.info('[Install] Progress: ' + progress.status + ' - ' + progress.message);
+
+    switch (progress.status) {
+        case 'preparing':
+        case 'backing_up':
+        case 'extracting':
+        case 'installing':
+        case 'updating_version':
+            installInProgress = true;
+            showInstallProgressUI(progress.message || progress.status);
+            break;
+        case 'restart_pending':
+            installInProgress = false;
+            showInstallComplete(progress.version);
+            break;
+        case 'completed':
+            installInProgress = false;
+            showInstallComplete(progress.version);
+            break;
+        case 'failed':
+            installInProgress = false;
+            showInstallError(progress.error || '설치 실패');
+            break;
+    }
+}
+
+/**
+ * Show install progress UI
+ */
+function showInstallProgressUI(message) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var spinnerStyle = 'width: 40px; height: 40px; margin: 0 auto 16px; border: 3px solid #2d3748; border-top-color: #63b3ed; border-radius: 50%; -webkit-animation: spin 1s linear infinite; animation: spin 1s linear infinite;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">설치 중</div>' +
+        '<div class="install-progress-container" style="text-align: center; padding: 32px 16px;">' +
+        '<div class="install-spinner" style="' + spinnerStyle + '"></div>' +
+        '<div class="install-message" style="font-size: 14px; color: #a0aec0;">' + escapeHtml(message) + '</div>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Show install complete UI with restart button
+ */
+function showInstallComplete(version) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500; margin-right: 8px;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">설치 완료</div>' +
+        '<div class="install-complete-container" style="text-align: center; padding: 24px 16px;">' +
+        '<div class="install-complete-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #48bb78; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✓</div>' +
+        '<div class="install-complete-text" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 8px;">버전 ' + (version || '') + ' 설치 완료</div>' +
+        '<div class="install-complete-hint" style="font-size: 12px; color: #718096;">리로드 후 업데이트가 적용됩니다.</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">나중에</button>' +
+        '<button class="version-btn primary" onclick="requestRestart(event)" style="' + btnPrimaryStyle + '">리로드</button>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Show install error
+ */
+function showInstallError(message) {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500; margin-right: 8px;';
+    var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">설치 오류</div>' +
+        '<div class="install-error-container" style="text-align: center; padding: 24px 16px;">' +
+        '<div class="install-error-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #f56565; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✕</div>' +
+        '<div class="install-error-text" style="font-size: 14px; color: #fc8181; margin-bottom: 8px;">' + escapeHtml(message) + '</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn primary" onclick="startInstall(event)" style="' + btnPrimaryStyle + '">다시 시도</button>' +
+        '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">닫기</button>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Show manual install guide (fallback for old Runtime versions)
+ */
+function showManualInstallGuide() {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">수동 설치 필요</div>' +
+        '<div class="manual-install-container" style="text-align: center; padding: 24px 16px;">' +
+        '<div class="manual-install-icon" style="font-size: 32px; margin-bottom: 12px;">ℹ️</div>' +
+        '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 Runtime 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
+        '<div class="manual-install-hint" style="font-size: 12px; color: #a0aec0; line-height: 1.6;">다운로드된 파일은 ~/.davis-code/downloads 폴더에 있습니다.<br>수동으로 압축을 해제하고 Runtime을 교체해주세요.</div>' +
+        '</div>' +
+        '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+        '<button class="version-btn primary" onclick="closeVersionPopup()" style="' + btnPrimaryStyle + '">확인</button>' +
+        '</div>' +
+        '</div>';
+}
+
+/**
+ * Request runtime restart
+ */
+function requestRestart(event) {
+    // 이벤트 버블링 방지 (IE 호환)
+    var e = event || window.event;
+    if (e && e.stopPropagation) {
+        e.stopPropagation();
+    }
+
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Restart] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    console.info('[Restart] Requesting restart...');
+    showRestartingUI();
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', runtimeUrl + '/updates/restart', true);
+    xhr.timeout = 10000;
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            if (xhr.status === 200) {
+                console.info('[Restart] Restart initiated');
+                // Runtime will restart, connection will be lost
+            } else {
+                console.error('[Restart] Restart failed: HTTP ' + xhr.status);
+                showInstallError('리로드 요청 실패');
+            }
+        }
+    };
+
+    xhr.onerror = function() {
+        // Connection lost is expected during restart
+        console.info('[Restart] Connection lost (expected during restart)');
+    };
+
+    xhr.send();
+}
+
+/**
+ * Show restarting UI
+ */
+function showRestartingUI() {
+    var container = document.getElementById('updateSection');
+    if (!container) return;
+
+    // IE11 호환: 인라인 스타일 사용
+    var sectionStyle = 'margin-bottom: 16px;';
+    var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+    var spinnerStyle = 'width: 40px; height: 40px; margin: 0 auto 16px; border: 3px solid #2d3748; border-top-color: #fbbf24; border-radius: 50%; -webkit-animation: spin 1s linear infinite; animation: spin 1s linear infinite;';
+
+    container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+        '<div class="version-section-title" style="' + titleStyle + '">리로드 중</div>' +
+        '<div class="restart-container" style="text-align: center; padding: 32px 16px;">' +
+        '<div class="restart-spinner" style="' + spinnerStyle + '"></div>' +
+        '<div class="restart-message" id="restartMessage" style="font-size: 14px; color: #fbbf24; margin-bottom: 8px;">Runtime을 리로드하고 있습니다...</div>' +
+        '<div class="restart-hint" id="restartHint" style="font-size: 12px; color: #718096;">잠시 후 자동으로 재연결됩니다.</div>' +
+        '</div>' +
+        '</div>';
+
+    // Start polling for server availability after a short delay
+    setTimeout(function() {
+        pollServerAndReconnect();
+    }, 2000);
+}
+
+/**
+ * Poll server health and automatically reconnect when available
+ */
+function pollServerAndReconnect() {
+    var runtimeUrl = '';
+    try {
+        if (typeof getRuntimeUrl === 'function') {
+            runtimeUrl = getRuntimeUrl();
+        }
+    } catch (e) {
+        console.error('[Reconnect] Failed to get runtime URL:', e);
+    }
+    if (!runtimeUrl) {
+        runtimeUrl = 'http://localhost:8000';
+    }
+
+    var maxAttempts = 30;
+    var attemptCount = 0;
+    var pollInterval = 1000;
+
+    function checkServer() {
+        attemptCount++;
+        console.info('[Reconnect] Checking server availability (attempt ' + attemptCount + '/' + maxAttempts + ')');
+
+        var hintEl = document.getElementById('restartHint');
+        if (hintEl) {
+            hintEl.textContent = '재연결 시도 중... (' + attemptCount + '/' + maxAttempts + ')';
+        }
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', runtimeUrl + '/health', true);
+        xhr.timeout = 3000;
+
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === 4) {
+                if (xhr.status === 200) {
+                    console.info('[Reconnect] Server is back online');
+                    onServerAvailable();
+                } else if (attemptCount < maxAttempts) {
+                    setTimeout(checkServer, pollInterval);
+                } else {
+                    onReconnectFailed();
+                }
+            }
+        };
+
+        xhr.onerror = function() {
+            if (attemptCount < maxAttempts) {
+                setTimeout(checkServer, pollInterval);
+            } else {
+                onReconnectFailed();
+            }
+        };
+
+        xhr.ontimeout = function() {
+            if (attemptCount < maxAttempts) {
+                setTimeout(checkServer, pollInterval);
+            } else {
+                onReconnectFailed();
+            }
+        };
+
+        xhr.send();
+    }
+
+    function onServerAvailable() {
+        var msgEl = document.getElementById('restartMessage');
+        var hintEl = document.getElementById('restartHint');
+        if (msgEl) msgEl.textContent = '서버가 다시 시작되었습니다!';
+        if (hintEl) hintEl.textContent = '재연결 중...';
+
+        // Close popup and call Java to reconnect
+        setTimeout(function() {
+            closeVersionPopup();
+            if (typeof davisRetryConnection === 'function') {
+                console.info('[Reconnect] Calling davisRetryConnection()');
+                davisRetryConnection();
+            }
+        }, 500);
+    }
+
+    function onReconnectFailed() {
+        console.error('[Reconnect] Server did not come back after ' + maxAttempts + ' attempts');
+        var container = document.getElementById('updateSection');
+        if (container) {
+            // IE11 호환: 인라인 스타일 사용
+            var sectionStyle = 'margin-bottom: 16px;';
+            var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+            var btnPrimaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: none; background: #3182ce; color: #ffffff; font-weight: 500; margin-right: 8px;';
+            var btnSecondaryStyle = 'padding: 10px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500;';
+
+            container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+                '<div class="version-section-title" style="' + titleStyle + '">재연결 실패</div>' +
+                '<div class="restart-container" style="text-align: center; padding: 32px 16px;">' +
+                '<div class="restart-message" style="font-size: 14px; color: #f56565; margin-bottom: 8px;">서버에 연결할 수 없습니다.</div>' +
+                '<div class="restart-hint" style="font-size: 12px; color: #718096;">수동으로 다시 연결하거나 채팅 뷰를 다시 열어주세요.</div>' +
+                '</div>' +
+                '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
+                '<button class="version-btn primary" onclick="retryReconnect()" style="' + btnPrimaryStyle + '">다시 시도</button>' +
+                '<button class="version-btn" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">닫기</button>' +
+                '</div>' +
+                '</div>';
+        }
+    }
+
+    // Start polling
+    checkServer();
+}
+
+/**
+ * Retry reconnection manually
+ */
+function retryReconnect() {
+    var container = document.getElementById('updateSection');
+    if (container) {
+        // IE11 호환: 인라인 스타일 사용
+        var sectionStyle = 'margin-bottom: 16px;';
+        var titleStyle = 'font-size: 11px; font-weight: 600; color: #718096; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #4a5568;';
+        var spinnerStyle = 'width: 40px; height: 40px; margin: 0 auto 16px; border: 3px solid #2d3748; border-top-color: #63b3ed; border-radius: 50%; -webkit-animation: spin 1s linear infinite; animation: spin 1s linear infinite;';
+
+        container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
+            '<div class="version-section-title" style="' + titleStyle + '">재연결 중</div>' +
+            '<div class="restart-container" style="text-align: center; padding: 32px 16px;">' +
+            '<div class="restart-spinner" style="' + spinnerStyle + '"></div>' +
+            '<div class="restart-message" id="restartMessage" style="font-size: 14px; color: #a0aec0; margin-bottom: 8px;">서버 연결을 확인하고 있습니다...</div>' +
+            '<div class="restart-hint" id="restartHint" style="font-size: 12px; color: #718096;">잠시만 기다려주세요.</div>' +
+            '</div>' +
+            '</div>';
+    }
+    pollServerAndReconnect();
+}

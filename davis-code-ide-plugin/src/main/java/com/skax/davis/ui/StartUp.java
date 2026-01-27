@@ -1,0 +1,94 @@
+package com.skax.davis.ui;
+
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.ui.IStartup;
+import org.eclipse.ui.IWorkbenchPage;
+import org.eclipse.ui.IWorkbenchWindow;
+import org.eclipse.ui.PartInitException;
+import org.eclipse.ui.PlatformUI;
+
+import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.update.UpdateScheduler;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.selection.ResourceSelectionManager;
+import com.skax.davis.util.PluginUniqueId;
+import com.skax.davis.util.ProjectChangeMonitor;
+
+public class StartUp implements IStartup {
+
+	private static final Logger logger = LoggerFactory.getLogger(StartUp.class);
+	private static final String CHAT_VIEW_ID = "com.skax.davis.ui.chat.view.ChatView";
+
+	public void earlyStartup() {
+
+		// 플러그인 고유 ID 초기화
+		try {
+			PluginUniqueId.getInstance();
+			logger.debug("✅ Plugin unique ID initialized successfully");
+		} catch (Exception e) {
+			logger.error("❌ Failed to initialize plugin unique ID: {}", e.getMessage(), e);
+		}
+
+		// 프로젝트 변경 모니터링 시작
+		try {
+			ProjectChangeMonitor.getInstance().startMonitoring();
+			logger.debug("✅ Project change monitoring started successfully");
+		} catch (Exception e) {
+			logger.error("❌ Failed to start project change monitoring: {}", e.getMessage(), e);
+		}
+
+		// ResourceSelectionManager 지연 시작 (workbench가 준비된 후)
+		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
+			try {
+				ResourceSelectionManager manager = ResourceSelectionManager.getInstance();
+				if (!manager.isStarted()) {
+					manager.start();
+					logger.debug("✅ ResourceSelectionManager started successfully from StartUp");
+				}
+			} catch (Exception e) {
+				logger.error("❌ Failed to start ResourceSelectionManager: {}", e.getMessage(), e);
+			}
+		});
+
+		// 채팅창만 열기 (Runtime은 수동 시작 또는 WebSocket 연결 실패 시 안내)
+		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
+			try {
+				openChatView();
+				logger.debug("✅ Chat view opened successfully");
+			} catch (Exception e) {
+				logger.error("❌ Failed to open chat view: {}", e.getMessage(), e);
+			}
+		});
+
+		// UpdateScheduler 시작 (주기적 업데이트 체크)
+		// preference store가 초기화된 후에 시작하도록 지연 실행
+		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
+			try {
+				UpdateScheduler.getInstance().start();
+				logger.debug("✅ UpdateScheduler started successfully");
+			} catch (Exception e) {
+				logger.error("❌ Failed to start UpdateScheduler: {}", e.getMessage(), e);
+			}
+		});
+
+		logger.debug("✅ DAVIS Code plugin startup completed (Runtime will start on-demand)");
+	}
+
+	/**
+	 * 채팅창 열기
+	 */
+	private void openChatView() throws PartInitException {
+		IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+		if (window != null) {
+			IWorkbenchPage page = window.getActivePage();
+			if (page != null) {
+				page.showView(CHAT_VIEW_ID);
+				logger.debug("Chat view shown");
+			}
+		}
+	}
+}

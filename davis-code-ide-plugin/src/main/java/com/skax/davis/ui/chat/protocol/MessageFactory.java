@@ -1,0 +1,444 @@
+package com.skax.davis.ui.chat.protocol;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.util.EditorInfoExtractor;
+import com.skax.davis.util.PluginUniqueId;
+
+/**
+ * Factory for WebSocket message serialization/deserialization
+ */
+public class MessageFactory {
+
+    private static final ObjectMapper objectMapper = new ObjectMapper();
+
+    /**
+     * Thread-safe thinking 상태 관리
+     * 각 WebSocket 연결은 보통 별도 스레드에서 처리되므로 ThreadLocal 사용
+     */
+    private static final ThreadLocal<Boolean> isThinkingMode = ThreadLocal.withInitial(() -> false);
+
+    /**
+     * Parse JSON string to WebSocketMessage
+     */
+    public static WebSocketMessage parse(String jsonString) {
+        try {
+            return objectMapper.readValue(jsonString, WebSocketMessage.class);
+        } catch (Exception e) {
+            throw new MessageParseException("Failed to parse WebSocket message: " + jsonString, e);
+        }
+    }
+
+    /**
+     * Serialize WebSocketMessage to JSON string
+     */
+    public static String serialize(WebSocketMessage message) {
+        try {
+            return objectMapper.writeValueAsString(message);
+        } catch (Exception e) {
+            throw new MessageSerializeException("Failed to serialize WebSocket message: " + message, e);
+        }
+    }
+
+
+    /**
+     * Convert new WebSocketMessage to legacy ChatResponse for backward compatibility
+     *
+     * @param message WebSocket message to convert
+     * @return ChatResponse or null if message should be filtered (e.g., thinking mode chunks)
+     */
+    public static ChatResponse toLegacyChatResponse(ChatWebSocketManager websocketManager, WebSocketMessage message) {
+        String messageType = message.getMessageType();
+        ChatResponse response = null;
+
+        switch (messageType) {
+            case "chat/chat_request":
+                // 사용자 request 메시지 history 복원용
+                response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
+                response.setChatId(message.getChatId());
+                break;
+            case "chat/stream_start":
+                response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
+                break;
+            case "chat/stream_end":
+                response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
+                break;
+            case "chat/stream_chunk":
+                response = convertStreamChunk(message);
+                break;
+            case "chat/error":
+            case "chat_history/error":
+            case "workspace/error":
+            case "system/error":
+            case "auth/error":
+                response = convertError(message);
+                break;
+            case "auth/auth_state":
+            case "auth/auth_request":
+                response = convertAuthResponse(message);
+                break;
+            case "system/connected":
+            case "system/disconnected":
+            	// do-nothing
+            	break;
+            case "workspace/workspace_sync":
+            case "workspace/workspace_state":
+           		response = convertWorkspaceState(message);
+            	break;
+            case "chat_history/chat_history_list":
+            case "chat_history/chat_history_add":
+            case "chat_history/chat_history_remove":
+           		response = convertHistoryData(message);
+            	break;
+            case "auth/ack":
+            case "workspace/ack":
+            case "chat/ack":
+            case "chat_history/ack":
+            case "system/update_available":
+            	// do-nothing - these are handled elsewhere or not displayed in chat
+            	break;
+            default:
+                // Handle system and workspace messages as info messages
+                if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {
+                    response = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE,
+                        String.format("[%s] %s", message.getAction(), message.getDataString("message")));
+                } else {
+                    response = new ChatResponse(ChatResponse.Type.ERROR, "Unknown message type: " + messageType);
+                }
+                break;
+        }
+
+        // Set replyTo and streamId information for all responses
+        if (response != null) {
+            if (message.getReplyTo() != null) {
+                response.setReplyTo(message.getReplyTo());
+            }
+            if (message.getStreamId() != null) {
+                response.setStreamId(message.getStreamId());
+            }
+        }
+
+        return response;
+    }
+
+    private static ChatResponse convertWorkspaceState(WebSocketMessage message) {
+        
+        if(ChatResponse.Type.WORKSPACE_STATE.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setState(message.getDataString("state"));
+            return response;
+        } else if(ChatResponse.Type.WORKSPACE_SYNC.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setState(message.getDataString("state"));
+            return response;
+        } else {
+            return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of workspace state");
+        }
+    }
+    
+    private static ChatResponse convertHistoryData(WebSocketMessage message) {
+
+        if(ChatResponse.Type.CHAT_HISTORY_LIST.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setData(message.getData());
+            return response;
+        } else if(ChatResponse.Type.CHAT_HISTORY_ADD.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setChatId(message.getDataString("chat_id"));
+            return response;
+        } else if(ChatResponse.Type.CHAT_HISTORY_REMOVE.equals(message.getAction())) {
+        	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+        	response.setChatId(message.getDataString("chat_id"));
+        	response.setState(message.getDataString("state"));
+            return response;
+        } else {
+            return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of history data");
+        }
+    }
+
+    /**
+     * Convert authentication response message to ChatResponse
+     */
+    private static ChatResponse convertAuthResponse(WebSocketMessage message) {
+        if(ChatResponse.Type.AUTH_STATE.equals(message.getAction()) ||
+           ChatResponse.Type.AUTH_REQUEST.equals(message.getAction())) {
+            ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+            response.setState(message.getDataString("state"));
+            response.setData(message.getData());
+            return response;
+        } else {
+            return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of auth response");
+        }
+    }
+
+
+    private static ChatResponse convertStreamChunk(WebSocketMessage message) {
+        String messageType = message.getDataString("messageType");
+
+        if ("text".equals(messageType)) {
+            String textMessage = message.getDataString("message");
+
+            // Think 태그 감지 - THINKING_START/END ChatResponse 생성 및 상태 관리
+            if (textMessage != null) {
+                if (textMessage.equals("<think>") || textMessage.equals("<thinking>")) {
+                    isThinkingMode.set(true);
+                    return new ChatResponse(ChatResponse.Type.THINKING_START, "");
+                } else if (textMessage.equals("</think>") || textMessage.equals("</thinking>")) {
+                    isThinkingMode.set(false);
+                    return new ChatResponse(ChatResponse.Type.THINKING_END, "");
+                }
+            }
+
+            // Thinking 모드 중이면 null 반환 (중간 chunk 필터링)
+            if (isThinkingMode.get()) {
+                return null;
+            }
+
+            // 구문 내에 <think>...</think>, <thinking>...</thinking>이 포함되어 있으면 제거 처리
+            if(textMessage.length() > 15 && textMessage.indexOf("<think") > -1) {
+            	// (?s)는 DOTALL 모드로 .이 개행 문자도 매칭하도록 함
+            	textMessage = textMessage.replaceAll("(?s)<think>.*?</think>", "");
+            	textMessage = textMessage.replaceAll("(?s)<thinking>.*?</thinking>", "");
+            	textMessage = textMessage.trim(); // 앞뒤 공백 제거
+            }
+            
+            return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
+
+        } else if ("tool_call".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, message.getDataString("message"));
+            response.setToolName(message.getDataString("toolName"));
+            response.setStatus("start");
+            response.setQuery(objectToString(message.getDataValue("toolArgs")));
+            response.setToolCallId(message.getDataString("toolCallId"));
+            return response;
+
+        } else if ("tool_result".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, message.getDataString("message"));
+            response.setToolName(message.getDataString("toolName"));
+            response.setStatus("end");
+            response.setResult(message.getDataValue("result"));
+            response.setToolCallId(message.getDataString("toolCallId"));
+            response.setSuccess(message.getDataValue("success"));
+            response.setError(message.getDataValue("error"));
+            return response;
+
+        } else if ("agent_task_start".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.AGENT_TASK_START, message.getDataString("message"));
+            response.setTaskId(message.getDataString("taskId"));
+            response.setAgentName(message.getDataString("agentName"));
+            response.setTaskDescription(message.getDataString("taskDescription"));
+            response.setTaskParams(message.getDataValue("taskParams"));
+            return response;
+
+        } else if ("agent_task_end".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.AGENT_TASK_END, message.getDataString("message"));
+            response.setTaskId(message.getDataString("taskId"));
+            response.setAgentName(message.getDataString("agentName"));
+            response.setTaskResult(message.getDataValue("result"));
+
+            // Safe type conversion for success
+            Object successObj = message.getDataValue("success");
+            if (successObj instanceof Boolean) {
+                response.setTaskSuccess((Boolean) successObj);
+            } else if (successObj != null) {
+                response.setTaskSuccess(Boolean.valueOf(successObj.toString()));
+            }
+
+            response.setTaskError(message.getDataString("error"));
+
+            // Safe type conversion for duration
+            Object durationObj = message.getDataValue("duration");
+            if (durationObj instanceof Double) {
+                response.setDuration((Double) durationObj);
+            } else if (durationObj instanceof Number) {
+                response.setDuration(((Number) durationObj).doubleValue());
+            }
+
+            return response;
+
+        } else if ("code_diff".equals(messageType)) {
+            ChatResponse response = new ChatResponse(ChatResponse.Type.CODE_DIFF, message.getDataString("message"));
+            response.setFilePath(message.getDataString("filePath"));
+            response.setModifiedCode(message.getDataString("modifiedCode"));
+            response.setOriginalCode(message.getDataString("originalCode"));
+            response.setDiff(message.getDataString("diff"));
+            return response;
+
+        } else {
+            return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
+        }
+    }
+
+
+    private static ChatResponse convertError(WebSocketMessage message) {
+        ChatResponse response = new ChatResponse(ChatResponse.Type.ERROR, message.getDataString("message"));
+
+        // Extract error code (e.g., UNAUTHORIZED, BAD_REQUEST)
+        String errorCode = message.getDataString("code");
+        if (errorCode != null && !errorCode.isEmpty()) {
+            response.setErrorCode(errorCode);
+        }
+
+        // Convert details to additionalErrorMessage
+        Object details = message.getDataValue("details");
+        if (details != null) {
+            response.setAdditionalErrorMessage(objectToString(details));
+        }
+
+        return response;
+    }
+
+    private static String objectToString(Object obj) {
+        if (obj == null) {
+            return "";
+        }
+        if (obj instanceof String) {
+            return (String) obj;
+        }
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception e) {
+            return obj.toString();
+        }
+    }
+
+    /**
+     * Create chat request message with editor info
+     */
+    public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo) {
+        return WebSocketMessage.createChatRequestWithEditorInfo(query, chatId, editorInfo);
+    }
+
+    /**
+     * Create workspace sync message
+     */
+    public static WebSocketMessage createWorkspaceSync(Map<String, Object> workspaceData) {
+        return WebSocketMessage.createWorkspaceSync(workspaceData);
+    }
+
+    /**
+     * Create stream cancel message
+     */
+    public static WebSocketMessage createStreamCancel(String streamId) {
+        return WebSocketMessage.builder()
+            .kind(MessageKind.CHAT)
+            .action(ChatAction.STREAM_CANCEL)
+            .reqId(PluginUniqueId.createReqId())
+            .streamId(streamId)
+            .build();
+    }
+    
+    /**
+     * Create UI action message
+     */
+    public static WebSocketMessage createUIAction(String action, Map<String, Object> data) {
+        return WebSocketMessage.builder()
+            .kind(MessageKind.UI)
+            .action(action)
+            .data(data)
+            .build();
+    }
+    
+    /**
+     * Create history list request message
+     */
+    public static WebSocketMessage createChatHistoryList() {
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_LIST)
+                .reqId(PluginUniqueId.createReqId())
+                .build();
+    }
+
+    /**
+     * Create history add request message
+     */
+    public static WebSocketMessage createChatHistoryAdd() {
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_ADD)
+                .reqId(PluginUniqueId.createReqId())
+                .build();
+    }
+    
+    
+    /**
+     * Create history remove request message
+     */
+    public static WebSocketMessage createChatHistoryRemove(String chatSessionId) {
+    	Map<String, Object> data = new HashMap<>() {{
+    		put("chat_id", chatSessionId);	
+    	}};
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_REMOVE)
+                .reqId(PluginUniqueId.createReqId())
+                .data(data)
+                .build();
+    }
+    
+    /**
+     * Create history load request message
+     */
+    public static WebSocketMessage createChatHistoryLoad(String chatSessionId) {
+    	Map<String, Object> data = new HashMap<>() {{
+    		put("chat_id", chatSessionId);
+    	}};
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_LOAD)
+                .reqId(PluginUniqueId.createReqId())
+                .data(data)
+                .build();
+    }
+
+    /**
+     * Create auth state check request message
+     */
+    public static WebSocketMessage createAuthState() {
+        return WebSocketMessage.builder()
+                .kind(MessageKind.AUTH)
+                .action(ChatAction.AUTH_STATE)
+                .reqId(PluginUniqueId.createReqId())
+                .build();
+    }
+
+    /**
+     * Create auth request message with API key
+     *
+     * @param licenseKey License key for authentication
+     * @return WebSocketMessage for auth request
+     */
+    public static WebSocketMessage createAuthRequest(String licenseKey) {
+        Map<String, Object> credentials = new HashMap<>();
+        credentials.put("licenseKey", licenseKey);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("type", "license_key");
+        data.put("credentials", credentials);
+
+        return WebSocketMessage.builder()
+                .kind(MessageKind.AUTH)
+                .action(ChatAction.AUTH_REQUEST)
+                .reqId(PluginUniqueId.createReqId())
+                .data(data)
+                .build();
+    }
+
+
+    // Exception classes
+    public static class MessageParseException extends RuntimeException {
+		public MessageParseException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    public static class MessageSerializeException extends RuntimeException {
+        public MessageSerializeException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}

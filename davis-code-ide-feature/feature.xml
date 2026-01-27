@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feature
+      id="com.skax.davis.feature"
+      label="DAVIS Code"
+      version="2.2.0.qualifier"
+      provider-name="SKAX"
+      plugin="com.skax.davis.ui"
+      image="feature.png">
+
+   <description url="http://www.example.com/description">
+      DAVIS Code - AI-powered coding assistant for Eclipse IDE.
+      Provides intelligent code completion, chat interface, and AI-assisted development tools.
+   </description>
+
+   <copyright url="http://www.example.com/copyright">
+      Copyright (c) 2024 SKAX. All rights reserved.
+   </copyright>
+
+   <license url="http://www.example.com/license">
+      This software is provided under the terms of the Eclipse Public License v2.0.
+   </license>
+
+   <plugin
+         id="com.skax.davis.ui"
+         version="0.0.0"/>
+
+</feature>

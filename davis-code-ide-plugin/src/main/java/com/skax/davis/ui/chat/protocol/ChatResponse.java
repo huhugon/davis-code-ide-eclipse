@@ -1,0 +1,342 @@
+package com.skax.davis.ui.chat.protocol;
+
+import java.util.Map;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+public class ChatResponse {
+
+    private String type;
+    private String message;
+
+    // Tool-related fields
+    @JsonProperty("tool_name")
+    private String tool_name;
+    private String status;
+    private String query;
+    private Object tool_result;
+    @JsonProperty("tool_call_id")
+    private String tool_call_id;
+    private Object tool_success;
+    private Object tool_error;
+
+    // Message routing fields
+    @JsonProperty("reply_to")
+    private String reply_to;
+    @JsonProperty("stream_id")
+    private String stream_id;
+
+    // error-related fields
+    private String errorCode;  // Error code (e.g., UNAUTHORIZED, BAD_REQUEST)
+    private String additionalErrorMessage;
+
+
+    // code_diff-related fields
+    @JsonProperty("filePath")
+    private String filePath;
+    @JsonProperty("modifiedCode")
+    private String modifiedCode;
+    @JsonProperty("originalCode")
+    private String originalCode;
+    @JsonProperty("diff")
+    private String diff;
+
+    // agent_task-related fields (formerly loading)
+    @JsonProperty("taskId")
+    private String taskId;
+    @JsonProperty("agentName")
+    private String agentName;
+    @JsonProperty("taskDescription")
+    private String taskDescription;
+    @JsonProperty("taskParams")
+    private Object taskParams;
+    @JsonProperty("result")
+    private Object task_result;
+    @JsonProperty("success")
+    private Boolean task_success;
+    @JsonProperty("error")
+    private String task_error;
+    @JsonProperty("duration")
+    private Double duration;
+
+    // workspace state / history state
+    @JsonProperty("state")
+    private String state;
+    
+	// chat history
+    @JsonProperty("chat_id")
+    private String chat_id;
+    
+    
+    // data object (wildcard)
+    @JsonProperty("data")
+    private  Map<String, Object> data;
+
+
+	// 기본 생성자 (Jackson 역직렬화용)
+	public ChatResponse() {
+	}
+
+	public ChatResponse(String type, String message) {
+        this.type = type;
+        this.message = message;
+    }
+    
+    public String getType() {
+        return type;
+    }
+    
+    public String getMessage() {
+        return message;
+    }
+    
+    public void setType(String type) {
+        this.type = type;
+    }
+    
+    public void setMessage(String message) {
+        this.message = message;
+    }
+
+    // Tool-related getters and setters
+    public String getToolName() {
+        return tool_name;
+    }
+
+    public void setToolName(String tool_name) {
+        this.tool_name = tool_name;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getQuery() {
+        return query;
+    }
+
+    public void setQuery(String query) {
+        this.query = query;
+    }
+
+    public Object getResult() {
+        return tool_result;
+    }
+
+    public void setResult(Object result) {
+        this.tool_result = result;
+    }
+
+    public String getToolCallId() {
+        return tool_call_id;
+    }
+
+    public void setToolCallId(String tool_call_id) {
+        this.tool_call_id = tool_call_id;
+    }
+
+    public Object getSuccess() {
+        return tool_success;
+    }
+
+    public void setSuccess(Object success) {
+        this.tool_success = success;
+    }
+
+    public Object getError() {
+        return tool_error;
+    }
+
+    public void setError(Object error) {
+        this.tool_error = error;
+    }
+
+    public String getReplyTo() {
+        return reply_to;
+    }
+
+    public void setReplyTo(String reply_to) {
+        this.reply_to = reply_to;
+    }
+
+	public String getErrorCode() {
+		return errorCode;
+	}
+
+	public void setErrorCode(String errorCode) {
+		this.errorCode = errorCode;
+	}
+
+	public String getAdditionalErrorMessage() {
+		return additionalErrorMessage;
+	}
+
+	public void setAdditionalErrorMessage(String additionalErrorMessage) {
+		this.additionalErrorMessage = additionalErrorMessage;
+	}
+	
+	// code_diff getters/setters
+	public String getFilePath() {
+		return filePath;
+	}
+
+	public void setFilePath(String filePath) {
+		this.filePath = filePath;
+	}
+
+	public String getModifiedCode() {
+		return modifiedCode;
+	}
+
+	public void setModifiedCode(String modifiedCode) {
+		this.modifiedCode = modifiedCode;
+	}
+
+	public String getOriginalCode() {
+		return originalCode;
+	}
+
+	public void setOriginalCode(String originalCode) {
+		this.originalCode = originalCode;
+	}
+
+	public String getDiff() {
+		return diff;
+	}
+
+	public void setDiff(String diff) {
+		this.diff = diff;
+	}
+
+	// agent_task getters/setters
+	public String getTaskId() {
+		return taskId;
+	}
+
+	public void setTaskId(String taskId) {
+		this.taskId = taskId;
+	}
+
+	public String getAgentName() {
+		return agentName;
+	}
+
+	public void setAgentName(String agentName) {
+		this.agentName = agentName;
+	}
+
+	public String getTaskDescription() {
+		return taskDescription;
+	}
+
+	public void setTaskDescription(String taskDescription) {
+		this.taskDescription = taskDescription;
+	}
+
+	public Object getTaskParams() {
+		return taskParams;
+	}
+
+	public void setTaskParams(Object taskParams) {
+		this.taskParams = taskParams;
+	}
+
+	public Boolean getTaskSuccess() {
+		return task_success;
+	}
+
+	public void setTaskSuccess(Boolean success) {
+		this.task_success = success;
+	}
+
+	public String getTaskError() {
+		return task_error;
+	}
+
+	public void setTaskError(String error) {
+		this.task_error = error;
+	}
+
+	public Double getDuration() {
+		return duration;
+	}
+
+	public void setDuration(Double duration) {
+		this.duration = duration;
+	}
+
+	public Object getTaskResult() {
+		return task_result;
+	}
+
+	public void setTaskResult(Object result) {
+		this.task_result = result;
+	}
+
+	public String getStreamId() {
+		return stream_id;
+	}
+
+	public void setStreamId(String stream_id) {
+		this.stream_id = stream_id;
+	}
+
+	public String getChatId() {
+		return chat_id;
+	}
+
+	public void setChatId(String chat_id) {
+		this.chat_id = chat_id;
+	}
+	
+    public String getState() {
+		return state;
+	}
+
+	public void setState(String state) {
+		this.state = state;
+	}
+	
+	public Map<String, Object> getData() {
+		return data;
+	}
+
+	public void setData(Map<String, Object> data) {
+		this.data = data;
+	}
+	
+	public static class Type {
+        public static final String CHAT_REQUEST = "chat_request";
+        public static final String CHAT_MESSAGE = "chat_message";
+        public static final String STREAM_START = "stream_start";
+        public static final String STREAM_END = "stream_end";
+        public static final String TOOL_CALL = "tool_call";
+        public static final String ERROR = "error";
+
+        public static final String CODE_DIFF = "code_diff";
+        public static final String AGENT_TASK_START = "agent_task_start";
+        public static final String AGENT_TASK_END = "agent_task_end";
+
+        // Think 상태 표시용
+        public static final String THINKING_START = "thinking_start";
+        public static final String THINKING_END = "thinking_end";
+        
+        // workspace state
+        public static final String WORKSPACE_STATE = "workspace_state";
+        public static final String WORKSPACE_SYNC = "workspace_sync";
+        
+        // chat history
+        public static final String CHAT_HISTORY_LIST = "chat_history_list";
+        public static final String CHAT_HISTORY_ADD = "chat_history_add";
+        public static final String CHAT_HISTORY_REMOVE = "chat_history_remove";
+
+        // authentication
+        public static final String AUTH_STATE = "auth_state";
+        public static final String AUTH_REQUEST = "auth_request";
+    }
+    
+}

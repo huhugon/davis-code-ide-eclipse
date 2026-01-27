@@ -1,0 +1,4132 @@
+package com.skax.davis.ui.chat.view;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.eclipse.core.filesystem.EFS;
+import org.eclipse.core.filesystem.IFileStore;
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IFolder;
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IWorkspaceRoot;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.jface.dialogs.MessageDialog;
+import org.eclipse.jface.resource.ImageDescriptor;
+import org.eclipse.jface.text.ITextSelection;
+import org.eclipse.jface.viewers.ISelection;
+import org.eclipse.jface.viewers.ISelectionChangedListener;
+import org.eclipse.jface.viewers.ISelectionProvider;
+import org.eclipse.jface.viewers.IStructuredSelection;
+import org.eclipse.jface.viewers.SelectionChangedEvent;
+import org.eclipse.jface.viewers.StructuredSelection;
+import org.eclipse.jface.window.Window;
+import org.eclipse.jface.wizard.WizardDialog;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.browser.Browser;
+import org.eclipse.swt.browser.LocationAdapter;
+import org.eclipse.swt.browser.LocationEvent;
+import org.eclipse.swt.browser.ProgressAdapter;
+import org.eclipse.swt.browser.ProgressEvent;
+import org.eclipse.swt.custom.SashForm;
+import org.eclipse.swt.dnd.Clipboard;
+import org.eclipse.swt.dnd.DND;
+import org.eclipse.swt.dnd.DropTarget;
+import org.eclipse.swt.dnd.DropTargetAdapter;
+import org.eclipse.swt.dnd.DropTargetEvent;
+import org.eclipse.swt.dnd.TextTransfer;
+import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.events.ControlAdapter;
+import org.eclipse.swt.events.ControlEvent;
+import org.eclipse.swt.events.KeyEvent;
+import org.eclipse.swt.events.KeyListener;
+import org.eclipse.swt.events.MenuEvent;
+import org.eclipse.swt.events.MenuListener;
+import org.eclipse.swt.events.SelectionAdapter;
+import org.eclipse.swt.events.SelectionEvent;
+import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.graphics.Rectangle;
+import org.eclipse.swt.layout.FillLayout;
+import org.eclipse.swt.layout.GridData;
+import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.program.Program;
+import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Menu;
+import org.eclipse.swt.widgets.MenuItem;
+import org.eclipse.swt.widgets.Text;
+import org.eclipse.ui.IEditorPart;
+import org.eclipse.ui.IMemento;
+import org.eclipse.ui.IPartListener;
+import org.eclipse.ui.ISelectionService;
+import org.eclipse.ui.IWorkbenchPage;
+import org.eclipse.ui.IWorkbenchPart;
+import org.eclipse.ui.IWorkbenchWindow;
+import org.eclipse.ui.PlatformUI;
+import org.eclipse.ui.ide.IDE;
+import org.eclipse.ui.part.FileEditorInput;
+import org.eclipse.ui.plugin.AbstractUIPlugin;
+import org.eclipse.ui.texteditor.ITextEditor;
+
+import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.dnd.DropResult;
+import com.skax.davis.ui.chat.dnd.TransferHandlerFactory;
+import com.skax.davis.ui.chat.facade.ChatBrowserOperations;
+import com.skax.davis.ui.chat.facade.ChatResourceOperations;
+import com.skax.davis.ui.chat.facade.ChatUIOperations;
+import com.skax.davis.ui.chat.facade.ChatViewFacade;
+import com.skax.davis.ui.chat.facade.WebSocketFacade;
+import com.skax.davis.ui.chat.markdown.FlexmarkParser;
+import com.skax.davis.ui.chat.message.NotifyMessage;
+import com.skax.davis.ui.chat.message.ToolMessage;
+import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
+import com.skax.davis.ui.chat.protocol.ChatResponse;
+import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
+import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
+import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.state.ChatStateManager;
+import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
+import com.skax.davis.ui.chat.view.function.FileInfo;
+import com.skax.davis.ui.debug.ViewDebug;
+import com.skax.davis.ui.listener.ChatEventListener;
+import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceConstants;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
+import com.skax.davis.ui.selection.ResourceSelectionManager;
+import com.skax.davis.ui.util.SwtUtils;
+import com.skax.davis.ui.wizard.CustomNewClassWizard;
+import com.skax.davis.ui.wizard.CustomNewFileWizard;
+import com.skax.davis.util.CodeFileUtil;
+import com.skax.davis.util.DevelopmentMode;
+import com.skax.davis.util.DiffUtil;
+import com.skax.davis.util.JsonUtil;
+import com.skax.davis.util.PluginUniqueId;
+import com.skax.davis.util.ResourceUtil;
+import com.skax.davis.util.StringEscapeUtil;
+
+
+/**
+ * ChatContentView represents a single chat tab content.
+ * This class was refactored from the original ChatView to support tabbed interface.
+ * It contains all the chat functionality but is no longer a ViewPart itself.
+ *
+ * <p>Refactoring Note (v2.0.0): This class now implements ChatUIOperations and
+ * ChatBrowserOperations interfaces to support the Facade pattern, improving
+ * testability and reducing coupling with BrowserFunction classes.</p>
+ */
+public class ChatContentView implements
+		ChatEventListener,
+		ResourceSelectionManager.ResourceSelectionListener,
+		ChatTargetResourceRepositoryListener,
+		ChatUIOperations,
+		ChatBrowserOperations,
+		ChatResourceOperations {
+
+	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
+
+	// Parent container reference
+	private ChatView parentView;
+
+	private static final boolean AUTO_DIFF_AI_ASSISTED_CODE = false;
+
+	/**
+	 * Incremental rendering mode feature flag
+	 *
+	 * - true: 단락 단위 독립 DOM 구조, 컨테이너 즉시 생성 (마커 없음)
+	 * - false: Legacy 모드 - 전체 innerHTML 업데이트, 마커 방식
+	 *
+	 * Default: false (하위 호환성)
+	 */
+	private static final boolean USE_INCREMENTAL_RENDERING = true;
+
+	/**
+	 * New File 생성 시 Java 파일에 대해 New Class Wizard 사용 여부
+	 * - true: Java 파일은 New Class Wizard 사용 (CompilationUnit 생성)
+	 * - false: Java 파일도 기존 New File Wizard 사용 (일반 텍스트 파일)
+	 */
+	private static final boolean USE_NEW_CLASS_WIZARD = true;
+
+	// Browser-based components
+	private Browser browser = null;
+	private Text inputArea = null;
+	// Send button is now in HTML status area, no longer a SWT Button
+	private SashForm sashForm = null;
+
+	// Service components (keep existing)
+	private ChatWebSocketManager websocketManager = null;
+
+	// Facade components (v2.0.0 refactoring)
+	private ChatStateManager stateManager = null;
+	private WebSocketFacade webSocketFacade = null;
+	private ChatViewFacade chatViewFacade = null;
+
+	// State management is now handled by ChatStateManager (v2.0.0)
+	private Runnable cancelButtonTimer = null;
+	private boolean cancelButtonTimerActive = false;
+	private boolean isProcessingMessage = false;  // 메시지 처리 중 플래그
+	private long lastUpdateTime = 0;
+
+	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
+	private int lastConfirmedPosition = 0;
+
+	private static final long CANCEL_BUTTON_DELAY = 3000; // 20초 후 취소 버튼 표시
+
+	// Message input history is now managed globally by ChatView
+	// (removed local messageHistory field)
+
+	// Tool message tracking
+	private java.util.Map<String, String> toolMessageIds = new java.util.HashMap<>();
+
+	// Code diff tracking
+	private java.util.Map<String, String> codeDiffMessageIds = new java.util.HashMap<>();
+
+	private IPartListener partListener;
+
+	// Track current active editor and its selection listener
+	// volatile for thread-safe access from multiple threads (UI thread, dispose, etc.)
+	private volatile ITextEditor currentActiveEditor;
+	private volatile IFile currentActiveFile;  // Track file associated with currentActiveEditor
+	private volatile ISelectionChangedListener currentSelectionListener;
+
+	// Resource selection manager for tracking current selection
+	private ResourceSelectionManager resourceSelectionManager;
+
+	// Chat target resource repository (per-tab instance)
+	private ChatTargetResourceRepository resourceRepository;
+
+	private String csid = PluginUniqueId.getInstance().getId();
+	private String chatSessionId = "";
+	private boolean isChatSessionReady = false;
+	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
+	private boolean isHistoryLoading = false;
+
+	// LLM configuration status tracking
+	private boolean isLlmConfigured = true;
+	private String llmErrorMessage = null;
+
+	// Runtime status poller
+	private RuntimeStatusPoller runtimeStatusPoller = null;
+	
+	/**
+	 * Constructor for ChatContentView
+	 * @param parent the parent Composite
+	 * @param parentView the parent ChatView container
+	 */
+	public ChatContentView(Composite parent, ChatView parentView) {
+		this.parentView = parentView;
+		this.composite = parent;
+		this.resourceRepository = new ChatTargetResourceRepository();
+		logger.debug("ChatContentView constructor called");
+	}
+
+	/**
+	 * Get the resource repository for this tab
+	 * @return the ChatTargetResourceRepository instance
+	 */
+	public ChatTargetResourceRepository getResourceRepository() {
+		return resourceRepository;
+	}
+
+	// Composite to hold all UI components
+	private Composite composite;
+
+	/**
+	 * Restore state from memento
+	 * @param memento the memento to restore from
+	 */
+	public void restoreState(IMemento memento) {
+		logger.debug("ChatContentView restoreState from memento..");
+		if (memento != null) {
+
+		
+		}
+	}
+
+	/**
+	 * Save state to memento
+	 * @param memento the memento to save to
+	 */
+	public void saveState(IMemento memento) {
+		logger.debug("ChatContentView saveState to memento..");
+	}
+
+	/**
+	 * Gets the ChatViewFacade for high-level operations.
+	 *
+	 * @return the chat view facade
+	 * @since 2.0.0
+	 */
+	public ChatViewFacade getChatViewFacade() {
+		return chatViewFacade;
+	}
+
+	/**
+	 * Initialize Facade components for improved architecture.
+	 * This method sets up the State Manager, WebSocket Facade, and View Facade.
+	 *
+	 * @since 2.0.0
+	 */
+	private void initializeFacades() {
+		// Initialize State Manager
+		this.stateManager = new ChatStateManager();
+		logger.debug("ChatStateManager initialized");
+
+		// Initialize WebSocket Facade
+		this.webSocketFacade = new WebSocketFacade(this.websocketManager);
+		logger.debug("WebSocketFacade initialized");
+
+		// Initialize View Facade
+		this.chatViewFacade = new ChatViewFacade(
+			this.stateManager,
+			this.webSocketFacade,
+			this, // ChatUIOperations
+			this  // ChatBrowserOperations
+		);
+		logger.debug("ChatViewFacade initialized");
+		logger.debug("Facade initialization complete");
+	}
+
+	/**
+	 * Create the UI control for this chat content view
+	 * This replaces the ViewPart's createPartControl method
+	 */
+	public void createControl() {
+		logger.debug("ChatContentView createControl");
+
+		// Initialize service managers
+		// Get or create a WebSocket manager for this specific chat session
+		this.websocketManager = DavisCodeUI.getPlugin()
+			.getWebsocketManagerRegistry()
+			.getOrCreate(this.csid);
+
+		// Initialize Facade components (v2.0.0 refactoring)
+		initializeFacades();
+
+		this.resourceSelectionManager = DavisCodeUI.getPlugin().getResourceSelectionManager();
+
+		// Set layout for the composite
+		this.composite.setLayout(new FillLayout());
+
+		// Create SashForm for browser and controls
+		this.sashForm = new SashForm(this.composite, SWT.VERTICAL);
+		this.sashForm.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+		this.sashForm.setSashWidth(0); // Hide sash border
+
+		// Create browser container
+		Composite browserContainer = new Composite(this.sashForm, SWT.NONE);
+		browserContainer.setLayout(new FillLayout());
+
+		// Create browser with engine selection
+		this.browser = createBrowser(browserContainer);
+
+		// Add ControlListener to browserContainer for real-time resize synchronization
+		browserContainer.addControlListener(new ControlAdapter() {
+			@Override
+			public void controlResized(ControlEvent e) {
+				if (browser != null && !browser.isDisposed()) {
+					Rectangle bounds = browserContainer.getClientArea();
+					browser.setBounds(bounds);
+					browser.redraw();
+					//logger.debug("Browser resized via ControlListener: {}", bounds);
+				}
+			}
+		});
+
+		// Disable right-click context menu and keyboard shortcuts
+		setupBrowserRestrictions();
+		setupExternalLinkHandler();
+		setupBrowserInitJob();
+
+		// Initialize browser content and functions
+		initializeBrowser();
+		initializeBrowserFunctions();
+
+		// Create controls container
+		Composite controlsContainer = new Composite(this.sashForm, SWT.NONE);
+		if (DavisPreferenceUtil.isDarkTheme()) {
+			controlsContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));  // #2d333b (dark)
+		} else {
+			controlsContainer.setBackground(new Color(Display.getDefault(), 246, 248, 250));  // #f6f8fa (light)
+		}
+		GridLayout controlsLayout = new GridLayout(1, false);
+		controlsLayout.marginWidth = 5;
+		controlsLayout.marginHeight = 5;
+		controlsContainer.setLayout(controlsLayout);
+
+		// Create input area
+		createInputArea(controlsContainer);
+
+		// Set weights: 87% browser, 13% controls
+		this.sashForm.setWeights(new int[] { 87, 13 });
+
+		// Always show welcome message on initialization
+		showWelcomeMessage();
+
+		// Setup services if available
+		if (this.websocketManager != null) {
+			this.websocketManager.addListener(this);
+
+			// Mark connection as attempted immediately so viewConnectionStatus() polling works
+			this.connectionAttempted = true;
+
+			// Connect in background job to avoid blocking UI thread
+			// RuntimeManager.start() is synchronous and may take up to 60 seconds
+			Job connectJob = new Job("Connecting to DAVIS Runtime") {
+				@Override
+				protected IStatus run(IProgressMonitor monitor) {
+					try {
+						boolean connected = websocketManager.connect();
+						if (!connected) {
+							logger.warn("WebSocket connection failed");
+						}
+						return Status.OK_STATUS;
+					} catch (Exception e) {
+						logger.error("Failed to connect to runtime: {}", e.getMessage());
+						return Status.OK_STATUS; // Don't show error dialog
+					}
+				}
+			};
+			connectJob.setSystem(true); // Hide from Progress view
+			connectJob.schedule();
+		}
+
+		// Setup resource repository listener
+		resourceRepository.addListener(this);
+
+		// Setup resource selection listener
+		// ResourceSelectionManager는 StartUp.earlyStartup()에서 이미 시작됨
+		if (this.resourceSelectionManager != null) {
+			this.resourceSelectionManager.addListener(this);
+		}
+
+		// Setup part listener for active editor tracking
+		setupPartListener();
+
+		// 기존 selection listener 로직은 ResourceSelectionManager가 담당
+
+		// Note: We don't immediately handle auth status here to avoid overriding welcome message
+		// Auth status changes will be handled through listener callbacks
+	}
+
+	/*
+	private void handleAuthStatus(AuthStatus status) {
+		logger.debug("ChatView handleAuthStatus: " + status);
+
+		switch (status) {
+			case LOADING -> {
+				// Keep welcome message during loading, don't show "로딩 중..."
+				logger.debug("Loading status - keeping welcome message");
+			}
+			case NOT_SIGNED_IN -> showWelcomeMessage();
+			case OK -> showChatInterface();
+		}
+	}
+	*/
+
+	private void setupPartListener() {
+		try {
+			IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+
+			// Create part listener to track active editor changes
+			partListener = new IPartListener() {
+				@Override
+				public void partActivated(IWorkbenchPart part) {
+					logger.debug("partActivated: {} (class: {})",
+						part.getTitle(), part.getClass().getSimpleName());
+					updateLastSelectedFileFromEditor(part);
+				}
+
+				@Override
+				public void partOpened(IWorkbenchPart part) {
+					logger.debug("partOpened: {} (class: {})",
+						part.getTitle(), part.getClass().getSimpleName());
+					updateLastSelectedFileFromEditor(part);
+				}
+
+				@Override
+				public void partBroughtToTop(IWorkbenchPart part) {
+					logger.debug("partBroughtToTop: {} (class: {})",
+						part.getTitle(), part.getClass().getSimpleName());
+					updateLastSelectedFileFromEditor(part);
+				}
+
+				@Override
+				public void partClosed(IWorkbenchPart part) {
+					// When an editor is closed, check if it's the current tracked editor
+					if (part instanceof ITextEditor) {
+						// If the closed editor is the one we're tracking, remove its listener
+						if (part == currentActiveEditor) {
+							removeSelectionListener();
+							logger.debug("Removed selection listener from closed editor: {}", part.getTitle());
+						}
+
+						// Update display based on current active editor
+						try {
+							IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+							if (page != null) {
+								IEditorPart activeEditor = page.getActiveEditor();
+								if (activeEditor instanceof ITextEditor) {
+									// Another editor is active, update to it
+									updateLastSelectedFileFromEditor(activeEditor);
+								} else {
+									// No text editor is active, clear display
+									clearActiveEditorDisplay();
+									logger.debug("Cleared active editor display as no text editor is active");
+								}
+							}
+						} catch (Exception e) {
+							logger.error("Failed to update display after editor closed", e);
+						}
+					}
+				}
+
+				@Override
+				public void partDeactivated(IWorkbenchPart part) {
+					// No action needed
+				}
+			};
+
+			// Register the listener
+			page.addPartListener(partListener);
+
+			// Initialize with current active editor if available
+			// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
+			IEditorPart activeEditor = page.getActiveEditor();
+			if (activeEditor instanceof ITextEditor) {
+				updateLastSelectedFileFromEditor(activeEditor);
+				logger.debug("Initialized with active editor: {}", activeEditor.getTitle());
+			} else {
+				logger.debug("No text editor active during initialization");
+			}
+
+		} catch (Exception e) {
+			logger.error("Failed to setup part listener", e);
+		}
+	}
+
+	/**
+	 * Create browser with Edge WebView2 preference on Windows
+	 * Edge WebView2 provides better CSS compatibility (gap, backdrop-filter, etc.)
+	 * Falls back to default browser if Edge is not available
+	 */
+	private Browser createBrowser(Composite parent) {
+		int style = SWT.NONE;
+
+		// Try to use Edge WebView2 on Windows for better CSS compatibility
+		// SWT.EDGE was added in SWT 4.16 (Eclipse 2020-06)
+		if (isWindows()) {
+			try {
+				// Use reflection to check if SWT.EDGE is available
+				java.lang.reflect.Field edgeField = SWT.class.getField("EDGE");
+				int edgeStyle = edgeField.getInt(null);
+				// Try creating with Edge first
+				try {
+					Browser edgeBrowser = new Browser(parent, edgeStyle);
+					logger.debug("Using Edge WebView2 browser");
+					return edgeBrowser;
+				} catch (Exception e) {
+					// Edge WebView2 runtime not installed, fall back to default
+					logger.debug("Edge WebView2 not available, falling back to default browser: " + e.getMessage());
+				}
+			} catch (NoSuchFieldException e) {
+				// SWT.EDGE not available in this SWT version
+				logger.debug("SWT.EDGE not available in this Eclipse version");
+			} catch (Exception e) {
+				logger.debug("Failed to check for Edge support: " + e.getMessage());
+			}
+		}
+
+		return new Browser(parent, style);
+	}
+
+	/**
+	 * Check if running on Windows
+	 */
+	private boolean isWindows() {
+		String osName = System.getProperty("os.name");
+		return osName != null && osName.toLowerCase().contains("win");
+	}
+
+	/**
+	 * Setup browser restrictions to disable right-click and keyboard shortcuts
+	 */
+	private void setupBrowserRestrictions() {
+		// Method 1: Add key listener to catch keyboard shortcuts
+		browser.addKeyListener(new KeyListener() {
+			@Override
+			public void keyPressed(KeyEvent e) {
+				// Block F5 (refresh), Ctrl+R (refresh), Ctrl+Shift+I (dev tools), etc.
+				if (e.keyCode == SWT.F5 ||
+					(e.stateMask == SWT.CTRL && e.keyCode == 'r') ||
+					(e.stateMask == SWT.CTRL && e.keyCode == 'R') ||
+					(e.stateMask == (SWT.CTRL | SWT.SHIFT) && e.keyCode == 'i') ||
+					(e.stateMask == (SWT.CTRL | SWT.SHIFT) && e.keyCode == 'I') ||
+					(e.stateMask == SWT.CTRL && e.keyCode == 'u') ||
+					(e.stateMask == SWT.CTRL && e.keyCode == 'U') ||
+					e.keyCode == SWT.F12) {
+
+					logger.debug("Blocked keyboard shortcut: {} + {}", e.stateMask, e.keyCode);
+					e.doit = false; // Cancel the event
+				}
+			}
+
+			@Override
+			public void keyReleased(KeyEvent e) {
+				// Not needed for blocking
+			}
+		});
+
+		// Method 2: Disable right-click through JavaScript (mouse listener doesn't support doit field)
+		// Right-click blocking will be handled by JavaScript injection in Method 3
+
+		// Method 3: Inject JavaScript to disable context menu and shortcuts
+		browser.addProgressListener(new ProgressAdapter() {
+			@Override
+			public void completed(ProgressEvent event) {
+				// Inject JavaScript to disable browser context menu and shortcuts
+
+				try {
+					executeJavaScript("if (typeof disableBrowserRestrictions === 'function') { disableBrowserRestrictions(); }");
+					logger.debug("Browser restrictions JavaScript injected successfully");
+					
+				} catch (Exception ex) {
+					logger.warn("Failed to inject browser restrictions JavaScript", ex);
+				}
+			}
+		});
+
+		logger.debug("Browser restrictions setup completed - disabled right-click and keyboard shortcuts");
+	}
+	
+	
+	/**
+	 * Setup browser init job
+	 */
+	private void setupBrowserInitJob() {
+		
+		browser.addProgressListener(new ProgressAdapter() {
+			@Override
+			public void completed(ProgressEvent event) {
+				try {
+					initViewAfterBrowserLoaded();
+				} catch (Exception ex) {
+					logger.warn("Failed to register browser init job.", ex);
+				}
+			}
+		});
+
+		logger.debug("Browser init job registered.");
+	}
+
+	/**
+	 * Setup external link handler to open links in external browser and file paths in Eclipse editor.
+	 * Prevents internal browser navigation for http/https links and file paths.
+	 */
+	private void setupExternalLinkHandler() {
+		browser.addLocationListener(new LocationAdapter() {
+			@Override
+			public void changing(LocationEvent event) {
+				String url = event.location;
+
+				// Check if the URL is an external link (http or https)
+				if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+					// Prevent internal navigation
+					event.doit = false;
+
+					// Open in external browser
+					try {
+						Program.launch(url);
+						logger.debug("Opening external link in browser: {}", url);
+					} catch (Exception e) {
+						logger.error("Failed to open external link: {}", url, e);
+						// Fallback: show error message to user
+						Display.getDefault().asyncExec(() -> {
+							MessageDialog.openError(
+								browser.getShell(),
+								"Link Open Error",
+								"Failed to open link in external browser: " + url
+							);
+						});
+					}
+					return;
+				}
+
+				// Check if the URL is a file path (file:// URI, absolute path, or workspace path)
+				if (url != null && isFilePath(url)) {
+					// Prevent internal navigation
+					event.doit = false;
+
+					// Extract file path from URL
+					String filePath = extractFilePath(url);
+
+					// Try to open in Eclipse editor
+					Display.getDefault().asyncExec(() -> {
+						try {
+							openFileInEditor(filePath);
+						} catch (Exception e) {
+							logger.error("Failed to open file in editor: {}", filePath, e);
+							MessageDialog.openError(
+								browser.getShell(),
+								"File Open Error",
+								"Failed to open file in editor: " + filePath
+							);
+						}
+					});
+					return;
+				}
+
+				// Allow internal navigation for other URLs (about:blank, etc.)
+			}
+		});
+
+		logger.debug("External link and file path handler setup completed");
+	}
+
+	/**
+	 * Check if the URL is a file path.
+	 *
+	 * @param url the URL to check
+	 * @return true if it's a file path pattern
+	 */
+	private boolean isFilePath(String url) {
+		if (url == null || url.isEmpty()) {
+			return false;
+		}
+
+		// file:// URI
+		if (url.startsWith("file://") || url.startsWith("file:///")) {
+			return true;
+		}
+
+		// Windows absolute path (C:\..., D:\...)
+		if (url.matches("^[A-Za-z]:[\\\\/].*")) {
+			return true;
+		}
+
+		// Unix absolute path starting with /
+		// Exclude internal URLs like about:blank
+		if (url.startsWith("/") && !url.contains(":")) {
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Extract file path from URL or path string.
+	 * Handles file:// URIs and various path formats.
+	 *
+	 * @param url the URL or path string
+	 * @return the extracted file path
+	 */
+	private String extractFilePath(String url) {
+		if (url == null) {
+			return "";
+		}
+
+		// Handle file:// URI
+		if (url.startsWith("file:///")) {
+			url = url.substring(8); // Remove "file:///"
+			// On Windows, file:///C:/path becomes C:/path
+			// On Unix, file:///path becomes /path (which is correct)
+		} else if (url.startsWith("file://")) {
+			url = url.substring(7); // Remove "file://"
+		}
+
+		// Decode URL encoding (e.g., %20 -> space)
+		try {
+			url = java.net.URLDecoder.decode(url, "UTF-8");
+		} catch (Exception e) {
+			logger.warn("Failed to decode URL: {}", url);
+		}
+
+		// Normalize path separators
+		url = url.replace('\\', '/');
+
+		return url;
+	}
+
+	/**
+	 * Open a file in Eclipse editor.
+	 * Handles both absolute paths and workspace-relative paths.
+	 *
+	 * @param filePath the file path (absolute or workspace-relative)
+	 * @throws Exception if file cannot be opened
+	 */
+	private void openFileInEditor(String filePath) throws Exception {
+		if (filePath == null || filePath.isEmpty()) {
+			logger.warn("Empty file path provided");
+			return;
+		}
+
+		logger.debug("Attempting to open file in editor: {}", filePath);
+
+		IFile file = null;
+		IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
+
+		// Try to find file from absolute path
+		file = com.skax.davis.util.EclipseFileUtil.findFileFromAbsolutePath(filePath);
+
+		// If not found, try as workspace-relative path
+		if (file == null) {
+			IResource resource = root.findMember(filePath);
+			if (resource instanceof IFile) {
+				file = (IFile) resource;
+			}
+		}
+
+		// Open file in editor if found
+		if (file != null && file.exists()) {
+			IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+			IDE.openEditor(page, file);
+			logger.debug("Successfully opened file in editor: {}", file.getFullPath());
+		} else {
+			logger.warn("File not found in workspace: {}", filePath);
+			throw new Exception("File not found in workspace: " + filePath);
+		}
+	}
+
+	private void updateLastSelectedFileFromEditor(IWorkbenchPart part) {
+		// Only update if part is a text editor
+		if (part instanceof ITextEditor) {
+			ITextEditor textEditor = (ITextEditor) part;
+			if (textEditor.getEditorInput() instanceof FileEditorInput) {
+				FileEditorInput fileInput = (FileEditorInput) textEditor.getEditorInput();
+				IFile file = fileInput.getFile();
+
+				// Register selection listener for this editor if it's a new editor
+				registerSelectionListener(textEditor, file);
+
+				// Update JavaScript display
+				updateActiveEditorDisplay(file, textEditor);
+
+				logger.debug("Active editor changed to: {}", file.getName());
+			}
+		} else {
+			logger.debug("Part is not ITextEditor ({}), ignoring", part.getClass().getSimpleName());
+		}
+		// If not a text editor (e.g., ChatView, other views), do nothing
+		// Clear only happens when editor is explicitly closed (in partClosed)
+	}
+
+	/**
+	 * Register selection listener for the given editor
+	 * Synchronized to prevent concurrent access during editor switching and disposal
+	 */
+	private synchronized void registerSelectionListener(ITextEditor textEditor, IFile file) {
+		// If same editor, no need to re-register
+		if (currentActiveEditor == textEditor) {
+			return;
+		}
+
+		// Remove listener from previous editor
+		removeSelectionListener();
+
+		// Register listener for new editor
+		try {
+			ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
+			if (selectionProvider != null) {
+				currentSelectionListener = new ISelectionChangedListener() {
+					@Override
+					public void selectionChanged(SelectionChangedEvent event) {
+						// Update display when selection changes
+						updateActiveEditorDisplay(file, textEditor);
+						logger.debug("Selection changed in: {}", file.getName());
+					}
+				};
+				selectionProvider.addSelectionChangedListener(currentSelectionListener);
+				currentActiveEditor = textEditor;
+				currentActiveFile = file;  // Track file for later use when ChatView is activated
+				logger.debug("Registered selection listener for: {}", file.getName());
+			}
+		} catch (Exception e) {
+			logger.error("Failed to register selection listener", e);
+		}
+	}
+
+	/**
+	 * Remove selection listener from current active editor
+	 * Synchronized to prevent concurrent access during editor switching and disposal
+	 */
+	private synchronized void removeSelectionListener() {
+		if (currentActiveEditor != null && currentSelectionListener != null) {
+			try {
+				ISelectionProvider selectionProvider =
+					currentActiveEditor.getSelectionProvider();
+				if (selectionProvider != null) {
+					selectionProvider.removeSelectionChangedListener(currentSelectionListener);
+					logger.debug("Removed selection listener from previous editor");
+				}
+			} catch (Exception e) {
+				logger.debug("Failed to remove selection listener (editor may be disposed): {}", e.getMessage());
+			}
+			currentActiveEditor = null;
+			currentActiveFile = null;
+			currentSelectionListener = null;
+		}
+	}
+
+	/**
+	 * Call js function to handle selected-resource display
+	 * 
+	 * @param file
+	 * @param textEditor
+	 */
+	private void updateActiveEditorDisplay(IFile file, ITextEditor textEditor) {
+		// Only update if this is the active tab
+		if (!isActiveTab()) {
+			return;
+		}
+
+		if (browser != null && !browser.isDisposed()) {
+			Display.getDefault().syncExec(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					try {
+						String fileName = file.getName();
+						String filePath = file.getFullPath().toString();
+
+						// Try to get selection info
+						ITextSelection selection = null;
+						try {
+							ISelection sel = textEditor.getSelectionProvider().getSelection();
+							if (sel instanceof ITextSelection) {
+								selection = (ITextSelection) sel;
+							}
+						} catch (Exception e) {
+							// Selection not available
+						}
+
+						String jsCall;
+						if (selection != null && selection.getLength() > 0) {
+							//int start = selection.getOffset();
+							//int end = start + selection.getLength();
+							int start = selection.getStartLine()+1;
+							int end = selection.getEndLine()+1;
+							jsCall = String.format("updateSelectedResource('%s', '%s', %d, %d);",
+								StringEscapeUtil.escapeJavaScript(fileName),
+								StringEscapeUtil.escapeJavaScript(filePath),
+								start, end);
+						} else {
+							jsCall = String.format("updateSelectedResource('%s', '%s', null, null);",
+								StringEscapeUtil.escapeJavaScript(fileName),
+								StringEscapeUtil.escapeJavaScript(filePath));
+						}
+
+						executeJavaScript(jsCall);
+					} catch (Exception e) {
+						logger.error("Failed to update active editor display", e);
+					}
+				}
+			});
+		}
+	}
+
+	private void clearActiveEditorDisplay() {
+		// Only update if this is the active tab
+		if (!isActiveTab()) {
+			logger.debug("Not active tab, skip clear");
+			return;
+		}
+
+		logger.debug("Clearing active editor display");
+		if (browser != null && !browser.isDisposed()) {
+			Display.getDefault().syncExec(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					try {
+						browser.execute("clearSelectedResource();");
+					} catch (Exception e) {
+						logger.error("Failed to clear active editor display", e);
+					}
+				}
+			});
+		}
+	}
+
+	private boolean isActiveEditorEnabled() {
+		if (browser != null && !browser.isDisposed()) {
+			try {
+				Object result = browser.evaluate("return activeEditorEnabled;");
+				logger.debug("JavaScript activeEditorEnabled value: {} (type: {})",
+					result, result != null ? result.getClass().getSimpleName() : "null");
+				if (result instanceof Boolean) {
+					boolean enabled = (Boolean) result;
+					logger.debug("Returning activeEditorEnabled: {}", enabled);
+					return enabled;
+				}
+			} catch (Exception e) {
+				logger.error("Failed to get activeEditorEnabled state", e);
+			}
+		}
+		logger.debug("Defaulting to enabled (browser not available)");
+		return true; // Default to enabled
+	}
+
+	/**
+	 * Check if this ChatContentView is the currently active tab
+	 */
+	private boolean isActiveTab() {
+		if (parentView == null) {
+			return true; // If no parent, assume active
+		}
+		ChatContentView activeView = parentView.getActiveContentView();
+		return activeView == this;
+	}
+
+	/**
+	 * Called when this tab becomes active
+	 * Updates the active editor display
+	 */
+	public void onTabActivated() {
+		// Update active editor display when tab is activated
+		try {
+			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+			if (window != null) {
+				IWorkbenchPage page = window.getActivePage();
+				if (page != null) {
+					// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
+					IEditorPart activeEditor = page.getActiveEditor();
+					if (activeEditor instanceof ITextEditor) {
+						updateLastSelectedFileFromEditor(activeEditor);
+						logger.debug("Tab activated, updated with active editor: {}", activeEditor.getTitle());
+					} else {
+						// No text editor currently active (e.g., ChatView is active)
+						// Use the last tracked editor if available and still valid
+						if (currentActiveEditor != null && currentActiveFile != null
+								&& currentActiveEditor.getSite() != null
+								&& currentActiveEditor.getSite().getShell() != null
+								&& !currentActiveEditor.getSite().getShell().isDisposed()) {
+							updateActiveEditorDisplay(currentActiveFile, currentActiveEditor);
+							logger.debug("Tab activated, restored last tracked editor: {}", currentActiveFile.getName());
+						} else {
+							logger.debug("Tab activated, but no text editor active and no tracked editor available");
+						}
+					}
+				}
+			}
+		} catch (Exception e) {
+			logger.error("Failed to update active editor on tab activation", e);
+		}
+	}
+	
+	private void initializeBrowser() {
+		String htmlTemplate = getHtmlTemplate();
+		this.browser.setText(htmlTemplate);
+	}
+
+	/**
+	 * HTML 템플릿 가져오기
+	 * - ChatViewHtmlLoader가 개발/운영 모드 판단 및 캐싱 처리
+	 */
+	private String getHtmlTemplate() {
+		return ChatViewHtmlLoader.getHtmlTemplate();
+	}
+
+	private void initializeBrowserFunctions() {
+		// Register all browser functions using the centralized registry
+		BrowserFunctionRegistry.register(this.browser, this);
+
+		// Register runtime action browser function
+		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
+
+		// Register settings browser functions
+		new LoadSettingsBrowserFunction(this.browser, "davisLoadSettings");
+		new SaveSettingsBrowserFunction(this.browser, "davisSaveSettings");
+
+		// Register runtime preferences browser functions
+		new RuntimePreferencesBrowserFunction(this.browser, "davisGetRuntimePreferences");
+		new OpenRuntimePreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
+		new OpenPreferencesBrowserFunction(this.browser, "davisOpenPreferences");
+
+		// Start runtime status polling
+		this.runtimeStatusPoller = new RuntimeStatusPoller();
+		this.runtimeStatusPoller.start();
+	}
+
+	/**
+	 * BrowserFunction for handling runtime action button clicks
+	 */
+	private class RuntimeActionBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public RuntimeActionBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			if (arguments.length < 1) return null;
+
+			String action = String.valueOf(arguments[0]);
+			logger.info("Runtime action requested from browser: {}", action);
+
+			// Execute action in background
+			Display.getDefault().asyncExec(() -> {
+				executeRuntimeAction(action);
+			});
+
+			return null;
+		}
+	}
+
+	/**
+	 * BrowserFunction for loading settings.json
+	 */
+	private class LoadSettingsBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public LoadSettingsBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			try {
+				java.nio.file.Path settingsPath = java.nio.file.Paths.get(
+					System.getProperty("user.home"), ".davis-code", "settings.json");
+
+				if (java.nio.file.Files.exists(settingsPath)) {
+					return new String(java.nio.file.Files.readAllBytes(settingsPath), StandardCharsets.UTF_8);
+				}
+				return "{}";
+			} catch (Exception e) {
+				logger.error("Failed to load settings", e);
+				return "{}";
+			}
+		}
+	}
+
+	/**
+	 * BrowserFunction for saving settings.json
+	 */
+	private class SaveSettingsBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public SaveSettingsBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		@SuppressWarnings("unchecked")
+		public Object function(Object[] arguments) {
+			if (arguments.length < 1) return "error: no data";
+
+			try {
+				String jsonStr = String.valueOf(arguments[0]);
+				java.nio.file.Path settingsPath = java.nio.file.Paths.get(
+					System.getProperty("user.home"), ".davis-code", "settings.json");
+
+				// 디렉토리 생성
+				java.nio.file.Files.createDirectories(settingsPath.getParent());
+
+				// Jackson ObjectMapper 사용
+				com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+				// 기존 설정 로드 (있으면)
+				java.util.Map<String, Object> existingSettings = new java.util.HashMap<>();
+				if (java.nio.file.Files.exists(settingsPath)) {
+					String existing = new String(java.nio.file.Files.readAllBytes(settingsPath), StandardCharsets.UTF_8);
+					existingSettings = mapper.readValue(existing,
+						new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>(){});
+					if (existingSettings == null) {
+						existingSettings = new java.util.HashMap<>();
+					}
+				}
+
+				// 새 설정 병합
+				java.util.Map<String, Object> newSettings = mapper.readValue(jsonStr,
+					new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>(){});
+				if (newSettings != null) {
+					existingSettings.putAll(newSettings);
+				}
+
+				// 저장 (pretty print)
+				String output = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(existingSettings);
+				java.nio.file.Files.write(settingsPath, output.getBytes(StandardCharsets.UTF_8));
+
+				logger.info("Settings saved to: {}", settingsPath);
+
+				// Preference Store에도 admin_api_url 저장 (설치/업데이트용)
+				if (newSettings != null && newSettings.containsKey("admin_api_url")) {
+					String adminUrl = String.valueOf(newSettings.get("admin_api_url"));
+					org.eclipse.jface.preference.IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+					store.setValue(DavisPreferenceConstants.ADMIN_BACKEND_URL, adminUrl.replace("/api/", ""));
+					logger.debug("Admin Backend URL saved to preferences: {}", adminUrl);
+				}
+
+				return "success";
+			} catch (Exception e) {
+				logger.error("Failed to save settings", e);
+				return "error: " + e.getMessage();
+			}
+		}
+	}
+
+	/**
+	 * BrowserFunction for getting Runtime preferences from Eclipse Preferences
+	 * Returns JSON with stable_only, auto_update_check settings
+	 */
+	private class RuntimePreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public RuntimePreferencesBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			try {
+				boolean stableOnly = DavisPreferenceUtil.isRuntimeStableOnly();
+				boolean autoUpdateCheck = DavisPreferenceUtil.isRuntimeAutoUpdateCheck();
+
+				// JSON 형태로 반환
+				StringBuilder json = new StringBuilder();
+				json.append("{");
+				json.append("\"stable_only\":").append(stableOnly).append(",");
+				json.append("\"auto_update_check\":").append(autoUpdateCheck);
+				json.append("}");
+
+				logger.debug("Runtime preferences: {}", json.toString());
+				return json.toString();
+			} catch (Exception e) {
+				logger.error("Failed to get runtime preferences", e);
+				return "{\"stable_only\":true,\"auto_update_check\":true}";
+			}
+		}
+	}
+
+	/**
+	 * BrowserFunction for opening Eclipse Runtime Preferences page
+	 */
+	private class OpenRuntimePreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		private static final String RUNTIME_PREFERENCE_PAGE_ID = "com.skax.davis.ui.preference.DavisRuntimePreferencePage";
+
+		public OpenRuntimePreferencesBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			logger.debug("Opening Runtime preferences page from JavaScript");
+			Display.getDefault().asyncExec(() -> {
+				org.eclipse.swt.widgets.Shell shell = Display.getDefault().getActiveShell();
+				org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
+					shell, PlatformUI.getWorkbench().getPreferenceManager());
+				dialog.setSelectedNode(RUNTIME_PREFERENCE_PAGE_ID);
+				dialog.open();
+			});
+			return null;
+		}
+	}
+
+	/**
+	 * BrowserFunction for opening Eclipse DAVIS Code main Preferences page
+	 */
+	private class OpenPreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		private static final String DAVIS_PREFERENCE_PAGE_ID = "com.skax.davis.ui.preference.DavisPreferencePage";
+
+		public OpenPreferencesBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			logger.debug("Opening DAVIS Code preferences page from JavaScript");
+			Display.getDefault().asyncExec(() -> {
+				org.eclipse.swt.widgets.Shell shell = Display.getDefault().getActiveShell();
+				org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
+					shell, PlatformUI.getWorkbench().getPreferenceManager());
+				dialog.setSelectedNode(DAVIS_PREFERENCE_PAGE_ID);
+				dialog.open();
+			});
+			return null;
+		}
+	}
+
+	/**
+	 * Execute runtime action based on button click
+	 */
+	private void executeRuntimeAction(String action) {
+		// install/update 액션은 Admin Backend URL이 필요
+		if ("install".equals(action) || "update".equals(action)) {
+			String adminUrl = DavisPreferenceUtil.getAdminBackendUrl();
+			if (adminUrl == null || adminUrl.isEmpty()) {
+				// Eclipse Preferences 페이지 열기 (서버 주소 입력 필요)
+				SwtUtils.invokeOnDisplayThread(() -> {
+					MessageDialog.openInformation(
+						Display.getDefault().getActiveShell(),
+						"서버 주소 필요",
+						"Runtime 설치를 위해 서버 주소를 먼저 설정해주세요.");
+					org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
+						Display.getDefault().getActiveShell(),
+						PlatformUI.getWorkbench().getPreferenceManager());
+					dialog.setSelectedNode("com.skax.davis.ui.preference.DavisRuntimePreferencePage");
+					dialog.open();
+				}, this.browser);
+				return;
+			}
+		}
+
+		final RuntimeManager runtimeMgr = RuntimeManager.getInstance();
+
+		Job job = new Job("DAVIS Runtime " + action) {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				try {
+					switch (action) {
+						case "install":
+							monitor.setTaskName("Runtime 설치 중...");
+							runtimeMgr.downloadOnly(monitor);
+							runtimeMgr.start();
+							break;
+						case "start":
+							monitor.setTaskName("Runtime 시작 중...");
+							runtimeMgr.start();
+							break;
+						case "restart":
+							monitor.setTaskName("Runtime 리로드 중...");
+							runtimeMgr.restart();
+							break;
+						case "update":
+							monitor.setTaskName("Runtime 업데이트 중...");
+							runtimeMgr.stop();
+							runtimeMgr.downloadOnly(monitor);
+							runtimeMgr.start();
+							break;
+						default:
+							logger.warn("Unknown runtime action: {}", action);
+							return Status.CANCEL_STATUS;
+					}
+
+					// Force status update after action completes
+					if (runtimeStatusPoller != null) {
+						runtimeStatusPoller.forceUpdate();
+					}
+
+					// Try to reconnect WebSocket after runtime is ready
+					Display.getDefault().asyncExec(() -> {
+						if (chatViewFacade != null) {
+							chatViewFacade.retryConnection();
+						}
+					});
+
+					return Status.OK_STATUS;
+				} catch (Exception e) {
+					logger.error("Failed to execute runtime action: {}", action, e);
+					return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,
+						"Runtime " + action + " 실패: " + e.getMessage(), e);
+				}
+			}
+		};
+
+		job.setUser(true);
+		job.schedule();
+	}
+
+	private void createInputArea(Composite parent) {
+		// Create input container
+		Composite inputContainer = new Composite(parent, SWT.NONE);
+		if (DavisPreferenceUtil.isDarkTheme()) {
+			inputContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));  // #2d333b (dark)
+		} else {
+			inputContainer.setBackground(new Color(Display.getDefault(), 246, 248, 250));  // #f6f8fa (light)
+		}
+		GridLayout inputLayout = new GridLayout(2, false);
+		inputLayout.marginWidth = 0;
+		inputLayout.marginHeight = 0;
+		inputLayout.horizontalSpacing = 5;
+		inputContainer.setLayout(inputLayout);
+		inputContainer.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+
+		// Create input text area
+		this.inputArea = new Text(inputContainer, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL);
+		this.inputArea.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+
+		// Setup drag and drop support for input area
+		setupInputDropTarget(this.inputArea);
+
+		// Add recent req msg context menu
+		createRecentRequestMessageMenu(this.inputArea);
+
+		// Add KeyListener to handle Enter key
+		// - Plain Enter: send message
+		// - Shift+Enter, Ctrl+Enter: allow newline for multiline input
+		this.inputArea.addKeyListener(new KeyListener() {
+			@Override
+			public void keyPressed(KeyEvent e) {
+				// Check if Enter key is pressed
+				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF) {
+					// Allow newline if any modifier key is pressed
+					if ((e.stateMask & (SWT.SHIFT | SWT.CTRL | SWT.ALT)) != 0) {
+						// Shift+Enter, Ctrl+Enter, Alt+Enter: allow newline (do nothing)
+						return;
+					}
+
+					// Plain Enter: prevent default behavior and send message
+					e.doit = false;
+
+					String text = inputArea.getText().trim();
+					if (!text.isEmpty() && ChatContentView.this.stateManager.isInputEnabled()) {
+						// Clear input and send message
+						inputArea.setText("");
+						handleSendMessage(text);
+					}
+				}
+			}
+
+			@Override
+			public void keyReleased(KeyEvent e) {
+				// Not used
+			}
+		});
+
+		// Send button is now in the status area (HTML), no longer needed here
+	}
+
+	/**
+	 * Create recent req msg context menu for input area
+	 */
+	private void createRecentRequestMessageMenu(Text inputText) {
+		Menu contextMenu = new Menu(inputText);
+		inputText.setMenu(contextMenu);
+
+		// Add menu items when the menu is about to show
+		contextMenu.addMenuListener(new MenuListener() {
+			@Override
+			public void menuShown(MenuEvent e) {
+				// Clear existing items
+				for (MenuItem item : contextMenu.getItems()) {
+					item.dispose();
+				}
+
+				// Get global recent msg from ChatView
+				List<String> recentReqMsg = (parentView != null) ? parentView.getRecentRequestMessage() : new java.util.ArrayList<>();
+
+				// Add message history items
+				if (recentReqMsg.isEmpty()) {
+					MenuItem noHistoryItem = new MenuItem(contextMenu, SWT.NONE);
+					noHistoryItem.setText("히스토리 없음");
+					noHistoryItem.setEnabled(false);
+				} else {
+					// Add header
+					MenuItem headerItem = new MenuItem(contextMenu, SWT.NONE);
+					headerItem.setText("최근 메시지");
+					headerItem.setEnabled(false);
+
+					new MenuItem(contextMenu, SWT.SEPARATOR);
+
+					// Add history items
+					for (String message : recentReqMsg) {
+						MenuItem historyItem = new MenuItem(contextMenu, SWT.NONE);
+						String displayText = message.length() > 50 ?
+							message.substring(0, 47) + "..." : message;
+						historyItem.setText(displayText);
+						historyItem.setToolTipText(message);
+
+						historyItem.addSelectionListener(new SelectionAdapter() {
+							@Override
+							public void widgetSelected(SelectionEvent e) {
+								// Set the message in input area
+								inputText.setText(message);
+								inputText.setFocus();
+								inputText.setSelection(message.length());
+							}
+						});
+					}
+				}
+			}
+
+			@Override
+			public void menuHidden(MenuEvent e) {
+				// No action needed
+			}
+		});
+	}
+
+	/**
+	 * Setup drag and drop support for input text area using Strategy Pattern.
+	 *
+	 * <p>This method creates a {@link TransferHandlerFactory} which manages
+	 * different transfer handlers for different types of dropped data.</p>
+	 *
+	 * <p>Refactored in v2.1.0 to use Strategy Pattern for better extensibility
+	 * and testability.</p>
+	 *
+	 * @param inputText the input text widget
+	 */
+	private void setupInputDropTarget(Text inputText) {
+		// Create transfer handler factory with this view as resource operations provider
+		TransferHandlerFactory handlerFactory = new TransferHandlerFactory(this);
+
+		// Create drop target with COPY operation
+		DropTarget dropTarget = new DropTarget(inputText, DND.DROP_COPY | DND.DROP_DEFAULT);
+
+		// Set supported transfer types from factory
+		dropTarget.setTransfer(handlerFactory.getSupportedTransfers());
+
+		// Store original background color for visual feedback
+		final Color originalBackground = inputText.getBackground();
+		final Color dropHighlight;
+		if (DavisPreferenceUtil.isDarkTheme()) {
+			dropHighlight = new Color(Display.getCurrent(), 45, 51, 59);  // #2d333b (dark)
+		} else {
+			dropHighlight = new Color(Display.getCurrent(), 231, 234, 237);  // #e7eaed (light)
+		}
+
+		// Add drop listener with strategy pattern delegation
+		dropTarget.addDropListener(new DropTargetAdapter() {
+			@Override
+			public void dragEnter(DropTargetEvent event) {
+				// Set operation to COPY by default
+				if (event.detail == DND.DROP_DEFAULT) {
+					event.detail = DND.DROP_COPY;
+				}
+
+				// Validate drop data
+				if (event.detail != DND.DROP_COPY) {
+					event.detail = DND.DROP_NONE;
+					return;
+				}
+
+				// Visual feedback: highlight input area
+				inputText.setBackground(dropHighlight);
+			}
+
+			@Override
+			public void dragOver(DropTargetEvent event) {
+				// Continue showing COPY cursor
+				event.feedback = DND.FEEDBACK_SELECT | DND.FEEDBACK_SCROLL;
+			}
+
+			@Override
+			public void dragLeave(DropTargetEvent event) {
+				// Restore original background
+				inputText.setBackground(originalBackground);
+			}
+
+			@Override
+			public void drop(DropTargetEvent event) {
+				// Restore original background
+				inputText.setBackground(originalBackground);
+
+				// Validate dropped data
+				if (event.data == null) {
+					event.detail = DND.DROP_NONE;
+					logger.warn("Drop event received with null data");
+					return;
+				}
+
+				// Delegate to appropriate handler using Strategy Pattern
+				handlerFactory.getHandler(event.currentDataType)
+					.ifPresentOrElse(
+						handler -> {
+							DropResult result = handler.handleTransfer(event.data);
+							if (result.hasProcessed()) {
+								logger.debug("Drop processed - Added: {}, Skipped: {}",
+									result.addedCount(), result.skippedCount());
+							}
+						},
+						() -> {
+							logger.warn("No handler found for transfer type: {}",
+								event.currentDataType.type);
+							event.detail = DND.DROP_NONE;
+						}
+					);
+			}
+
+			@Override
+			public void dropAccept(DropTargetEvent event) {
+				// Final validation before drop
+			}
+		});
+
+		// Register color for disposal
+		inputText.addDisposeListener(e -> {
+			if (!dropHighlight.isDisposed()) {
+				dropHighlight.dispose();
+			}
+		});
+	}
+
+	/**
+	 * Add resource to chat target repository.
+	 *
+	 * <p>Reuses logic from AddToChatResourceHandler.</p>
+	 *
+	 * @param resource the resource to add
+	 * @return true if added, false if skipped (duplicate or error)
+	 */
+	@Override
+	public boolean addResourceToChat(IResource resource) {
+		try {
+			ChatTargetResourceItem item = createResourceItemFromResource(resource);
+			if (item != null) {
+				// Check if resource already exists
+				if (resourceRepository.containsResource(item.getAbsolutePath())) {
+					logger.debug("Resource already exists (drag & drop), skipping: {}", item.getDisplayName());
+					return false;
+				}
+
+				resourceRepository.addResource(item);
+				logger.debug("Added resource via drag & drop: {}", item.getDisplayName());
+				return true;
+			}
+		} catch (Exception e) {
+			logger.error("Error adding resource via drag & drop", e);
+		}
+		return false;
+	}
+
+	/**
+	 * Create ChatTargetResourceItem from IResource
+	 * Reuses logic from AddToChatResourceHandler
+	 * @param resource the resource
+	 * @return ChatTargetResourceItem or null
+	 */
+	private ChatTargetResourceItem createResourceItemFromResource(IResource resource) {
+		if (resource == null) {
+			return null;
+		}
+
+		// Skip projects
+		if (resource instanceof IProject) {
+			logger.debug("Skipping project resource: {}", resource.getName());
+			return null;
+		}
+
+		String name = resource.getName();
+		String relativePath = resource.getProjectRelativePath().toString();
+		String absolutePath = resource.getLocation().toString();
+		IProject project = resource.getProject();
+
+		ChatTargetResourceItem.ResourceType type;
+		if (resource instanceof IFile) {
+			type = ChatTargetResourceItem.ResourceType.FILE;
+		} else if (resource instanceof IFolder) {
+			type = ChatTargetResourceItem.ResourceType.DIRECTORY;
+		} else {
+			// For unknown resource types
+			logger.warn("Unknown resource type, treating as directory: {}", resource.getClass().getName());
+			type = ChatTargetResourceItem.ResourceType.DIRECTORY;
+		}
+
+		return new ChatTargetResourceItem(name, relativePath, absolutePath, project, type);
+	}
+
+	/*
+	private void showLoadingMessage() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("showStatus('로딩 중...');");
+		}, this.browser);
+	}
+	*/
+	
+	private void showWelcomeMessage() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("showWelcomeMessage();");
+		}, this.browser);
+	}
+	
+	
+	private void hideWelcomeMessage() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("hideWelcomeMessage();");
+		}, this.browser);
+	}
+
+	/*
+	private void showChatInterface() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("showChatInterface();");
+		}, this.browser);
+	}
+	*/
+
+	// Removed: createHtmlTemplate(), loadResourceFile(), getCssContent(), getJsContent()
+	// These methods are now handled by ChatViewHtmlLoader
+
+	public void handleSendMessage(String message) {
+		
+		if(message.trim().isEmpty()) return;
+		
+		if (this.websocketManager != null) {
+			// Add message to recent area
+			addToRecentRequestMessage(message);
+
+			this.isProcessingMessage = true;  // 메시지 처리 시작
+			this.isHistoryLoading = false;
+			
+			// Clear input
+			SwtUtils.invokeOnDisplayThread(() -> {
+				this.inputArea.setText("");
+				this.setInputEnabled(false);
+			}, this.inputArea);
+
+			// Check activeEditorEnabled from JavaScript
+			boolean activeEditorEnabled = isActiveEditorEnabled();
+			logger.debug("activeEditorEnabled state: {}", activeEditorEnabled);
+
+			// Generate reqId first
+			IResource currentResource = null;
+			if (activeEditorEnabled && this.resourceSelectionManager != null) {
+				currentResource = this.resourceSelectionManager.getCurrentSelectedResource();
+				logger.debug("Using current resource: {}",
+					currentResource != null ? currentResource.getName() : "null");
+			} else {
+				logger.debug("activeEditorEnabled is false, not using current resource");
+			}
+
+			// IMPORTANT: Add user message to chat BEFORE sending to websocket
+			// This ensures user message appears before AI response even if response is very fast
+			// Using a temporary reqId that will be used for the actual websocket message
+			String tempReqId = PluginUniqueId.createReqId();
+			this.stateManager.setCurrentReqId(tempReqId);
+
+			// Add user message immediately (synchronously) to ensure proper ordering
+			appendUserMessageSync(tempReqId, message);
+
+			// Send to websocket with the same reqId
+			// Note: We override the reqId in the message to match our tempReqId
+			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository);
+			this.stateManager.setCurrentReqId(reqId);
+		}
+	}
+
+	/**
+	 * Add message to global recent msg area (delegated to ChatView)
+	 */
+	private void addToRecentRequestMessage(String message) {
+		if (parentView != null) {
+			parentView.addToRecentRequestMessage(message);
+		}
+	}
+
+	/**
+	 * Append user message synchronously to ensure proper ordering
+	 * This must be called BEFORE sending websocket message to prevent race condition
+	 */
+	private void appendUserMessageSync(String messageId, String message) {
+		// Parse markdown for user message (usually simple text, but might have inline code)
+		String htmlContent = escapeAndConvertUserMessage(message);	//FlexmarkParser.getInstance().parseToHtml(message);
+
+		// Use synchronous execution to ensure user message appears before AI response
+		SwtUtils.invokeOnDisplayThread(() -> {
+			// Hide welcome message when user sends first message
+			this.browser.execute("hideWelcomeMessage();");
+			this.browser.execute("appendMessage('" + messageId + "', 'user');");
+			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+		}, this.browser);
+	}
+
+	private void appendUserMessage(String messageId, String message) {
+		// Parse markdown for user message (usually simple text, but might have inline code)
+		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
+
+		SwtUtils.invokeOnDisplayThread(() -> {
+			// Hide welcome message when user sends first message
+			this.browser.execute("hideWelcomeMessage();");
+			this.browser.execute("appendMessage('" + messageId + "', 'user');");
+			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+		}, this.browser);
+	}
+
+	private void appendAiMessage(String messageId, String message) {
+		// Parse markdown for AI message (can contain code blocks, formatting, etc.)
+		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
+
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("appendMessage('" + messageId + "', 'assistant');");
+			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+		}, this.browser);
+	}
+
+	private void setInputEnabled(boolean enabled) {
+		// Update state manager
+		if (stateManager != null) {
+			stateManager.setInputEnabled(enabled);
+		}
+
+		// Enable/disable SWT input area, send button, new chat button, and history button together
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.inputArea != null && !this.inputArea.isDisposed()) {
+				this.inputArea.setEnabled(enabled);
+			}
+
+			// Set focus to input area when enabled
+			if (enabled) {
+				this.inputArea.setFocus();
+				// logger.debug("Input area focused");
+			}
+
+		}, this.inputArea);
+
+		// 두 번째 비동기 작업 - UI 버튼들 활성화 (전송, 새 채팅, 히스토리)
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
+				logger.debug("UI buttons enabled: " + enabled);
+			}
+		}, this.browser);
+	}
+
+	/**
+	 * Dispose resources when this tab is closed
+	 */
+	public void dispose() {
+		logger.debug("ChatContentView dispose for session: {}", this.csid);
+
+		// Stop runtime status poller
+		if (this.runtimeStatusPoller != null) {
+			this.runtimeStatusPoller.stop();
+			this.runtimeStatusPoller = null;
+		}
+
+		// Remove listener from websocket manager
+		if (this.websocketManager != null) {
+			this.websocketManager.removeListener(this);
+		}
+
+		// Remove and disconnect this chat session's WebSocket manager from registry
+		try {
+			DavisCodeUI.getPlugin()
+				.getWebsocketManagerRegistry()
+				.remove(this.csid);
+			logger.debug("WebSocket manager removed from registry for session: {}", this.csid);
+		} catch (Exception e) {
+			logger.error("Failed to remove WebSocket manager from registry", e);
+		}
+
+		// Remove resource repository listener
+		resourceRepository.removeListener(this);
+
+		// Remove resource selection listener
+		if (this.resourceSelectionManager != null) {
+			this.resourceSelectionManager.removeListener(this);
+		}
+
+		// Remove selection listener from current active editor (BEFORE removing part listener)
+		removeSelectionListener();
+
+		// Remove part listener
+		if (partListener != null) {
+			try {
+				IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+				page.removePartListener(partListener);
+				partListener = null;
+			} catch (Exception e) {
+				logger.error("Failed to remove part listener", e);
+			}
+		}
+
+		// Dispose composite and all children
+		if (this.composite != null && !this.composite.isDisposed()) {
+			this.composite.dispose();
+		}
+	}
+
+	/**
+	 * Set focus to input area
+	 */
+	public void setFocus() {
+		if (this.inputArea != null && !this.inputArea.isDisposed()) {
+			this.inputArea.setFocus();
+		}
+	}
+
+	/**
+	 * Force layout update for this content view
+	 * This is needed when tab becomes visible after being hidden
+	 */
+	public void refreshLayout() {
+		// Force immediate layout update from parent down
+		if (this.composite != null && !this.composite.isDisposed()) {
+			// Get parent's client area to calculate proper size
+			Rectangle clientArea = this.composite.getClientArea();
+			logger.debug("Composite client area: {}", clientArea);
+
+			this.composite.layout(true, true);
+			this.composite.redraw();
+			this.composite.update();
+		}
+
+		if (this.sashForm != null && !this.sashForm.isDisposed()) {
+			this.sashForm.layout(true, true);
+			this.sashForm.redraw();
+			this.sashForm.update();
+		}
+
+		// Force native browser window to recalculate size
+		// Browser is a native component, so we need to force it to recognize the new size
+		if (this.browser != null && !this.browser.isDisposed()) {
+			// Get parent's size to set browser size explicitly
+			if (this.browser.getParent() != null && !this.browser.getParent().isDisposed()) {
+				Rectangle parentBounds = this.browser.getParent().getClientArea();
+				logger.debug("Parent client area: {}, Current browser bounds: {}",
+					parentBounds, this.browser.getBounds());
+
+				// Force browser to fill parent area
+				this.browser.setBounds(parentBounds);
+			}
+
+			// Force redraw
+			this.browser.redraw();
+			this.browser.update();
+
+			logger.debug("Browser layout refreshed, new bounds: {}", this.browser.getBounds());
+		}
+
+		// Schedule a second layout update after a short delay
+		// This ensures everything is properly sized after the first layout completes
+		Display.getDefault().timerExec(100, () -> {
+			if (this.composite != null && !this.composite.isDisposed()) {
+				this.composite.layout(true, true);
+			}
+			if (this.sashForm != null && !this.sashForm.isDisposed()) {
+				this.sashForm.layout(true, true);
+			}
+			if (this.browser != null && !this.browser.isDisposed()) {
+				// Second attempt to fix browser size
+				if (this.browser.getParent() != null && !this.browser.getParent().isDisposed()) {
+					Rectangle parentBounds = this.browser.getParent().getClientArea();
+					this.browser.setBounds(parentBounds);
+				}
+				this.browser.redraw();
+
+				// Scroll to bottom after layout is stable
+				this.browser.execute(
+					"try {" +
+					"  var content = document.getElementById('content');" +
+					"  if (content) {" +
+					"    content.scrollTop = content.scrollHeight;" +
+					"    console.debug('Tab activated - scrolled to bottom');" +
+					"  }" +
+					"} catch(e) {" +
+					"  console.error('Error in tab activation:', e);" +
+					"}"
+				);
+			}
+		});
+	}
+
+	/*
+	@Override
+	public void onAuthStatus(AuthStatus status) {
+		handleAuthStatus(status);
+	}
+	*/
+	
+	/*
+	@Override
+	public void onMessageSend(String reqId, String message) {
+		// This interface method is not used in browser-based implementation
+		// Message sending is handled directly through handleSendMessage
+	}
+
+	@Override
+	public void onMessageCancel() {
+		setInputEnabled(true);
+	}
+	 */
+	
+	/*************************************************************************************
+	 * 
+	 * Chat Event - WebSocket
+	 * 
+	 ************************************************************************************/
+	
+	private void initCommAfterConnected() {
+
+		/***************************************************
+		 * 초기 전송 정보 (NEW SPEC)
+		 ***************************************************/
+
+		// server workspace-sync, history-add 후에 input activate
+		if(DavisPreferenceUtil.isUseServerSession()) {
+			setInputEnabled(false);
+
+			// 서버 세션을 사용할 때는 history 버튼 보이기
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute("setHistoryButtonVisible(true);");
+					// 현재 연결 상태에 맞게 enabled 설정
+					boolean isConnected = websocketManager != null && websocketManager.isConnected();
+					this.browser.execute("setSendButtonEnabled(" + isConnected + ");");
+				}
+			}, this.browser);
+		}
+
+		if(DavisPreferenceUtil.isTmpUseApiKey()) {
+			// 인증 흐름 시작
+			String authStateReqId = this.websocketManager.sendAuthState();
+			logger.debug("Sent auth_state request, reqId: {}", authStateReqId);
+			return; // workspace_sync는 인증 후 진행
+		} else {
+			String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
+			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
+		}
+	}
+	
+	private void viewConnectionStatus() {
+		viewConnectionStatus(0); // 재시도 카운트 0부터 시작
+	}
+
+	private void viewConnectionStatus(int retryCount) {
+		// Skip if browser is disposed (view closed)
+		if (this.browser == null || this.browser.isDisposed()) {
+			logger.debug("Skipping connection status check - browser is disposed");
+			return;
+		}
+
+		// Skip connection status check if connection was not attempted
+		if (!this.connectionAttempted) {
+			logger.debug("Skipping connection status check - connection was not attempted");
+			return;
+		}
+
+		if (this.websocketManager != null) {
+			boolean isConnected = this.websocketManager.isConnected();
+			logger.debug("Connection status check (attempt {}): {}", retryCount + 1, isConnected);
+
+			// Only update UI if not connected (to handle connection failure)
+			// If already connected, skip to avoid duplicate initialization
+			if (!isConnected) {
+				// Check Runtime status to show appropriate message
+				RuntimeManager runtimeManager = RuntimeManager.getInstance();
+				RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
+
+				// Max 30 retries (60 seconds total) - Runtime startup can take up to 60 seconds
+				int maxRetries = 30;
+
+				if (retryCount < maxRetries) {
+					// 아직 재시도 횟수가 남아있으면 2초 후 다시 체크
+					logger.debug("Connection not established (attempt {}), runtime status: {}, will retry in 2 seconds...",
+						retryCount + 1, runtimeStatus);
+
+					// 연결 확인 중 메시지 표시 - Runtime 상태에 따라 다른 메시지
+					// Runtime이 시작 중일 때는 카운트 표시 안 함 (사용자 혼란 방지)
+					String message;
+					if (runtimeStatus == RuntimeManager.RuntimeStatus.STARTING) {
+						message = "Runtime 시작 중...";
+					} else if (runtimeStatus == RuntimeManager.RuntimeStatus.RESTARTING) {
+						message = "Runtime 리로드 중...";
+					} else if (runtimeStatus == RuntimeManager.RuntimeStatus.STOPPED) {
+						message = "Runtime 시작 대기 중...";
+					} else {
+						// RUNNING 상태이면 WebSocket 연결만 대기
+						message = "Agent 연결 중...";
+					}
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute(String.format("showConnectionCheckingMessage('%s');", message));
+					}, this.browser);
+
+					Display.getDefault().timerExec(2000, () -> {
+						viewConnectionStatus(retryCount + 1);
+					});
+				} else {
+					// 30번 시도 (60초) 후에도 연결되지 않으면 실패 상태 표시
+					logger.debug("Connection not established after {} attempts, showing failure state", maxRetries);
+
+					// Update UI to reflect failed connection status
+					onConnectionStatusChanged(false);
+
+					// RuntimeStatusPoller가 상태를 표시하므로 별도 오버레이 불필요
+				}
+			} else {
+				logger.debug("Connection established successfully on attempt {}", retryCount + 1);
+
+				// 연결 성공 시 상태 업데이트
+				onConnectionStatusChanged(true);
+
+				// 연결 성공 시 확인 중 메시지 숨기기
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("hideConnectionCheckingMessage();");
+				}, this.browser);
+			}
+		}
+	}
+	
+	private void initViewAfterBrowserLoaded() {
+
+		// test: local history
+		//loadChatSessionLocalHistory(chatSessionId);
+
+		// If connection was not attempted (e.g., API key missing),
+		// set disconnected status now that browser is ready
+		if (!this.connectionAttempted) {
+			logger.debug("Browser loaded but connection was not attempted - setting disconnected status");
+			onConnectionStatusChanged(false);
+			return;
+		}
+
+		viewConnectionStatus();
+
+		// Initialize active editor display with delay to ensure JavaScript is ready
+		Display.getDefault().timerExec(200, () -> {
+			if (browser != null && !browser.isDisposed()) {
+				initializeActiveEditorDisplay();
+			}
+		});
+
+		/***************************************************
+		 * 메시지 테스트
+		 ***************************************************/
+		if(DevelopmentMode.getInstance().isInDevelopmentMode()) {
+			//hideWelcomeMessage();
+			//appendUserMessage("00000000-1111-0000-1111-000000000000", "테스트 메시지야...");
+			//new ViewDebug(this, websocketManager).checkView();
+			
+		}
+	}
+
+	private void initializeActiveEditorDisplay() {
+		try {
+			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+			if (window != null) {
+				IWorkbenchPage page = window.getActivePage();
+				if (page != null) {
+					// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
+					IEditorPart activeEditor = page.getActiveEditor();
+					if (activeEditor instanceof ITextEditor) {
+						updateLastSelectedFileFromEditor(activeEditor);
+						logger.debug("Initialized display with active editor: {}", activeEditor.getTitle());
+					} else {
+						logger.debug("No text editor active during display initialization");
+					}
+				}
+			}
+		} catch (Exception e) {
+			logger.error("Failed to initialize active editor display", e);
+		}
+	}
+	
+	@Override
+	public void onMessageReceived(ChatResponse chatResponse) {
+		switch (chatResponse.getType()) {
+			case ChatResponse.Type.CHAT_REQUEST:	// history load 시에만 전달
+				setInputEnabled(false);
+				
+				String sessionReqChatId = chatResponse.getChatId();
+				if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
+					this.chatSessionId = sessionReqChatId;
+					this.websocketManager.setChatSessionId(sessionReqChatId);
+					this.isChatSessionReady = true;	
+				}
+				
+				// 취소 타이머 비활성화 (history load)
+				
+				// 사용자 메시지 복원 (히스토리 복원 시)
+				String userMessage = chatResponse.getMessage();
+				if (userMessage != null) {
+					String messageId = PluginUniqueId.createReqId();	// TODO : 받은 걸로 써야 하나????/
+					appendUserMessageSync(messageId, userMessage);
+				}
+				break;
+
+			case ChatResponse.Type.STREAM_START:
+				
+				setInputEnabled(false);
+				
+				// Reset thinking state and hide thinking status
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("hideThinkingStatus();");
+					// Enable auto-scroll when stream starts
+					this.browser.execute("if (typeof autoScrollEnabled !== 'undefined') { autoScrollEnabled = true; console.debug('Auto-scroll enabled (stream start)'); }");
+				}, this.browser);
+
+				// Start new AI message and reset message buffer
+				String streamReplyTo = chatResponse.getReplyTo();
+				if (streamReplyTo != null) {
+					this.stateManager.clearCurrentAiMessage(); // Clear previous message
+					appendAiMessage(streamReplyTo + "_ai", "");
+					this.lastUpdateTime = 0; // Reset update time for immediate first update
+					this.lastConfirmedPosition = 0; // Reset confirmed position for incremental rendering
+
+					// Store current streamId and replyTo for cancellation
+					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
+					this.stateManager.setCurrentReqId(streamReplyTo); // Store replyTo as currentReqId
+
+					// ✅ Schedule cancel button to appear after 3 seconds (skip during history loading)
+					if (!this.isHistoryLoading) {
+				    	scheduleCancelButton();
+					}
+					
+				}
+				break;
+
+			case ChatResponse.Type.THINKING_START:
+				// Start thinking mode
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("showThinkingStatus();");
+				}, this.browser);
+				break;
+
+			case ChatResponse.Type.THINKING_END:
+				// End thinking mode
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("hideThinkingStatus();");
+				}, this.browser);
+				break;
+
+			case ChatResponse.Type.CHAT_MESSAGE:
+				// Append new chunk to AI message with optimized processing
+				// Note: Thinking mode chunks are already filtered out by MessageFactory
+				if (this.stateManager.getCurrentReqId() != null && chatResponse.getMessage() != null) {
+					String newChunk = chatResponse.getMessage();
+
+					this.stateManager.getCurrentAiMessage().append(newChunk);
+
+					// Optimized: Update immediately for first few chunks, then throttle
+					long currentTime = System.currentTimeMillis();
+					long timeSinceLastUpdate = currentTime - lastUpdateTime;
+
+					// Update if:
+					// 1. First update (lastUpdateTime == 0)
+					// 2. Less than 3 updates in first second (for smooth start)
+					// 3. Interval has passed since last update
+					// 4. Significant content changes (code blocks, paragraphs, long chunks)
+					// 5. Incremental mode: adaptive interval for long paragraphs
+					long currentParagraphLength = this.stateManager.getCurrentAiMessage().length() - lastConfirmedPosition;
+					long updateInterval = USE_INCREMENTAL_RENDERING && currentParagraphLength > 1000
+						? 200  // 긴 단락은 200ms 간격으로 느리게
+						: 100; // 일반적으로 100ms
+
+					boolean shouldUpdate = lastUpdateTime == 0 ||
+						(this.stateManager.getCurrentAiMessage().length() < 100 && timeSinceLastUpdate > 50) ||
+						timeSinceLastUpdate > updateInterval ||
+						newChunk.contains("```") || newChunk.contains("\n\n") || newChunk.length() > 50;
+
+					if (shouldUpdate) {
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String fullMessage = this.stateManager.getCurrentAiMessage().toString();
+
+							if (USE_INCREMENTAL_RENDERING) {
+								// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱
+								String newText = fullMessage.substring(lastConfirmedPosition);
+								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
+								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							} else {
+								// Legacy 모드: 전체 메시지 업데이트
+								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
+								this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							}
+						}, this.browser);
+
+						lastUpdateTime = currentTime;
+					}
+				}
+				break;
+
+			case ChatResponse.Type.STREAM_END:
+				// Reset thinking state and hide thinking status
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("hideThinkingStatus();");
+				}, this.browser);
+
+				// Cancel timer, clear streamId and hide cancel button
+				cancelButtonTimerCancel();
+				this.stateManager.clearCurrentStreamId();
+				hideCancelButton();
+
+				// Re-enable input and finalize message
+				setInputEnabled(true);
+				this.isProcessingMessage = false;  // 메시지 처리 완료
+
+				// Final render to ensure code blocks are properly formatted
+				if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String finalMessage = this.stateManager.getCurrentAiMessage().toString();
+
+						if (USE_INCREMENTAL_RENDERING) {
+							// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
+							String newText = finalMessage.substring(lastConfirmedPosition);
+							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
+							this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
+							this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
+						} else {
+							// Legacy 모드: 전체 최종 렌더링
+							String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
+							this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+						}
+					}, this.browser);
+				} else {
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("debouncedScroll();");
+					}, this.browser);
+				}
+				
+				// Reset update time tracking
+				lastUpdateTime = 0;
+				break;
+
+			case ChatResponse.Type.ERROR:
+				// Reset thinking state and hide thinking status
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("hideThinkingStatus();");
+				}, this.browser);
+
+				// Re-enable input and finalize message
+				setInputEnabled(true);
+				this.isProcessingMessage = false;  // 메시지 처리 완료
+
+				// Extract error information
+				String errorCode = chatResponse.getErrorCode();
+				String errorMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "메시지 처리 중 오류가 발생했습니다";
+				String additionalErrorMessage = chatResponse.getAdditionalErrorMessage();
+
+				// Build error title with code if available
+				String errorTitle = "Error";
+				if (errorCode != null && !errorCode.isEmpty()) {
+					errorTitle = "Error: " + errorCode;
+				}
+
+				// Build display message with code and message
+				String displayMessage = errorMessage;
+				if (errorCode != null && !errorCode.isEmpty()) {
+					displayMessage = "[" + errorCode + "] " + errorMessage;
+				}
+
+				if (additionalErrorMessage != null && !additionalErrorMessage.trim().isEmpty()) {
+					// Create error notification with additional details as accordion
+					NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
+						.type(NotifyMessage.Type.ERROR)
+						.title(errorTitle)
+						.message(displayMessage)
+						.addAction("상세 보기", "toggle_details");
+
+					NotifyMessage notifyMessage = notifyBuilder.build();
+
+					// Add additional error message as a hidden section
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String notifyJson = notifyMessage.toJson();
+						String additionalJson = StringEscapeUtil.escapeJavaScript(additionalErrorMessage);
+						String escapedNotifyJson = StringEscapeUtil.escapeJavaScript(notifyJson);
+						String jsCall = "appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + additionalJson + "');";
+
+						this.browser.execute(jsCall);
+					}, this.browser);
+				} else {
+					// Simple error notification without additional details
+					appendNotifyMessage(NotifyMessage.Type.ERROR, errorTitle, displayMessage);
+				}
+
+				// auth error
+				if("UNAUTHORIZED".equals(errorCode)) {
+					showAuthFailureAndDisconnect(errorMessage);
+				}
+				
+				// Reset update time tracking
+				lastUpdateTime = 0;
+				break;
+
+			case ChatResponse.Type.TOOL_CALL:
+				// In new protocol, tool messages are embedded within stream_chunk
+				// They should be displayed as sub-bubbles within the main message
+				String toolName = chatResponse.getToolName() != null ? chatResponse.getToolName() : "Unknown Tool";
+				String status = chatResponse.getStatus() != null ? chatResponse.getStatus() : "running";
+				String query = chatResponse.getQuery() != null ? chatResponse.getQuery() : "";
+				String toolCallId = chatResponse.getToolCallId() != null ? chatResponse.getToolCallId() : "";
+				String replyTo = chatResponse.getReplyTo();
+
+				// Generate temporary ID if toolCallId is empty (until server fix)
+				if (toolCallId.isEmpty()) {
+					logger.warn("⚠️ Received tool_call with empty toolCallId for tool: {}", toolName);
+					// Use temporary ID until server provides proper toolCallId
+					toolCallId = "temp_" + System.currentTimeMillis() + "_" + toolName.hashCode();
+					logger.debug("📝 Using temporary toolCallId: {}", toolCallId);
+				}
+
+				logger.debug("🔧 Processing TOOL_CALL: toolName={}, status={}, toolCallId={}, replyTo={}",
+					toolName, status, toolCallId, replyTo);
+
+				// Determine which message this tool belongs to based on replyTo
+				String targetReplyTo = null;
+				if (replyTo != null) {
+					targetReplyTo = replyTo;
+					logger.debug("📍 Using replyTo as targetReplyTo: {}", targetReplyTo);
+				}
+				// Fallback to currentReqId if replyTo mapping not found
+				if (targetReplyTo == null) {
+					targetReplyTo = this.stateManager.getCurrentReqId();
+					logger.debug("📍 Using fallback targetReplyTo: {}", targetReplyTo);
+				}
+
+				if ("start".equalsIgnoreCase(status)) {
+					// Use the generated or existing toolCallId
+					String displayToolId = toolCallId;
+
+					// Add tool start as inline element in the target message
+					final String finalTargetReplyTo = targetReplyTo;
+					final String finalToolCallId = toolCallId;
+					final String finalToolName = toolName;
+					final String finalQuery = query;
+
+					if (USE_INCREMENTAL_RENDERING) {
+						// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+						this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+
+						SwtUtils.invokeOnDisplayThread(() -> {
+							// Complete current paragraph before adding tool
+							this.browser.execute("completeParagraph('" + finalTargetReplyTo + "_ai');");
+
+							String script = String.format(
+								"appendToolStartIncremental('%s', '%s', '%s', '%s');",
+								finalTargetReplyTo + "_ai",
+								StringEscapeUtil.escapeJavaScript(finalToolCallId),
+								StringEscapeUtil.escapeJavaScript(finalToolName),
+								StringEscapeUtil.escapeJavaScript(finalQuery)
+							);
+							logger.debug("🔧 Executing tool incremental script: {}", script);
+							this.browser.execute(script);
+						}, this.browser);
+					} else {
+						// Legacy 모드: 마커 삽입
+						// Insert placeholder marker in current message for tool position
+						// This will be converted to HTML comment after markdown parsing
+						// Add newlines to ensure marker is on its own line for proper markdown parsing
+						String marker = "\n\nXMARKERXTOOL:" + toolCallId + "XENDX\n\n";
+						if (this.stateManager.getCurrentAiMessage() != null) {
+							this.stateManager.getCurrentAiMessage().append(marker);
+							logger.debug("📌 Inserted tool placeholder: {}", marker);
+						}
+
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String toolStartScript = String.format(
+								"addInlineToolStart('%s', '%s', '%s', '%s');",
+								finalTargetReplyTo + "_ai",
+								StringEscapeUtil.escapeJavaScript(finalToolCallId),
+								StringEscapeUtil.escapeJavaScript(finalToolName),
+								StringEscapeUtil.escapeJavaScript(finalQuery)
+							);
+							logger.debug("🔧 Executing tool start script: {}", toolStartScript);
+							this.browser.execute(toolStartScript);
+						}, this.browser);
+					}
+
+					// Store the tool call ID for later updates, including replyTo context
+					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
+					toolMessageIds.put(trackingKey, displayToolId + ":" + targetReplyTo);
+
+				} else if ("end".equalsIgnoreCase(status)) {
+					// Update tool with result
+					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
+						(chatResponse.getMessage() != null ? chatResponse.getMessage() : "");
+
+					String resultString = null;
+					if(resultContent instanceof String) {
+						resultString = (String)resultContent;
+					} else {
+						resultString = String.valueOf(resultContent);
+					}
+
+					// Determine if tool was successful
+					boolean isSuccess = true;
+					if (chatResponse.getSuccess() != null) {
+						isSuccess = Boolean.TRUE.equals(chatResponse.getSuccess());
+					}
+					if (chatResponse.getError() != null) {
+						isSuccess = false;
+						if (resultString == null || resultString.isEmpty()) {
+							resultString = String.valueOf(chatResponse.getError());
+						}
+					}
+
+					// Find the display tool ID using tracking key with replyTo context
+					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
+					String storedValue = toolMessageIds.get(trackingKey);
+
+					logger.debug("🔍 Looking up tool result: trackingKey={}, storedValue={}, toolMessageIds={}",
+						trackingKey, storedValue, toolMessageIds);
+
+					if (storedValue != null) {
+						String[] parts = storedValue.split(":");
+						String displayToolId = parts[0];
+						String storedReplyTO = parts.length > 1 ? parts[1] : targetReplyTo;
+
+						final String finalResult = resultString;
+						final boolean finalSuccess = isSuccess;
+
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String toolEndScript = String.format(
+								"updateInlineToolResult('%s', '%s', '%s', %b);",
+								storedReplyTO + "_ai",
+								StringEscapeUtil.escapeJavaScript(displayToolId),
+								StringEscapeUtil.escapeJavaScript(finalResult),
+								finalSuccess
+							);
+							logger.debug("🔄 Executing tool end script: {}", toolEndScript);
+							this.browser.execute(toolEndScript);
+						}, this.browser);
+
+						// Remove from tracking map
+						toolMessageIds.remove(trackingKey);
+					} else {
+						logger.warn("⚠️ Tool result received but no matching tool call found: toolCallId={}, replyTo={}",
+							toolCallId, replyTo);
+
+						// Try to find by toolCallId only (without replyTo)
+						boolean found = false;
+						for (Map.Entry<String, String> entry : toolMessageIds.entrySet()) {
+							if (entry.getKey().endsWith(":" + toolCallId) || entry.getKey().equals(toolCallId)) {
+								logger.debug("🔎 Found tool by ID only: key={}, value={}", entry.getKey(), entry.getValue());
+
+								String[] parts = entry.getValue().split(":");
+								String displayToolId = parts[0];
+								String storedReplyTo = parts.length > 1 ? parts[1] : targetReplyTo;
+
+								final String finalResult = resultString;
+								final boolean finalSuccess = isSuccess;
+
+								SwtUtils.invokeOnDisplayThread(() -> {
+									String toolEndScript = String.format(
+										"updateInlineToolResult('%s', '%s', '%s', %b);",
+										storedReplyTo + "_ai",
+										StringEscapeUtil.escapeJavaScript(displayToolId),
+										StringEscapeUtil.escapeJavaScript(finalResult),
+										finalSuccess
+									);
+									logger.debug("🔄 Executing tool end script (fallback): {}", toolEndScript);
+									this.browser.execute(toolEndScript);
+								}, this.browser);
+
+								// Remove from tracking map
+								toolMessageIds.remove(entry.getKey());
+								found = true;
+								break;
+							}
+						}
+
+					}
+				}
+				break;
+
+			case ChatResponse.Type.AGENT_TASK_START:
+				// Handle agent_task_start message type
+				String agentName = chatResponse.getAgentName() != null ? chatResponse.getAgentName() : "Agent";
+				String taskStartMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "작업을 시작합니다...";
+				String taskId = chatResponse.getTaskId();
+				String taskReplyTo = chatResponse.getReplyTo();
+				String taskDescription = chatResponse.getTaskDescription();
+				Object taskParams = chatResponse.getTaskParams();
+
+				logger.debug("🤖 Processing AGENT_TASK_START: taskId={}, agentName={}, message={}, replyTo={}",
+					taskId, agentName, taskStartMessage, taskReplyTo);
+
+				if (taskId == null || taskId.isEmpty()) {
+					logger.warn("⚠️ Received agent_task_start with empty taskId, generating UUID");
+					taskId = UUID.randomUUID().toString();
+				}
+
+				// Determine target message
+				String taskTargetReplyTo = taskReplyTo != null ? taskReplyTo : this.stateManager.getCurrentReqId();
+
+				// Convert taskParams to JSON string
+				String taskParamsJson = taskParams != null ? JsonUtil.toJsonString(taskParams) : null;
+
+				// Add agent task start as inline element
+				final String finalTaskTargetReplyTo = taskTargetReplyTo;
+				final String finalTaskId = taskId;
+				final String finalAgentName = agentName;
+				final String finalTaskStartMessage = taskStartMessage;
+				final String finalTaskDescription = taskDescription;
+				final String finalTaskParamsJson = taskParamsJson;
+
+				if (USE_INCREMENTAL_RENDERING) {
+					// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						// Complete current paragraph before adding agent task
+						this.browser.execute("completeParagraph('" + finalTaskTargetReplyTo + "_ai');");
+
+						String script = String.format(
+							"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
+							finalTaskTargetReplyTo + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalTaskId),
+							StringEscapeUtil.escapeJavaScript(finalAgentName),
+							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+							StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+							finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
+						);
+						logger.debug("🤖 Executing agent task incremental script: {}", script);
+						this.browser.execute(script);
+					}, this.browser);
+				} else {
+					// Legacy 모드: 마커 삽입
+					// Insert placeholder marker in current message for agent task position
+					// This will be converted to HTML comment after markdown parsing
+					// Add newlines to ensure marker is on its own line for proper markdown parsing
+					String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
+					if (this.stateManager.getCurrentAiMessage() != null) {
+						this.stateManager.getCurrentAiMessage().append(taskMarker);
+						logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
+					}
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String taskStartScript = String.format(
+							"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
+							finalTaskTargetReplyTo + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalTaskId),
+							StringEscapeUtil.escapeJavaScript(finalAgentName),
+							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+							StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+							finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
+						);
+						logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
+						this.browser.execute(taskStartScript);
+					}, this.browser);
+				}
+				break;
+
+			case ChatResponse.Type.AGENT_TASK_END:
+				// Handle agent_task_end message type
+				String agentNameEnd = chatResponse.getAgentName() != null ? chatResponse.getAgentName() : "Agent";
+				String taskEndMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "작업이 완료되었습니다.";
+				String taskIdEnd = chatResponse.getTaskId();
+				String taskReplyToEnd = chatResponse.getReplyTo();
+				Object taskResult = chatResponse.getTaskResult();
+				Boolean taskSuccess = chatResponse.getTaskSuccess();
+				String taskError = chatResponse.getTaskError();
+				Double duration = chatResponse.getDuration();
+
+				logger.debug("✅ Processing AGENT_TASK_END: taskId={}, agentName={}, message={}, replyTo={}, success={}",
+					taskIdEnd, agentNameEnd, taskEndMessage, taskReplyToEnd, taskSuccess);
+
+				if (taskIdEnd == null || taskIdEnd.isEmpty()) {
+					logger.warn("⚠️ Received agent_task_end with empty taskId, skipping");
+					break;
+				}
+
+				// Determine target message
+				String taskEndTargetReplyTo = taskReplyToEnd != null ? taskReplyToEnd : this.stateManager.getCurrentReqId();
+
+				// Convert result to JSON string
+				String taskResultJson = taskResult != null ? JsonUtil.toJsonString(taskResult) : null;
+
+				// Update agent task with completion message
+				final String finalTaskEndTargetReplyTo = taskEndTargetReplyTo;
+				final String finalTaskIdEnd = taskIdEnd;
+				final String finalAgentNameEnd = agentNameEnd;
+				final String finalTaskEndMessage = taskEndMessage;
+				final String finalTaskResultJson = taskResultJson;
+				final Boolean finalTaskSuccess = taskSuccess != null ? taskSuccess : true;
+				final String finalTaskError = taskError;
+				final Double finalDuration = duration;
+				SwtUtils.invokeOnDisplayThread(() -> {
+					String taskEndScript = String.format(
+						"updateInlineAgentTask('%s', '%s', '%s', '%s', %s, %b, %s, %s);",
+						finalTaskEndTargetReplyTo + "_ai",
+						StringEscapeUtil.escapeJavaScript(finalTaskIdEnd),
+						StringEscapeUtil.escapeJavaScript(finalAgentNameEnd),
+						StringEscapeUtil.escapeJavaScript(finalTaskEndMessage),
+						finalTaskResultJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskResultJson) + "'" : "null",
+						finalTaskSuccess,
+						finalTaskError != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskError) + "'" : "null",
+						finalDuration != null ? finalDuration.toString() : "null"
+					);
+					logger.debug("✅ Executing agent task end script: {}", taskEndScript);
+					this.browser.execute(taskEndScript);
+				}, this.browser);
+				break;
+
+			case ChatResponse.Type.CODE_DIFF:
+
+				// Get code diff data (new field names)
+				String filePath = chatResponse.getFilePath();
+				String modifiedCode = chatResponse.getModifiedCode();
+				String originalCode = chatResponse.getOriginalCode();
+				String diff = chatResponse.getDiff();
+				String codeDiffReplyTo = chatResponse.getReplyTo();
+				String codeDiffTargetReplyTo = codeDiffReplyTo != null ? codeDiffReplyTo : this.stateManager.getCurrentStreamId();
+
+				logger.debug("🔍 Processing CODE_DIFF: filePath={}, modifiedCodeLength={}, replyTo={}",
+					filePath, modifiedCode != null ? modifiedCode.length() : 0, codeDiffReplyTo);
+
+				// 자동으로 DIFF_VIEW 실행 Flag. default:false;
+				if(AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null) {
+					FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
+					DiffUtil.codeDiffExecute("editor", false, modifiedCode, fileInfo, true, filePath);
+				}
+
+				// Generate unique code diff ID
+				String codeDiffId = UUID.randomUUID().toString();
+
+				// Add inline code diff in the target message
+				final String finalTargetReplyTO = codeDiffTargetReplyTo;
+				final String finalCodeDiffId = codeDiffId;
+				final String finalFilePath = filePath;
+				final String finalModifiedCode = modifiedCode;
+
+				if (USE_INCREMENTAL_RENDERING) {
+					// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						// Complete current paragraph before adding code diff
+						this.browser.execute("completeParagraph('" + finalTargetReplyTO + "_ai');");
+
+						String script = String.format(
+							"appendCodeDiffIncremental('%s', '%s', '%s', '%s', %s);",
+							finalTargetReplyTO + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
+							StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
+							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : ""),
+							ResourceUtil.checkIsResourcePathExists(finalFilePath != null ? finalFilePath : "")
+						);
+						logger.debug("🔍 Executing code diff incremental script: {}", script);
+						this.browser.execute(script);
+					}, this.browser);
+				} else {
+					// Legacy 모드: 마커 삽입
+					// Insert placeholder marker in current message for code diff position
+					// This will be converted to HTML comment after markdown parsing
+					// Add newlines to ensure marker is on its own line for proper markdown parsing
+					String marker = "\n\nXMARKERXCODE_DIFF:" + codeDiffId + "XENDX\n\n";
+					if (this.stateManager.getCurrentAiMessage() != null) {
+						this.stateManager.getCurrentAiMessage().append(marker);
+						logger.debug("📌 Inserted code diff placeholder: {}", marker);
+					}
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String codeDiffScript = String.format(
+							"addInlineCodeDiff('%s', '%s', '%s', '%s', %s);",
+							finalTargetReplyTO + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
+							StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
+							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : ""),
+							ResourceUtil.checkIsResourcePathExists(finalFilePath != null ? finalFilePath : "")
+						);
+						logger.debug("🔍 Executing code diff script: {}", codeDiffScript);
+						this.browser.execute(codeDiffScript);
+					}, this.browser);
+				}
+
+				// Store the code diff ID for later reference
+				String trackingKey = (codeDiffReplyTo != null ? codeDiffReplyTo + ":" : "") + codeDiffId;
+				codeDiffMessageIds.put(trackingKey, finalCodeDiffId + ":" + finalTargetReplyTO);
+				logger.debug("💾 Stored code diff tracking: {} -> {}", trackingKey, codeDiffMessageIds.get(trackingKey));
+
+				break;
+
+			case ChatResponse.Type.WORKSPACE_STATE:
+			//case ChatResponse.Type.WORKSPACE_SYNC:
+				String workspaceState = chatResponse.getState();
+				logger.debug("🔍 workspace sync state : {}", workspaceState);
+				if(DavisPreferenceUtil.isUseServerSession()) {
+					if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
+						sendChatHistoryAdd();
+					}
+				}
+				break;
+				
+			case ChatResponse.Type.CHAT_HISTORY_LIST:
+				Map<String, Object> data = chatResponse.getData();
+				logger.debug("🔍 list chat session : {}", data);
+				logger.debug("🔍 Current chatSessionId for filtering: {}", this.chatSessionId);
+
+				// Send chat history list to JavaScript
+				if (data != null) {
+					try {
+						// Extract sessions array from data (check multiple possible keys)
+						Object sessionsData = data.containsKey("chats") ? data.get("chats") :
+						                      data.containsKey("sessions") ? data.get("sessions") :
+						                      data.containsKey("histories") ? data.get("histories") : data;
+
+						logger.debug("🔍 Sessions data type: {}, content: {}",
+							sessionsData != null ? sessionsData.getClass().getName() : "null", sessionsData);
+
+						// Filter out current session from the list
+						Object filteredSessionsData = filterCurrentSession(sessionsData, this.chatSessionId);
+
+						logger.debug("🔍 Filtered sessions count - Before: {}, After: {}",
+							sessionsData instanceof java.util.List ? ((java.util.List<?>) sessionsData).size() : "unknown",
+							filteredSessionsData instanceof java.util.List ? ((java.util.List<?>) filteredSessionsData).size() : "unknown");
+
+						// Convert to JSON string
+						String historyListJson = JsonUtil.toJsonString(filteredSessionsData);
+
+						if (historyListJson != null) {
+							// Escape JSON string for JavaScript string literal
+							// JavaScript will receive it as a string and JSON.parse() it
+							String jsCall = String.format(
+								"loadChatHistoryReturn('%s');",
+								StringEscapeUtil.escapeJavaScript(historyListJson)
+							);
+
+							SwtUtils.invokeOnDisplayThread(() -> {
+								if (this.browser != null && !this.browser.isDisposed()) {
+									this.browser.execute(jsCall);
+									logger.debug("Chat history list sent to JavaScript: {} items",
+										filteredSessionsData instanceof java.util.List ? ((java.util.List<?>) filteredSessionsData).size() : "unknown");
+								}
+							}, this.browser);
+						} else {
+							logger.warn("Failed to convert chat history data to JSON");
+						}
+					} catch (Exception e) {
+						logger.error("Failed to send chat history list to JavaScript", e);
+					}
+				} else {
+					logger.warn("Chat history data is null");
+				}
+
+				break;
+		
+			case ChatResponse.Type.CHAT_HISTORY_ADD:
+				String chatId = chatResponse.getChatId();
+				this.chatSessionId = chatId;
+				this.websocketManager.setChatSessionId(chatSessionId);
+				this.isChatSessionReady = true;
+
+				setInputEnabled(true);
+				logger.debug("🔍 new chat session started (chat_history_add) : {}", chatId);
+
+				// Reset subtitle to "새 채팅" when new chat session starts
+				SwtUtils.invokeOnDisplayThread(() -> {
+					if (this.browser != null && !this.browser.isDisposed()) {
+						this.browser.execute("var subtitleElement = document.getElementById('subtitle'); if (subtitleElement) { subtitleElement.textContent = '새 채팅'; }");
+						logger.debug("Subtitle reset to '새 채팅' for new chat session");
+					}
+				}, this.browser);
+
+				//sendChatHistoryList();
+				break;
+
+			case ChatResponse.Type.CHAT_HISTORY_REMOVE:
+				String chatRemoveId = chatResponse.getChatId();
+				String chatRemoveState = chatResponse.getState();
+				logger.debug("🔍 remove chat session: {} - {}", chatRemoveId, chatRemoveState);
+				if("ready".equals(chatRemoveState)) {
+					// TODO : remove popup chat list...  --> call할때 지우고 시작함.
+				}
+				break;
+
+			case ChatResponse.Type.AUTH_STATE:
+				handleAuthState(chatResponse);
+				break;
+
+			case ChatResponse.Type.AUTH_REQUEST:
+				handleAuthRequest(chatResponse);
+				break;
+
+		}
+	}
+
+	/**
+	 * Reset UI state when reconnection is successful
+	 */
+	private void resetUIStateForReconnection() {
+		logger.debug("Resetting UI state for successful reconnection");
+
+		this.chatSessionId = "";
+		this.isChatSessionReady = false;
+		
+		// Reset message processing state
+		this.isProcessingMessage = false;
+
+		// Clear current stream state
+		this.stateManager.clearCurrentStreamId();
+		this.stateManager.clearCurrentAiMessage();
+
+		// Enable input
+		if(!DavisPreferenceUtil.isUseServerSession()) setInputEnabled(true);
+
+		// Hide any thinking status
+		this.browser.execute("hideThinkingStatus();");
+
+		// Hide cancel button if visible
+		hideCancelButton();
+
+		// Cancel any pending timers
+		cancelButtonTimerCancel();
+
+		// Reset timing variables
+		this.lastUpdateTime = 0;
+
+		logger.debug("UI state reset completed for reconnection");
+	}
+	
+	
+	@Override
+	public void onInitAfterConnected() {
+		// SwtUtils.invokeOnDisplayThread(() -> {
+		Display.getDefault().syncExec(() -> {
+			try {
+				logger.debug("syncExec ::: initCommAfterConnected() execute...");
+				initCommAfterConnected();
+				logger.debug("syncExec ::: initCommAfterConnected() executed...");
+
+			} catch (Exception e) {
+				logger.error("syncExec ::: initCommAfterConnected()", e);
+			}
+		});
+	}
+	
+	@Override
+	public void onConnectionStatusChanged(boolean isConnected) {
+		logger.debug("Connection status changed: {}", isConnected);
+
+		// RuntimeStatusPoller가 상태 표시를 담당하므로 즉시 갱신 트리거
+		if (runtimeStatusPoller != null) {
+			runtimeStatusPoller.forceUpdate();
+		}
+
+		// 연결 성공 시 "Agent 재연결 중" 배너 숨기기
+		if (isConnected) {
+			logger.debug("Hiding connection checking message after successful reconnection");
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					// 즉시 숨기기 + 100ms 후 재확인 (타이밍 이슈 방지)
+					this.browser.execute("hideConnectionCheckingMessage(); console.log('[Java] hideConnectionCheckingMessage called');");
+					Display.getDefault().timerExec(100, () -> {
+						if (this.browser != null && !this.browser.isDisposed()) {
+							this.browser.execute("hideConnectionCheckingMessage();");
+						}
+					});
+				}
+			}, this.browser);
+		}
+
+		// Enable/disable input based on connection status
+		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
+		if (!isProcessingMessage) {
+			if (!isConnected) {
+				setInputEnabled(false);
+				// 서버 세션 모드: 연결 끊김 시 세션 상태 리셋 (재연결 시 세션 재초기화 위해)
+				if (DavisPreferenceUtil.isUseServerSession()) {
+					this.isChatSessionReady = false;
+					logger.debug("Server session state reset due to disconnection");
+				}
+				logger.debug("Input disabled due to disconnection");
+			} else {
+				// 재연결 성공 시 입력 활성화
+				// 서버 세션 모드에서는 chat_history_add 응답 후 활성화되므로 여기서는 비서버세션만 처리
+				if (!DavisPreferenceUtil.isUseServerSession()) {
+					setInputEnabled(true);
+					logger.debug("Input enabled after reconnection");
+				}
+			}
+		} else {
+			logger.debug("Skipping input status change during message processing. Connected: {}", isConnected);
+		}
+	}
+
+	/**
+	 * Check LLM configuration status from health endpoint.
+	 * Updates isLlmConfigured and llmErrorMessage fields.
+	 */
+	private void checkLlmConfigurationStatus() {
+		HttpURLConnection conn = null;
+		try {
+			RuntimeManager manager = RuntimeManager.getInstance();
+			URL healthUrl = new URL(manager.getRuntimeUrl() + "/health");
+			conn = (HttpURLConnection) healthUrl.openConnection();
+			conn.setRequestMethod("GET");
+			conn.setConnectTimeout(5000);
+			conn.setReadTimeout(5000);
+
+			int responseCode = conn.getResponseCode();
+			if (responseCode == 200) {
+				String response = readHealthResponse(conn);
+
+				// Check if status is degraded
+				if (response.contains("\"status\":\"degraded\"") ||
+				    response.contains("\"status\": \"degraded\"")) {
+					isLlmConfigured = false;
+					// Extract error message
+					llmErrorMessage = extractJsonValue(response, "error");
+					logger.debug("LLM not configured: {}", llmErrorMessage);
+				} else {
+					isLlmConfigured = true;
+					llmErrorMessage = null;
+					logger.debug("LLM configured properly");
+				}
+			}
+		} catch (Exception e) {
+			logger.debug("Health check failed: {}", e.getMessage());
+			// Assume configured on error (will fail on actual use)
+			isLlmConfigured = true;
+			llmErrorMessage = null;
+		} finally {
+			if (conn != null) {
+				conn.disconnect();
+			}
+		}
+	}
+
+	private String readHealthResponse(HttpURLConnection conn) {
+		try (BufferedReader reader = new BufferedReader(
+				new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+			StringBuilder response = new StringBuilder();
+			String line;
+			while ((line = reader.readLine()) != null) {
+				response.append(line);
+			}
+			return response.toString();
+		} catch (Exception e) {
+			return "";
+		}
+	}
+
+	private String extractJsonValue(String json, String key) {
+		try {
+			String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
+			java.util.regex.Pattern p = java.util.regex.Pattern.compile(pattern);
+			java.util.regex.Matcher m = p.matcher(json);
+			if (m.find()) {
+				return m.group(1);
+			}
+		} catch (Exception e) {
+			// Ignore
+		}
+		return null;
+	}
+
+	@Override
+	public void onConnectionError(Exception ex) {
+		logger.error("Connection error", ex);
+		onConnectionStatusChanged(false);
+	}
+
+	@Override
+	public void onReconnectFailed(int attemptCount) {
+		logger.error("All reconnection attempts failed after {} tries", attemptCount);
+
+		// 재연결 배너 숨기기
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("hideConnectionCheckingMessage();");
+			}
+		}, this.browser);
+
+		// RuntimeStatusPoller가 상태 표시를 담당 - 오버레이 없이 상태와 액션 버튼으로 처리
+		if (runtimeStatusPoller != null) {
+			runtimeStatusPoller.forceUpdate();
+		}
+	}
+
+	@Override
+	public void onReconnectAttempt(int attemptNumber, int maxAttempts, int delaySeconds) {
+		logger.debug("Reconnect attempt {} of {} scheduled in {} seconds", attemptNumber, maxAttempts, delaySeconds);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			String message = String.format("Agent 재연결 중... (%d/%d)", attemptNumber, maxAttempts);
+			this.browser.execute(String.format("showConnectionCheckingMessage('%s');", message));
+		}, this.browser);
+	}
+
+	// Methods for new message types
+	public void appendNotifyMessage(NotifyMessage notifyMessage) {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			String json = notifyMessage.toJson();
+			String escapedJson = StringEscapeUtil.escapeJavaScript(json);
+			String jsCall = "appendNotifyMessage('" + escapedJson + "');";
+
+			this.browser.execute(jsCall);
+		}, this.browser);
+	}
+
+	public void appendNotifyMessage(String message) {
+		NotifyMessage notify = new NotifyMessage(message);
+		appendNotifyMessage(notify);
+	}
+
+	public void appendNotifyMessage(NotifyMessage.Type type, String title, String message) {
+		NotifyMessage notify = NotifyMessage.builder()
+			.type(type)
+			.title(title)
+			.message(message)
+			.build();
+		appendNotifyMessage(notify);
+	}
+
+	public void appendToolMessage(ToolMessage toolMessage) {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			String json = toolMessage.toJson();
+			this.browser.execute("appendToolMessage(" + json + ");");
+		}, this.browser);
+	}
+
+	public void updateToolStatus(String toolId, ToolMessage.Status status) {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("updateToolStatus('" + toolId + "', '" + status.getValue() + "');");
+		}, this.browser);
+	}
+
+	public void addToolSection(String toolId, String label, Object content, ToolMessage.SectionType type) {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			String sectionJson = "{"
+				+ "\"label\":\"" + StringEscapeUtil.escapeJavaScript(label) + "\","
+				+ "\"content\":\"" + StringEscapeUtil.escapeJavaScript(content.toString()) + "\","
+				+ "\"type\":\"" + type.getValue() + "\""
+				+ "}";
+			this.browser.execute("addToolSection('" + toolId + "', " + sectionJson + ");");
+		}, this.browser);
+	}
+	
+
+	//////////////////////////////////////////////////////
+	// WebSocket Management (delegated to WebSocketFacade since v2.0.0)
+	//////////////////////////////////////////////////////
+
+	public ChatWebSocketManager getWebSocketManager() {
+		return websocketManager;
+	}
+
+	public void disconnectWebSocket() {
+		if (webSocketFacade != null) {
+			webSocketFacade.disconnect();
+		} else if (websocketManager != null) {
+			websocketManager.disconnect();
+		}
+	}
+
+	/**
+	 * Connects the WebSocket.
+	 *
+	 * @return true if connection attempt was initiated, false otherwise
+	 */
+	/*
+	public boolean connectWebSocket() {
+		if (webSocketFacade != null) {
+			return webSocketFacade.connect();
+		} else if (websocketManager != null) {
+			return websocketManager.connect();
+		}
+		return false;
+	}
+	 */
+	/**
+	 * Manually initiates a WebSocket connection (used for retry after failure).
+	 *
+	 * @return true if connection attempt was initiated, false otherwise
+	 */
+	/*
+	public boolean connectWebSocketManually() {
+		if (webSocketFacade != null) {
+			return webSocketFacade.connectManually();
+		} else if (websocketManager != null) {
+			return websocketManager.connectManually();
+		}
+		return false;
+	}
+ */
+	public void clearWebSocketSession() {
+		if (webSocketFacade != null) {
+			webSocketFacade.clearSession();
+		} else if (websocketManager != null) {
+			websocketManager.clearSession();
+		}
+	}
+	
+	public boolean isWebSocketConnected() {
+		if (webSocketFacade != null) {
+			return webSocketFacade.isConnected();
+		}
+		return websocketManager != null && websocketManager.isConnected();
+	}
+
+	public void resetWebSocketReconnectAttempts() {
+		if (webSocketFacade != null) {
+			webSocketFacade.resetReconnectAttempts();
+		} else if (websocketManager != null) {
+			websocketManager.resetReconnectAttempts();
+		}
+	}
+
+	public void sendStreamCancel(String streamId) {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendStreamCancel(streamId);
+		} else if (websocketManager != null) {
+			websocketManager.sendStreamCancel(streamId);
+		}
+	}
+
+	public void sendChatHistoryList() {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendChatHistoryList();
+		} else if (websocketManager != null) {
+			websocketManager.sendChatHistoryList();
+		}
+	}
+	
+	public void sendChatHistoryAdd() {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendChatHistoryAdd();
+		} else if (websocketManager != null) {
+			websocketManager.sendChatHistoryAdd();
+		}
+	}
+
+	/*
+	public void sendChatHistoryRemove(String id) {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendChatHistoryRemove(id);
+		} else if (websocketManager != null) {
+			websocketManager.sendChatHistoryRemove(id);
+		}
+	}
+	
+	
+	public void sendChatHistoryLoad(String id) {
+		getChatViewFacade().clearChatKeepSession(id);
+	}
+	*/
+
+	// State Management (delegated to ChatStateManager since v2.0.0)
+	public StringBuilder getCurrentAiMessage() {
+		return stateManager.getCurrentAiMessage();
+	}
+
+	public void clearCurrentAiMessage() {
+		stateManager.clearCurrentAiMessage();
+	}
+
+	public String getCurrentReqId() {
+		return stateManager.getCurrentReqId();
+	}
+
+	public void clearCurrentReqId() {
+		stateManager.clearCurrentReqId();
+	}
+
+	public String getCurrentStreamId() {
+		return stateManager.getCurrentStreamId();
+	}
+
+	public void clearCurrentStreamId() {
+		stateManager.clearCurrentStreamId();
+	}
+
+	// Browser Management
+	public Browser getBrowser() {
+		return browser;
+	}
+
+	@Override
+	public void executeJavaScript(String script) {
+		if (browser != null && !browser.isDisposed()) {
+			browser.execute(script);
+		}
+	}
+
+	// Input Management
+	public Text getInputArea() {
+		return inputArea;
+	}
+
+	@Override
+	public void clearInputArea() {
+		if (inputArea != null && !inputArea.isDisposed()) {
+			inputArea.setText("");
+		}
+	}
+
+	@Override
+	public String getInputAreaText() {
+		if (inputArea != null && !inputArea.isDisposed()) {
+			return inputArea.getText();
+		}
+		return "";
+	}
+
+	@Override
+	public boolean isInputEnabled() {
+		return stateManager.isInputEnabled();
+	}
+
+	// Resource Management
+	public String getResourceListAsJson() {
+		List<ChatTargetResourceItem> resources = resourceRepository.getAllResources();
+		StringBuilder json = new StringBuilder();
+		json.append("[");
+		for (int i = 0; i < resources.size(); i++) {
+			if (i > 0) json.append(",");
+			ChatTargetResourceItem item = resources.get(i);
+			json.append("{");
+			json.append("\"name\":\"").append(StringEscapeUtil.escapeJson(item.getName())).append("\",");
+			json.append("\"path\":\"").append(StringEscapeUtil.escapeJson(item.getAbsolutePath())).append("\",");
+			json.append("\"type\":\"").append(item.getType()).append("\"");
+			json.append("}");
+		}
+		json.append("]");
+		return json.toString();
+	}
+
+	public void removeResourceByPath(String resourcePath) {
+		resourceRepository.removeResourceByPath(resourcePath);
+	}
+
+	public void clearAllResources() {
+		resourceRepository.clearAllResources();
+	}
+
+	// File Wizard Support
+	@Override
+	public boolean shouldUseNewClassWizard() {
+		return USE_NEW_CLASS_WIZARD;
+	}
+
+	/**
+	 * 저장된 세션 히스토리 복원
+	 *
+	 * @param sessionId 복원할 세션 ID
+	 */
+	public void loadChatSessionLocalHistory(String sessionId) {
+		logger.debug("Loading chat session: {}", sessionId);
+
+		Display.getDefault().syncExec(() -> {
+			try {
+				// 1. 화면 클리어
+				executeJavaScript("clearChat()");
+
+				// 2. 히스토리 복원 - ChatWebSocketManager를 통해 복원
+				if (websocketManager != null) {
+					websocketManager.replayHistory(sessionId);
+
+					// 3. 히스토리 복원 완료 후 코드블럭 재처리 (하이라이팅 + 버튼 추가)
+					executeJavaScript("renderCode()");
+
+					logger.debug("Chat session loaded successfully: {}", sessionId);
+				} else {
+					logger.error("WebSocket manager is null, cannot load session");
+				}
+
+			} catch (Exception e) {
+				logger.error("Failed to load chat session: {}", sessionId, e);
+				executeJavaScript("showNotification('히스토리 복원 실패: " +
+					StringEscapeUtil.escapeJavaScript(e.getMessage()) + "', 'error')");
+			}
+		});
+	}
+
+	
+
+	/**
+	 * Schedule cancel button to appear after delay
+	 */
+	private void scheduleCancelButton() {
+		if (this.stateManager.getCurrentStreamId() == null) {
+			return;
+		}
+
+		// Cancel any existing timer first
+		cancelButtonTimerCancel();
+
+		final String streamIdAtSchedule = this.stateManager.getCurrentStreamId();
+
+		// Create new timer task
+		this.cancelButtonTimer = () -> {
+			// Mark timer as no longer active
+			this.cancelButtonTimerActive = false;
+
+			// Only show if still the same stream and not finished
+			if (streamIdAtSchedule != null && streamIdAtSchedule.equals(this.stateManager.getCurrentStreamId())) {
+				showCancelButton();
+			}
+			// Clear timer reference after execution
+			this.cancelButtonTimer = null;
+		};
+
+		// Mark timer as active
+		this.cancelButtonTimerActive = true;
+
+		// Schedule to show cancel button after CANCEL_BUTTON_DELAY (20 seconds)
+		SwtUtils.invokeOnDisplayThread(() -> {
+			// Double-check timer is still active before scheduling
+			if (this.cancelButtonTimerActive && this.cancelButtonTimer != null) {
+				Display.getDefault().timerExec((int) CANCEL_BUTTON_DELAY, this.cancelButtonTimer);
+			}
+		}, this.browser);
+	}
+
+	/**
+	 * Cancel the scheduled cancel button timer
+	 */
+	@Override
+	public void cancelButtonTimerCancel() {
+		// Mark timer as inactive first
+		this.cancelButtonTimerActive = false;
+
+		// Only attempt to cancel if timer reference exists
+		if (this.cancelButtonTimer != null) {
+			final Runnable timerToCancel = this.cancelButtonTimer;
+			this.cancelButtonTimer = null;
+
+			// Cancel the timer by removing it from the display queue
+			// This is safe even if the timer already executed
+			SwtUtils.invokeOnDisplayThread(() -> {
+				try {
+					Display.getDefault().timerExec(-1, timerToCancel);
+				} catch (Exception e) {
+					// Ignore - timer might have already executed
+					logger.debug("Timer cancellation ignored (likely already executed): {}", e.getMessage());
+				}
+			}, this.browser);
+		}
+	}
+
+	/**
+	 * Show cancel button in status area
+	 */
+	private void showCancelButton() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("showCancelButton();");
+		}, this.browser);
+	}
+
+	/**
+	 * Hide cancel button from status area
+	 */
+	@Override
+	public void hideCancelButton() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("hideCancelButton();");
+		}, this.browser);
+	}
+
+	/**
+	 * Show fallback dialog when automatic file content writing fails
+	 */
+	public void showFallbackDialog(String codeContent) {
+		// Fallback: copy to clipboard
+		Display display = Display.getCurrent();
+		if (display == null) display = Display.getDefault();
+
+		Clipboard clipboard = new Clipboard(display);
+		clipboard.setContents(
+			new Object[] { codeContent },
+			new Transfer[] { TextTransfer.getInstance() }
+		);
+		clipboard.dispose();
+
+		MessageDialog.openInformation(
+			PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+			"새 파일 생성",
+			"새 파일이 생성되었으나. 내용이 자동으로 저장되지 못했습니다.\n" +
+			"클립보드로 자동 복사해 두었으니, 붙여넣기(Ctrl+V)로 새파일에 내용을 저장하세요."
+		);
+	}
+
+	/**
+	 * Show New Class Wizard for Java files
+	 * (Used when USE_NEW_CLASS_WIZARD is true)
+	 */
+	@Override
+	public void showNewClassWizard(String codeContent, String charset) {
+		logger.debug("Opening New Class Wizard for Java file (USE_NEW_CLASS_WIZARD=true)");
+
+		try {
+			// AI 생성 코드에서 클래스명과 패키지명 추출
+			String className = CodeFileUtil.extractClassNameFromCode(codeContent);
+			if (className == null || className.isEmpty()) {
+				className = "NewClass";
+			}
+			logger.debug("Extracted class name: {}", className);
+
+			String packageName = CodeFileUtil.extractPackageNameFromCode(codeContent);
+			logger.debug("Extracted package name: {}", packageName);
+
+			// 현재 선택된 컨텍스트 가져오기
+			IStructuredSelection selection = getCurrentSelection();
+
+			// CustomNewClassWizard 생성
+			CustomNewClassWizard classWizard = new CustomNewClassWizard(
+				codeContent,
+				charset,
+				className,
+				packageName,
+				this
+			);
+			classWizard.init(PlatformUI.getWorkbench(), selection);
+
+			// Wizard Dialog 열기
+			WizardDialog dialog = new WizardDialog(
+				PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+				classWizard
+			);
+
+			if (dialog.open() == Window.OK) {
+				// 생성된 파일 가져오기
+				IFile createdFile = classWizard.getCreatedFile();
+				if (createdFile != null && createdFile.exists()) {
+					logger.debug("Successfully created Java class: {}", createdFile.getFullPath());
+
+					// 에디터에서 열기
+					try {
+						IDE.openEditor(
+							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage(),
+							createdFile
+						);
+					} catch (Exception e) {
+						logger.warn("Could not open created file in editor: {}", e.getMessage());
+					}
+				} else {
+					logger.warn("Java class wizard completed but file not found");
+					showFallbackDialog(codeContent);
+				}
+			}
+
+		} catch (Exception e) {
+			logger.error("Error showing new class wizard", e);
+			MessageDialog.openError(
+				PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+				"New Class Wizard Error",
+				"Failed to open new class wizard: " + e.getMessage()
+			);
+		}
+	}
+
+
+	/**
+	 * Get current selection in workspace
+	 */
+	IStructuredSelection getCurrentSelection() {
+		try {
+			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+			if (window != null) {
+				ISelectionService service = window.getSelectionService();
+				ISelection selection = service.getSelection();
+				if (selection instanceof IStructuredSelection) {
+					return (IStructuredSelection) selection;
+				}
+			}
+		} catch (Exception e) {
+			logger.debug("Could not get current selection: {}", e.getMessage());
+		}
+		return new StructuredSelection();
+	}
+
+	/**
+	 * Public method to show Custom New File Wizard
+	 */
+	@Override
+	public void showCustomNewFileWizard(String codeContent, String charset, String extension) {
+		CustomNewFileWizard wizard = new CustomNewFileWizard(codeContent, charset, extension, this);
+		wizard.init(PlatformUI.getWorkbench(), getCurrentSelection());
+		WizardDialog dialog = new WizardDialog(PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(), wizard);
+		dialog.open();
+	}
+
+	// ResourceSelectionListener 구현
+	@Override
+	public void onResourceSelectionChanged(IResource resource, IFile file) {
+		// UI 업데이트
+		//updateSelectedResourceDisplay(resource);
+
+		// 로그 출력
+		if (resource != null) {
+			logger.debug("Resource selection changed to: " + resource.getName());
+		} else {
+			logger.debug("Resource selection cleared");
+		}
+	}
+	
+	
+	
+	// ChatTargetResourceRepositoryListener implementation
+	@Override
+	public void onResourceAdded(ChatTargetResourceItem resource) {
+		Display.getDefault().syncExec(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				try {
+					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");
+					browser.execute("if (typeof refreshResourcePopupIfOpen === 'function') { refreshResourcePopupIfOpen(); }");
+					logger.debug("Resource added notification sent to browser: {}", resource.getDisplayName());
+				} catch (Exception e) {
+					logger.error("Failed to notify browser of resource addition", e);
+				}
+			}
+		});
+	}
+
+	@Override
+	public void onResourceRemoved(ChatTargetResourceItem resource) {
+		Display.getDefault().syncExec(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				try {
+					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");
+					browser.execute("if (typeof refreshResourcePopupIfOpen === 'function') { refreshResourcePopupIfOpen(); }");
+					logger.debug("Resource removed notification sent to browser: {}", resource.getDisplayName());
+				} catch (Exception e) {
+					logger.error("Failed to notify browser of resource removal", e);
+				}
+			}
+		});
+	}
+
+	@Override
+	public void onResourcesCleared() {
+		Display.getDefault().syncExec(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				try {
+					browser.execute("if (typeof updateFileButtonStateFromBackend === 'function') { updateFileButtonStateFromBackend(); }");
+					browser.execute("if (typeof closeResourcePopup === 'function') { closeResourcePopup(); }");
+					logger.debug("All resources cleared notification sent to browser and popup closed");
+				} catch (Exception e) {
+					logger.error("Failed to notify browser of resources cleared", e);
+				}
+			}
+		});
+	}
+
+	/**
+	 * Chat session data structure
+	 */
+	private static class ChatSession {
+		private String id;
+		private String title;
+		private long timestamp;
+
+		public ChatSession(String id, String title, long timestamp) {
+			this.id = id;
+			this.title = title;
+			this.timestamp = timestamp;
+		}
+
+		public String getId() {
+			return id;
+		}
+
+		public String getTitle() {
+			return title;
+		}
+
+		public long getTimestamp() {
+			return timestamp;
+		}
+	}
+
+	/**
+	 * Filters out the current session from the sessions list.
+	 *
+	 * @param sessionsData the original sessions data (List or other)
+	 * @param currentSessionId the current session ID to filter out
+	 * @return filtered sessions data with current session removed
+	 */
+	private Object filterCurrentSession(Object sessionsData, String currentSessionId) {
+		// If current session ID is null or empty, return original data
+		if (currentSessionId == null || currentSessionId.trim().isEmpty()) {
+			logger.debug("🔍 filterCurrentSession: currentSessionId is null or empty, returning original data");
+			return sessionsData;
+		}
+
+		// If sessionsData is not a List, return it as is
+		if (!(sessionsData instanceof java.util.List)) {
+			logger.debug("🔍 filterCurrentSession: sessionsData is not a List, returning as is");
+			return sessionsData;
+		}
+
+		@SuppressWarnings("unchecked")
+		java.util.List<Object> sessionsList = (java.util.List<Object>) sessionsData;
+
+		logger.debug("🔍 filterCurrentSession: Processing {} sessions, currentSessionId: {}",
+			sessionsList.size(), currentSessionId);
+
+		// Filter out the current session
+		java.util.List<Object> filteredList = new java.util.ArrayList<>();
+		for (Object session : sessionsList) {
+			if (session instanceof java.util.Map) {
+				@SuppressWarnings("unchecked")
+				java.util.Map<String, Object> sessionMap = (java.util.Map<String, Object>) session;
+
+				// Check various possible ID field names
+				String sessionId = getSessionId(sessionMap);
+
+				logger.debug("🔍 filterCurrentSession: Found sessionId '{}' in map with keys: {}",
+					sessionId, sessionMap.keySet());
+
+				// Only add if it's not the current session
+				if (sessionId == null || !sessionId.equals(currentSessionId)) {
+					filteredList.add(session);
+				} else {
+					logger.debug("🔍 filterCurrentSession: ✅ Filtered out current session: {}", currentSessionId);
+				}
+			} else {
+				// If not a Map, include it (shouldn't happen, but be safe)
+				logger.warn("🔍 filterCurrentSession: Session is not a Map: {}", session.getClass());
+				filteredList.add(session);
+			}
+		}
+
+		return filteredList;
+	}
+
+	/**
+	 * Extracts session ID from a session map by checking common field names.
+	 *
+	 * @param sessionMap the session data map
+	 * @return the session ID, or null if not found
+	 */
+	private String getSessionId(java.util.Map<String, Object> sessionMap) {
+		// Check common field names for session ID
+		String[] possibleIdFields = {"id", "chatId", "sessionId", "chat_id", "session_id"};
+
+		for (String field : possibleIdFields) {
+			Object value = sessionMap.get(field);
+			if (value != null) {
+				return value.toString();
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Handle auth_state response from server
+	 *
+	 * @param response auth_state response containing authentication status
+	 */
+	private void handleAuthState(ChatResponse response) {
+		String state = response.getState();
+		logger.debug("🔐 Auth state received: {}", state);
+
+		if ("valid".equals(state)) {
+			// 인증 완료 -> workspace_sync 진행
+			logger.debug("Authentication already valid, proceeding to workspace sync");
+			proceedAfterAuth();
+		} else {
+			// 인증 필요 -> auth_request 전송
+			logger.debug("Auth required, sending auth_request");
+			String licenseKey = DavisPreferenceUtil.getLicenseKey();
+			String authRequestReqId = this.websocketManager.sendAuthRequest(licenseKey);
+			logger.debug("Sent auth_request, reqId: {}", authRequestReqId);
+		}
+	}
+
+	/**
+	 * Handle auth_request response from server
+	 *
+	 * @param response auth_request response containing authentication result
+	 */
+	private void handleAuthRequest(ChatResponse response) {
+		String state = response.getState();
+		String message = response.getMessage();
+		logger.debug("🔐 Auth request result: {}", state);
+
+		if ("valid".equals(state)) {
+			// 인증 성공 -> workspace_sync 진행
+			logger.debug("Authentication successful, proceeding to workspace sync");
+			proceedAfterAuth();
+		} else {
+			// 인증 실패 -> 사용자 알림 후 연결 종료
+			logger.warn("Authentication failed: {}", message);
+			showAuthFailureAndDisconnect(message);
+		}
+	}
+
+	/**
+	 * Proceed to workspace sync after successful authentication
+	 */
+	private void proceedAfterAuth() {
+		logger.debug("🔓 Authentication successful, proceeding to workspace sync");
+
+		// History 버튼 보이기
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("setHistoryButtonVisible(true);");
+				logger.debug("History button set to visible after auth");
+			}
+		}, this.browser);
+
+		// Workspace sync 진행
+		String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
+		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
+	}
+
+	/**
+	 * Show authentication failure dialog and disconnect
+	 *
+	 * @param message failure message from server
+	 */
+	private void showAuthFailureAndDisconnect(String message) {
+		Display.getDefault().asyncExec(() -> {
+			org.eclipse.swt.graphics.Image dialogImage = null;
+			try {
+				String dialogMessage = message != null ? message : "API Key 인증에 실패했습니다.\n설정에서 올바른 API Key를 입력해주세요.";
+
+				// Load DAVIS Code icon for dialog title
+				ImageDescriptor imageDescriptor = AbstractUIPlugin.imageDescriptorFromPlugin(
+						DavisCodeUI.PLUGIN_ID,
+						"icons/chat/icon_logo_daviscode.png"
+					);
+				if (imageDescriptor != null) {
+					dialogImage = imageDescriptor.createImage();
+				}
+
+				MessageDialog dialog = new MessageDialog(
+					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+					"Authentication Failed",
+					dialogImage,
+					dialogMessage,
+					MessageDialog.ERROR,
+					new String[] {"Open Settings", "Close"},
+					0
+				);
+
+				int result = dialog.open();
+
+				if (result == 0) { // Open Settings button clicked
+					try {
+						org.eclipse.jface.preference.PreferenceDialog prefDialog = new org.eclipse.jface.preference.PreferenceDialog(
+							PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+							PlatformUI.getWorkbench().getPreferenceManager());
+						prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
+						prefDialog.open();
+						logger.debug("Settings dialog opened from auth failure dialog");
+					} catch (Exception e) {
+						logger.error("Failed to open settings dialog from auth failure", e);
+					}
+				}
+
+				logger.debug("Authentication failure dialog shown to user");
+			} catch (Exception e) {
+				logger.error("Failed to show authentication failure dialog", e);
+			} finally {
+				// Dispose image resource
+				if (dialogImage != null && !dialogImage.isDisposed()) {
+					dialogImage.dispose();
+				}
+			}
+		});
+
+		// 연결 종료
+		logger.debug("Disconnecting due to authentication failure");
+		this.websocketManager.disconnect();
+	}
+	
+	
+	public String escapeAndConvertUserMessage(String text) {
+	      // 1. 먼저 HTML 특수문자 이스케이프
+	      text = text.replace("&", "&amp;")
+	                 .replace("<", "&lt;")
+	                 .replace(">", "&gt;");
+
+	      // 2. 그 다음 개행을 <br/>로 변환
+	      text = text.replaceAll("\\r?\\n", "<br/>");
+
+	      return text;
+	  }
+	
+	public String getChatSessionsAsJson() {
+		// TODO Auto-generated method stub
+		return null;
+	}
+
+	@Override
+	public void setHistoryLoading(boolean flag) {
+		this.isHistoryLoading = flag;
+	}
+
+	// ================================================================================
+	// Runtime Status Poller
+	// ================================================================================
+
+	/**
+	 * Polls runtime status and updates ChatView status display.
+	 * Provides real-time runtime state information with action buttons.
+	 *
+	 * Polling strategy:
+	 * - RUNNING: No polling, rely on WebSocket connection status
+	 * - STARTING/STOPPING/RESTARTING: Poll every 1 second (fast state transitions)
+	 * - STOPPED/UNKNOWN: Poll every 10 seconds (detect external changes)
+	 */
+	private class RuntimeStatusPoller {
+		private static final int FAST_POLL_INTERVAL_MS = 1000;   // For transitional states
+		private static final int SLOW_POLL_INTERVAL_MS = 10000;  // For stable states
+		private volatile boolean disposed = false;
+		private Runnable statusUpdateRunnable;
+
+		// Current status info
+		private RuntimeStatus currentStatus = RuntimeStatus.UNKNOWN;
+		private String llmProvider = null;
+		private String llmModel = null;
+		private String llmError = null;
+
+		public void start() {
+			logger.debug("RuntimeStatusPoller starting for session: {}", csid);
+
+			// Initial update
+			new Thread(this::updateStatus, "ChatView-RuntimeStatus-Init").start();
+
+			// Schedule next poll
+			scheduleNextPoll();
+		}
+
+		private void scheduleNextPoll() {
+			if (disposed || browser == null || browser.isDisposed()) return;
+
+			int interval = getPollingInterval();
+			if (interval <= 0) {
+				// RUNNING state with WebSocket connected - no polling needed
+				// Will be triggered by forceUpdate() on connection status change
+				logger.debug("Skipping poll scheduling - relying on WebSocket for RUNNING state");
+				return;
+			}
+
+			statusUpdateRunnable = new Runnable() {
+				@Override
+				public void run() {
+					if (disposed) return;
+
+					new Thread(RuntimeStatusPoller.this::updateStatus, "ChatView-RuntimeStatus-Poll").start();
+
+					// Schedule next poll with dynamic interval
+					scheduleNextPoll();
+				}
+			};
+
+			Display.getDefault().timerExec(interval, statusUpdateRunnable);
+		}
+
+		private int getPollingInterval() {
+			// For RUNNING state, check WebSocket connection
+			if (currentStatus == RuntimeStatus.RUNNING) {
+				boolean wsConnected = websocketManager != null && websocketManager.isConnected();
+				if (wsConnected) {
+					// WebSocket connected - no need to poll, connection status provides real-time info
+					return 0;
+				}
+				// WebSocket not connected but status is RUNNING - poll to detect changes
+				return FAST_POLL_INTERVAL_MS;
+			}
+
+			// Transitional states - poll frequently
+			if (currentStatus == RuntimeStatus.STARTING ||
+				currentStatus == RuntimeStatus.STOPPING ||
+				currentStatus == RuntimeStatus.RESTARTING) {
+				return FAST_POLL_INTERVAL_MS;
+			}
+
+			// Stable states (STOPPED, UNKNOWN, etc.) - poll slowly
+			return SLOW_POLL_INTERVAL_MS;
+		}
+
+		public void stop() {
+			logger.debug("RuntimeStatusPoller stopping for session: {}", csid);
+			disposed = true;
+			if (statusUpdateRunnable != null) {
+				Display.getDefault().timerExec(-1, statusUpdateRunnable);
+			}
+		}
+
+		public void forceUpdate() {
+			new Thread(() -> {
+				updateStatus();
+				// Re-schedule polling after force update (state might have changed)
+				SwtUtils.invokeOnDisplayThread(this::scheduleNextPoll, browser);
+			}, "ChatView-RuntimeStatus-Force").start();
+		}
+
+		private void updateStatus() {
+			if (disposed) return;
+
+			RuntimeManager manager = RuntimeManager.getInstance();
+			RuntimeStatus newStatus = determineStatus(manager);
+			currentStatus = newStatus;  // Track current status for polling interval
+
+			// Update UI on display thread
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (disposed || browser == null || browser.isDisposed()) return;
+				updateRuntimeStatusUI(newStatus, llmProvider, llmModel, llmError);
+			}, browser);
+		}
+
+		private RuntimeStatus determineStatus(RuntimeManager manager) {
+			// Check if installed first
+			if (!manager.isInstalled()) {
+				// Even if not installed, check if an external runtime is running
+				// (e.g., running from source code)
+				RuntimeStatus externalHealthResult = checkHealthStatus(manager);
+				if (externalHealthResult == RuntimeStatus.RUNNING ||
+				    externalHealthResult == RuntimeStatus.DEGRADED ||
+				    externalHealthResult == RuntimeStatus.INCOMPATIBLE) {
+					logger.debug("External runtime detected (not installed but running)");
+					return externalHealthResult;
+				}
+				return RuntimeStatus.NOT_INSTALLED;
+			}
+
+			RuntimeManager.RuntimeStatus internalStatus = manager.getStatus();
+
+			switch (internalStatus) {
+				case STARTING:
+					// Check if Runtime is already up during STARTING state
+					RuntimeStatus startingHealthResult = checkHealthStatus(manager);
+					if (startingHealthResult == RuntimeStatus.RUNNING ||
+					    startingHealthResult == RuntimeStatus.DEGRADED ||
+					    startingHealthResult == RuntimeStatus.INCOMPATIBLE) {
+						// Runtime is actually running, sync manager status
+						manager.syncStatusFromHealth(true);
+						return startingHealthResult;
+					}
+					return RuntimeStatus.STARTING;
+				case RESTARTING:
+					// Check if Runtime is back up during RESTARTING state
+					RuntimeStatus restartingHealthResult = checkHealthStatus(manager);
+					if (restartingHealthResult == RuntimeStatus.RUNNING ||
+					    restartingHealthResult == RuntimeStatus.DEGRADED ||
+					    restartingHealthResult == RuntimeStatus.INCOMPATIBLE) {
+						// Runtime is back, sync manager status
+						manager.syncStatusFromHealth(true);
+						return restartingHealthResult;
+					}
+					// Health check failed but we're in RESTARTING state - stay in RESTARTING
+					return RuntimeStatus.RESTARTING;
+				case STOPPING:
+					return RuntimeStatus.STOPPING;
+				case STOPPED:
+					// Check if Runtime is externally running (e.g., self-restart completed)
+					RuntimeStatus stoppedHealthResult = checkHealthStatus(manager);
+					if (stoppedHealthResult == RuntimeStatus.RUNNING ||
+					    stoppedHealthResult == RuntimeStatus.DEGRADED ||
+					    stoppedHealthResult == RuntimeStatus.INCOMPATIBLE) {
+						manager.syncStatusFromHealth(true);
+						return stoppedHealthResult;
+					}
+					return RuntimeStatus.STOPPED;
+				case RUNNING:
+					return checkHealthStatus(manager);
+				default:
+					return RuntimeStatus.UNKNOWN;
+			}
+		}
+
+		private RuntimeStatus checkHealthStatus(RuntimeManager manager) {
+			HttpURLConnection conn = null;
+			try {
+				URL url = new URL(manager.getRuntimeUrl() + "/health");
+				conn = (HttpURLConnection) url.openConnection();
+				conn.setConnectTimeout(2000);
+				conn.setReadTimeout(2000);
+				conn.setRequestMethod("GET");
+
+				int responseCode = conn.getResponseCode();
+				if (responseCode == 200) {
+					String response = readResponse(conn);
+					parseLlmInfo(response);
+
+					// Check version compatibility
+					RuntimeManager.CompatibilityResult compat = manager.checkCompatibility();
+					if (!compat.compatible) {
+						return RuntimeStatus.INCOMPATIBLE;
+					}
+
+					// Check degraded status
+					if (response.contains("\"status\":\"degraded\"") ||
+					    response.contains("\"status\": \"degraded\"")) {
+						return RuntimeStatus.DEGRADED;
+					}
+					return RuntimeStatus.RUNNING;
+				}
+			} catch (Exception e) {
+				logger.debug("Health check failed: {}", e.getMessage());
+			} finally {
+				if (conn != null) {
+					conn.disconnect();
+				}
+			}
+			return RuntimeStatus.ERROR;
+		}
+
+		private String readResponse(HttpURLConnection conn) {
+			try (BufferedReader reader = new BufferedReader(
+					new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+				StringBuilder response = new StringBuilder();
+				String line;
+				while ((line = reader.readLine()) != null) {
+					response.append(line);
+				}
+				return response.toString();
+			} catch (Exception e) {
+				return "";
+			}
+		}
+
+		private void parseLlmInfo(String json) {
+			llmProvider = extractJsonValue(json, "provider");
+			llmModel = extractJsonValue(json, "model");
+			llmError = extractJsonValue(json, "error");
+		}
+
+		private String extractJsonValue(String json, String key) {
+			try {
+				String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
+				java.util.regex.Pattern p = java.util.regex.Pattern.compile(pattern);
+				java.util.regex.Matcher m = p.matcher(json);
+				if (m.find()) {
+					return m.group(1);
+				}
+			} catch (Exception e) {
+				// Ignore
+			}
+			return null;
+		}
+	}
+
+	/**
+	 * Update runtime status display in browser.
+	 */
+	private void updateRuntimeStatusUI(RuntimeStatus status, String provider, String model, String error) {
+		if (browser == null || browser.isDisposed()) return;
+
+		// Determine action based on status
+		String action;
+		String statusName = status.name();
+
+		// Use the status from determineStatus() directly
+		// determineStatus() already handles external runtime detection
+		switch (status) {
+			case NOT_INSTALLED:
+				action = "install";
+				break;
+			case STOPPED:
+				action = "start";
+				break;
+			case STARTING:
+			case STOPPING:
+			case RESTARTING:
+				action = "loading";
+				break;
+			case RUNNING:
+				action = "none";
+				break;
+			case DEGRADED:
+			case ERROR:
+				// DEGRADED: LLM 설정 필요, ERROR: 서버 주소 등 설정 문제 가능
+				// 사용자가 설정을 확인/수정할 수 있도록 settings 버튼 표시
+				action = "settings";
+				break;
+			case INCOMPATIBLE:
+				action = "update";
+				break;
+			default:
+				action = "loading";
+		}
+
+		String providerJs = provider != null ? "'" + StringEscapeUtil.escapeJavaScript(provider) + "'" : "null";
+		String modelJs = model != null ? "'" + StringEscapeUtil.escapeJavaScript(model) + "'" : "null";
+		String errorJs = error != null ? "'" + StringEscapeUtil.escapeJavaScript(error) + "'" : "null";
+
+		String js = String.format(
+			"updateRuntimeStatus('%s', '%s', %s, %s, %s);",
+			statusName, action, providerJs, modelJs, errorJs
+		);
+
+		browser.execute(js);
+	}
+
+	/**
+	 * Force immediate runtime status update
+	 */
+	public void forceRuntimeStatusUpdate() {
+		if (runtimeStatusPoller != null) {
+			runtimeStatusPoller.forceUpdate();
+		}
+	}
+
+}

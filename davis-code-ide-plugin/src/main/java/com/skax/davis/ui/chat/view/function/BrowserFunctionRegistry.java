@@ -1,0 +1,63 @@
+package com.skax.davis.ui.chat.view.function;
+
+import org.eclipse.swt.browser.Browser;
+
+import com.skax.davis.ui.chat.view.ChatContentView;
+
+/**
+ * Registry for managing all BrowserFunction registrations.
+ * This class acts as a factory to create and register all browser functions
+ * that provide integration between JavaScript and Eclipse functionality.
+ */
+public class BrowserFunctionRegistry {
+
+	/**
+	 * Registers all browser functions for the given browser and ChatContentView.
+	 *
+	 * @param browser the Browser widget to register functions with
+	 * @param view the ChatContentView instance that provides context and methods
+	 */
+	public static void register(Browser browser, ChatContentView view) {
+		// Code operation functions
+		new CopyCodeFunction(browser, "davisCopyCode");
+		new InsertCodeFunction(browser, "davisInsertCode", view);
+		new DiffCodeFunction(browser, "davisDiffCode", view);
+		new DiffCodeAutoSaveFunction(browser, "davisDiffCodeAutoSave", view);
+
+		// Chat control functions
+		new ClearChatFunction(browser, "davisClearChat", view);
+		new ClearChatKeepSessionFunction(browser, "davisClearChatKeepSession", view);
+		new RemoveChatSessionFunction(browser, "davisRemoveChatSession", view);
+		new SendMessageFunction(browser, "davisSendMessage", view);
+		new CancelStreamFunction(browser, "davisCancelStream", view);
+
+		// Settings and navigation functions
+		new OpenSettingsFunction(browser, "davisOpenSettings");
+		new RetryConnectionFunction(browser, "davisRetryConnection", view);
+		new StartRuntimeFunction(browser, "davisStartRuntime", view);
+
+		// Resource management functions
+		new AddResourceByPathFunction(browser, "addResourceByPath", view);
+		new OpenResourceManagementFunction(browser, "davisOpenResourceManagement", view);
+		new GetResourceListFunction(browser, "getResourceList", view);
+		new RemoveResourceFunction(browser, "removeResource", view);
+		new ClearAllResourceListFunction(browser, "clearAllResourceList", view);
+
+		// File operation functions
+		new OpenFileInEditorFunction(browser, "openFileInEditor");
+		new ShowNewFileWizardFunction(browser, "showNewFileWizard", view);
+
+		// Chat history functions
+		new GetChatHistoryFunction(browser, "getChatHistory", view);
+
+		// Utility functions
+		new ConsoleLogFunction(browser, "eclipseConsoleLog");
+		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");
+		new OpenUpdatePageFunction(browser, "davisOpenUpdatePage");
+
+		// Update functions (IDE-driven update architecture)
+		new CheckUpdateFunction(browser, "davisCheckUpdate");
+		new GetUpdateInfoFunction(browser, "davisGetUpdateInfo");
+		new StartUpdateFunction(browser, "davisStartUpdate", view);
+	}
+}
