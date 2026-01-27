@@ -33,6 +33,9 @@ jobs:
     name: Build Eclipse Plugin
     runs-on:
       group: organization/Default
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      base_version: ${{ steps.version.outputs.base_version }}
 
     steps:
       - name: Checkout code
@@ -47,27 +50,34 @@ jobs:
       - name: Extract version
         id: version
         run: |
+          # 타임스탬프 생성 (모든 빌드에 포함 - Eclipse P2 버전 비교를 위해)
+          TIMESTAMP=$(date +%Y%m%d%H%M)
+
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            VERSION=${GITHUB_REF#refs/tags/v}
+            # 태그 빌드: v2.2.0 -> 2.2.0.202601271200
+            BASE_VERSION=${GITHUB_REF#refs/tags/v}
           else
-            VERSION=$(grep -oP 'Bundle-Version: \K[0-9]+\.[0-9]+\.[0-9]+' davis-code-ide-plugin/META-INF/MANIFEST.MF)
-            VERSION="${VERSION}.$(date +%Y%m%d%H%M)"
+            # 브랜치 빌드: MANIFEST.MF에서 버전 추출
+            BASE_VERSION=$(grep -oP 'Bundle-Version: \K[0-9]+\.[0-9]+\.[0-9]+' davis-code-ide-plugin/META-INF/MANIFEST.MF)
           fi
+
+          VERSION="${BASE_VERSION}.${TIMESTAMP}"
+          echo "base_version=$BASE_VERSION" >> $GITHUB_OUTPUT
+          echo "timestamp=$TIMESTAMP" >> $GITHUB_OUTPUT
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Plugin version: $VERSION"
+          echo "Plugin version: $VERSION (base: $BASE_VERSION, qualifier: $TIMESTAMP)"
 
-      - name: Update version from tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Update version in manifests
         run: |
-          VERSION=${{ steps.version.outputs.version }}
-          echo "Updating MANIFEST.MF and feature.xml to version: ${VERSION}"
+          BASE_VERSION=${{ steps.version.outputs.base_version }}
+          echo "Updating MANIFEST.MF and feature.xml to base version: ${BASE_VERSION}"
 
-          # Update MANIFEST.MF Bundle-Version
-          sed -i "s/Bundle-Version: .*/Bundle-Version: ${VERSION}.qualifier/" \
+          # Update MANIFEST.MF Bundle-Version (qualifier는 Tycho가 처리)
+          sed -i "s/Bundle-Version: .*/Bundle-Version: ${BASE_VERSION}.qualifier/" \
             davis-code-ide-plugin/META-INF/MANIFEST.MF
 
           # Update feature.xml version attribute
-          sed -i "s/version=\"[0-9.]*\.qualifier\"/version=\"${VERSION}.qualifier\"/" \
+          sed -i "s/version=\"[0-9.]*\.qualifier\"/version=\"${BASE_VERSION}.qualifier\"/" \
             davis-code-ide-feature/feature.xml
 
           echo "=== Updated MANIFEST.MF ==="
@@ -77,7 +87,9 @@ jobs:
           grep "version=" davis-code-ide-feature/feature.xml | head -3
 
       - name: Build with Maven Tycho
-        run: mvn clean verify -B
+        run: |
+          # forceContextQualifier로 타임스탬프를 강제 지정하여 버전 일관성 보장
+          mvn clean verify -B -DforceContextQualifier=${{ steps.version.outputs.timestamp }}
 
       - name: Verify Update Site
         run: |
@@ -115,26 +127,22 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
-      - name: Extract version
-        id: version
-        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          name: update-site-${{ steps.version.outputs.version }}
+          name: update-site-${{ needs.build.outputs.version }}
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
-          name: Eclipse Plugin v${{ steps.version.outputs.version }}
+          name: Eclipse Plugin v${{ needs.build.outputs.base_version }}
           generate_release_notes: true
           body: |
             ## Installation
 
             1. In Eclipse, go to **Help > Install New Software...**
             2. Click **Add...** and select **Archive...**
-            3. Select the downloaded `davis-plugin-update-site-${{ steps.version.outputs.version }}.zip`
+            3. Select the downloaded `davis-plugin-update-site-${{ needs.build.outputs.version }}.zip`
             4. Check **DAVIS Code** and click **Next**
             5. Accept the license and complete installation
 
@@ -142,8 +150,12 @@ jobs:
             - Eclipse 2023-09 or later
             - Java 11 or later
 
+            ### Version Info
+            - Release: v${{ needs.build.outputs.base_version }}
+            - Build: ${{ needs.build.outputs.version }}
+
           files: |
-            davis-plugin-update-site-${{ steps.version.outputs.version }}.zip
+            davis-plugin-update-site-${{ needs.build.outputs.version }}.zip
           draft: false
           prerelease: false
         env:
@@ -158,20 +170,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
-      - name: Extract version
-        id: version
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            VERSION=${GITHUB_REF#refs/tags/v}
-          else
-            VERSION="latest"
-          fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
       - name: Download Update Site artifact
         uses: actions/download-artifact@v4
         with:
-          name: update-site-${{ steps.version.outputs.version }}
+          name: update-site-${{ needs.build.outputs.version }}
           path: .
 
       - name: Upload to Backend
@@ -183,8 +185,8 @@ jobs:
           curl -X POST "$BACKEND_URL/api/deployments/plugin/upload" \
             -H "Authorization: Bearer $ADMIN_TOKEN" \
             -F "file=@davis-plugin-update-site-*.zip" \
-            -F "version=${{ steps.version.outputs.version }}" \
-            -F "is_latest=${{ github.ref == 'refs/heads/main' }}"
+            -F "version=${{ needs.build.outputs.version }}" \
+            -F "is_latest=true"
 
   # 개발 서버 자동 배포 (dev/develop/feature 브랜치 푸시 시)
   deploy-dev:
