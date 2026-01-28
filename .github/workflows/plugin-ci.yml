@@ -204,6 +204,39 @@ jobs:
       GH_TOKEN: ${{ github.token }}
 
     steps:
+      - name: Checkout for release notes
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Generate Release Notes
+        id: release-notes
+        env:
+          PR_BODY: ${{ github.event.head_commit.message }}
+        run: |
+          # PR 머지 커밋인지 확인 (Merge pull request 패턴)
+          if echo "$PR_BODY" | grep -q "^Merge pull request"; then
+            echo "📝 Detected PR merge, fetching PR description..."
+            PR_NUM=$(echo "$PR_BODY" | grep -oP '#\K[0-9]+' | head -1)
+            if [ -n "$PR_NUM" ]; then
+              NOTES=$(gh pr view "$PR_NUM" --json body -q '.body' 2>/dev/null || echo "")
+            fi
+          fi
+
+          # PR description이 없으면 최근 커밋 메시지 사용
+          if [ -z "$NOTES" ] || [ "$NOTES" == "null" ]; then
+            echo "📝 Generating release notes from recent commits"
+            NOTES=$(git log --oneline -10 --pretty=format:"- %s" 2>/dev/null || echo "- Initial release")
+          fi
+
+          # GitHub Actions output으로 저장 (multiline)
+          echo "notes<<EOF" >> $GITHUB_OUTPUT
+          echo "$NOTES" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+          echo "Generated release notes:"
+          echo "$NOTES" | head -20
+
       - name: Download Update Site artifact via gh CLI
         id: download
         run: |
@@ -236,6 +269,8 @@ jobs:
           ls -la ./artifacts/
 
       - name: Upload Plugin to Dev Admin
+        env:
+          RELEASE_NOTES: ${{ steps.release-notes.outputs.notes }}
         run: |
           VERSION="${{ steps.download.outputs.version }}"
           FILE=$(ls ./artifacts/davis-plugin-update-site-*.zip | head -1)
@@ -266,7 +301,8 @@ jobs:
             -F "file=@${FILE}" \
             -F "version=${VERSION}" \
             -F "is_latest=true" \
-            -F "is_stable=false")
+            -F "is_stable=false" \
+            -F "release_notes=${RELEASE_NOTES}")
 
           HTTP_CODE=$(echo "$RESPONSE" | tail -1)
           BODY=$(echo "$RESPONSE" | sed '$d')
@@ -321,6 +357,41 @@ jobs:
             echo "skip=false" >> $GITHUB_OUTPUT
           fi
 
+      - name: Checkout for release notes
+        if: steps.check-config.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Generate Release Notes
+        if: steps.check-config.outputs.skip != 'true'
+        id: release-notes
+        env:
+          PR_BODY: ${{ github.event.head_commit.message }}
+        run: |
+          # PR 머지 커밋인지 확인 (Merge pull request 패턴)
+          if echo "$PR_BODY" | grep -q "^Merge pull request"; then
+            echo "📝 Detected PR merge, fetching PR description..."
+            PR_NUM=$(echo "$PR_BODY" | grep -oP '#\K[0-9]+' | head -1)
+            if [ -n "$PR_NUM" ]; then
+              NOTES=$(gh pr view "$PR_NUM" --json body -q '.body' 2>/dev/null || echo "")
+            fi
+          fi
+
+          # PR description이 없으면 최근 커밋 메시지 사용
+          if [ -z "$NOTES" ] || [ "$NOTES" == "null" ]; then
+            echo "📝 Generating release notes from recent commits"
+            NOTES=$(git log --oneline -10 --pretty=format:"- %s" 2>/dev/null || echo "- Initial release")
+          fi
+
+          # GitHub Actions output으로 저장 (multiline)
+          echo "notes<<EOF" >> $GITHUB_OUTPUT
+          echo "$NOTES" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+          echo "Generated release notes:"
+          echo "$NOTES" | head -20
+
       - name: Download Update Site artifact via gh CLI
         if: steps.check-config.outputs.skip != 'true'
         id: download
@@ -355,6 +426,8 @@ jobs:
 
       - name: Upload Plugin to Staging Admin
         if: steps.check-config.outputs.skip != 'true'
+        env:
+          RELEASE_NOTES: ${{ steps.release-notes.outputs.notes }}
         run: |
           VERSION="${{ steps.download.outputs.version }}"
           FILE=$(ls ./artifacts/davis-plugin-update-site-*.zip | head -1)
@@ -385,7 +458,8 @@ jobs:
             -F "file=@${FILE}" \
             -F "version=${VERSION}" \
             -F "is_latest=true" \
-            -F "is_stable=false")
+            -F "is_stable=false" \
+            -F "release_notes=${RELEASE_NOTES}")
 
           HTTP_CODE=$(echo "$RESPONSE" | tail -1)
           BODY=$(echo "$RESPONSE" | sed '$d')
