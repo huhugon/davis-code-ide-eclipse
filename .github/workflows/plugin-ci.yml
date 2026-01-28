@@ -17,8 +17,9 @@ on:
   workflow_dispatch:
 
 # 동일 브랜치에서 중복 빌드 방지 (새 빌드 시작 시 이전 빌드 취소)
+# event_name 포함하여 pull_request와 push가 서로 취소하지 않도록 함
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
