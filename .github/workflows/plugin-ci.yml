@@ -189,12 +189,12 @@ jobs:
             -F "version=${{ needs.build.outputs.version }}" \
             -F "is_latest=true"
 
-  # 개발 서버 자동 배포 (dev/develop/feature 브랜치 푸시 시)
+  # 개발 서버 자동 배포 (dev/develop 브랜치 푸시 시)
   deploy-dev:
     name: Deploy to Dev Server
     needs: build
     runs-on: [self-hosted, macOS, ARM64]
-    if: (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/feature/')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/develop') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     env:
       # gh CLI용 SSL 인증서 설정
       GH_SSL_CERT_FILE: /etc/ssl/custom/SK_SSL.crt
