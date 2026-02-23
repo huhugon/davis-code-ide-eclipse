@@ -105,6 +105,8 @@ public class AboutDialogHandler extends AbstractHandler {
         // 기본 정보
         info.status = manager.getStatus();
         info.version = manager.getInstalledVersion();
+        info.port = manager.getRuntimePort();
+        info.modeLabel = manager.isInternalMode() ? "Internal" : "External";
 
         // Runtime이 실행 중이면 health 엔드포인트에서 추가 정보 가져오기
         if (info.status == RuntimeManager.RuntimeStatus.RUNNING) {
@@ -197,6 +199,8 @@ public class AboutDialogHandler extends AbstractHandler {
         RuntimeManager.RuntimeStatus status;
         String version;
         String buildDate;
+        int port;
+        String modeLabel;  // "internal" or "external"
         String provider;
         String model;
         String llmStatus;
@@ -260,6 +264,12 @@ public class AboutDialogHandler extends AbstractHandler {
             if (runtimeInfo.buildDate != null) {
                 createInfoRow(runtimeSection, "빌드 날짜", runtimeInfo.buildDate);
             }
+
+            // Connection info 섹션 (port, mode) — LLM 앞에 표시
+            createSectionHeader(composite, "Connection 정보");
+            Composite connectionSection = createSection(composite);
+            createInfoRow(connectionSection, "Port", String.valueOf(runtimeInfo.port));
+            createInfoRow(connectionSection, "Mode", runtimeInfo.modeLabel != null ? runtimeInfo.modeLabel : "-");
 
             // LLM 정보 섹션 (연결된 경우에만)
             if (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && runtimeInfo.provider != null) {
