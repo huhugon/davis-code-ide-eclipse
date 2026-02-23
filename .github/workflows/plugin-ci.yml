@@ -53,20 +53,37 @@ jobs:
         run: |
           # 타임스탬프 생성 (모든 빌드에 포함 - Eclipse P2 버전 비교를 위해)
           TIMESTAMP=$(date +%Y%m%d%H%M)
+          BRANCH_NAME="${GITHUB_REF#refs/heads/}"
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             # 태그 빌드: v2.2.0 -> 2.2.0.202601271200
             BASE_VERSION=${GITHUB_REF#refs/tags/v}
+            QUALIFIER="${TIMESTAMP}"
+            IS_RELEASE=true
           else
             # 브랜치 빌드: MANIFEST.MF에서 버전 추출
             BASE_VERSION=$(grep -oP 'Bundle-Version: \K[0-9]+\.[0-9]+\.[0-9]+' davis-code-ide-plugin/META-INF/MANIFEST.MF)
+
+            # 브랜치별 qualifier prefix (OSGi 형식: X.Y.Z.prefix_TIMESTAMP)
+            if [[ "$BRANCH_NAME" == "dev" || "$BRANCH_NAME" == "develop" ]]; then
+              QUALIFIER="dev${TIMESTAMP}"
+            elif [[ "$BRANCH_NAME" == "staging" ]]; then
+              QUALIFIER="staging${TIMESTAMP}"
+            elif [[ "$BRANCH_NAME" == release/* ]]; then
+              QUALIFIER="rc${TIMESTAMP}"
+            else
+              QUALIFIER="alpha${TIMESTAMP}"
+            fi
+            IS_RELEASE=false
           fi
 
-          VERSION="${BASE_VERSION}.${TIMESTAMP}"
+          VERSION="${BASE_VERSION}.${QUALIFIER}"
           echo "base_version=$BASE_VERSION" >> $GITHUB_OUTPUT
           echo "timestamp=$TIMESTAMP" >> $GITHUB_OUTPUT
+          echo "qualifier=$QUALIFIER" >> $GITHUB_OUTPUT
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Plugin version: $VERSION (base: $BASE_VERSION, qualifier: $TIMESTAMP)"
+          echo "is_release=$IS_RELEASE" >> $GITHUB_OUTPUT
+          echo "Plugin version: $VERSION (base: $BASE_VERSION, qualifier: $QUALIFIER, release: $IS_RELEASE)"
 
       - name: Update version in manifests
         run: |
@@ -89,8 +106,8 @@ jobs:
 
       - name: Build with Maven Tycho
         run: |
-          # forceContextQualifier로 타임스탬프를 강제 지정하여 버전 일관성 보장
-          mvn clean verify -B -DforceContextQualifier=${{ steps.version.outputs.timestamp }}
+          # forceContextQualifier로 qualifier를 강제 지정하여 버전 일관성 보장
+          mvn clean verify -B -DforceContextQualifier=${{ steps.version.outputs.qualifier }}
 
       - name: Verify Update Site
         run: |
@@ -489,3 +506,81 @@ jobs:
           echo "=========================================="
           echo "Version: ${{ steps.download.outputs.version }}"
           echo "Admin URL: ${ADMIN_API_URL}"
+
+  # 릴리즈 후 자동 버전 bump
+  bump-version:
+    name: Bump Version After Release
+    needs: [build, create-release]
+    runs-on:
+      group: organization/Default
+    if: startsWith(github.ref, 'refs/tags/v') && needs.create-release.result == 'success'
+
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Setup Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Calculate next version
+        id: calc
+        run: |
+          CURRENT="${{ needs.build.outputs.base_version }}"
+          echo "Current release version: $CURRENT"
+
+          # 버전 파싱
+          MAJOR=$(echo $CURRENT | cut -d. -f1)
+          MINOR=$(echo $CURRENT | cut -d. -f2)
+          PATCH=$(echo $CURRENT | cut -d. -f3)
+
+          # 패치가 0이면 마이너 버전 증가, 아니면 패치 버전 증가
+          if [ "$PATCH" = "0" ]; then
+            NEXT="${MAJOR}.$((MINOR+1)).0"
+          else
+            NEXT="${MAJOR}.${MINOR}.$((PATCH+1))"
+          fi
+
+          # 현재 dev 브랜치의 버전 확인
+          DEV_VERSION=$(grep -oP 'Bundle-Version: \K[0-9]+\.[0-9]+\.[0-9]+' davis-code-ide-plugin/META-INF/MANIFEST.MF)
+          echo "Dev branch version: $DEV_VERSION"
+
+          # 새 버전이 dev 버전보다 높을 때만 업데이트
+          if [ "$(printf '%s\n' "$NEXT" "$DEV_VERSION" | sort -V | tail -n1)" = "$NEXT" ] && [ "$NEXT" != "$DEV_VERSION" ]; then
+            echo "next_version=$NEXT" >> $GITHUB_OUTPUT
+            echo "should_bump=true" >> $GITHUB_OUTPUT
+            echo "Will bump to: $NEXT"
+          else
+            echo "should_bump=false" >> $GITHUB_OUTPUT
+            echo "Skipping: dev version ($DEV_VERSION) >= next version ($NEXT)"
+          fi
+
+      - name: Update MANIFEST.MF version
+        if: steps.calc.outputs.should_bump == 'true'
+        run: |
+          NEXT="${{ steps.calc.outputs.next_version }}"
+
+          # MANIFEST.MF 버전 업데이트
+          sed -i "s/Bundle-Version: [0-9.]*\.qualifier/Bundle-Version: ${NEXT}.qualifier/" \
+            davis-code-ide-plugin/META-INF/MANIFEST.MF
+
+          # feature.xml 버전 업데이트
+          sed -i "s/version=\"[0-9.]*\.qualifier\"/version=\"${NEXT}.qualifier\"/" \
+            davis-code-ide-feature/feature.xml
+
+          echo "Updated MANIFEST.MF:"
+          grep "Bundle-Version" davis-code-ide-plugin/META-INF/MANIFEST.MF
+
+          echo "Updated feature.xml:"
+          grep "version=" davis-code-ide-feature/feature.xml | head -3
+
+      - name: Commit and push
+        if: steps.calc.outputs.should_bump == 'true'
+        run: |
+          git add davis-code-ide-plugin/META-INF/MANIFEST.MF davis-code-ide-feature/feature.xml
+          git commit -m "chore(eclipse): bump version to ${{ steps.calc.outputs.next_version }}"
+          git push origin dev
