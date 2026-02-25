@@ -1700,14 +1700,6 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
-    // Add event listener for version button
-    var versionBtn = document.getElementById('version-btn');
-    if (versionBtn) {
-        versionBtn.onclick = function() {
-            showVersionPopup();
-        };
-    }
-
     // Add event listener for file button
     var fileBtn = document.getElementById('file-btn');
     if (fileBtn) {
