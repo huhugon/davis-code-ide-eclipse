@@ -2033,6 +2033,13 @@ public class RuntimeManager {
     }
 
     /**
+     * Whether the runtime process was started by the IDE (internal). If false, runtime was started externally (e.g. tray).
+     */
+    public boolean isInternalMode() {
+        return runtimeProcess != null;
+    }
+
+    /**
      * Get instance directory path
      * @return Instance directory path (~/.davis-code/instances/{port}/)
      */
