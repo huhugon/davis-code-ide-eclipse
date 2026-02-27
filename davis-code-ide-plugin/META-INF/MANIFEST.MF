@@ -3,7 +3,7 @@ Bundle-ManifestVersion: 2
 Bundle-Name: DAVIS Code
 Bundle-SymbolicName: com.skax.davis.ui;singleton:=true
 Bundle-Vendor: SKAX
-Bundle-Version: 2.2.0.qualifier
+Bundle-Version: 2.2.1.qualifier
 Require-Bundle: org.eclipse.swt;bundle-version="3.0.0",
  org.eclipse.jface,
  org.eclipse.core.runtime,
