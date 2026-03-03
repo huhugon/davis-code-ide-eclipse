@@ -265,13 +265,14 @@ public class AboutDialogHandler extends AbstractHandler {
                 createInfoRow(runtimeSection, "빌드 날짜", runtimeInfo.buildDate);
             }
 
-            // Connection info 섹션 (port, mode) — LLM 앞에 표시
-            createSectionHeader(composite, "Connection 정보");
-            Composite connectionSection = createSection(composite);
-            createInfoRow(connectionSection, "Port", String.valueOf(runtimeInfo.port));
-            createInfoRow(connectionSection, "Mode", runtimeInfo.modeLabel != null ? runtimeInfo.modeLabel : "-");
+            // Connection 정보 / LLM 정보 — RUNNING일 때만 표시 (VS Code parity: hidden when STOPPED)
+            if (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING) {
+                createSectionHeader(composite, "Connection 정보");
+                Composite connectionSection = createSection(composite);
+                createInfoRow(connectionSection, "Port", String.valueOf(runtimeInfo.port));
+                createInfoRow(connectionSection, "Mode", runtimeInfo.modeLabel != null ? runtimeInfo.modeLabel : "-");
+            }
 
-            // LLM 정보 섹션 (연결된 경우에만)
             if (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && runtimeInfo.provider != null) {
                 createSectionHeader(composite, "LLM 정보");
                 Composite llmSection = createSection(composite);
