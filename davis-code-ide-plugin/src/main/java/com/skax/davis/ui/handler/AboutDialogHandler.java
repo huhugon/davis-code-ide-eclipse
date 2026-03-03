@@ -97,18 +97,16 @@ public class AboutDialogHandler extends AbstractHandler {
     }
 
     /**
-     * Runtime 정보 수집
+     * Runtime 정보 수집.
+     * Matrix: version/date/Connection/LLM only when RUNNING and health OK (or DEGRADED); otherwise status only.
      */
     private RuntimeInfo collectRuntimeInfo(RuntimeManager manager) {
         RuntimeInfo info = new RuntimeInfo();
 
-        // 기본 정보
         info.status = manager.getStatus();
-        info.version = manager.getInstalledVersion();
         info.port = manager.getRuntimePort();
         info.modeLabel = manager.isInternalMode() ? "Internal" : "External";
 
-        // Runtime이 실행 중이면 health 엔드포인트에서 추가 정보 가져오기
         if (info.status == RuntimeManager.RuntimeStatus.RUNNING) {
             try {
                 URL url = new URL(manager.getRuntimeUrl() + "/health");
@@ -119,24 +117,26 @@ public class AboutDialogHandler extends AbstractHandler {
 
                 if (conn.getResponseCode() == 200) {
                     String response = readResponse(conn);
+                    info.healthCheckOk = true;
                     info.provider = extractJsonValue(response, "provider");
                     info.model = extractJsonValue(response, "model");
                     info.llmStatus = extractJsonValue(response, "status");
                     info.error = extractJsonValue(response, "error");
-
-                    // 버전 정보도 health에서 가져올 수 있으면 업데이트
                     String healthVersion = extractJsonValue(response, "version");
                     if (healthVersion != null) {
                         info.version = healthVersion;
                     }
+                } else {
+                    info.healthCheckOk = false;
                 }
                 conn.disconnect();
             } catch (Exception e) {
-                // 무시 - 기본 정보만 사용
+                info.healthCheckOk = false;
             }
+        } else {
+            info.healthCheckOk = false;
         }
 
-        // 버전에서 빌드 날짜 파싱 (예: 2.1.0.202601210942 -> 2026-01-21 09:42)
         if (info.version != null) {
             info.buildDate = parseBuildDate(info.version);
         }
@@ -197,6 +197,8 @@ public class AboutDialogHandler extends AbstractHandler {
      */
     private static class RuntimeInfo {
         RuntimeManager.RuntimeStatus status;
+        /** true only when RUNNING and /health returned 200 (show version/date/Connection/LLM). */
+        boolean healthCheckOk;
         String version;
         String buildDate;
         int port;
@@ -254,26 +256,30 @@ public class AboutDialogHandler extends AbstractHandler {
                 createInfoRow(pluginSection, "제공자", vendor);
             }
 
-            // Runtime 정보 섹션
+            // Runtime 정보 섹션 — Matrix: version/date/Connection/LLM only when RUNNING and health OK (optionally DEGRADED)
             createSectionHeader(composite, "Runtime 정보");
             Composite runtimeSection = createSection(composite);
-            createStatusRow(runtimeSection, "상태", getStatusDisplayText(runtimeInfo.status), getStatusColor(runtimeInfo.status));
-            if (runtimeInfo.version != null) {
+            boolean showFullInfo = runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && runtimeInfo.healthCheckOk;
+            String statusText = (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && !runtimeInfo.healthCheckOk)
+                ? "오류" : getStatusDisplayText(runtimeInfo.status);
+            Color statusColor = (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && !runtimeInfo.healthCheckOk)
+                ? Display.getDefault().getSystemColor(SWT.COLOR_RED) : getStatusColor(runtimeInfo.status);
+            createStatusRow(runtimeSection, "상태", statusText, statusColor);
+            if (showFullInfo && runtimeInfo.version != null) {
                 createInfoRow(runtimeSection, "버전", runtimeInfo.version);
             }
-            if (runtimeInfo.buildDate != null) {
+            if (showFullInfo && runtimeInfo.buildDate != null) {
                 createInfoRow(runtimeSection, "빌드 날짜", runtimeInfo.buildDate);
             }
 
-            // Connection 정보 / LLM 정보 — RUNNING일 때만 표시 (VS Code parity: hidden when STOPPED)
-            if (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING) {
+            if (showFullInfo) {
                 createSectionHeader(composite, "Connection 정보");
                 Composite connectionSection = createSection(composite);
                 createInfoRow(connectionSection, "Port", String.valueOf(runtimeInfo.port));
                 createInfoRow(connectionSection, "Mode", runtimeInfo.modeLabel != null ? runtimeInfo.modeLabel : "-");
             }
 
-            if (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && runtimeInfo.provider != null) {
+            if (showFullInfo && runtimeInfo.provider != null) {
                 createSectionHeader(composite, "LLM 정보");
                 Composite llmSection = createSection(composite);
                 createInfoRow(llmSection, "Provider", runtimeInfo.provider);
