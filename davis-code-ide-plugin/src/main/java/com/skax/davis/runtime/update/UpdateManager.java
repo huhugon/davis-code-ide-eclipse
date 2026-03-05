@@ -146,7 +146,7 @@ public class UpdateManager {
 
             // 1. 다운로드
             monitor.subTask("Downloading Runtime " + updateInfo.version + "...");
-            Path downloadFile = runtimeHome.resolve("davis-runtime.download");
+            Path downloadFile = runtimeHome.resolve("davis-runtime.download.eclipse");
 
             RuntimeDownloader downloader = new RuntimeDownloader(getAdminApiUrl());
             downloader.download(updateInfo.downloadUrl, downloadFile, updateInfo.fileSize, monitor);

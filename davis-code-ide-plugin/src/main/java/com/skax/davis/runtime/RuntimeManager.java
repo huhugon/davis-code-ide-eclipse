@@ -283,6 +283,21 @@ public class RuntimeManager {
         monitor.beginTask("Runtime 초기화 중...", 4);
 
         try {
+            // 0. 좀비 Runtime 정리 및 기존 Runtime 재사용
+            int reusablePort = cleanupStaleRuntimes();
+            if (reusablePort > 0) {
+                this.runtimePort = reusablePort;
+                this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(reusablePort));
+                if (isHealthy()) {
+                    logger.info("Reusing existing eclipse runtime on port " + reusablePort);
+                    this.isRunning = true;
+                    this.runtimeProcess = null;
+                    this.status = RuntimeStatus.RUNNING;
+                    monitor.done();
+                    return;
+                }
+            }
+
             // 1. 설치 디렉토리 생성
             logger.debug("Creating runtime directory...");
             Files.createDirectories(runtimeHome);
@@ -508,7 +523,7 @@ public class RuntimeManager {
             logger.debug("Corrected download URL: " + downloadUrl);
 
             // 다운로드 파일 (형식은 나중에 감지)
-            Path downloadFile = runtimeHome.resolve("davis-runtime.download");
+            Path downloadFile = runtimeHome.resolve("davis-runtime.download.eclipse");
             monitor.subTask(String.format(
                 "Runtime 다운로드 중... (%s)",
                 formatBytes(platformInfo.size)
@@ -1095,36 +1110,21 @@ public class RuntimeManager {
                 return;
             }
 
-            // 포트 충돌 확인 및 처리 (runtime.json과 무관하게 실제 포트 상태 확인)
+            // 포트 충돌 확인 및 처리: 자동 포트 할당 (8000-8099 범위)
             if (isPortInUse(runtimePort)) {
-                logLifecycle(startContext, "Port " + runtimePort + " is already in use, checking if it's a Runtime...");
-
-                // 포트가 사용 중이면 다시 한번 health check (타이밍 이슈 대응)
-                // 기존 Runtime이면 죽이지 않고 사용
-                if (isHealthy()) {
-                    logLifecycle(startContext, "Port " + runtimePort + " is used by an existing Runtime, reusing it");
-                    this.isRunning = true;
-                    this.runtimeProcess = null;
-                    status = RuntimeStatus.RUNNING;
-                    return;
+                logLifecycle(startContext, "Port " + runtimePort + " is already in use, finding free port...");
+                int freePort = findFreePort();
+                if (freePort < 0) {
+                    status = RuntimeStatus.STOPPED;
+                    throw new PortConflictException(
+                        "8000-8099 범위에서 사용 가능한 포트를 찾을 수 없습니다.\n" +
+                        "다른 프로세스가 포트를 사용 중인지 확인하세요.",
+                        runtimePort, null
+                    );
                 }
-
-                // Runtime이 아닌 다른 프로세스가 포트를 사용 중
-                // 안전을 위해 자동 종료하지 않고 사용자에게 안내
-                logLifecycle(startContext, "Port " + runtimePort + " is used by non-Runtime process, skipping auto-kill for safety");
-                String processInfo = findProcessUsingPort(runtimePort);
-                String processDesc = (processInfo != null) ? " (PID: " + processInfo + ")" : "";
-
-                status = RuntimeStatus.STOPPED;
-                throw new PortConflictException(
-                    "포트 " + runtimePort + "이(가) 다른 프로세스에 의해 사용 중입니다" + processDesc + ".\n\n" +
-                    "해결 방법:\n" +
-                    "1. 해당 프로세스를 수동으로 종료하세요\n" +
-                    "2. 또는 DAVIS Runtime이 다른 포트를 사용하도록 설정하세요\n" +
-                    "   (eclipse.ini에 -Ddavis.runtime.port=8001 추가)",
-                    runtimePort,
-                    processInfo
-                );
+                logLifecycle(startContext, "Auto-selected free port: " + freePort);
+                this.runtimePort = freePort;
+                this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(freePort));
             }
 
             logLifecycle(startContext, "Starting DAVIS Runtime executable " + executable + " on port " + runtimePort + "…");
@@ -1361,19 +1361,17 @@ public class RuntimeManager {
             return;
         }
 
-        // 외부 Runtime인 경우 (Eclipse가 시작하지 않은 경우)
+        // 프로세스 핸들이 없는 경우 (이전 세션에서 시작된 Runtime 등)
         if (runtimeProcess == null && runtimePid == null) {
             if (!force) {
-                logLifecycle(stopContext, "External Runtime detected (no process reference), preserving it");
-                logLifecycle(stopContext, "To stop external Runtime, use manual stop command or terminate the process directly");
-                // 상태만 초기화 (Eclipse 관점에서 연결 해제)
+                logLifecycle(stopContext, "No process reference, clearing state only");
                 isRunning = false;
                 status = RuntimeStatus.STOPPED;
                 manuallyStopped = true;
                 return;
             }
             // force=true이면 포트 기반으로 강제 종료
-            logLifecycle(stopContext, "Force stopping external Runtime on port " + runtimePort + "...");
+            logLifecycle(stopContext, "Force stopping Runtime on port " + runtimePort + "...");
             requestGracefulShutdown(stopContext);
             try {
                 Thread.sleep(2000);
@@ -1386,7 +1384,7 @@ public class RuntimeManager {
             isRunning = false;
             status = RuntimeStatus.STOPPED;
             manuallyStopped = true;
-            logLifecycle(stopContext, "External Runtime force stopped");
+            logLifecycle(stopContext, "Runtime force stopped on port " + runtimePort);
             return;
         }
 
@@ -1557,9 +1555,9 @@ public class RuntimeManager {
         if (isHealthy()) {
             logger.info("Detected existing Runtime via health check on port " + runtimePort);
             this.isRunning = true;
-            this.runtimeProcess = null;  // 외부 프로세스이므로 프로세스 핸들 없음
+            this.runtimeProcess = null;  // 기존 프로세스 핸들 없음
             this.runtimePid = null;
-            logger.info("Using externally started Runtime on port " + runtimePort);
+            logger.info("Reusing existing Runtime on port " + runtimePort);
         } else {
             logger.debug("No existing Runtime detected on port " + runtimePort + ", will start new instance");
         }
@@ -1604,6 +1602,61 @@ public class RuntimeManager {
         } catch (IOException e) {
             return false;  // 연결 실패 = 포트 미사용
         }
+    }
+
+    /**
+     * 8000-8099 범위에서 사용 가능한 포트를 순차 탐색합니다.
+     * @return 사용 가능한 포트 번호, 없으면 -1
+     */
+    private int findFreePort() {
+        for (int port = 8000; port <= 8099; port++) {
+            if (!isPortInUse(port)) {
+                return port;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * 좀비 Runtime 정리: eclipse 소유의 stale runtime.json을 스캔하여 정리합니다.
+     * 프로세스가 살아있으면 해당 포트를 재사용하고, 죽었으면 runtime.json을 삭제합니다.
+     * @return 재사용할 포트 번호, 없으면 -1
+     */
+    public int cleanupStaleRuntimes() {
+        Path instancesDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances");
+        if (!Files.exists(instancesDir)) { return -1; }
+        try {
+            for (Path dir : Files.newDirectoryStream(instancesDir)) {
+                if (!Files.isDirectory(dir)) { continue; }
+                Path rjPath = dir.resolve("runtime.json");
+                if (!Files.exists(rjPath)) { continue; }
+                try {
+                    String raw = new String(Files.readAllBytes(rjPath), java.nio.charset.StandardCharsets.UTF_8);
+                    @SuppressWarnings("unchecked")
+                    java.util.Map<String, Object> json = new com.fasterxml.jackson.databind.ObjectMapper().readValue(raw, java.util.Map.class);
+                    String controller = String.valueOf(json.getOrDefault("controller", ""));
+                    if (!"eclipse".equals(controller)) { continue; }
+                    int pid = json.containsKey("pid") ? ((Number) json.get("pid")).intValue() : -1;
+                    if (pid > 0 && isProcessRunning((long) pid)) {
+                        // Process alive — reuse
+                        try {
+                            int port = Integer.parseInt(dir.getFileName().toString());
+                            logger.info("Found alive eclipse runtime on port " + port + " (pid=" + pid + "), reusing.");
+                            return port;
+                        } catch (NumberFormatException ignored) {}
+                    } else {
+                        // Process dead — cleanup
+                        logger.info("Cleaning up stale runtime.json for port " + dir.getFileName());
+                        Files.deleteIfExists(rjPath);
+                    }
+                } catch (Exception e) {
+                    logger.debug("Failed to parse runtime.json in " + dir + ": " + e.getMessage());
+                }
+            }
+        } catch (IOException e) {
+            logger.debug("Failed to scan instances directory: " + e.getMessage());
+        }
+        return -1;
     }
 
     /**
