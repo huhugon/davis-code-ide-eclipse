@@ -194,7 +194,7 @@ jobs:
           fetch-depth: 0
 
       - name: Jira Release
-        uses: charpi/jira-release-action@latest
+        uses: charpi/jira-release-actions@latest
         with:
           email: ${{ secrets.JIRA_USER_EMAIL }}
           api_token: ${{ secrets.JIRA_API_TOKEN }}
