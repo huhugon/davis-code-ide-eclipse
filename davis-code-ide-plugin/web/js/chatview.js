@@ -1700,14 +1700,6 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
-    // Add event listener for version button
-    var versionBtn = document.getElementById('version-btn');
-    if (versionBtn) {
-        versionBtn.onclick = function() {
-            showVersionPopup();
-        };
-    }
-
     // Add event listener for file button
     var fileBtn = document.getElementById('file-btn');
     if (fileBtn) {
@@ -3540,116 +3532,11 @@ function closeVersionPopup() {
  */
 function openSettingsFromVersionPopup() {
     closeVersionPopup();
-    // Open Eclipse Preferences instead of JavaScript settings popup
+    // Open Eclipse Preferences
     if (typeof davisOpenRuntimePreferences === 'function') {
         davisOpenRuntimePreferences();
     } else {
-        console.warn('davisOpenRuntimePreferences not available, falling back to settings popup');
-        showSettingsPopup();
-    }
-}
-
-/**
- * Show the settings popup
- */
-function showSettingsPopup() {
-    var overlay = document.getElementById('settingsOverlay');
-    if (overlay) {
-        overlay.style.display = 'flex';
-        loadSettingsToPopup();
-    }
-}
-
-/**
- * Close the settings popup
- */
-function closeSettingsPopup() {
-    var overlay = document.getElementById('settingsOverlay');
-    if (overlay) {
-        overlay.style.display = 'none';
-    }
-}
-
-/**
- * Load settings from file and populate popup fields
- */
-function loadSettingsToPopup() {
-    // Java BrowserFunction 호출하여 settings.json 로드
-    if (typeof davisLoadSettings === 'function') {
-        var settingsJson = davisLoadSettings();
-        try {
-            var settings = JSON.parse(settingsJson || '{}');
-
-            var serverUrlInput = document.getElementById('settings-server-url');
-            var apiKeyInput = document.getElementById('settings-api-key');
-            var stableOnlyCheckbox = document.getElementById('settings-stable-only');
-
-            if (serverUrlInput) {
-                serverUrlInput.value = settings.admin_api_url || '';
-            }
-            if (apiKeyInput) {
-                apiKeyInput.value = settings.openrouter_api_key || '';
-            }
-            if (stableOnlyCheckbox) {
-                // stable_only 기본값은 true (체크됨)
-                stableOnlyCheckbox.checked = settings.stable_only !== false;
-            }
-        } catch (e) {
-            console.error('Failed to parse settings:', e);
-        }
-    } else {
-        console.warn('davisLoadSettings function not available');
-    }
-}
-
-/**
- * Save settings from popup to file
- */
-function saveSettings() {
-    var serverUrlInput = document.getElementById('settings-server-url');
-    var apiKeyInput = document.getElementById('settings-api-key');
-    var stableOnlyCheckbox = document.getElementById('settings-stable-only');
-
-    var serverUrl = serverUrlInput ? serverUrlInput.value.trim() : '';
-    var apiKey = apiKeyInput ? apiKeyInput.value.trim() : '';
-    var stableOnly = stableOnlyCheckbox ? stableOnlyCheckbox.checked : true;
-
-    // Validate server URL
-    if (serverUrl && !serverUrl.match(/^https?:\/\//)) {
-        alert('서버 주소는 http:// 또는 https://로 시작해야 합니다.');
-        serverUrlInput.focus();
-        return;
-    }
-
-    // Build settings object
-    var settings = {};
-    if (serverUrl) {
-        // Ensure URL ends with /api/ (IE11 호환: endsWith() 대신 slice() 사용)
-        if (serverUrl.slice(-1) !== '/') {
-            serverUrl += '/';
-        }
-        if (serverUrl.slice(-4) !== 'api/') {
-            serverUrl += 'api/';
-        }
-        settings.admin_api_url = serverUrl;
-    }
-    if (apiKey) {
-        settings.openrouter_api_key = apiKey;
-    }
-    settings.stable_only = stableOnly;
-
-    // Java BrowserFunction 호출하여 settings.json 저장
-    if (typeof davisSaveSettings === 'function') {
-        var result = davisSaveSettings(JSON.stringify(settings));
-        if (result === 'success') {
-            closeSettingsPopup();
-            console.info('Settings saved successfully');
-        } else {
-            alert('설정 저장 실패: ' + result);
-        }
-    } else {
-        console.warn('davisSaveSettings function not available');
-        alert('설정 저장 기능을 사용할 수 없습니다.');
+        console.warn('davisOpenRuntimePreferences not available');
     }
 }
 

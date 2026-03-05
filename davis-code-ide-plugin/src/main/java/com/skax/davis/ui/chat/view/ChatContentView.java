@@ -1750,27 +1750,26 @@ public class ChatContentView implements
 			stateManager.setInputEnabled(enabled);
 		}
 
-		// Enable/disable SWT input area, send button, new chat button, and history button together
+		// 단일 asyncExec로 SWT inputArea와 Browser JS 상태를 원자적으로 동기화
+		// Race condition 방지를 위해 모든 UI 상태 변경을 한 번에 처리
 		SwtUtils.invokeOnDisplayThread(() -> {
+			// 1. SWT inputArea 활성화/비활성화
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
 				this.inputArea.setEnabled(enabled);
 			}
 
-			// Set focus to input area when enabled
-			if (enabled) {
-				this.inputArea.setFocus();
-				// logger.debug("Input area focused");
-			}
-
-		}, this.inputArea);
-
-		// 두 번째 비동기 작업 - UI 버튼들 활성화 (전송, 새 채팅, 히스토리)
-		SwtUtils.invokeOnDisplayThread(() -> {
+			// 2. Browser JS 버튼들 활성화 (전송, 새 채팅, 히스토리)
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
-				logger.debug("UI buttons enabled: " + enabled);
 			}
-		}, this.browser);
+
+			// 3. 활성화 시 입력창에 포커스 설정 (마지막에 실행)
+			if (enabled && this.inputArea != null && !this.inputArea.isDisposed()) {
+				this.inputArea.setFocus();
+			}
+
+			logger.debug("Input enabled: {}", enabled);
+		}, this.inputArea);
 	}
 
 	/**

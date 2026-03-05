@@ -184,18 +184,28 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	 * Status Line 메뉴를 안내 (Preferences에서 Runtime 관리 기능 제거됨)
 	 */
 	private void showRuntimeErrorDialog(Exception e) {
-		String message = "DAVIS Runtime을 시작할 수 없습니다.\n\n" +
-						"오류: " + e.getMessage() + "\n\n" +
-						"가능한 원인:\n" +
-						"- Runtime 파일 손상\n" +
-						"- 포트 충돌 (8000번 포트 사용 중)\n" +
-						"- 권한 문제\n\n" +
-						"해결 방법:\n" +
-						"1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
-						"2. 메뉴에서 'Install Runtime' 또는 'Restart' 선택\n" +
-						"3. IT 지원팀에 문의";
+		String title;
+		String message;
 
-		MessageDialog.openError(null, "Runtime 시작 실패", message);
+		// 포트 충돌 예외는 별도 처리
+		if (e instanceof RuntimeManager.PortConflictException) {
+			title = "포트 충돌";
+			message = e.getMessage();
+		} else {
+			title = "Runtime 시작 실패";
+			message = "DAVIS Runtime을 시작할 수 없습니다.\n\n" +
+							"오류: " + e.getMessage() + "\n\n" +
+							"가능한 원인:\n" +
+							"- Runtime 파일 손상\n" +
+							"- 포트 충돌 (8000번 포트 사용 중)\n" +
+							"- 권한 문제\n\n" +
+							"해결 방법:\n" +
+							"1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
+							"2. 메뉴에서 'Install Runtime' 또는 'Restart' 선택\n" +
+							"3. IT 지원팀에 문의";
+		}
+
+		MessageDialog.openWarning(null, title, message);
 	}
 
 	/**

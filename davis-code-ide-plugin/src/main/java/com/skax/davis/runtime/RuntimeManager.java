@@ -61,6 +61,30 @@ public class RuntimeManager {
         }
     }
 
+    /**
+     * 포트 충돌 예외
+     * 다른 프로세스가 이미 해당 포트를 사용 중일 때 발생
+     */
+    public static class PortConflictException extends Exception {
+        private static final long serialVersionUID = 1L;
+        private final int port;
+        private final String conflictingPid;
+
+        public PortConflictException(String message, int port, String conflictingPid) {
+            super(message);
+            this.port = port;
+            this.conflictingPid = conflictingPid;
+        }
+
+        public int getPort() {
+            return port;
+        }
+
+        public String getConflictingPid() {
+            return conflictingPid;
+        }
+    }
+
     // Admin API URL 상수 (반드시 /api/ 경로 포함)
     // 기본값: Dell 개발서버 (localhost:8001은 개발용)
     private static final String DEFAULT_ADMIN_API_URL = DavisPreferenceConstants.DEFAULT_ADMIN_BACKEND_URL + "/api/";
@@ -1085,15 +1109,22 @@ public class RuntimeManager {
                     return;
                 }
 
-                // Runtime이 아닌 다른 프로세스가 포트를 사용 중 - 종료 시도
-                logLifecycle(startContext, "Port " + runtimePort + " is used by non-Runtime process, attempting to resolve conflict...");
-                if (killProcessUsingPort(runtimePort)) {
-                    logLifecycle(startContext, "Successfully resolved port conflict on " + runtimePort);
-                } else {
-                    // 포트 해제 실패 시 예외 발생
-                    throw new Exception("포트 " + runtimePort + "이(가) 이미 사용 중이며 해제할 수 없습니다. " +
-                            "다른 프로그램이 해당 포트를 사용 중인지 확인하세요.");
-                }
+                // Runtime이 아닌 다른 프로세스가 포트를 사용 중
+                // 안전을 위해 자동 종료하지 않고 사용자에게 안내
+                logLifecycle(startContext, "Port " + runtimePort + " is used by non-Runtime process, skipping auto-kill for safety");
+                String processInfo = findProcessUsingPort(runtimePort);
+                String processDesc = (processInfo != null) ? " (PID: " + processInfo + ")" : "";
+
+                status = RuntimeStatus.STOPPED;
+                throw new PortConflictException(
+                    "포트 " + runtimePort + "이(가) 다른 프로세스에 의해 사용 중입니다" + processDesc + ".\n\n" +
+                    "해결 방법:\n" +
+                    "1. 해당 프로세스를 수동으로 종료하세요\n" +
+                    "2. 또는 DAVIS Runtime이 다른 포트를 사용하도록 설정하세요\n" +
+                    "   (eclipse.ini에 -Ddavis.runtime.port=8001 추가)",
+                    runtimePort,
+                    processInfo
+                );
             }
 
             logLifecycle(startContext, "Starting DAVIS Runtime executable " + executable + " on port " + runtimePort + "…");
@@ -1999,6 +2030,13 @@ public class RuntimeManager {
 
     public int getRuntimePort() {
         return runtimePort;
+    }
+
+    /**
+     * Whether the runtime process was started by the IDE (internal). If false, runtime was started externally (e.g. tray).
+     */
+    public boolean isInternalMode() {
+        return runtimeProcess != null;
     }
 
     /**
