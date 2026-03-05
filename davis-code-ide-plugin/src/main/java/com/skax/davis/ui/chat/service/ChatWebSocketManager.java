@@ -1277,6 +1277,29 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     this.isRuntimeIfLogSysoutEnabled = false;
                 }
             }
+        } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
+            // 라이선스 키 변경 시 WebSocket 재연결 (IntelliJ parity)
+            Object newValue = event.getNewValue();
+            String newKey = newValue instanceof String ? (String) newValue : "";
+            if (newKey != null && !newKey.trim().isEmpty()) {
+                LOG.info("[ChatWebSocketManager] License key changed, reconnecting WebSocket (csid={})", csid);
+                org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("DAVIS License Key Reconnect") {
+                    @Override
+                    protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
+                        try {
+                            disconnect();
+                            Thread.sleep(300);
+                            resetReconnectAttempts();
+                            connect();
+                        } catch (Exception e) {
+                            LOG.error("[ChatWebSocketManager] Failed to reconnect after license key change", e);
+                        }
+                        return org.eclipse.core.runtime.Status.OK_STATUS;
+                    }
+                };
+                reconnectJob.setSystem(true);
+                reconnectJob.schedule();
+            }
         }
     }
 
