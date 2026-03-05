@@ -76,6 +76,12 @@ public class RuntimeInstaller {
                 logger.debug("Removing existing executable");
                 Files.deleteIfExists(existingExecutable);
             }
+            // onedir 구조의 _internal/ 폴더 삭제 (구버전 잔류 방지)
+            Path internalDir = targetDir.resolve("_internal");
+            if (Files.exists(internalDir)) {
+                logger.debug("Removing existing _internal directory");
+                deleteDirectory(internalDir);
+            }
 
             // 3. 아카이브 압축 해제
             monitor.subTask("Extracting archive...");
