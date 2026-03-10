@@ -435,6 +435,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     @Override
     public void close() {
         disconnect();
+        // Preference 리스너 해제는 close()에서만 수행 (disconnect 시에는 유지하여 라이선스 키 재변경 감지)
+        if (listenerRegistered) {
+            try {
+                IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+                store.removePropertyChangeListener(this);
+                listenerRegistered = false;
+                logger.debug("Preference listener removed for session: {}", csid);
+            } catch (Exception e) {
+                logger.error("Failed to remove preference listener for session: {}", csid, e);
+            }
+        }
     }
 
     public void disconnect() {
@@ -455,17 +466,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             }
         }
 
-        // 3. Preference 리스너 해제
-        if (listenerRegistered) {
-            try {
-                IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-                store.removePropertyChangeListener(this);
-                listenerRegistered = false;
-                logger.debug("Preference listener removed for session: {}", csid);
-            } catch (Exception e) {
-                logger.error("Failed to remove preference listener for session: {}", csid, e);
-            }
-        }
+        // 3. Preference 리스너는 disconnect()에서 제거하지 않음 — 라이선스 키 2회 이상 변경 시에도
+        //    propertyChange가 계속 호출되도록 유지. 리스너 해제는 close()에서만 수행.
 
         // 4. 기타 리소스 정리
         isConnected = false;
@@ -1277,28 +1279,24 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 }
             }
         } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
-            // 라이선스 키 변경 시 WebSocket 재연결 (IntelliJ parity)
-            Object newValue = event.getNewValue();
-            String newKey = newValue instanceof String ? (String) newValue : "";
-            if (newKey != null && !newKey.trim().isEmpty()) {
-                logger.debug("[ChatWebSocketManager] License key changed, reconnecting WebSocket (csid={})", csid);
-                org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("DAVIS License Key Reconnect") {
-                    @Override
-                    protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
-                        try {
-                            disconnect();
-                            Thread.sleep(300);
-                            resetReconnectAttempts();
-                            connect();
-                        } catch (Exception e) {
-                            logger.error("[ChatWebSocketManager] Failed to reconnect after license key change", e);
-                        }
-                        return org.eclipse.core.runtime.Status.OK_STATUS;
+            // 라이선스 키 변경 시 WebSocket 재연결 (empty 여부와 로그 설정 무관)
+            logger.debug("[ChatWebSocketManager] License key changed, reconnecting WebSocket (csid={})", csid);
+            org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("DAVIS License Key Reconnect") {
+                @Override
+                protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
+                    try {
+                        disconnect();
+                        Thread.sleep(300);
+                        resetReconnectAttempts();
+                        connect();
+                    } catch (Exception e) {
+                        logger.error("[ChatWebSocketManager] Failed to reconnect after license key change", e);
                     }
-                };
-                reconnectJob.setSystem(true);
-                reconnectJob.schedule();
-            }
+                    return org.eclipse.core.runtime.Status.OK_STATUS;
+                }
+            };
+            reconnectJob.setSystem(true);
+            reconnectJob.schedule();
         }
     }
 
