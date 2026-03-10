@@ -233,7 +233,9 @@ public class RuntimeManager {
                 return;
             }
 
-            // 2. 프로세스 참조가 없으면 PID 파일 확인
+            // 2. 프로세스 참조가 없으면 인메모리 runtimePort/instanceDir 사용 (Platform은 shutdown 중 null이므로 preference 미사용)
+            logger.debug("Shutdown hook: Using in-memory port=" + runtimePort + ", instanceDir=" + instanceDir);
+
             Path pidFile = instanceDir.resolve("davis-runtime.pid");
             if (Files.exists(pidFile)) {
                 try {
@@ -260,7 +262,12 @@ public class RuntimeManager {
                     logger.error("Shutdown hook: Failed to stop runtime via PID file", e);
                 }
             } else {
-                logger.debug("Shutdown hook: No PID file found, external runtime preserved");
+                logger.debug("Shutdown hook: No PID file found for port " + runtimePort);
+            }
+            // PID 파일 없어도 해당 포트를 사용 중인 프로세스가 있으면 종료 시도
+            if (isPortInUse(runtimePort)) {
+                logger.debug("Shutdown hook: Port " + runtimePort + " still in use, attempting to kill process...");
+                killProcessUsingPort(runtimePort);
             }
         }, "Runtime-Shutdown-Hook"));
         logger.debug("JVM Shutdown Hook registered for Runtime cleanup");
@@ -1096,6 +1103,12 @@ public class RuntimeManager {
         status = RuntimeStatus.STARTING;
         logLifecycle(startContext, "Runtime status changed to STARTING");
 
+        // Use port from preferences so restart after "Apply" with new port uses that port
+        int preferredPort = DavisPreferenceUtil.getRuntimePort();
+        this.runtimePort = preferredPort;
+        this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(preferredPort));
+        logLifecycle(startContext, "Using port from preferences: " + preferredPort);
+
         try {
             Path executable = getRuntimeExecutable();
             if (!Files.exists(executable)) {
@@ -1789,6 +1802,10 @@ public class RuntimeManager {
         logger.debug("Restarting runtime...");
         stop();
         Thread.sleep(1000);
+        // 사용자가 포트 변경 후 재시작한 경우 새 포트로 기동
+        int newPort = DavisPreferenceUtil.getRuntimePort();
+        this.runtimePort = newPort;
+        this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(newPort));
         start();
     }
 
@@ -2157,7 +2174,13 @@ public class RuntimeManager {
                 logLifecycle(contextId, "Port " + runtimePort + " still in use after force kill, restart may fail");
             }
 
-            // 5. 재시작
+            // 5. 재시작 전 포트/인스턴스 디렉토리를 preferences에서 갱신 (사용자가 포트 변경 후 Restart 시 새 포트로 기동)
+            int newPort = DavisPreferenceUtil.getRuntimePort();
+            this.runtimePort = newPort;
+            this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(newPort));
+            logLifecycle(contextId, "Refreshed port from preferences for restart: " + newPort);
+
+            // 6. 재시작
             start();
 
             logLifecycle(contextId, "Runtime restart completed successfully");

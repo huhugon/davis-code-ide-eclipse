@@ -13,7 +13,6 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
-import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.DavisCodeUI;
 
 /**
@@ -126,9 +125,9 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 	@Override
 	public void setVisible(boolean visible) {
 		super.setVisible(visible);
+		// Load port from store only; do not overwrite store with current runtime port,
+		// so the user's applied value (e.g. 8001) is preserved and used on next restart.
 		if (visible && portEditor != null && getPreferenceStore() != null) {
-			int currentPort = RuntimeManager.getInstance().getRuntimePort();
-			getPreferenceStore().setValue(DavisPreferenceConstants.DAVIS_RUNTIME_PORT, String.valueOf(currentPort));
 			portEditor.load();
 		}
 	}
