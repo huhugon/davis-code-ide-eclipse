@@ -286,8 +286,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 // Generate or reuse CSID for this plugin instance
                 String currentCsid = getOrCreateCSID();
 
-                // Get runtime port from preferences (default: 9000)
-                int runtimePort = DavisPreferenceUtil.getRuntimePort();
+                int runtimePort = RuntimeManager.getInstance().getRuntimePort();
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                 client = new WebSocketClient(new URI(serverUri + currentCsid)) {
@@ -643,7 +642,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         try {
             String currentCsid = getOrCreateCSID();
-            int runtimePort = DavisPreferenceUtil.getRuntimePort();
+            int runtimePort = RuntimeManager.getInstance().getRuntimePort();
             String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
             client = new WebSocketClient(new URI(serverUri + currentCsid)) {
@@ -928,7 +927,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         while (attempt < MAX_INITIAL_RETRY_ATTEMPTS) {
             try {
                 String currentCsid = getOrCreateCSID();
-                int runtimePort = DavisPreferenceUtil.getRuntimePort();
+                int runtimePort = RuntimeManager.getInstance().getRuntimePort();
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                 final String csidForCallback = currentCsid;
@@ -1282,7 +1281,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             Object newValue = event.getNewValue();
             String newKey = newValue instanceof String ? (String) newValue : "";
             if (newKey != null && !newKey.trim().isEmpty()) {
-                LOG.info("[ChatWebSocketManager] License key changed, reconnecting WebSocket (csid={})", csid);
+                logger.debug("[ChatWebSocketManager] License key changed, reconnecting WebSocket (csid={})", csid);
                 org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("DAVIS License Key Reconnect") {
                     @Override
                     protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
@@ -1292,7 +1291,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                             resetReconnectAttempts();
                             connect();
                         } catch (Exception e) {
-                            LOG.error("[ChatWebSocketManager] Failed to reconnect after license key change", e);
+                            logger.error("[ChatWebSocketManager] Failed to reconnect after license key change", e);
                         }
                         return org.eclipse.core.runtime.Status.OK_STATUS;
                     }

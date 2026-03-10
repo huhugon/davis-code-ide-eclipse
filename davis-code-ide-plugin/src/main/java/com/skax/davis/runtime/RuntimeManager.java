@@ -99,6 +99,7 @@ public class RuntimeManager {
     private RuntimeStatus status = RuntimeStatus.STOPPED;  // 현재 상태
     // stopOnExit 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
     private volatile boolean manuallyStopped = false;  // 사용자가 수동으로 중지했는지 여부
+    private volatile boolean startedByThisSession = false;  // start()가 이번 세션에서 성공했는지
 
     private final AtomicInteger startSequence = new AtomicInteger(0);
     private final AtomicInteger stopSequence = new AtomicInteger(0);
@@ -288,9 +289,11 @@ public class RuntimeManager {
             if (reusablePort > 0) {
                 this.runtimePort = reusablePort;
                 this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(reusablePort));
+                DavisPreferenceUtil.setRuntimePort(reusablePort);
                 if (isHealthy()) {
                     logger.info("Reusing existing eclipse runtime on port " + reusablePort);
                     this.isRunning = true;
+                    this.startedByThisSession = true;
                     this.runtimeProcess = null;
                     this.status = RuntimeStatus.RUNNING;
                     monitor.done();
@@ -1079,16 +1082,17 @@ public class RuntimeManager {
         logLifecycle(startContext, "Start requested (installed=" + isInstalled() + ", runtimeHome=" + runtimeHome + ", port=" + runtimePort + ")");
         logLifecycle(startContext, "State before start: " + buildStateSnapshot());
 
-        // 이미 실행 중이면 즉시 반환
-        if (isRunning) {
+        boolean haveProcessHandle = (runtimeProcess != null || runtimePid != null);
+        if (isRunning && haveProcessHandle) {
             logLifecycle(startContext, "Runtime already running, skipping start");
             return;
         }
+        if (isRunning && !haveProcessHandle) {
+            isRunning = false;
+            status = RuntimeStatus.STOPPED;
+        }
 
-        // 수동 중지 플래그 해제 (사용자가 명시적으로 시작 요청)
         manuallyStopped = false;
-
-        // 상태를 STARTING으로 변경
         status = RuntimeStatus.STARTING;
         logLifecycle(startContext, "Runtime status changed to STARTING");
 
@@ -1098,21 +1102,12 @@ public class RuntimeManager {
                 throw new FileNotFoundException("Runtime이 설치되지 않았습니다: " + executable);
             }
 
-            // Runtime이 이미 실행 중인지 확인 (트레이 아이콘으로 독립 실행 중일 수 있음)
-            checkExistingRuntime();
-            logLifecycle(startContext, "After existing runtime check: " + buildStateSnapshot());
+            // STEP 1: Port conflict resolution (before any health check).
+            boolean portInUse = isPortInUse(runtimePort);
+            boolean noProcessHandle = (runtimeProcess == null && runtimePid == null);
 
-            // checkExistingRuntime()이 기존 Runtime을 발견하면 isRunning = true로 설정됨
-            // 이 경우 새 프로세스를 시작하지 않고 기존 Runtime 사용
-            if (isRunning) {
-                logLifecycle(startContext, "Using existing runtime on port " + runtimePort + ", skipping process start");
-                status = RuntimeStatus.RUNNING;
-                return;
-            }
-
-            // 포트 충돌 확인 및 처리: 자동 포트 할당 (8000-8099 범위)
-            if (isPortInUse(runtimePort)) {
-                logLifecycle(startContext, "Port " + runtimePort + " is already in use, finding free port...");
+            if (portInUse && noProcessHandle) {
+                logLifecycle(startContext, "Port " + runtimePort + " is in use and no process handle, finding free port...");
                 int freePort = findFreePort();
                 if (freePort < 0) {
                     status = RuntimeStatus.STOPPED;
@@ -1122,9 +1117,11 @@ public class RuntimeManager {
                         runtimePort, null
                     );
                 }
-                logLifecycle(startContext, "Auto-selected free port: " + freePort);
+                logger.info("Automatic port allocation: {} -> {}", runtimePort, freePort);
                 this.runtimePort = freePort;
                 this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(freePort));
+                DavisPreferenceUtil.setRuntimePort(freePort);
+                logLifecycle(startContext, "Switched to free port " + freePort);
             }
 
             logLifecycle(startContext, "Starting DAVIS Runtime executable " + executable + " on port " + runtimePort + "…");
@@ -1202,6 +1199,7 @@ public class RuntimeManager {
                     long elapsed = System.currentTimeMillis() - healthStart;
                     logLifecycle(startContext, "Runtime reported healthy in " + elapsed + " ms on port " + runtimePort);
                     status = RuntimeStatus.RUNNING;
+                    startedByThisSession = true;
                 } else {
                     logLifecycle(startContext, "Runtime failed to report healthy within timeout, invoking stop()");
                     isRunning = false;
@@ -1366,6 +1364,7 @@ public class RuntimeManager {
             if (!force) {
                 logLifecycle(stopContext, "No process reference, clearing state only");
                 isRunning = false;
+                startedByThisSession = false;
                 status = RuntimeStatus.STOPPED;
                 manuallyStopped = true;
                 return;
@@ -1382,6 +1381,7 @@ public class RuntimeManager {
                 killProcessUsingPort(runtimePort);
             }
             isRunning = false;
+            startedByThisSession = false;
             status = RuntimeStatus.STOPPED;
             manuallyStopped = true;
             logLifecycle(stopContext, "Runtime force stopped on port " + runtimePort);
@@ -1425,12 +1425,14 @@ public class RuntimeManager {
             }
 
             isRunning = false;
+            startedByThisSession = false;
             status = RuntimeStatus.STOPPED;
             logLifecycle(stopContext, "✅ Runtime stopped successfully. Final state: " + buildStateSnapshot());
         } catch (Exception e) {
             logger.error("Error during stop", e);
             status = RuntimeStatus.STOPPED;
             isRunning = false;
+            startedByThisSession = false;
         }
     }
 
@@ -1541,29 +1543,6 @@ public class RuntimeManager {
     }
 
     /**
-     * 기존 Runtime 프로세스 확인 (Health check 기반)
-     *
-     * /health 엔드포인트를 호출하여 이미 실행 중인 Runtime을 감지합니다.
-     * - 개발 버전 Runtime
-     * - 외부에서 수동으로 시작된 Runtime
-     * - 다른 Eclipse 인스턴스에서 시작된 Runtime
-     *
-     * 실행 중이면 Eclipse는 새 프로세스를 시작하지 않고 기존 것을 사용합니다.
-     */
-    private void checkExistingRuntime() {
-        // Health check로 기존 Runtime 감지
-        if (isHealthy()) {
-            logger.info("Detected existing Runtime via health check on port " + runtimePort);
-            this.isRunning = true;
-            this.runtimeProcess = null;  // 기존 프로세스 핸들 없음
-            this.runtimePid = null;
-            logger.info("Reusing existing Runtime on port " + runtimePort);
-        } else {
-            logger.debug("No existing Runtime detected on port " + runtimePort + ", will start new instance");
-        }
-    }
-
-    /**
      * 프로세스가 실행 중인지 확인
      */
     private boolean isProcessRunning(long pid) {
@@ -1596,11 +1575,16 @@ public class RuntimeManager {
      */
     private boolean isPortInUse(int port) {
         try (java.net.Socket socket = new java.net.Socket()) {
-            socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 500);
-            socket.close();
-            return true;  // 연결 성공 = 포트 사용 중
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 1000);
+            return true;
         } catch (IOException e) {
-            return false;  // 연결 실패 = 포트 미사용
+            // Connection failed; try bind to detect port reserved but not accepting yet
+        }
+        try (java.net.ServerSocket ss = new java.net.ServerSocket(port, 1, java.net.InetAddress.getByName("127.0.0.1"))) {
+            ss.close();
+            return false;
+        } catch (IOException e) {
+            return true;
         }
     }
 
@@ -2279,11 +2263,12 @@ public class RuntimeManager {
      */
     public void syncStatusFromHealth(boolean isHealthy) {
         if (isHealthy && (status == RuntimeStatus.STOPPED || status == RuntimeStatus.STARTING || status == RuntimeStatus.RESTARTING)) {
-            logger.info("Detected running Runtime via health check (was {}), syncing to RUNNING", status);
+            if (!startedByThisSession) {
+                return;
+            }
+            logger.debug("Detected running Runtime via health check (was {}), syncing to RUNNING on port {}", status, runtimePort);
             status = RuntimeStatus.RUNNING;
             isRunning = true;
-            // manuallyStopped는 건드리지 않음 - 사용자가 명시적으로 시작/재시작할 때만 해제
-            // 프로세스 참조는 없음 (외부에서 시작된 프로세스 또는 self-restart)
             runtimeProcess = null;
             runtimePid = null;
         }
