@@ -21,6 +21,7 @@ import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * Runtime 다운로드 담당 클래스
+ * Singleton pattern with URL-based caching
  */
 public class RuntimeDownloader {
 
@@ -30,17 +31,59 @@ public class RuntimeDownloader {
     private static final int READ_TIMEOUT = 30000;    // 30초
     private static final int BUFFER_SIZE = 8192;
 
+    // Singleton instance cache (URL-based)
+    private static volatile RuntimeDownloader instance;
+    private static volatile String cachedUrl;
+    private static final Object lock = new Object();
+
     private String baseUrl;
 
     /**
-     * Constructor with Admin API URL
+     * Get singleton instance for the given Admin API URL
+     * Creates new instance only if URL has changed
+     *
+     * @param adminApiUrl Admin Backend API URL (e.g., "http://localhost:8001/api/")
+     * @return RuntimeDownloader instance or null if adminApiUrl is null/empty
+     */
+    public static RuntimeDownloader getInstance(String adminApiUrl) {
+        if (adminApiUrl == null || adminApiUrl.isEmpty()) {
+            logger.debug("Null or empty URL - returning null");
+            return null;
+        }
+
+        // Double-check locking pattern
+        if (instance == null || !adminApiUrl.equals(cachedUrl)) {
+            synchronized (lock) {
+                if (instance == null || !adminApiUrl.equals(cachedUrl)) {
+                    instance = new RuntimeDownloader(adminApiUrl);
+                    cachedUrl = adminApiUrl;
+                    logger.debug("RuntimeDownloader instance created/updated with URL: " + adminApiUrl);
+                }
+            }
+        }
+        return instance;
+    }
+
+    /**
+     * Reset singleton instance (useful when preference changes)
+     */
+    public static void resetInstance() {
+        synchronized (lock) {
+            instance = null;
+            cachedUrl = null;
+            logger.debug("RuntimeDownloader instance reset");
+        }
+    }
+
+    /**
+     * Private constructor - use getInstance() instead
      *
      * 입력값은 http://host:port/api/ 또는 http://host:port 형식 모두 허용
      * 내부적으로 http://host:port 형식(baseUrl)으로 정규화하여 저장
      *
      * @param adminApiUrl Admin Backend API URL (e.g., "http://localhost:8001/api/")
      */
-    public RuntimeDownloader(String adminApiUrl) {
+    private RuntimeDownloader(String adminApiUrl) {
         if (adminApiUrl != null && !adminApiUrl.isEmpty()) {
             // Normalize to base URL (http://host:port) without /api path
             String normalized = adminApiUrl.replaceAll("/+$", "");

@@ -395,10 +395,11 @@ public class RuntimeManager {
     }
 
     /**
-     * RuntimeDownloader 초기화 (매번 새로 생성)
-     * Admin API URL은 preference store에서 최신 값을 읽어 사용
+     * Get RuntimeDownloader instance (singleton, cached by URL)
      *
-     * downloader를 캐싱하지 않고 매번 새로 생성하여 preference 변경이 즉시 반영되도록 함
+     * URL이 변경되지 않는 한 동일한 인스턴스를 재사용하여 성능 최적화
+     * Preference 변경 시 resetInstance()를 호출하여 새 인스턴스 생성 가능
+     * 
      * @return RuntimeDownloader or null if in standalone mode
      */
     private RuntimeDownloader getDownloader() {
@@ -407,9 +408,7 @@ public class RuntimeManager {
             logger.debug("Standalone mode - RuntimeDownloader not available");
             return null;
         }
-        RuntimeDownloader newDownloader = new RuntimeDownloader(adminApiUrl);
-        logger.debug("RuntimeDownloader created with URL: " + adminApiUrl);
-        return newDownloader;
+        return RuntimeDownloader.getInstance(adminApiUrl);
     }
 
     /**

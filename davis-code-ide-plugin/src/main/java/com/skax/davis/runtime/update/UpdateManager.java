@@ -148,7 +148,10 @@ public class UpdateManager {
             monitor.subTask("Downloading Runtime " + updateInfo.version + "...");
             Path downloadFile = runtimeHome.resolve("davis-runtime.download");
 
-            RuntimeDownloader downloader = new RuntimeDownloader(getAdminApiUrl());
+            RuntimeDownloader downloader = RuntimeDownloader.getInstance(getAdminApiUrl());
+            if (downloader == null) {
+                throw new IOException("RuntimeDownloader not available (standalone mode)");
+            }
             downloader.download(updateInfo.downloadUrl, downloadFile, updateInfo.fileSize, monitor);
             monitor.worked(50);
 
