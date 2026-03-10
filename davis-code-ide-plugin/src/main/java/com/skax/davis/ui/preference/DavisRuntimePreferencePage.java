@@ -3,13 +3,17 @@ package com.skax.davis.ui.preference;
 import org.eclipse.jface.preference.BooleanFieldEditor;
 import org.eclipse.jface.preference.FieldEditorPreferencePage;
 import org.eclipse.jface.preference.StringFieldEditor;
+import org.eclipse.jface.util.IPropertyChangeListener;
+import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
+import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.DavisCodeUI;
 
 /**
@@ -19,14 +23,22 @@ import com.skax.davis.ui.DavisCodeUI;
  */
 public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implements IWorkbenchPreferencePage {
 
+	private StringFieldEditor portEditor;
+	private IPropertyChangeListener portChangeListener;
+
 	public DavisRuntimePreferencePage() {
 		super(GRID);
-		setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
+		if (DavisCodeUI.getDefault() != null) {
+			setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
+		}
 		setDescription("Runtime 서버 및 업데이트 설정");
 	}
 
 	@Override
 	public void createFieldEditors() {
+		if (getPreferenceStore() == null && DavisCodeUI.getDefault() != null) {
+			setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
+		}
 		Composite parent = getFieldEditorParent();
 
 		// Admin Backend URL
@@ -41,12 +53,36 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 		addSpacing(parent);
 
-		// Runtime 포트
-		StringFieldEditor portEditor = new StringFieldEditor(
+		// Runtime 포트 (refreshed when auto-allocated port is persisted)
+		portEditor = new StringFieldEditor(
 				DavisPreferenceConstants.DAVIS_RUNTIME_PORT,
 				"Runtime 포트:",
 				parent);
 		addField(portEditor);
+
+		try {
+			portChangeListener = new IPropertyChangeListener() {
+				@Override
+				public void propertyChange(PropertyChangeEvent event) {
+					if (DavisPreferenceConstants.DAVIS_RUNTIME_PORT.equals(event.getProperty())) {
+						Display.getDefault().asyncExec(new Runnable() {
+							@Override
+							public void run() {
+								if (portEditor != null) {
+									portEditor.load();
+								}
+							}
+						});
+					}
+				}
+			};
+			org.eclipse.jface.preference.IPreferenceStore store = getPreferenceStore();
+			if (store != null) {
+				store.addPropertyChangeListener(portChangeListener);
+			}
+		} catch (Throwable t) {
+			portChangeListener = null;
+		}
 
 		addDescription(parent, "Runtime 서버가 사용할 포트 (기본값: 8000)");
 
@@ -85,6 +121,25 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 	@Override
 	public void init(IWorkbench workbench) {
+	}
+
+	@Override
+	public void setVisible(boolean visible) {
+		super.setVisible(visible);
+		if (visible && portEditor != null && getPreferenceStore() != null) {
+			int currentPort = RuntimeManager.getInstance().getRuntimePort();
+			getPreferenceStore().setValue(DavisPreferenceConstants.DAVIS_RUNTIME_PORT, String.valueOf(currentPort));
+			portEditor.load();
+		}
+	}
+
+	@Override
+	public void dispose() {
+		if (portChangeListener != null && getPreferenceStore() != null) {
+			getPreferenceStore().removePropertyChangeListener(portChangeListener);
+			portChangeListener = null;
+		}
+		super.dispose();
 	}
 
 	private void addSpacing(Composite parent) {
