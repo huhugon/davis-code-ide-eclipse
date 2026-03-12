@@ -25,8 +25,8 @@ public class DavisPreferenceUtil {
 
 	/**
 	 * Resolve runtime port.
-	 * Priority: eclipse.ini(-Ddavis.runtime.port) > env(DAVIS_RUNTIME_PORT) > default(8000)
-	 * Note: Legacy preference store is no longer used
+	 * Priority: eclipse.ini(-Ddavis.runtime.port) > env(DAVIS_RUNTIME_PORT) > preference store > default(8000)
+	 * Preference store is updated when auto-selected port is used (findFreePort), so UI and next session use the same port.
 	 */
 	public static int getRuntimePort() {
 		String portStr = System.getProperty(SYSTEM_PROPERTY_PORT);
@@ -37,8 +37,13 @@ public class DavisPreferenceUtil {
 			source = "environment variable";
 		}
 
-		// Legacy preference store 읽기 제거됨
-		// 기존에 저장된 preference 값은 무시됨
+		if (portStr == null || portStr.isBlank()) {
+			String pref = getStore().getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
+			if (pref != null && !pref.isBlank()) {
+				portStr = pref.trim();
+				source = "preference store";
+			}
+		}
 
 		if (portStr == null || portStr.isBlank()) {
 			logger.debug("Using default runtime port {}", DEFAULT_RUNTIME_PORT);
@@ -53,6 +58,14 @@ public class DavisPreferenceUtil {
 			logger.warn("Invalid runtime port value '{}' from {}, falling back to {}", portStr, source, DEFAULT_RUNTIME_PORT);
 			return DEFAULT_RUNTIME_PORT;
 		}
+	}
+
+	/**
+	 * Persist runtime port to preference store (e.g. when auto-selected via findFreePort).
+	 * Ensures UI and next session use the same port.
+	 */
+	public static void setRuntimePort(int port) {
+		getStore().setValue(DavisPreferenceConstants.DAVIS_RUNTIME_PORT, String.valueOf(port));
 	}
 
 	public static String getLicenseKey() {

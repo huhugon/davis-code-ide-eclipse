@@ -286,8 +286,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 // Generate or reuse CSID for this plugin instance
                 String currentCsid = getOrCreateCSID();
 
-                // Get runtime port from preferences (default: 9000)
-                int runtimePort = DavisPreferenceUtil.getRuntimePort();
+                int runtimePort = RuntimeManager.getInstance().getRuntimePort();
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                 client = new WebSocketClient(new URI(serverUri + currentCsid)) {
@@ -436,6 +435,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     @Override
     public void close() {
         disconnect();
+        // Preference 리스너 해제는 close()에서만 수행 (disconnect 시에는 유지하여 라이선스 키 재변경 감지)
+        if (listenerRegistered) {
+            try {
+                IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+                store.removePropertyChangeListener(this);
+                listenerRegistered = false;
+                logger.debug("Preference listener removed for session: {}", csid);
+            } catch (Exception e) {
+                logger.error("Failed to remove preference listener for session: {}", csid, e);
+            }
+        }
     }
 
     public void disconnect() {
@@ -456,17 +466,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             }
         }
 
-        // 3. Preference 리스너 해제
-        if (listenerRegistered) {
-            try {
-                IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-                store.removePropertyChangeListener(this);
-                listenerRegistered = false;
-                logger.debug("Preference listener removed for session: {}", csid);
-            } catch (Exception e) {
-                logger.error("Failed to remove preference listener for session: {}", csid, e);
-            }
-        }
+        // 3. Preference 리스너는 disconnect()에서 제거하지 않음 — 라이선스 키 2회 이상 변경 시에도
+        //    propertyChange가 계속 호출되도록 유지. 리스너 해제는 close()에서만 수행.
 
         // 4. 기타 리소스 정리
         isConnected = false;
@@ -643,7 +644,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         try {
             String currentCsid = getOrCreateCSID();
-            int runtimePort = DavisPreferenceUtil.getRuntimePort();
+            int runtimePort = RuntimeManager.getInstance().getRuntimePort();
             String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
             client = new WebSocketClient(new URI(serverUri + currentCsid)) {
@@ -928,7 +929,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         while (attempt < MAX_INITIAL_RETRY_ATTEMPTS) {
             try {
                 String currentCsid = getOrCreateCSID();
-                int runtimePort = DavisPreferenceUtil.getRuntimePort();
+                int runtimePort = RuntimeManager.getInstance().getRuntimePort();
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                 final String csidForCallback = currentCsid;
@@ -1277,6 +1278,25 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     this.isRuntimeIfLogSysoutEnabled = false;
                 }
             }
+        } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
+            // 라이선스 키 변경 시 WebSocket 재연결 (empty 여부와 로그 설정 무관)
+            logger.debug("[ChatWebSocketManager] License key changed, reconnecting WebSocket (csid={})", csid);
+            org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("DAVIS License Key Reconnect") {
+                @Override
+                protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
+                    try {
+                        disconnect();
+                        Thread.sleep(300);
+                        resetReconnectAttempts();
+                        connect();
+                    } catch (Exception e) {
+                        logger.error("[ChatWebSocketManager] Failed to reconnect after license key change", e);
+                    }
+                    return org.eclipse.core.runtime.Status.OK_STATUS;
+                }
+            };
+            reconnectJob.setSystem(true);
+            reconnectJob.schedule();
         }
     }
 

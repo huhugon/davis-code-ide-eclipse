@@ -105,7 +105,6 @@ public class AboutDialogHandler extends AbstractHandler {
 
         info.status = manager.getStatus();
         info.port = manager.getRuntimePort();
-        info.modeLabel = manager.isInternalMode() ? "Internal" : "External";
 
         if (info.status == RuntimeManager.RuntimeStatus.RUNNING) {
             try {
@@ -202,7 +201,6 @@ public class AboutDialogHandler extends AbstractHandler {
         String version;
         String buildDate;
         int port;
-        String modeLabel;  // "internal" or "external"
         String provider;
         String model;
         String llmStatus;
@@ -276,7 +274,6 @@ public class AboutDialogHandler extends AbstractHandler {
                 createSectionHeader(composite, "Connection 정보");
                 Composite connectionSection = createSection(composite);
                 createInfoRow(connectionSection, "Port", String.valueOf(runtimeInfo.port));
-                createInfoRow(connectionSection, "Mode", runtimeInfo.modeLabel != null ? runtimeInfo.modeLabel : "-");
             }
 
             if (showFullInfo && runtimeInfo.provider != null) {

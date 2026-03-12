@@ -4,10 +4,7 @@
       Update site for DAVIS Code - AI-powered coding assistant for Eclipse IDE.
    </description>
    <feature url="features/com.skax.davis.feature_2.0.0.202510201605.jar" id="com.skax.davis.feature" version="2.0.0.202510201605"/>
-   <feature url="features/com.skax.davis.feature_2.2.2.202602270943.jar" id="com.skax.davis.feature" version="2.2.2.202602270943">
-      <category name="davis.code"/>
-   </feature>
-   <feature url="features/com.skax.davis.feature_2.2.3.202603021544.jar" id="com.skax.davis.feature" version="2.2.3.202603021544">
+   <feature url="features/com.skax.davis.feature_2.4.0.202603041424.jar" id="com.skax.davis.feature" version="2.4.0.202603041424">
       <category name="davis.code"/>
    </feature>
    <category-def name="davis.code" label="DAVIS Code">
