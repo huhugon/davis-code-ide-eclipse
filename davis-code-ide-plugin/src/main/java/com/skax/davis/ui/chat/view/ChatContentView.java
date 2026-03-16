@@ -2527,7 +2527,7 @@ public class ChatContentView implements
 				// Convert taskParams to JSON string
 				String taskParamsJson = taskParams != null ? JsonUtil.toJsonString(taskParams) : null;
 
-				// Add agent task start as inline element
+				// Add agent task start as inline element only when taskDescription is present (CHAT_DEBUG=true, VSCode parity)
 				final String finalTaskTargetReplyTo = taskTargetReplyTo;
 				final String finalTaskId = taskId;
 				final String finalAgentName = agentName;
@@ -2535,51 +2535,62 @@ public class ChatContentView implements
 				final String finalTaskDescription = taskDescription;
 				final String finalTaskParamsJson = taskParamsJson;
 
-				if (USE_INCREMENTAL_RENDERING) {
-					// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
-					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+				boolean hasTaskDescription = (taskDescription != null && !taskDescription.isEmpty());
+				if (hasTaskDescription) {
+					if (USE_INCREMENTAL_RENDERING) {
+						// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+						this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
 
-					SwtUtils.invokeOnDisplayThread(() -> {
-						// Complete current paragraph before adding agent task
-						this.browser.execute("completeParagraph('" + finalTaskTargetReplyTo + "_ai');");
+						SwtUtils.invokeOnDisplayThread(() -> {
+							// Complete current paragraph before adding agent task
+							this.browser.execute("completeParagraph('" + finalTaskTargetReplyTo + "_ai');");
 
-						String script = String.format(
-							"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
-							finalTaskTargetReplyTo + "_ai",
-							StringEscapeUtil.escapeJavaScript(finalTaskId),
-							StringEscapeUtil.escapeJavaScript(finalAgentName),
-							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
-							StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
-							finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
-						);
-						logger.debug("🤖 Executing agent task incremental script: {}", script);
-						this.browser.execute(script);
-					}, this.browser);
-				} else {
-					// Legacy 모드: 마커 삽입
-					// Insert placeholder marker in current message for agent task position
-					// This will be converted to HTML comment after markdown parsing
-					// Add newlines to ensure marker is on its own line for proper markdown parsing
-					String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
-					if (this.stateManager.getCurrentAiMessage() != null) {
-						this.stateManager.getCurrentAiMessage().append(taskMarker);
-						logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
+							String script = String.format(
+								"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
+								finalTaskTargetReplyTo + "_ai",
+								StringEscapeUtil.escapeJavaScript(finalTaskId),
+								StringEscapeUtil.escapeJavaScript(finalAgentName),
+								StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+								StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+								finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
+							);
+							logger.debug("🤖 Executing agent task incremental script: {}", script);
+							this.browser.execute(script);
+						}, this.browser);
+					} else {
+						// Legacy 모드: 마커 삽입
+						// Insert placeholder marker in current message for agent task position
+						// This will be converted to HTML comment after markdown parsing
+						// Add newlines to ensure marker is on its own line for proper markdown parsing
+						String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
+						if (this.stateManager.getCurrentAiMessage() != null) {
+							this.stateManager.getCurrentAiMessage().append(taskMarker);
+							logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
+						}
+
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String taskStartScript = String.format(
+								"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
+								finalTaskTargetReplyTo + "_ai",
+								StringEscapeUtil.escapeJavaScript(finalTaskId),
+								StringEscapeUtil.escapeJavaScript(finalAgentName),
+								StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+								StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+								finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
+							);
+							logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
+							this.browser.execute(taskStartScript);
+						}, this.browser);
 					}
-
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String taskStartScript = String.format(
-							"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
-							finalTaskTargetReplyTo + "_ai",
-							StringEscapeUtil.escapeJavaScript(finalTaskId),
-							StringEscapeUtil.escapeJavaScript(finalAgentName),
-							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
-							StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
-							finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
-						);
-						logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
-						this.browser.execute(taskStartScript);
-					}, this.browser);
 				}
+
+				// Show thinking indicator in status area with agent task message (always, VSCode parity)
+				String thinkingMsg = (finalTaskStartMessage != null && !finalTaskStartMessage.isEmpty())
+					? finalTaskStartMessage : "Processing...";
+				final String escapedThinkingMsg = StringEscapeUtil.escapeJavaScript(thinkingMsg);
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("showThinkingStatusWithMessage('" + escapedThinkingMsg + "');");
+				}, this.browser);
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_END:
@@ -2887,6 +2898,15 @@ public class ChatContentView implements
 							this.browser.execute("hideConnectionCheckingMessage();");
 						}
 					});
+				}
+			}, this.browser);
+		}
+
+		// When connection closes, hide thinking indicator (VSCode parity)
+		if (!isConnected) {
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute("hideThinkingStatus();");
 				}
 			}, this.browser);
 		}
@@ -4072,6 +4092,11 @@ public class ChatContentView implements
 	 */
 	private void updateRuntimeStatusUI(RuntimeStatus status, String provider, String model, String error) {
 		if (browser == null || browser.isDisposed()) return;
+
+		// Hide thinking indicator on runtime error or when runtime is not running (VSCode parity)
+		if (status == RuntimeStatus.ERROR || status == RuntimeStatus.DEGRADED || status == RuntimeStatus.STOPPED || status == RuntimeStatus.NOT_INSTALLED) {
+			browser.execute("hideThinkingStatus();");
+		}
 
 		// Determine action based on status
 		String action;
