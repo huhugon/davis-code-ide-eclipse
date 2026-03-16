@@ -442,6 +442,9 @@ function appendMessage(messageId, role) {
     var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + messageId;
     messageDiv.className = cssClass;
+    if (role === 'assistant') {
+        messageDiv.classList.add('ai-message-empty');
+    }
 
     content.appendChild(messageDiv);
     smoothScrollToBottom();
@@ -546,6 +549,10 @@ function updateMessageContentLegacy(messageId, htmlContent) {
 
         // Update the message content
         messageElement.innerHTML = htmlContent;
+
+        if (htmlContent && htmlContent.replace(/<[^>]+>/g, '').trim().length > 0) {
+            messageElement.classList.remove('ai-message-empty');
+        }
 
         // Replace tool markers with actual tool containers
         replaceToolMarkers(messageElement, toolContainers);
@@ -699,6 +706,10 @@ function updateLastParagraph(messageId, paragraphHtml) {
 
         // Immediately apply code highlighting
         renderCodeForElement(incompleteBlock);
+    }
+
+    if (paragraphHtml && paragraphHtml.replace(/<[^>]+>/g, '').trim().length > 0) {
+        messageElement.classList.remove('ai-message-empty');
     }
 
     debouncedScroll();
@@ -1642,11 +1653,29 @@ function showThinkingStatus() {
     }
 }
 
+function showThinkingStatusWithMessage(message) {
+    var indicator = document.getElementById('thinking-status-indicator');
+    var textEl = indicator ? indicator.querySelector('.thinking-status-text') : null;
+    if (indicator && textEl) {
+        var msg = (message && typeof message === 'string' && message.trim()) ? message : 'Processing...';
+        textEl.textContent = msg;
+        indicator.style.display = '';
+    }
+}
+
 function hideThinkingStatus() {
     var runtimeStatus = document.getElementById('runtime-status');
     if (runtimeStatus && baseRuntimeStatus) {
         // Restore base runtime status
         runtimeStatus.textContent = baseRuntimeStatus;
+    }
+    var indicator = document.getElementById('thinking-status-indicator');
+    var textEl = indicator ? indicator.querySelector('.thinking-status-text') : null;
+    if (indicator) {
+        indicator.style.display = 'none';
+        if (textEl) {
+            textEl.textContent = '';
+        }
     }
 }
 
@@ -2520,6 +2549,8 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
         return;
     }
 
+    messageElement.classList.remove('ai-message-empty');
+
     console.debug('✅ Message element found:', messageElement);
 
     // Create tool container
@@ -2900,6 +2931,8 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
         console.warn('⚠️ Message element not found for agent task:', messageId);
         return;
     }
+
+    messageElement.classList.remove('ai-message-empty');
 
     // Create agent task container
     var taskContainer = document.createElement('div');
