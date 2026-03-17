@@ -211,6 +211,8 @@ public class ChatContentView implements
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
+	/** Guard: only send workspace_sync once per connection after auth (VS Code parity; avoids duplicate on repeated auth_state/auth_request valid). */
+	private boolean workspaceSyncSentAfterAuth = false;
 	private boolean isHistoryLoading = false;
 
 	// LLM configuration status tracking
@@ -2902,8 +2904,9 @@ public class ChatContentView implements
 			}, this.browser);
 		}
 
-		// When connection closes, hide thinking indicator (VSCode parity)
+		// When connection closes, hide thinking indicator and reset workspace_sync guard (VSCode parity)
 		if (!isConnected) {
+			workspaceSyncSentAfterAuth = false;
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (this.browser != null && !this.browser.isDisposed()) {
 					this.browser.execute("hideThinkingStatus();");
@@ -3696,21 +3699,32 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Handle auth_state response from server
+	 * Handle auth_state response from server.
+	 * state "valid" -> workspace_sync; "invalid" | "expired" -> send AUTH_REQUEST (re-authentication).
+	 * On expired (JWT refresh failed), IDE must resend AUTH_REQUEST with saved license key (protocol B-3).
 	 *
 	 * @param response auth_state response containing authentication status
 	 */
 	private void handleAuthState(ChatResponse response) {
 		String state = response.getState();
-		logger.debug("🔐 Auth state received: {}", state);
+		String serverMessage = response.getMessage();
+		logger.debug("🔐 Auth state received: {} {}", state, serverMessage != null ? serverMessage : "");
 
-		if ("valid".equals(state)) {
-			// 인증 완료 -> workspace_sync 진행
+		if (ChatResponse.AuthState.VALID.equals(state)) {
+			// Only proceed once per connection; server may send auth_state VALID multiple times
+			if (workspaceSyncSentAfterAuth) {
+				return;
+			}
 			logger.debug("Authentication already valid, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
-			// 인증 필요 -> auth_request 전송
-			logger.debug("Auth required, sending auth_request");
+			// invalid: unauthenticated / auth failed -> send auth_request
+			// expired: JWT expired -> resend auth_request (reauthentication, protocol B-3)
+			if (ChatResponse.AuthState.EXPIRED.equals(state)) {
+				logger.debug("Token expired, re-authenticating: {}", serverMessage != null ? serverMessage : "Session token expired.");
+			} else {
+				logger.debug("Auth required, sending auth_request: {}", serverMessage != null ? serverMessage : "Authentication required.");
+			}
 			String licenseKey = DavisPreferenceUtil.getLicenseKey();
 			String authRequestReqId = this.websocketManager.sendAuthRequest(licenseKey);
 			logger.debug("Sent auth_request, reqId: {}", authRequestReqId);
@@ -3727,8 +3741,11 @@ public class ChatContentView implements
 		String message = response.getMessage();
 		logger.debug("🔐 Auth request result: {}", state);
 
-		if ("valid".equals(state)) {
-			// 인증 성공 -> workspace_sync 진행
+		if (ChatResponse.AuthState.VALID.equals(state)) {
+			// Only proceed once per connection; server may send auth_request VALID multiple times
+			if (workspaceSyncSentAfterAuth) {
+				return;
+			}
 			logger.debug("Authentication successful, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
@@ -3739,9 +3756,15 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Proceed to workspace sync after successful authentication
+	 * Proceed to workspace sync after successful authentication.
+	 * Only sends once per connection (guard: workspaceSyncSentAfterAuth).
 	 */
 	private void proceedAfterAuth() {
+		if (workspaceSyncSentAfterAuth) {
+			return;
+		}
+		workspaceSyncSentAfterAuth = true;
+
 		logger.debug("🔓 Authentication successful, proceeding to workspace sync");
 
 		// History 버튼 보이기
