@@ -56,10 +56,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private boolean isConnected = false;
 
     private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private final int MAX_RECONNECT_ATTEMPTS = 10; // 최대 재시도 횟수 (런타임 재시작 시 충분한 대기 시간 확보)
-    private final int RECONNECT_DELAY_SECONDS = 3; // 3초 간격
-    private int reconnectAttempts = 0;
-    private boolean isReconnecting = false;
+    private int reconnectAttempts = 0; // Used by onReconnectFailed (no auto-reconnect on close/error).
 
     // Initial connection retry settings
     private static final int MAX_INITIAL_RETRY_ATTEMPTS = 5;
@@ -243,6 +240,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             return true;
         }
 
+        // Ensure we connect to our own runtime (start on free port if configured port is in use by another process, e.g. VS Code).
+        // Prevents Eclipse from reconnecting to 8001 when VS Code has already started runtime on 8001.
+        try {
+            RuntimeManager.EnsureOwnResult result = RuntimeManager.getInstance().ensureOwnRuntimeBeforeConnect();
+            if (result.portChanged) {
+                logger.info("Port changed to {} (configured port was in use), connecting to own runtime", result.newPort);
+            }
+        } catch (Exception e) {
+            logger.warn("ensureOwnRuntimeBeforeConnect failed: {}", e.getMessage());
+        }
+
         // Check runtime status and start if needed (via Eclipse Job for Progress Bar display)
         RuntimeManager runtimeManager = RuntimeManager.getInstance();
         RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
@@ -295,7 +303,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     	logger.debug("websocket is opened with CSID: {}", currentCsid);
                         isConnected = true;
                         reconnectAttempts = 0;
-                        isReconnecting = false;
                         onConnectionEvent(true);
 
                         // Send pending message if exists
@@ -319,11 +326,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
                         onConnectionEvent(false);
-
-                        // 모든 연결 종료에 대해 재연결 시도 (런타임 재시작 시에도 대응)
-                        // Code 1000 (정상 종료)도 런타임 재시작일 수 있으므로 재연결 시도
-                        logger.debug("Connection closed (code: {}), attempting reconnect", code);
-                        tryReconnect();
+                        // Do not auto-reconnect: user must click Reconnect or Start (VS Code parity).
+                        logger.debug("Connection closed (code: {}), not auto-reconnecting", code);
+                        onReconnectFailed();
                     }
 
                     @Override
@@ -331,10 +336,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     	logger.debug("websocket error: {}", ex.getMessage(), ex);
                         isConnected = false;
                         onConnectionError(ex);
-
-                        // Attempt reconnection on error
-                        logger.debug("Connection error, attempting reconnect");
-                        tryReconnect();
+                        // Do not auto-reconnect: user must click Reconnect or Start (VS Code parity).
+                        logger.debug("Connection error, not auto-reconnecting");
+                        onReconnectFailed();
                     }
                 };
 
@@ -471,7 +475,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         // 4. 기타 리소스 정리
         isConnected = false;
-        isReconnecting = false;
         scheduler.shutdownNow();  // 중단
     }
 
@@ -552,152 +555,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
-    /**
-     * WebSocket 재연결 시도
-     *
-     * 케이스별 동작:
-     * A. 설정에서 수동 중지 (manuallyStopped): 즉시 실패 오버레이
-     * B. 그 외 모든 경우: 3번 재시도 후 실패 오버레이
-     * C. 재연결 버튼 클릭: connectManually()에서 처리
-     */
-    private void tryReconnect() {
-        // Skip if scheduler is shut down
-        if (scheduler.isShutdown() || scheduler.isTerminated()) {
-            logger.debug("Scheduler is shut down, skipping reconnect attempt");
-            return;
-        }
-
-        // Skip if already reconnecting
-        if (isReconnecting) {
-            return;
-        }
-
-        RuntimeManager runtimeManager = RuntimeManager.getInstance();
-        RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
-        logger.debug("tryReconnect called, runtime status: {}, manuallyStopped: {}, attempts: {}/{}",
-                    runtimeStatus, runtimeManager.isManuallyStopped(), reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
-
-        // 케이스 A: 설정에서 수동 중지 → 즉시 실패
-        if (runtimeManager.isManuallyStopped()) {
-            logger.debug("[Case A] Runtime manually stopped, showing failure overlay");
-            onReconnectFailed();
-            return;
-        }
-
-        // 케이스 B: 그 외 모든 경우 → 3번 재시도
-        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-            logger.warn("[Case B] Max reconnect attempts ({}) reached, showing failure overlay", MAX_RECONNECT_ATTEMPTS);
-            onReconnectFailed();
-            return;
-        }
-
-        reconnectAttempts++;
-        scheduleReconnect(reconnectAttempts, MAX_RECONNECT_ATTEMPTS, RECONNECT_DELAY_SECONDS);
-    }
-
-    /**
-     * 재연결 스케줄링
-     */
-    private void scheduleReconnect(int attemptNumber, int maxAttempts, int delaySeconds) {
-        isReconnecting = true;
-
-        // UI에 상태 표시
-        logger.debug("Scheduling reconnect attempt {}/{} in {} seconds", attemptNumber, maxAttempts, delaySeconds);
-        for (ChatEventListener listener : listeners) {
-            listener.onReconnectAttempt(attemptNumber, maxAttempts, delaySeconds);
-        }
-
-        try {
-            scheduler.schedule(() -> {
-                isReconnecting = false;
-
-                // 수동 중지된 경우 즉시 실패
-                RuntimeManager runtimeManager = RuntimeManager.getInstance();
-                if (runtimeManager.isManuallyStopped()) {
-                    logger.debug("Runtime manually stopped during wait, showing failure overlay");
-                    onReconnectFailed();
-                    return;
-                }
-
-                // WebSocket 연결 시도 (런타임 상태와 관계없이)
-                logger.debug("Attempting WebSocket connection (attempt {}/{})", reconnectAttempts, MAX_RECONNECT_ATTEMPTS);
-                connectWebSocketOnly();
-                // 연결 결과는 onOpen(성공) 또는 onError(실패)에서 처리됨
-            }, delaySeconds, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (java.util.concurrent.RejectedExecutionException e) {
-            logger.debug("Scheduler rejected reconnect task: {}", e.getMessage());
-            isReconnecting = false;
-        }
-    }
-
-    /**
-     * WebSocket 연결만 시도 (런타임 시작 없이)
-     * 비동기로 연결을 시도하며, 결과는 onOpen(성공) 또는 onError(실패) 콜백에서 처리됨
-     */
-    private void connectWebSocketOnly() {
-        if (client != null && client.isOpen()) {
-            logger.debug("WebSocket already connected");
-            reconnectAttempts = 0;
-            isReconnecting = false;
-            return;
-        }
-
-        try {
-            String currentCsid = getOrCreateCSID();
-            int runtimePort = RuntimeManager.getInstance().getRuntimePort();
-            String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
-
-            client = new WebSocketClient(new URI(serverUri + currentCsid)) {
-                @Override
-                public void onOpen(ServerHandshake handshake) {
-                    logger.debug("WebSocket reconnected successfully with CSID: {}", currentCsid);
-                    isConnected = true;
-                    reconnectAttempts = 0;  // 성공 시에만 리셋
-                    isReconnecting = false;
-                    onConnectionEvent(true);
-
-                    if (pendingMessage != null) {
-                        logger.debug("Sending pending message after reconnection");
-                        sendMessageDirect(pendingMessage);
-                        pendingMessage = null;
-                    }
-                }
-
-                @Override
-                public void onMessage(String message) {
-                    if (isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
-                    if (isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
-                    receiveMessage(message);
-                }
-
-                @Override
-                public void onClose(int code, String reason, boolean remote) {
-                    logger.debug("WebSocket closed. code: {}, reason: {}, remote: {}", code, reason, remote);
-                    isConnected = false;
-                    onConnectionEvent(false);
-                    // 재연결 중 onClose는 무시 (onError에서 처리)
-                    // 정상 종료(code 1000)도 무시
-                }
-
-                @Override
-                public void onError(Exception ex) {
-                    logger.debug("WebSocket error during reconnect: {}", ex.getMessage());
-                    isConnected = false;
-                    // onError 후 tryReconnect()가 호출되면 reconnectAttempts가 유지되어
-                    // 다음 시도 번호(2/3, 3/3)가 표시됨
-                    tryReconnect();
-                }
-            };
-
-            client.connect();
-
-        } catch (Exception e) {
-            logger.error("Failed to create WebSocket connection: {}", e.getMessage());
-            tryReconnect();
-        }
-    }
-
-    
     /**************************************************************
      * 
      * listener control 
@@ -774,7 +631,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
     
     private void onReconnectFailed() {
-        isReconnecting = false;
         int finalAttemptCount = reconnectAttempts;  // Save before reset
         reconnectAttempts = 0;
         pendingMessage = null; // Clear pending message on final failure
@@ -939,7 +795,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         logger.debug("websocket is opened with CSID: {}", csidForCallback);
                         isConnected = true;
                         reconnectAttempts = 0;
-                        isReconnecting = false;
                         onConnectionEvent(true);
 
                         if (pendingMessage != null) {
@@ -961,10 +816,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
                         onConnectionEvent(false);
-
-                        // 모든 연결 종료에 대해 재연결 시도 (런타임 재시작 시에도 대응)
-                        logger.debug("Connection closed (code: {}), attempting reconnect", code);
-                        tryReconnect();
+                        // Do not auto-reconnect: user must click Reconnect or Start (VS Code parity).
+                        logger.debug("Connection closed (code: {}), not auto-reconnecting", code);
+                        onReconnectFailed();
                     }
 
                     @Override
@@ -972,7 +826,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         logger.debug("websocket error: {}", ex.getMessage());
                         isConnected = false;
                         onConnectionError(ex);
-                        tryReconnect();
+                        // Do not auto-reconnect: user must click Reconnect or Start (VS Code parity).
+                        onReconnectFailed();
                     }
                 };
 
@@ -1053,7 +908,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public void resetReconnectAttempts() {
         reconnectAttempts = 0;
-        isReconnecting = false;
         isManualRetry = true;
         logger.debug("Reconnect attempts reset for manual retry");
     }
@@ -1061,6 +915,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     /**
      * Manually initiates a connection (used for retry after failure).
      * Clears the manual stop flag so the runtime can be auto-started.
+     * Ensures IDE connects to its own runtime (starts on free port if configured port is in use by another process). VS Code ensureOwnRuntimeBeforeConnect parity.
      *
      * @return true if connection attempt was initiated, false otherwise
      */
@@ -1068,6 +923,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         isManualRetry = true;
         // Clear manual stop flag so runtime can be started
         RuntimeManager.getInstance().clearManuallyStopped();
+        try {
+            RuntimeManager.EnsureOwnResult result = RuntimeManager.getInstance().ensureOwnRuntimeBeforeConnect();
+            if (result.portChanged) {
+                logger.info("Port changed to {} (configured port was in use), connecting to own runtime", result.newPort);
+            }
+        } catch (Exception e) {
+            logger.warn("ensureOwnRuntimeBeforeConnect failed: {}", e.getMessage());
+            // Continue with connect() anyway; connect() will use current port or start runtime when STOPPED
+        }
         return connect();
     }
     

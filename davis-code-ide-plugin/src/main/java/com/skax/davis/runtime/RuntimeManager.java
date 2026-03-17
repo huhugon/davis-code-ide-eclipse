@@ -85,6 +85,20 @@ public class RuntimeManager {
         }
     }
 
+    /**
+     * Result of ensureOwnRuntimeBeforeConnect: whether port changed and the port to use.
+     * VS Code parity: when user clicks Reconnect, ensure we connect to our own runtime (start on free port if configured port is in use by another process).
+     */
+    public static class EnsureOwnResult {
+        public final boolean portChanged;
+        public final int newPort;
+
+        public EnsureOwnResult(boolean portChanged, int newPort) {
+            this.portChanged = portChanged;
+            this.newPort = newPort;
+        }
+    }
+
     // Admin API URL 상수 (반드시 /api/ 경로 포함)
     // 기본값: Dell 개발서버 (localhost:8001은 개발용)
     private static final String DEFAULT_ADMIN_API_URL = DavisPreferenceConstants.DEFAULT_ADMIN_BACKEND_URL + "/api/";
@@ -2084,6 +2098,30 @@ public class RuntimeManager {
 
     public int getRuntimePort() {
         return runtimePort;
+    }
+
+    /**
+     * When reconnecting/connecting: if configured port is in use by another process (e.g. other IDE),
+     * find a free port and start our runtime there so the IDE connects to its own instance.
+     * Call this before connect when user clicks Reconnect (VS Code ensureOwnRuntimeBeforeConnect parity).
+     *
+     * @return EnsureOwnResult with portChanged and newPort (preferences are updated by start() when port changes)
+     */
+    public synchronized EnsureOwnResult ensureOwnRuntimeBeforeConnect() throws Exception {
+        int configuredPort = DavisPreferenceUtil.getRuntimePort();
+        this.runtimePort = configuredPort;
+        this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(configuredPort));
+
+        if (!isPortInUse(runtimePort)) {
+            return new EnsureOwnResult(false, runtimePort);
+        }
+        boolean weOwnIt = (status == RuntimeStatus.RUNNING || status == RuntimeStatus.STARTING);
+        if (weOwnIt) {
+            return new EnsureOwnResult(false, runtimePort);
+        }
+        logger.info("Port {} in use by other process, starting own runtime on free port...", configuredPort);
+        start();
+        return new EnsureOwnResult(this.runtimePort != configuredPort, this.runtimePort);
     }
 
     /**
