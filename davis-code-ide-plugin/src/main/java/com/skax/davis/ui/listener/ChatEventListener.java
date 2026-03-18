@@ -24,4 +24,12 @@ public interface ChatEventListener {
 		// Default empty implementation for backward compatibility
 	}
 
+	/**
+	 * Called on the UI thread before WebSocket disconnect/reconnect when the license key changes.
+	 * Implementations should clear chat session id and UI (VS Code parity with reset session for license change).
+	 */
+	default void onLicenseKeyChangeBeforeReconnect() {
+		// Default empty for backward compatibility
+	}
+
 }

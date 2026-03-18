@@ -1,7 +1,9 @@
 package com.skax.davis.ui.chat.service;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -1143,12 +1145,22 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 }
             }
         } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
-            // 라이선스 키 변경 시 WebSocket 재연결 (empty 여부와 로그 설정 무관)
-            logger.debug("[ChatWebSocketManager] License key changed, reconnecting WebSocket (csid={})", csid);
+            // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
+            logger.debug("[ChatWebSocketManager] License key changed, resetting chat session then reconnecting (csid={})", csid);
             org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("DAVIS License Key Reconnect") {
                 @Override
                 protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
                     try {
+                        List<ChatEventListener> snapshot = new ArrayList<>(listeners);
+                        Display.getDefault().syncExec(() -> {
+                            for (ChatEventListener listener : snapshot) {
+                                try {
+                                    listener.onLicenseKeyChangeBeforeReconnect();
+                                } catch (Exception ex) {
+                                    logger.warn("[ChatWebSocketManager] onLicenseKeyChangeBeforeReconnect failed", ex);
+                                }
+                            }
+                        });
                         disconnect();
                         Thread.sleep(300);
                         resetReconnectAttempts();

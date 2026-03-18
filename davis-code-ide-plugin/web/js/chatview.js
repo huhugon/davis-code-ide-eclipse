@@ -1160,6 +1160,19 @@ function clearChat() {
     content.innerHTML = '';
 }
 
+/** Clear transcript, message stores, subtitle; show welcome — used when license key changes (VS Code parity). */
+function resetChatForLicenseChange() {
+    clearChat();
+    messageStore = { notify: {}, tool: {}, codeDiff: {} };
+    var subtitleElement = document.getElementById('subtitle');
+    if (subtitleElement) {
+        subtitleElement.textContent = '새 채팅';
+    }
+    if (typeof showWelcomeMessage === 'function') {
+        showWelcomeMessage();
+    }
+}
+
 // Message storage for notify and tool messages
 // ES5 compatible Map replacement using plain objects
 var messageStore = {

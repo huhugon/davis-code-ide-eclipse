@@ -2862,8 +2862,45 @@ public class ChatContentView implements
 
 		logger.debug("UI state reset completed for reconnection");
 	}
-	
-	
+
+	/**
+	 * VS Code parity: clear chat session id and UI when license key changes so outbound
+	 * requests do not use the previous chat_id and the webview does not show the old tenant's thread.
+	 */
+	private void resetChatSessionForLicenseChange() {
+		logger.debug("Resetting chat session for license key change");
+		this.chatSessionId = "";
+		if (this.websocketManager != null) {
+			this.websocketManager.setChatSessionId("");
+		}
+		this.isChatSessionReady = false;
+		this.workspaceSyncSentAfterAuth = false;
+		this.isProcessingMessage = false;
+		this.stateManager.clearCurrentStreamId();
+		this.stateManager.clearCurrentAiMessage();
+		if (DavisPreferenceUtil.isUseServerSession()) {
+			setInputEnabled(false);
+		} else {
+			setInputEnabled(true);
+		}
+		hideCancelButton();
+		cancelButtonTimerCancel();
+		this.lastUpdateTime = 0;
+		try {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("resetChatForLicenseChange();");
+				this.browser.execute("hideThinkingStatus();");
+			}
+		} catch (Exception e) {
+			logger.warn("resetChatForLicenseChange UI step failed", e);
+		}
+	}
+
+	@Override
+	public void onLicenseKeyChangeBeforeReconnect() {
+		resetChatSessionForLicenseChange();
+	}
+
 	@Override
 	public void onInitAfterConnected() {
 		// SwtUtils.invokeOnDisplayThread(() -> {
