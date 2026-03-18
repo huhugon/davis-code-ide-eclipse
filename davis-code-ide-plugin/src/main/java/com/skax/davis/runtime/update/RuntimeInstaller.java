@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -259,6 +260,9 @@ public class RuntimeInstaller {
 
                 if (entry.isDirectory()) {
                     Files.createDirectories(entryPath);
+                } else if (entry.isSymbolicLink()) {
+                    Path linkTarget = Paths.get(entry.getLinkName());
+                    Files.createSymbolicLink(entryPath, linkTarget);
                 } else {
                     Files.createDirectories(entryPath.getParent());
 
