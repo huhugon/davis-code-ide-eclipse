@@ -1988,11 +1988,8 @@ public class RuntimeManager {
                     Files.createDirectories(entryPath);
                     logger.debug("Created directory: " + entryPath);
                 } else if (entry.isSymbolicLink()) {
-                    // 심볼릭 링크 생성 (macOS Python.framework 등)
-                    Files.createDirectories(entryPath.getParent());
                     Path linkTarget = Paths.get(entry.getLinkName());
                     Files.createSymbolicLink(entryPath, linkTarget);
-                    logger.debug("Created symlink: " + entryPath + " -> " + linkTarget);
                 } else {
                     // 부모 디렉토리 생성
                     Files.createDirectories(entryPath.getParent());

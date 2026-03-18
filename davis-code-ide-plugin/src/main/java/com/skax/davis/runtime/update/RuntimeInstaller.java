@@ -261,8 +261,6 @@ public class RuntimeInstaller {
                 if (entry.isDirectory()) {
                     Files.createDirectories(entryPath);
                 } else if (entry.isSymbolicLink()) {
-                    // 심볼릭 링크 생성 (macOS Python.framework 등)
-                    Files.createDirectories(entryPath.getParent());
                     Path linkTarget = Paths.get(entry.getLinkName());
                     Files.createSymbolicLink(entryPath, linkTarget);
                 } else {

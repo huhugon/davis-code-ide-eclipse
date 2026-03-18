@@ -296,9 +296,13 @@ public class VersionChecker {
         if (v1 == null) return -1;
         if (v2 == null) return 1;
 
-        // 특수 버전 처리
+        // 특수 버전 처리: v1(서버)이 특수 버전이면 비교 불가
         if ("unknown".equals(v1) || "manual".equals(v1) || "local".equals(v1)) {
-            return 0;  // 수동/로컬 설치는 비교 불가
+            return 0;
+        }
+        // v2(로컬)가 특수 버전이면 서버 버전이 항상 더 높다고 판단
+        if ("unknown".equals(v2) || "manual".equals(v2) || "local".equals(v2)) {
+            return 1;
         }
 
         // 프리릴리스 접미사 분리 (-SNAPSHOT, -rc1 등)
@@ -327,6 +331,8 @@ public class VersionChecker {
         if (suffix1 == null && suffix2 != null) return 1;
         if (suffix1 != null && suffix2 == null) return -1;
         if (suffix1 != null && suffix2 != null) {
+            // 로컬 개발 빌드 (예: 2.4.0-dev.local): 같은 기본 버전이면 서버 빌드가 항상 더 높음
+            if (suffix2.endsWith("local")) return 1;
             return suffix1.compareTo(suffix2);
         }
 
