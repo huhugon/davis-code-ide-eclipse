@@ -85,6 +85,20 @@ public class RuntimeManager {
         }
     }
 
+    /**
+     * Result of ensureOwnRuntimeBeforeConnect: whether port changed and the port to use.
+     * VS Code parity: when user clicks Reconnect, ensure we connect to our own runtime (start on free port if configured port is in use by another process).
+     */
+    public static class EnsureOwnResult {
+        public final boolean portChanged;
+        public final int newPort;
+
+        public EnsureOwnResult(boolean portChanged, int newPort) {
+            this.portChanged = portChanged;
+            this.newPort = newPort;
+        }
+    }
+
     // Admin API URL 상수 (반드시 /api/ 경로 포함)
     // 기본값: Dell 개발서버 (localhost:8001은 개발용)
     private static final String DEFAULT_ADMIN_API_URL = DavisPreferenceConstants.DEFAULT_ADMIN_BACKEND_URL + "/api/";
@@ -1964,6 +1978,11 @@ public class RuntimeManager {
             while ((entry = tais.getNextEntry()) != null) {
                 Path entryPath = targetDir.resolve(entry.getName());
 
+                // Path traversal 방지
+                if (!entryPath.normalize().startsWith(targetDir.normalize())) {
+                    throw new IOException("Tar entry outside of target directory: " + entry.getName());
+                }
+
                 // 디렉토리 생성
                 if (entry.isDirectory()) {
                     Files.createDirectories(entryPath);
@@ -2042,10 +2061,12 @@ public class RuntimeManager {
         }
 
         if (!runtimeProcess.isAlive()) {
-            // Process was terminated externally (e.g., tray icon)
             logger.debug("Runtime process terminated externally, updating status to STOPPED");
             isRunning = false;
             status = RuntimeStatus.STOPPED;
+            manuallyStopped = true;
+            startedByThisSession = false;
+            runtimeProcess = null;
             return false;
         }
 
@@ -2092,6 +2113,30 @@ public class RuntimeManager {
 
     public int getRuntimePort() {
         return runtimePort;
+    }
+
+    /**
+     * When reconnecting/connecting: if configured port is in use by another process (e.g. other IDE),
+     * find a free port and start our runtime there so the IDE connects to its own instance.
+     * Call this before connect when user clicks Reconnect (VS Code ensureOwnRuntimeBeforeConnect parity).
+     *
+     * @return EnsureOwnResult with portChanged and newPort (preferences are updated by start() when port changes)
+     */
+    public synchronized EnsureOwnResult ensureOwnRuntimeBeforeConnect() throws Exception {
+        int configuredPort = DavisPreferenceUtil.getRuntimePort();
+        this.runtimePort = configuredPort;
+        this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(configuredPort));
+
+        if (!isPortInUse(runtimePort)) {
+            return new EnsureOwnResult(false, runtimePort);
+        }
+        boolean weOwnIt = runtimeProcess != null && runtimeProcess.isAlive();
+        if (weOwnIt) {
+            return new EnsureOwnResult(false, runtimePort);
+        }
+        logger.info("Port {} in use by other process, starting own runtime on free port...", configuredPort);
+        start();
+        return new EnsureOwnResult(this.runtimePort != configuredPort, this.runtimePort);
     }
 
     /**
@@ -2283,6 +2328,14 @@ public class RuntimeManager {
     public void clearManuallyStopped() {
         manuallyStopped = false;
         logger.debug("Manual stop flag cleared by user request");
+    }
+
+    /**
+     * Whether this Eclipse session started (or reused) the runtime.
+     * Used by RuntimeStatusPoller to avoid showing GREEN status for foreign runtimes.
+     */
+    public boolean isStartedByThisSession() {
+        return startedByThisSession;
     }
 
     /**

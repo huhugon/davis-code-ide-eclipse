@@ -220,15 +220,17 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 			case STOPPING:
 				return RuntimeStatus.STOPPING;
 			case STOPPED:
-				// STOPPED 상태에서도 health 체크를 해서 외부에서 시작된 Runtime 감지
-				// (예: self-restart API로 재시작된 경우)
-				RuntimeStatus healthResult = checkHealthStatus(manager);
-				if (healthResult == RuntimeStatus.RUNNING ||
-				    healthResult == RuntimeStatus.DEGRADED ||
-				    healthResult == RuntimeStatus.INCOMPATIBLE) {
-					// Runtime이 실제로 실행 중이면 RuntimeManager 상태도 업데이트
-					manager.syncStatusFromHealth(true);
-					return healthResult;
+				// Only check for self-restarted runtime if this session owned it.
+				// Without this guard, a health check could detect a FOREIGN runtime
+				// (e.g., VS Code on the same port) and show GREEN incorrectly.
+				if (manager.isStartedByThisSession()) {
+					RuntimeStatus healthResult = checkHealthStatus(manager);
+					if (healthResult == RuntimeStatus.RUNNING ||
+					    healthResult == RuntimeStatus.DEGRADED ||
+					    healthResult == RuntimeStatus.INCOMPATIBLE) {
+						manager.syncStatusFromHealth(true);
+						return healthResult;
+					}
 				}
 				return RuntimeStatus.STOPPED;
 			case RUNNING:
