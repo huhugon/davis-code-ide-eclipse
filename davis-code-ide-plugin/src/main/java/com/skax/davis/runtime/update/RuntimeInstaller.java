@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -30,12 +31,14 @@ import com.skax.davis.ui.logger.LoggerFactory;
  * - 설치 실패 시 롤백
  * - 실행 권한 설정
  * - OS 보안 제한 해제 (macOS Gatekeeper, Windows SmartScreen)
+ * - Cross-IDE 파일 락 (.lock)
  */
 public class RuntimeInstaller {
 
     private static final Logger logger = LoggerFactory.getLogger(RuntimeInstaller.class);
 
     private static final int BUFFER_SIZE = 8192;
+    private static final long LOCK_TIMEOUT_MS = 60_000;
 
     /**
      * 다운로드된 Runtime 설치
@@ -48,6 +51,38 @@ public class RuntimeInstaller {
     public void install(Path downloadedFile, Path targetDir, IProgressMonitor monitor) throws IOException {
         logger.info("Installing Runtime from " + downloadedFile + " to " + targetDir);
 
+        monitor.subTask("Acquiring install lock...");
+        Path lockFile = targetDir.resolve(".lock");
+        java.nio.channels.FileLock fileLock = null;
+        java.io.RandomAccessFile raf = null;
+        try {
+            Files.createDirectories(targetDir);
+            raf = new java.io.RandomAccessFile(lockFile.toFile(), "rw");
+            long start = System.currentTimeMillis();
+            while (fileLock == null) {
+                fileLock = raf.getChannel().tryLock();
+                if (fileLock == null) {
+                    if (System.currentTimeMillis() - start > LOCK_TIMEOUT_MS) {
+                        throw new IOException("Failed to acquire install lock within " + LOCK_TIMEOUT_MS + "ms");
+                    }
+                    Thread.sleep(500);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while acquiring install lock", e);
+        }
+
+        try {
+            installLocked(downloadedFile, targetDir, monitor);
+        } finally {
+            if (fileLock != null) { try { fileLock.release(); } catch (Exception ignored) {} }
+            if (raf != null) { try { raf.close(); } catch (Exception ignored) {} }
+            try { Files.deleteIfExists(lockFile); } catch (Exception ignored) {}
+        }
+    }
+
+    private void installLocked(Path downloadedFile, Path targetDir, IProgressMonitor monitor) throws IOException {
         monitor.subTask("Installing Runtime...");
 
         // 1. 기존 Runtime 백업
@@ -225,6 +260,9 @@ public class RuntimeInstaller {
 
                 if (entry.isDirectory()) {
                     Files.createDirectories(entryPath);
+                } else if (entry.isSymbolicLink()) {
+                    Path linkTarget = Paths.get(entry.getLinkName());
+                    Files.createSymbolicLink(entryPath, linkTarget);
                 } else {
                     Files.createDirectories(entryPath.getParent());
 

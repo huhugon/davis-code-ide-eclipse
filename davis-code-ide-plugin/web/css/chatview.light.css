@@ -291,6 +291,10 @@ body {
     max-width: 95%;
 }
 
+.chat-bubble.you.ai-message-empty {
+    display: none;
+}
+
 /* Text block wrapper for incremental updates */
 .text-block {
     /* Transparent wrapper - no visual styling */
@@ -431,6 +435,39 @@ pre code {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Thinking indicator (agent_task_start message in status area) */
+.thinking-status-indicator {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    margin-left: 8px;
+    font-size: 11px;
+    color: #57606a;
+    background: rgba(0, 0, 0, 0.08);
+    border-radius: 10px;
+    max-width: 140px;
+    overflow: hidden;
+}
+
+.thinking-spinner-small {
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid rgba(0, 0, 0, 0.15);
+    border-top-color: #57606a;
+    border-radius: 50%;
+    flex-shrink: 0;
+    animation: spin 0.8s linear infinite;
+}
+
+.thinking-status-text {
+    font-size: 11px;
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* Status Spinner for in-progress states */

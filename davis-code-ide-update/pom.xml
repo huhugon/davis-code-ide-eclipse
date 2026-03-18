@@ -7,13 +7,17 @@
     <parent>
         <groupId>com.skax.davis</groupId>
         <artifactId>davis-code-ide-eclipse-parent</artifactId>
-        <version>2.2.3-SNAPSHOT</version>
+        <version>2.4.2-SNAPSHOT</version>
     </parent>
 
     <artifactId>com.skax.davis.update</artifactId>
     <packaging>eclipse-repository</packaging>
 
     <name>DAVIS Code Update Site</name>
+
+    <properties>
+        <plugin.zip.name>davis-eclipse-plugin-2.4.2.202503031544</plugin.zip.name>
+    </properties>
 
     <build>
         <plugins>

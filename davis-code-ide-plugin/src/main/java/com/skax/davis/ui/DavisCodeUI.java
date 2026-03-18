@@ -147,6 +147,13 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 					RuntimeManager runtimeManager = RuntimeManager.getInstance();
 
+					// Do not auto-start when user manually stopped (VS Code parity: require user to click Start or Reconnect).
+					if (runtimeManager.isManuallyStopped()) {
+						logger.debug("Runtime was manually stopped; skipping auto-start. User can start from status bar or chat.");
+						monitor.done();
+						return Status.OK_STATUS;
+					}
+
 					// 이미 설치되어 있으면 바로 시작만
 					if (runtimeManager.isInstalled()) {
 						logger.debug("Runtime already installed, starting...");
