@@ -380,30 +380,28 @@ public class ChatContentView implements
 		// Setup services if available
 		if (this.websocketManager != null) {
 			this.websocketManager.addListener(this);
-
-			// Mark connection as attempted immediately so viewConnectionStatus() polling works
-			this.connectionAttempted = true;
-
-			// Connect in background job to avoid blocking UI thread
-			// RuntimeManager.start() is synchronous and may take up to 60 seconds
-			Job connectJob = new Job("Connecting to DAVIS Runtime") {
-				@Override
-				protected IStatus run(IProgressMonitor monitor) {
-					try {
-						boolean connected = websocketManager.connect();
-						if (!connected) {
-							logger.warn("WebSocket connection failed");
-						}
-						return Status.OK_STATUS;
-					} catch (Exception e) {
-						logger.error("Failed to connect to runtime: {}", e.getMessage());
-						return Status.OK_STATUS; // Don't show error dialog
-					}
-				}
-			};
-			connectJob.setSystem(true); // Hide from Progress view
-			connectJob.schedule();
+			this.connectionAttempted = false;
 		}
+
+		// Auto-connect to runtime on view open (initial connection).
+		// ensureOwnRuntimeBeforeConnect() inside connect() prevents connecting to a foreign runtime.
+		Job connectJob = new Job("DAVIS Agent 연결") {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				monitor.beginTask("Agent 연결 중...", IProgressMonitor.UNKNOWN);
+				try {
+					if (websocketManager != null) {
+						websocketManager.connect();
+					}
+				} catch (Exception e) {
+					logger.error("Failed to connect via Job", e);
+				}
+				monitor.done();
+				return Status.OK_STATUS;
+			}
+		};
+		connectJob.setUser(false);
+		connectJob.schedule(1000);
 
 		// Setup resource repository listener
 		resourceRepository.addListener(this);
@@ -1309,12 +1307,16 @@ public class ChatContentView implements
 						runtimeStatusPoller.forceUpdate();
 					}
 
-					// Try to reconnect WebSocket after runtime is ready
-					Display.getDefault().asyncExec(() -> {
-						if (chatViewFacade != null) {
-							chatViewFacade.retryConnection();
-						}
-					});
+					// Connect WebSocket after runtime start/restart (user-initiated action).
+					// Uses connectManually() so ensureOwnRuntimeBeforeConnect() verifies ownership.
+					if ("start".equals(action) || "restart".equals(action)
+							|| "install".equals(action) || "update".equals(action)) {
+						Display.getDefault().asyncExec(() -> {
+							if (chatViewFacade != null) {
+								chatViewFacade.retryConnection();
+							}
+						});
+					}
 
 					return Status.OK_STATUS;
 				} catch (Exception e) {
@@ -4059,13 +4061,17 @@ public class ChatContentView implements
 				case STOPPING:
 					return RuntimeStatus.STOPPING;
 				case STOPPED:
-					// Check if Runtime is externally running (e.g., self-restart completed)
-					RuntimeStatus stoppedHealthResult = checkHealthStatus(manager);
-					if (stoppedHealthResult == RuntimeStatus.RUNNING ||
-					    stoppedHealthResult == RuntimeStatus.DEGRADED ||
-					    stoppedHealthResult == RuntimeStatus.INCOMPATIBLE) {
-						manager.syncStatusFromHealth(true);
-						return stoppedHealthResult;
+					// Only check for self-restarted runtime if this session owned it.
+					// Without this guard, a health check could detect a FOREIGN runtime
+					// (e.g., VS Code on the same port) and show GREEN incorrectly.
+					if (manager.isStartedByThisSession()) {
+						RuntimeStatus stoppedHealthResult = checkHealthStatus(manager);
+						if (stoppedHealthResult == RuntimeStatus.RUNNING ||
+						    stoppedHealthResult == RuntimeStatus.DEGRADED ||
+						    stoppedHealthResult == RuntimeStatus.INCOMPATIBLE) {
+							manager.syncStatusFromHealth(true);
+							return stoppedHealthResult;
+						}
 					}
 					return RuntimeStatus.STOPPED;
 				case RUNNING:

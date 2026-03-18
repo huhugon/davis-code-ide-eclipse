@@ -2053,10 +2053,12 @@ public class RuntimeManager {
         }
 
         if (!runtimeProcess.isAlive()) {
-            // Process was terminated externally (e.g., tray icon)
             logger.debug("Runtime process terminated externally, updating status to STOPPED");
             isRunning = false;
             status = RuntimeStatus.STOPPED;
+            manuallyStopped = true;
+            startedByThisSession = false;
+            runtimeProcess = null;
             return false;
         }
 
@@ -2120,7 +2122,7 @@ public class RuntimeManager {
         if (!isPortInUse(runtimePort)) {
             return new EnsureOwnResult(false, runtimePort);
         }
-        boolean weOwnIt = (status == RuntimeStatus.RUNNING || status == RuntimeStatus.STARTING);
+        boolean weOwnIt = runtimeProcess != null && runtimeProcess.isAlive();
         if (weOwnIt) {
             return new EnsureOwnResult(false, runtimePort);
         }
@@ -2318,6 +2320,14 @@ public class RuntimeManager {
     public void clearManuallyStopped() {
         manuallyStopped = false;
         logger.debug("Manual stop flag cleared by user request");
+    }
+
+    /**
+     * Whether this Eclipse session started (or reused) the runtime.
+     * Used by RuntimeStatusPoller to avoid showing GREEN status for foreign runtimes.
+     */
+    public boolean isStartedByThisSession() {
+        return startedByThisSession;
     }
 
     /**
