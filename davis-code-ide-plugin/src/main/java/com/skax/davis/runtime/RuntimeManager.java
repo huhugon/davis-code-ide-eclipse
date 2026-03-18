@@ -1968,6 +1968,9 @@ public class RuntimeManager {
                 if (entry.isDirectory()) {
                     Files.createDirectories(entryPath);
                     logger.debug("Created directory: " + entryPath);
+                } else if (entry.isSymbolicLink()) {
+                    Path linkTarget = Paths.get(entry.getLinkName());
+                    Files.createSymbolicLink(entryPath, linkTarget);
                 } else {
                     // 부모 디렉토리 생성
                     Files.createDirectories(entryPath.getParent());
