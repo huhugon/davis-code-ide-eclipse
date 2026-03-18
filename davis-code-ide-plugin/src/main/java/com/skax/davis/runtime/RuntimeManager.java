@@ -1843,19 +1843,23 @@ public class RuntimeManager {
     /**
      * macOS: ad-hoc 코드 서명 적용
      * 다운로드된 바이너리가 Gatekeeper에 의해 차단되지 않도록 함
+     *
+     * PyInstaller --onedir 모드에서는 _internal/ 디렉토리 안의 공유 라이브러리
+     * (Python, .so/.dylib)에도 quarantine 속성이 있으므로 runtimeHome 전체에 적용
      */
     private void applyMacOSCodeSignature(Path executable) {
         try {
             logger.debug("Applying macOS code signature to: " + executable);
 
-            // 1. 확장 속성 제거 (quarantine, provenance 등)
-            ProcessBuilder xattrPb = new ProcessBuilder("xattr", "-cr", executable.toString());
+            // 1. 확장 속성 제거 — runtimeHome 전체 (recursive)
+            //    PyInstaller _internal/Python 등 공유 라이브러리의 quarantine도 제거
+            ProcessBuilder xattrPb = new ProcessBuilder("xattr", "-cr", runtimeHome.toString());
             xattrPb.redirectErrorStream(true);
             Process xattrProcess = xattrPb.start();
             xattrProcess.waitFor();
-            logger.debug("Extended attributes cleared");
+            logger.debug("Extended attributes cleared for: " + runtimeHome);
 
-            // 2. ad-hoc 서명 적용
+            // 2. ad-hoc 서명 적용 (실행 파일)
             ProcessBuilder codesignPb = new ProcessBuilder(
                 "codesign", "--force", "--deep", "--sign", "-", executable.toString()
             );
@@ -1884,25 +1888,26 @@ public class RuntimeManager {
     /**
      * Windows: Zone.Identifier 제거
      * 다운로드된 파일의 SmartScreen 경고를 제거함
+     *
+     * PyInstaller --onedir 모드에서는 _internal/ 안의 DLL도 차단되므로
+     * runtimeHome 전체에 재귀적으로 적용
      */
     private void removeWindowsZoneIdentifier(Path executable) {
         try {
-            logger.debug("Removing Windows Zone.Identifier from: " + executable);
+            logger.debug("Removing Windows Zone.Identifier from: " + runtimeHome);
 
-            // Zone.Identifier ADS(Alternate Data Stream) 삭제
-            Path zoneIdentifier = executable.resolveSibling(executable.getFileName() + ":Zone.Identifier");
-
-            // PowerShell Unblock-File 사용 (더 안정적)
+            // PowerShell: runtimeHome 하위 모든 파일에 Unblock-File 재귀 적용
             ProcessBuilder pb = new ProcessBuilder(
                 "powershell", "-NoProfile", "-Command",
-                "Unblock-File", "-Path", "'" + executable.toString() + "'"
+                "Get-ChildItem", "-Path", "'" + runtimeHome.toString() + "'",
+                "-Recurse", "|", "Unblock-File"
             );
             pb.redirectErrorStream(true);
             Process process = pb.start();
             int exitCode = process.waitFor();
 
             if (exitCode == 0) {
-                logger.debug("Windows Zone.Identifier removed successfully");
+                logger.debug("Windows Zone.Identifier removed for all files in: " + runtimeHome);
             } else {
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(process.getInputStream()))) {
