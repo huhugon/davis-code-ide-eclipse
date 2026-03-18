@@ -1978,10 +1978,21 @@ public class RuntimeManager {
             while ((entry = tais.getNextEntry()) != null) {
                 Path entryPath = targetDir.resolve(entry.getName());
 
+                // Path traversal 방지
+                if (!entryPath.normalize().startsWith(targetDir.normalize())) {
+                    throw new IOException("Tar entry outside of target directory: " + entry.getName());
+                }
+
                 // 디렉토리 생성
                 if (entry.isDirectory()) {
                     Files.createDirectories(entryPath);
                     logger.debug("Created directory: " + entryPath);
+                } else if (entry.isSymbolicLink()) {
+                    // 심볼릭 링크 생성 (macOS Python.framework 등)
+                    Files.createDirectories(entryPath.getParent());
+                    Path linkTarget = Paths.get(entry.getLinkName());
+                    Files.createSymbolicLink(entryPath, linkTarget);
+                    logger.debug("Created symlink: " + entryPath + " -> " + linkTarget);
                 } else {
                     // 부모 디렉토리 생성
                     Files.createDirectories(entryPath.getParent());
