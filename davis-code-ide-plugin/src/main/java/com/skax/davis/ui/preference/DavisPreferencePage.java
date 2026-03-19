@@ -26,14 +26,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	public void createFieldEditors() {
 		// License 키 필드
 		licenseKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_LICENSE_KEY, "License Key:", -1,
-				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent()) {
-
-			@Override
-			protected void doFillIntoGrid(Composite parent, int numColumns) {
-				super.doFillIntoGrid(parent, numColumns);
-				getTextControl().setEchoChar('*');
-			}
-		};
+				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent());
 		addField(licenseKeyEditor);
 
 		addSpacing(getFieldEditorParent());

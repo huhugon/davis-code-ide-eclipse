@@ -391,11 +391,14 @@ public class ChatContentView implements
 				monitor.beginTask("Agent 연결 중...", IProgressMonitor.UNKNOWN);
 				try {
 					if (websocketManager != null) {
+						connectionAttempted = true;
 						websocketManager.connect();
 					}
 				} catch (Exception e) {
 					logger.error("Failed to connect via Job", e);
 				}
+				// Connection status polling (retries up to 60s if not connected)
+				Display.getDefault().asyncExec(() -> viewConnectionStatus());
 				monitor.done();
 				return Status.OK_STATUS;
 			}
@@ -1041,18 +1044,16 @@ public class ChatContentView implements
 		// Register runtime action browser function
 		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
 
-		// Register settings browser functions
-		new LoadSettingsBrowserFunction(this.browser, "davisLoadSettings");
-		new SaveSettingsBrowserFunction(this.browser, "davisSaveSettings");
+		// [20260319] settings.json 읽기/쓰기 비활성화 — LoadSettings/SaveSettings BrowserFunction 제거
 
 		// Register runtime preferences browser functions
 		new RuntimePreferencesBrowserFunction(this.browser, "davisGetRuntimePreferences");
 		new OpenRuntimePreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
 		new OpenPreferencesBrowserFunction(this.browser, "davisOpenPreferences");
 
-		// Start runtime status polling
+		// RuntimeStatusPoller is created here but started in initViewAfterBrowserLoaded()
+		// to ensure Browser HTML (including updateRuntimeStatus JS function) is fully loaded.
 		this.runtimeStatusPoller = new RuntimeStatusPoller();
-		this.runtimeStatusPoller.start();
 	}
 
 	/**
@@ -1079,94 +1080,7 @@ public class ChatContentView implements
 		}
 	}
 
-	/**
-	 * BrowserFunction for loading settings.json
-	 */
-	private class LoadSettingsBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
-		public LoadSettingsBrowserFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			try {
-				java.nio.file.Path settingsPath = java.nio.file.Paths.get(
-					System.getProperty("user.home"), ".davis-code", "settings.json");
-
-				if (java.nio.file.Files.exists(settingsPath)) {
-					return new String(java.nio.file.Files.readAllBytes(settingsPath), StandardCharsets.UTF_8);
-				}
-				return "{}";
-			} catch (Exception e) {
-				logger.error("Failed to load settings", e);
-				return "{}";
-			}
-		}
-	}
-
-	/**
-	 * BrowserFunction for saving settings.json
-	 */
-	private class SaveSettingsBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
-		public SaveSettingsBrowserFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		@SuppressWarnings("unchecked")
-		public Object function(Object[] arguments) {
-			if (arguments.length < 1) return "error: no data";
-
-			try {
-				String jsonStr = String.valueOf(arguments[0]);
-				java.nio.file.Path settingsPath = java.nio.file.Paths.get(
-					System.getProperty("user.home"), ".davis-code", "settings.json");
-
-				// 디렉토리 생성
-				java.nio.file.Files.createDirectories(settingsPath.getParent());
-
-				// Jackson ObjectMapper 사용
-				com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-
-				// 기존 설정 로드 (있으면)
-				java.util.Map<String, Object> existingSettings = new java.util.HashMap<>();
-				if (java.nio.file.Files.exists(settingsPath)) {
-					String existing = new String(java.nio.file.Files.readAllBytes(settingsPath), StandardCharsets.UTF_8);
-					existingSettings = mapper.readValue(existing,
-						new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>(){});
-					if (existingSettings == null) {
-						existingSettings = new java.util.HashMap<>();
-					}
-				}
-
-				// 새 설정 병합
-				java.util.Map<String, Object> newSettings = mapper.readValue(jsonStr,
-					new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>(){});
-				if (newSettings != null) {
-					existingSettings.putAll(newSettings);
-				}
-
-				// 저장 (pretty print)
-				String output = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(existingSettings);
-				java.nio.file.Files.write(settingsPath, output.getBytes(StandardCharsets.UTF_8));
-
-				logger.info("Settings saved to: {}", settingsPath);
-
-				// Preference Store에도 admin_api_url 저장 (설치/업데이트용)
-				if (newSettings != null && newSettings.containsKey("admin_api_url")) {
-					String adminUrl = String.valueOf(newSettings.get("admin_api_url"));
-					org.eclipse.jface.preference.IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-					store.setValue(DavisPreferenceConstants.ADMIN_BACKEND_URL, adminUrl.replace("/api/", ""));
-					logger.debug("Admin Backend URL saved to preferences: {}", adminUrl);
-				}
-
-				return "success";
-			} catch (Exception e) {
-				logger.error("Failed to save settings", e);
-				return "error: " + e.getMessage();
-			}
-		}
-	}
+	// [20260319] settings.json 읽기/쓰기 비활성화 — LoadSettings/SaveSettings BrowserFunction 클래스 제거
 
 	/**
 	 * BrowserFunction for getting Runtime preferences from Eclipse Preferences
@@ -1363,7 +1277,7 @@ public class ChatContentView implements
 			@Override
 			public void keyPressed(KeyEvent e) {
 				// Check if Enter key is pressed
-				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF) {
+				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF || e.keyCode == SWT.KEYPAD_CR) {
 					// Allow newline if any modifier key is pressed
 					if ((e.stateMask & (SWT.SHIFT | SWT.CTRL | SWT.ALT)) != 0) {
 						// Shift+Enter, Ctrl+Enter, Alt+Enter: allow newline (do nothing)
@@ -2055,8 +1969,10 @@ public class ChatContentView implements
 	
 	private void initViewAfterBrowserLoaded() {
 
-		// test: local history
-		//loadChatSessionLocalHistory(chatSessionId);
+		// Start runtime status polling now that Browser HTML is fully loaded
+		if (this.runtimeStatusPoller != null) {
+			this.runtimeStatusPoller.start();
+		}
 
 		// If connection was not attempted (e.g., API key missing),
 		// set disconnected status now that browser is ready

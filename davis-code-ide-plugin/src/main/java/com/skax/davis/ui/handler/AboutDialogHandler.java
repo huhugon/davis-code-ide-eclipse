@@ -273,7 +273,11 @@ public class AboutDialogHandler extends AbstractHandler {
             if (showFullInfo) {
                 createSectionHeader(composite, "Connection 정보");
                 Composite connectionSection = createSection(composite);
-                createInfoRow(connectionSection, "Port", String.valueOf(runtimeInfo.port));
+                String adminUrl = com.skax.davis.ui.preference.DavisPreferenceUtil.getAdminBackendUrl();
+                createInfoRow(connectionSection, "Admin URL", (adminUrl != null && !adminUrl.isEmpty()) ? adminUrl : "(미설정)");
+                String licenseKey = com.skax.davis.ui.preference.DavisPreferenceUtil.getLicenseKey();
+                createInfoRow(connectionSection, "License Key", (licenseKey != null && !licenseKey.isEmpty()) ? licenseKey : "(미설정)");
+                createInfoRow(connectionSection, "Runtime Port", String.valueOf(runtimeInfo.port));
             }
 
             if (showFullInfo && runtimeInfo.provider != null) {
