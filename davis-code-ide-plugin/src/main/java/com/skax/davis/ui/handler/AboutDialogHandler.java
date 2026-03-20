@@ -105,7 +105,6 @@ public class AboutDialogHandler extends AbstractHandler {
 
         info.status = manager.getStatus();
         info.port = manager.getRuntimePort();
-        info.modeLabel = manager.isInternalMode() ? "Internal" : "External";
 
         if (info.status == RuntimeManager.RuntimeStatus.RUNNING) {
             try {
@@ -202,7 +201,6 @@ public class AboutDialogHandler extends AbstractHandler {
         String version;
         String buildDate;
         int port;
-        String modeLabel;  // "internal" or "external"
         String provider;
         String model;
         String llmStatus;
@@ -275,8 +273,11 @@ public class AboutDialogHandler extends AbstractHandler {
             if (showFullInfo) {
                 createSectionHeader(composite, "Connection 정보");
                 Composite connectionSection = createSection(composite);
-                createInfoRow(connectionSection, "Port", String.valueOf(runtimeInfo.port));
-                createInfoRow(connectionSection, "Mode", runtimeInfo.modeLabel != null ? runtimeInfo.modeLabel : "-");
+                String adminUrl = com.skax.davis.ui.preference.DavisPreferenceUtil.getAdminBackendUrl();
+                createInfoRow(connectionSection, "Admin URL", (adminUrl != null && !adminUrl.isEmpty()) ? adminUrl : "(미설정)");
+                String licenseKey = com.skax.davis.ui.preference.DavisPreferenceUtil.getLicenseKey();
+                createInfoRow(connectionSection, "License Key", (licenseKey != null && !licenseKey.isEmpty()) ? licenseKey : "(미설정)");
+                createInfoRow(connectionSection, "Runtime Port", String.valueOf(runtimeInfo.port));
             }
 
             if (showFullInfo && runtimeInfo.provider != null) {

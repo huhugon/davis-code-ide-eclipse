@@ -146,9 +146,12 @@ public class UpdateManager {
 
             // 1. 다운로드
             monitor.subTask("Downloading Runtime " + updateInfo.version + "...");
-            Path downloadFile = runtimeHome.resolve("davis-runtime.download");
+            Path downloadFile = runtimeHome.resolve("davis-runtime.download.eclipse");
 
-            RuntimeDownloader downloader = new RuntimeDownloader(getAdminApiUrl());
+            RuntimeDownloader downloader = RuntimeDownloader.getInstance(getAdminApiUrl());
+            if (downloader == null) {
+                throw new IOException("RuntimeDownloader not available (standalone mode)");
+            }
             downloader.download(updateInfo.downloadUrl, downloadFile, updateInfo.fileSize, monitor);
             monitor.worked(50);
 
@@ -265,74 +268,10 @@ public class UpdateManager {
     }
 
     /**
-     * ChatView 재연결 트리거
+     * No auto-reconnect after update: user must click Reconnect or Start (VS Code parity).
+     * Runtime is healthy after update; ChatView remains disconnected until user reconnects manually.
      */
     private void triggerChatViewReconnect() {
-        logger.info("[AUTO-RECONNECT] triggerChatViewReconnect called");
-
-        Thread reconnectThread = new Thread(() -> {
-            try {
-                RuntimeManager runtimeManager = RuntimeManager.getInstance();
-                logger.info("[AUTO-RECONNECT] Waiting for runtime to be healthy...");
-
-                boolean healthy = runtimeManager.waitForHealthy(30);
-                if (!healthy) {
-                    logger.warn("[AUTO-RECONNECT] Runtime did not become healthy within 30 seconds");
-                    return;
-                }
-
-                logger.info("[AUTO-RECONNECT] Runtime is healthy, triggering ChatView reconnect");
-
-                Display display = Display.getDefault();
-                if (display == null || display.isDisposed()) {
-                    logger.warn("[AUTO-RECONNECT] Display is null or disposed");
-                    return;
-                }
-
-                display.asyncExec(() -> {
-                    try {
-                        IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-                        if (window == null) {
-                            logger.warn("[AUTO-RECONNECT] window is null");
-                            return;
-                        }
-
-                        IWorkbenchPage page = window.getActivePage();
-                        if (page == null) {
-                            logger.warn("[AUTO-RECONNECT] page is null");
-                            return;
-                        }
-
-                        IViewPart viewPart = page.findView(ChatView.ID);
-                        logger.info("[AUTO-RECONNECT] findView result: {}",
-                            viewPart != null ? viewPart.getClass().getSimpleName() : "null");
-
-                        if (viewPart instanceof ChatView) {
-                            ChatView chatView = (ChatView) viewPart;
-                            ChatContentView contentView = chatView.getActiveContentView();
-
-                            if (contentView != null) {
-                                logger.info("[AUTO-RECONNECT] Forcing fresh WebSocket connection after update");
-                                contentView.getChatViewFacade().getWebSocketFacade().resetReconnectAttempts();
-                                boolean result = contentView.getChatViewFacade().getWebSocketFacade().reconnect();
-                                logger.info("[AUTO-RECONNECT] reconnect() completed with result: {}", result);
-                            } else {
-                                logger.warn("[AUTO-RECONNECT] contentView is null");
-                            }
-                        } else {
-                            logger.warn("[AUTO-RECONNECT] viewPart is not ChatView instance: {}",
-                                viewPart != null ? viewPart.getClass().getName() : "null");
-                        }
-                    } catch (Exception e) {
-                        logger.error("[AUTO-RECONNECT] Failed: " + e.getMessage(), e);
-                    }
-                });
-            } catch (Exception e) {
-                logger.error("[AUTO-RECONNECT] Thread error: " + e.getMessage(), e);
-            }
-        }, "ChatView-Reconnect-Trigger");
-
-        reconnectThread.setDaemon(true);
-        reconnectThread.start();
+        logger.info("Runtime update complete; user can click Reconnect to connect (no auto-reconnect).");
     }
 }

@@ -338,5 +338,14 @@ public class ChatResponse {
         public static final String AUTH_STATE = "auth_state";
         public static final String AUTH_REQUEST = "auth_request";
     }
+
+    /** Auth state values (auth_state response: valid | invalid | expired). Protocol / VS Code parity. */
+    public static final class AuthState {
+        public static final String VALID = "valid";
+        /** Unauthenticated / auth failed; AUTH_REQUEST must be sent */
+        public static final String INVALID = "invalid";
+        /** JWT token expiration; resend AUTH_REQUEST to reauthenticate */
+        public static final String EXPIRED = "expired";
+    }
     
 }

@@ -54,4 +54,9 @@ public final class DavisPluginConstants {
      * WebSocket 재연결 대기 시간 (밀리초)
      */
     public static final int WEBSOCKET_RECONNECT_DELAY_MS = 3000;
+
+    /**
+     * WebSocket 최대 재연결 시도 횟수
+     */
+    public static final int WEBSOCKET_MAX_RECONNECT_ATTEMPTS = 5;
 }
