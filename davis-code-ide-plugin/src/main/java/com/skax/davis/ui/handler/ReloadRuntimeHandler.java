@@ -41,7 +41,7 @@ public class ReloadRuntimeHandler extends AbstractHandler {
 
 		boolean confirm = MessageDialog.openQuestion(shell, "Runtime 재시작",
 			"Runtime을 다시 시작하시겠습니까?\n\n" +
-			"설정 파일(settings.json) 변경 사항이 적용됩니다.\n" +
+			"설정 변경 사항이 적용됩니다.\n" +
 			"진행 중인 작업이 있으면 중단됩니다.");
 
 		if (!confirm) {
