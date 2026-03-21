@@ -274,6 +274,52 @@ public class ChatView extends ViewPart {
 	}
 
 	/**
+	 * 모든 탭의 WebSocket 재연결 트리거 (Runtime 재시작 후 호출)
+	 */
+	public void retryConnectionAllTabs() {
+		for (ChatContentView view : contentViews) {
+			try {
+				if (view.getChatViewFacade() != null) {
+					view.getChatViewFacade().retryConnection();
+				}
+			} catch (Exception e) {
+				logger.warn("retryConnection failed for tab: {}", e.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * Runtime 재시작 + WebSocket 재연결 (공통 메서드)
+	 * ReloadRuntimeHandler, DavisRuntimePreferencePage 등에서 호출
+	 */
+	public static void restartRuntimeAndReconnect() {
+		new org.eclipse.core.runtime.jobs.Job("Runtime 재시작") {
+			@Override
+			protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
+				try {
+					com.skax.davis.runtime.RuntimeManager.getInstance().requestRestart();
+					Thread.sleep(3000);
+					Display.getDefault().asyncExec(() -> {
+						try {
+							ChatView chatView = (ChatView) org.eclipse.ui.PlatformUI.getWorkbench()
+								.getActiveWorkbenchWindow().getActivePage()
+								.findView(ID);
+							if (chatView != null) {
+								chatView.retryConnectionAllTabs();
+							}
+						} catch (Exception e) {
+							logger.warn("Auto-reconnect after restart failed: {}", e.getMessage());
+						}
+					});
+				} catch (Exception e) {
+					logger.error("Runtime restart failed: {}", e.getMessage());
+				}
+				return org.eclipse.core.runtime.Status.OK_STATUS;
+			}
+		}.schedule();
+	}
+
+	/**
 	 * Handle tab selection change
 	 */
 	private void onTabSelected() {

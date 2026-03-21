@@ -177,6 +177,7 @@ public class ChatContentView implements
 	private Runnable cancelButtonTimer = null;
 	private boolean cancelButtonTimerActive = false;
 	private boolean isProcessingMessage = false;  // 메시지 처리 중 플래그
+	private volatile boolean streamCancelled = false;  // 스트림 취소 플래그 (CHUNK 렌더링 스킵용)
 	private long lastUpdateTime = 0;
 
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
@@ -213,6 +214,9 @@ public class ChatContentView implements
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
 	/** Guard: only send workspace_sync once per connection after auth (VS Code parity; avoids duplicate on repeated auth_state/auth_request valid). */
 	private boolean workspaceSyncSentAfterAuth = false;
+	/** auth_required 자동 재인증 시도 카운터 (최대 3회, 신기능 2번) */
+	private int authRequiredRetryCount = 0;
+	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
 	private boolean isHistoryLoading = false;
 
 	// LLM configuration status tracking
@@ -397,8 +401,7 @@ public class ChatContentView implements
 				} catch (Exception e) {
 					logger.error("Failed to connect via Job", e);
 				}
-				// Connection status polling (retries up to 60s if not connected)
-				Display.getDefault().asyncExec(() -> viewConnectionStatus());
+				// RuntimeStatusPoller가 상태를 폴링하므로 별도 체크 불필요
 				monitor.done();
 				return Status.OK_STATUS;
 			}
@@ -1263,6 +1266,7 @@ public class ChatContentView implements
 		// Create input text area
 		this.inputArea = new Text(inputContainer, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL);
 		this.inputArea.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+		this.inputArea.setEnabled(false);  // health=healthy(RUNNING) 전까지 입력 비활성
 
 		// Setup drag and drop support for input area
 		setupInputDropTarget(this.inputArea);
@@ -1886,87 +1890,7 @@ public class ChatContentView implements
 			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
 		}
 	}
-	
-	private void viewConnectionStatus() {
-		viewConnectionStatus(0); // 재시도 카운트 0부터 시작
-	}
 
-	private void viewConnectionStatus(int retryCount) {
-		// Skip if browser is disposed (view closed)
-		if (this.browser == null || this.browser.isDisposed()) {
-			logger.debug("Skipping connection status check - browser is disposed");
-			return;
-		}
-
-		// Skip connection status check if connection was not attempted
-		if (!this.connectionAttempted) {
-			logger.debug("Skipping connection status check - connection was not attempted");
-			return;
-		}
-
-		if (this.websocketManager != null) {
-			boolean isConnected = this.websocketManager.isConnected();
-			logger.debug("Connection status check (attempt {}): {}", retryCount + 1, isConnected);
-
-			// Only update UI if not connected (to handle connection failure)
-			// If already connected, skip to avoid duplicate initialization
-			if (!isConnected) {
-				// Check Runtime status to show appropriate message
-				RuntimeManager runtimeManager = RuntimeManager.getInstance();
-				RuntimeManager.RuntimeStatus runtimeStatus = runtimeManager.getStatus();
-
-				// Max 30 retries (60 seconds total) - Runtime startup can take up to 60 seconds
-				int maxRetries = 30;
-
-				if (retryCount < maxRetries) {
-					// 아직 재시도 횟수가 남아있으면 2초 후 다시 체크
-					logger.debug("Connection not established (attempt {}), runtime status: {}, will retry in 2 seconds...",
-						retryCount + 1, runtimeStatus);
-
-					// 연결 확인 중 메시지 표시 - Runtime 상태에 따라 다른 메시지
-					// Runtime이 시작 중일 때는 카운트 표시 안 함 (사용자 혼란 방지)
-					String message;
-					if (runtimeStatus == RuntimeManager.RuntimeStatus.STARTING) {
-						message = "Runtime 시작 중...";
-					} else if (runtimeStatus == RuntimeManager.RuntimeStatus.RESTARTING) {
-						message = "Runtime 리로드 중...";
-					} else if (runtimeStatus == RuntimeManager.RuntimeStatus.STOPPED) {
-						message = "Runtime 시작 대기 중...";
-					} else {
-						// RUNNING 상태이면 WebSocket 연결만 대기
-						message = "Agent 연결 중...";
-					}
-
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute(String.format("showConnectionCheckingMessage('%s');", message));
-					}, this.browser);
-
-					Display.getDefault().timerExec(2000, () -> {
-						viewConnectionStatus(retryCount + 1);
-					});
-				} else {
-					// 30번 시도 (60초) 후에도 연결되지 않으면 실패 상태 표시
-					logger.debug("Connection not established after {} attempts, showing failure state", maxRetries);
-
-					// Update UI to reflect failed connection status
-					onConnectionStatusChanged(false);
-
-					// RuntimeStatusPoller가 상태를 표시하므로 별도 오버레이 불필요
-				}
-			} else {
-				logger.debug("Connection established successfully on attempt {}", retryCount + 1);
-
-				// 연결 성공 시 상태 업데이트
-				onConnectionStatusChanged(true);
-
-				// 연결 성공 시 확인 중 메시지 숨기기
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideConnectionCheckingMessage();");
-				}, this.browser);
-			}
-		}
-	}
-	
 	private void initViewAfterBrowserLoaded() {
 
 		// Start runtime status polling now that Browser HTML is fully loaded
@@ -1982,7 +1906,7 @@ public class ChatContentView implements
 			return;
 		}
 
-		viewConnectionStatus();
+		// RuntimeStatusPoller가 상태를 폴링하므로 별도 체크 불필요
 
 		// Initialize active editor display with delay to ensure JavaScript is ready
 		Display.getDefault().timerExec(200, () -> {
@@ -2047,9 +1971,14 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.STREAM_START:
-				
+				streamCancelled = false;  // 새 스트림 시작 시 취소 플래그 리셋
 				setInputEnabled(false);
-				
+
+				// 응답 중 새 채팅(+) 버튼 비활성화
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("setNewChatEnabled(false);");
+				}, this.browser);
+
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -2092,6 +2021,10 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.CHAT_MESSAGE:
+				// 취소된 스트림의 CHUNK는 렌더링 스킵
+				if (streamCancelled) {
+					break;
+				}
 				// Append new chunk to AI message with optimized processing
 				// Note: Thinking mode chunks are already filtered out by MessageFactory
 				if (this.stateManager.getCurrentReqId() != null && chatResponse.getMessage() != null) {
@@ -2150,6 +2083,11 @@ public class ChatContentView implements
 				cancelButtonTimerCancel();
 				this.stateManager.clearCurrentStreamId();
 				hideCancelButton();
+
+				// 응답 완료 후 새 채팅(+) 버튼 활성화
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("setNewChatEnabled(true);");
+				}, this.browser);
 
 				// Re-enable input and finalize message
 				setInputEnabled(true);
@@ -2713,7 +2651,10 @@ public class ChatContentView implements
 				this.websocketManager.setChatSessionId(chatSessionId);
 				this.isChatSessionReady = true;
 
-				setInputEnabled(true);
+				// RUNNING(health=healthy) 상태일 때만 입력 활성화
+				if (runtimeStatusPoller != null && runtimeStatusPoller.currentStatus == RuntimeStatus.RUNNING) {
+					setInputEnabled(true);
+				}
 				logger.debug("🔍 new chat session started (chat_history_add) : {}", chatId);
 
 				// Reset subtitle to "새 채팅" when new chat session starts
@@ -2843,54 +2784,25 @@ public class ChatContentView implements
 			runtimeStatusPoller.forceUpdate();
 		}
 
-		// 연결 성공 시 "Agent 재연결 중" 배너 숨기기
-		if (isConnected) {
-			logger.debug("Hiding connection checking message after successful reconnection");
-			SwtUtils.invokeOnDisplayThread(() -> {
-				if (this.browser != null && !this.browser.isDisposed()) {
-					// 즉시 숨기기 + 100ms 후 재확인 (타이밍 이슈 방지)
-					this.browser.execute("hideConnectionCheckingMessage(); console.log('[Java] hideConnectionCheckingMessage called');");
-					Display.getDefault().timerExec(100, () -> {
-						if (this.browser != null && !this.browser.isDisposed()) {
-							this.browser.execute("hideConnectionCheckingMessage();");
-						}
-					});
-				}
-			}, this.browser);
-		}
-
-		// When connection closes, hide thinking indicator and reset workspace_sync guard (VSCode parity)
 		if (!isConnected) {
+			// 연결 끊김: thinking 상태 숨기기, workspace_sync 가드 리셋
 			workspaceSyncSentAfterAuth = false;
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (this.browser != null && !this.browser.isDisposed()) {
 					this.browser.execute("hideThinkingStatus();");
 				}
 			}, this.browser);
-		}
 
-		// Enable/disable input based on connection status
-		// 단, 메시지 처리 중이면 연결 상태와 관계없이 입력창 상태를 유지
-		if (!isProcessingMessage) {
-			if (!isConnected) {
+			// 입력 비활성화 + 세션 리셋
+			if (!isProcessingMessage) {
 				setInputEnabled(false);
-				// 서버 세션 모드: 연결 끊김 시 세션 상태 리셋 (재연결 시 세션 재초기화 위해)
 				if (DavisPreferenceUtil.isUseServerSession()) {
 					this.isChatSessionReady = false;
-					logger.debug("Server session state reset due to disconnection");
 				}
 				logger.debug("Input disabled due to disconnection");
-			} else {
-				// 재연결 성공 시 입력 활성화
-				// 서버 세션 모드에서는 chat_history_add 응답 후 활성화되므로 여기서는 비서버세션만 처리
-				if (!DavisPreferenceUtil.isUseServerSession()) {
-					setInputEnabled(true);
-					logger.debug("Input enabled after reconnection");
-				}
 			}
-		} else {
-			logger.debug("Skipping input status change during message processing. Connected: {}", isConnected);
 		}
+		// 연결 성공 시: 입력 활성화는 RuntimeStatusPoller에서 health=healthy 확인 후 처리
 	}
 
 	/**
@@ -3113,6 +3025,10 @@ public class ChatContentView implements
 		} else if (websocketManager != null) {
 			websocketManager.resetReconnectAttempts();
 		}
+	}
+
+	public void setStreamCancelled(boolean cancelled) {
+		this.streamCancelled = cancelled;
 	}
 
 	public void sendStreamCancel(String streamId) {
@@ -3663,9 +3579,18 @@ public class ChatContentView implements
 	private void handleAuthState(ChatResponse response) {
 		String state = response.getState();
 		String serverMessage = response.getMessage();
-		logger.debug("🔐 Auth state received: {} {}", state, serverMessage != null ? serverMessage : "");
+		String errorCode = response.getAuthErrorCode();
+		logger.debug("🔐 Auth state received: {} {} (errorCode={})", state, serverMessage != null ? serverMessage : "", errorCode);
+
+		// AUTH_REQUIRED: 미인증 세션에서 요청 시 Runtime이 반환 → 자동 재인증 (신기능 2번)
+		if (ChatResponse.AuthErrorCode.AUTH_REQUIRED.equals(errorCode)) {
+			handleAuthRequired(response);
+			return;
+		}
 
 		if (ChatResponse.AuthState.VALID.equals(state)) {
+			// 인증 성공: auth_required 재시도 카운터 리셋
+			authRequiredRetryCount = 0;
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
 				return;
@@ -3687,6 +3612,32 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * Handle AUTH_REQUIRED response: 미인증 세션에서 요청 시 자동 재인증 (신기능 2번)
+	 * 최대 3회 재시도, 초과 시 사용자에게 에러 표시
+	 */
+	private void handleAuthRequired(ChatResponse response) {
+		if (authRequiredRetryCount >= MAX_AUTH_REQUIRED_RETRIES) {
+			logger.warn("AUTH_REQUIRED retry limit reached ({}), showing failure", MAX_AUTH_REQUIRED_RETRIES);
+			authRequiredRetryCount = 0;
+			showAuthFailureAndOpenSettings("인증이 반복적으로 실패했습니다. 라이선스 키를 확인해주세요.");
+			return;
+		}
+		authRequiredRetryCount++;
+		logger.debug("AUTH_REQUIRED received, auto re-authenticating (attempt {}/{})",
+			authRequiredRetryCount, MAX_AUTH_REQUIRED_RETRIES);
+
+		// 백그라운드 재인증 (UI 표시 없음)
+		String licenseKey = DavisPreferenceUtil.getLicenseKey();
+		if (licenseKey != null && !licenseKey.trim().isEmpty()) {
+			this.websocketManager.sendAuthRequest(licenseKey);
+		} else {
+			logger.warn("No license key available for auto re-authentication");
+			authRequiredRetryCount = 0;
+			showAuthFailureAndOpenSettings("라이선스 키가 설정되지 않았습니다.");
+		}
+	}
+
+	/**
 	 * Handle auth_request response from server
 	 *
 	 * @param response auth_request response containing authentication result
@@ -3704,10 +3655,64 @@ public class ChatContentView implements
 			logger.debug("Authentication successful, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
-			// 인증 실패 -> 사용자 알림 후 연결 종료
-			logger.warn("Authentication failed: {}", message);
-			showAuthFailureAndDisconnect(message);
+			// 인증 실패 -> 에러 코드별 처리
+			String errorCode = response.getAuthErrorCode();
+			logger.warn("Authentication failed: {} (errorCode={})", message, errorCode);
+			handleAuthFailureByErrorCode(errorCode, message);
 		}
+	}
+
+	/**
+	 * 인증 에러 코드별 분기 처리 (신기능 1번: Backend 에러 코드 분리)
+	 */
+	private void handleAuthFailureByErrorCode(String errorCode, String message) {
+		if (ChatResponse.AuthErrorCode.AUTH_SERVER_UNAVAILABLE.equals(errorCode)) {
+			// Backend 연결 불가 — 재연결 버튼 제공
+			String displayMessage = message != null ? message : "관리 서버에 연결할 수 없습니다.";
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute(String.format(
+						"showConnectionFailedOverlay('%s');",
+						StringEscapeUtil.escapeJavaScript(displayMessage)));
+				}
+			}, this.browser);
+		} else {
+			// AUTH_INVALID_KEY, AUTH_KEY_EXPIRED, AUTH_DEVICE_LIMIT — 설정 다이얼로그 자동 열기
+			String displayMessage;
+			if (ChatResponse.AuthErrorCode.AUTH_INVALID_KEY.equals(errorCode)) {
+				displayMessage = "유효하지 않은 라이선스 키입니다.";
+			} else if (ChatResponse.AuthErrorCode.AUTH_KEY_EXPIRED.equals(errorCode)) {
+				displayMessage = "라이선스 키가 만료되었습니다.";
+			} else if (ChatResponse.AuthErrorCode.AUTH_DEVICE_LIMIT.equals(errorCode)) {
+				displayMessage = "등록 가능한 디바이스 수를 초과했습니다.";
+			} else {
+				displayMessage = message != null ? message : "인증에 실패했습니다.";
+			}
+			showAuthFailureAndOpenSettings(displayMessage);
+		}
+	}
+
+	/**
+	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기
+	 */
+	private void showAuthFailureAndOpenSettings(String message) {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			try {
+				MessageDialog.openError(
+					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+					"인증 실패",
+					message + "\n\n설정에서 라이선스 키를 확인해주세요.");
+
+				org.eclipse.jface.preference.PreferenceDialog prefDialog =
+					new org.eclipse.jface.preference.PreferenceDialog(
+						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+						PlatformUI.getWorkbench().getPreferenceManager());
+				prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
+				prefDialog.open();
+			} catch (Exception e) {
+				logger.error("Failed to open settings dialog after auth failure", e);
+			}
+		}, this.browser);
 	}
 
 	/**
@@ -3844,6 +3849,12 @@ public class ChatContentView implements
 		private String llmModel = null;
 		private String llmError = null;
 
+		// [이관국 임시] health ERROR 유예 카운터
+		// 사유: Runtime Graph 컴파일 중(약 9초) /health 응답 불가 → IDE에 "오류" 표시됨
+		// Runtime에서 project_context_ready 값을 /health에 제공하면 이 임시 로직 제거 예정
+		private static final int HEALTH_ERROR_GRACE_COUNT = 40;
+		private int healthErrorCount = 0;
+
 		public void start() {
 			logger.debug("RuntimeStatusPoller starting for session: {}", csid);
 
@@ -3895,7 +3906,8 @@ public class ChatContentView implements
 			// Transitional states - poll frequently
 			if (currentStatus == RuntimeStatus.STARTING ||
 				currentStatus == RuntimeStatus.STOPPING ||
-				currentStatus == RuntimeStatus.RESTARTING) {
+				currentStatus == RuntimeStatus.RESTARTING ||
+				currentStatus == RuntimeStatus.CONFIGURING) {
 				return FAST_POLL_INTERVAL_MS;
 			}
 
@@ -3924,12 +3936,37 @@ public class ChatContentView implements
 
 			RuntimeManager manager = RuntimeManager.getInstance();
 			RuntimeStatus newStatus = determineStatus(manager);
+
+			// [이관국 임시] STARTING/RUNNING/DEGRADED 이후 ERROR 발생 시 유예 처리
+			// Runtime Graph 컴파일 중(약 9초) /health 응답 불가 → 10회(10초)까지 "설정 중..."으로 표시
+			// 발생 시나리오: STARTING → ERROR (최초 기동), RUNNING → ERROR (재시작/키변경)
+			// Runtime에서 project_context_ready 값을 /health에 제공하면 이 임시 로직 제거 예정
+			if (newStatus == RuntimeStatus.ERROR &&
+				(currentStatus == RuntimeStatus.STARTING || currentStatus == RuntimeStatus.RUNNING ||
+				 currentStatus == RuntimeStatus.DEGRADED || currentStatus == RuntimeStatus.CONFIGURING)) {
+				healthErrorCount++;
+				if (healthErrorCount <= HEALTH_ERROR_GRACE_COUNT) {
+					logger.debug("Health error grace period ({}/{}), showing CONFIGURING",
+						healthErrorCount, HEALTH_ERROR_GRACE_COUNT);
+					newStatus = RuntimeStatus.CONFIGURING;
+				}
+			} else if (newStatus == RuntimeStatus.RUNNING) {
+				// [이관국 임시] RUNNING(연결됨)일 때만 카운터 리셋 — 중간에 STARTING/DEGRADED가 와도 유지
+				healthErrorCount = 0;
+			}
+
+			if (currentStatus != newStatus) {
+				logger.debug("[RuntimeStatusPoller] {} → {} | healthErrorCount={} | llmProvider={} | llmModel={}",
+					currentStatus, newStatus, healthErrorCount, llmProvider, llmModel);
+			}
+
 			currentStatus = newStatus;  // Track current status for polling interval
+			final RuntimeStatus finalStatus = newStatus;
 
 			// Update UI on display thread
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (disposed || browser == null || browser.isDisposed()) return;
-				updateRuntimeStatusUI(newStatus, llmProvider, llmModel, llmError);
+				updateRuntimeStatusUI(finalStatus, llmProvider, llmModel, llmError);
 			}, browser);
 		}
 
@@ -4014,17 +4051,28 @@ public class ChatContentView implements
 					// Check version compatibility
 					RuntimeManager.CompatibilityResult compat = manager.checkCompatibility();
 					if (!compat.compatible) {
+						logger.debug("[checkHealthStatus] 200 OK → INCOMPATIBLE");
 						return RuntimeStatus.INCOMPATIBLE;
+					}
+
+					// LLM provider/model이 아직 없으면 준비 중 (RUNNING 판정 보류)
+					if (llmProvider == null || llmProvider.isEmpty()) {
+						logger.debug("[checkHealthStatus] 200 OK → LLM없음 → STARTING 유지 | response={}", response);
+						return currentStatus == RuntimeStatus.RUNNING ? RuntimeStatus.RUNNING : RuntimeStatus.STARTING;
 					}
 
 					// Check degraded status
 					if (response.contains("\"status\":\"degraded\"") ||
 					    response.contains("\"status\": \"degraded\"")) {
+						logger.debug("[checkHealthStatus] 200 OK → DEGRADED | response={}", response);
 						return RuntimeStatus.DEGRADED;
 					}
+					logger.debug("[checkHealthStatus] 200 OK → RUNNING | llmProvider={} llmModel={}", llmProvider, llmModel);
 					return RuntimeStatus.RUNNING;
 				}
+				logger.debug("[checkHealthStatus] HTTP {} → ERROR", responseCode);
 			} catch (Exception e) {
+				logger.debug("[checkHealthStatus] Exception → ERROR | {}", e.getMessage());
 				logger.debug("Health check failed: {}", e.getMessage());
 			} finally {
 				if (conn != null) {
@@ -4096,6 +4144,7 @@ public class ChatContentView implements
 			case STARTING:
 			case STOPPING:
 			case RESTARTING:
+			case CONFIGURING:
 				action = "loading";
 				break;
 			case RUNNING:
@@ -4124,6 +4173,15 @@ public class ChatContentView implements
 		);
 
 		browser.execute(js);
+
+		// health=healthy(RUNNING) 시 "연결됨" 처리: 입력 활성화 + 배너 숨기기
+		if (status == RuntimeStatus.RUNNING) {
+			browser.execute("hideConnectionCheckingMessage();");
+			if (!isProcessingMessage) {
+				setInputEnabled(true);
+				logger.debug("Input enabled — health=healthy (RUNNING)");
+			}
+		}
 	}
 
 	/**

@@ -167,6 +167,7 @@ public class MessageFactory {
            ChatResponse.Type.AUTH_REQUEST.equals(message.getAction())) {
             ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
             response.setState(message.getDataString("state"));
+            response.setAuthErrorCode(message.getDataString("authErrorCode"));
             response.setData(message.getData());
             return response;
         } else {

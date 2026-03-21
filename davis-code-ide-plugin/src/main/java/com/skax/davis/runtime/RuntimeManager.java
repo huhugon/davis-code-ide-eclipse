@@ -20,6 +20,7 @@ import java.util.zip.ZipInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 
@@ -310,7 +311,6 @@ public class RuntimeManager {
             if (reusablePort > 0) {
                 this.runtimePort = reusablePort;
                 this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(reusablePort));
-                DavisPreferenceUtil.setRuntimePort(reusablePort);
                 if (isHealthy()) {
                     logger.info("Reusing existing eclipse runtime on port " + reusablePort);
                     this.isRunning = true;
@@ -1146,16 +1146,17 @@ public class RuntimeManager {
                 logger.info("Automatic port allocation: {} -> {}", runtimePort, freePort);
                 this.runtimePort = freePort;
                 this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(freePort));
-                DavisPreferenceUtil.setRuntimePort(freePort);
                 logLifecycle(startContext, "Switched to free port " + freePort);
             }
 
             logLifecycle(startContext, "Starting DAVIS Runtime executable " + executable + " on port " + runtimePort + "…");
 
             // CLI 인자로 포트, 인스턴스 디렉토리 전달
+            // --workspace 인자는 Runtime DC-305 머지 후 활성화 예정
             // macOS: /bin/sh를 통해 간접 실행 (Gatekeeper 우회)
             // Windows: 콘솔 표시 옵션에 따라 cmd.exe 사용 여부 결정
             String platform = Platform.getOS();
+            // String workspacePath = getWorkspacePath(); // DC-305 머지 후 활성화
             ProcessBuilder pb;
             if (Platform.OS_MACOSX.equals(platform)) {
                 String command = String.format("'%s' --port %d --instance-dir '%s'",
@@ -1591,6 +1592,19 @@ public class RuntimeManager {
         } catch (Exception e) {
             logger.warn("Failed to check if process is running: " + e.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * Eclipse 워크스페이스 경로를 가져온다.
+     * @return 워크스페이스 절대 경로, 실패 시 빈 문자열
+     */
+    private String getWorkspacePath() {
+        try {
+            return ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString();
+        } catch (Exception e) {
+            logger.warn("Failed to get workspace path: " + e.getMessage());
+            return "";
         }
     }
 
@@ -2133,7 +2147,17 @@ public class RuntimeManager {
         if (weOwnIt) {
             return new EnsureOwnResult(false, runtimePort);
         }
-        logger.info("Port {} in use by other process, starting own runtime on free port...", configuredPort);
+
+        // 기존 포트의 Runtime이 healthy이면 그대로 연결 (새 Runtime 시작 안 함)
+        if (isHealthy()) {
+            logger.info("Existing runtime on port {} is healthy, connecting to it", configuredPort);
+            this.isRunning = true;
+            this.status = RuntimeStatus.RUNNING;
+            return new EnsureOwnResult(false, runtimePort);
+        }
+
+        // 기존 Runtime이 unhealthy이면 새 포트에서 시작
+        logger.info("Port {} in use but not healthy, starting own runtime...", configuredPort);
         start();
         return new EnsureOwnResult(this.runtimePort != configuredPort, this.runtimePort);
     }
@@ -2201,10 +2225,29 @@ public class RuntimeManager {
                 Thread.sleep(3000);
             }
 
-            // 2. 포트가 아직 사용 중이면 강제 종료
+            // 2. 포트가 아직 사용 중이면 강제 종료 (최대 2회 시도)
             if (isPortInUse(runtimePort)) {
                 logLifecycle(contextId, "Port " + runtimePort + " still in use, force killing process...");
-                killProcessUsingPort(runtimePort);
+                boolean killed = killProcessUsingPort(runtimePort);
+                if (!killed) {
+                    logLifecycle(contextId, "First kill attempt failed, retrying...");
+                    Thread.sleep(2000);
+                    killed = killProcessUsingPort(runtimePort);
+                }
+                if (!killed) {
+                    // 재시도도 실패: 안내 + 새 포트로 전환
+                    logLifecycle(contextId, "Port " + runtimePort + " cannot be released, switching to new port");
+                    int freePort = findFreePort();
+                    if (freePort > 0) {
+                        logger.warn("기존 Runtime(포트 {})을 종료할 수 없습니다. 수동으로 종료해주세요. 새 포트 {}에서 시작합니다.",
+                            runtimePort, freePort);
+                        this.runtimePort = freePort;
+                        this.instanceDir = Paths.get(System.getProperty("user.home"),
+                            ".davis-code", "instances", String.valueOf(freePort));
+                    } else {
+                        throw new Exception("포트 " + runtimePort + " 해제 실패. 사용 가능한 포트도 없습니다.");
+                    }
+                }
                 Thread.sleep(2000);
             }
 
@@ -2213,18 +2256,6 @@ public class RuntimeManager {
             runtimePid = null;
             isRunning = false;
             status = RuntimeStatus.STOPPED;
-
-            // 4. 포트가 해제될 때까지 대기 (최대 5초)
-            int waitCount = 0;
-            while (isPortInUse(runtimePort) && waitCount < 10) {
-                logLifecycle(contextId, "Waiting for port " + runtimePort + " to be released...");
-                Thread.sleep(500);
-                waitCount++;
-            }
-
-            if (isPortInUse(runtimePort)) {
-                logLifecycle(contextId, "Port " + runtimePort + " still in use after force kill, restart may fail");
-            }
 
             // 5. 재시작 전 포트/인스턴스 디렉토리를 preferences에서 갱신 (사용자가 포트 변경 후 Restart 시 새 포트로 기동)
             int newPort = DavisPreferenceUtil.getRuntimePort();

@@ -13,7 +13,10 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
+import org.eclipse.jface.dialogs.MessageDialog;
+
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.view.ChatView;
 
 /**
  * Runtime 관련 설정 페이지
@@ -24,6 +27,9 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 	private StringFieldEditor portEditor;
 	private IPropertyChangeListener portChangeListener;
+
+	private String originalAdminUrl;
+	private String originalPort;
 
 	public DavisRuntimePreferencePage() {
 		super(GRID);
@@ -120,6 +126,56 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 	@Override
 	public void init(IWorkbench workbench) {
+		if (getPreferenceStore() != null) {
+			originalAdminUrl = getPreferenceStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+			originalPort = getPreferenceStore().getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
+		}
+	}
+
+	@Override
+	public boolean performOk() {
+		// 포트 유효성 검증 (8000~8099)
+		if (portEditor != null) {
+			String portStr = portEditor.getStringValue().trim();
+			try {
+				int port = Integer.parseInt(portStr);
+				if (port < 8000 || port > 8099) {
+					MessageDialog.openError(getShell(), "포트 오류",
+						"포트는 8000~8099 범위로 입력해주세요.");
+					return false;
+				}
+			} catch (NumberFormatException e) {
+				MessageDialog.openError(getShell(), "포트 오류",
+					"포트는 숫자만 입력 가능합니다.");
+				return false;
+			}
+		}
+
+		boolean result = super.performOk();
+		if (result && getPreferenceStore() != null) {
+			String newAdminUrl = getPreferenceStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+			String newPort = getPreferenceStore().getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
+
+			boolean adminUrlChanged = originalAdminUrl != null && !originalAdminUrl.equals(newAdminUrl);
+			boolean portChanged = originalPort != null && !originalPort.equals(newPort);
+
+			if (adminUrlChanged || portChanged) {
+				// 원래 값 갱신 (Apply 후 OK 시 중복 질문 방지)
+				originalAdminUrl = newAdminUrl;
+				originalPort = newPort;
+
+				Display.getDefault().asyncExec(() -> {
+					boolean restart = MessageDialog.openQuestion(
+						Display.getDefault().getActiveShell(),
+						"Runtime 재시작",
+						"설정이 변경되었습니다. Runtime을 재시작하시겠습니까?");
+					if (restart) {
+						ChatView.restartRuntimeAndReconnect();
+					}
+				});
+			}
+		}
+		return result;
 	}
 
 	@Override

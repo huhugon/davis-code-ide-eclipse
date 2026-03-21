@@ -182,6 +182,31 @@ public class ChatViewFacade {
 	}
 
 	/**
+	 * WebSocket 취소 메시지만 즉시 전송 (별도 스레드에서 호출용, Display 스레드 큐 우회)
+	 */
+	public void sendStreamCancelImmediate() {
+		String currentStreamId = stateManager.getCurrentStreamId();
+		if (currentStreamId == null) {
+			logger.warn("Cannot cancel stream: no active stream");
+			return;
+		}
+		logger.debug("Sending stream cancel immediately: {}", currentStreamId);
+		webSocketFacade.sendStreamCancel(currentStreamId);
+	}
+
+	/**
+	 * 취소 후 UI 처리만 수행 (Display 스레드에서 호출용)
+	 */
+	public void cancelCurrentStreamUI() {
+		uiOperations.cancelButtonTimerCancel();
+		uiOperations.hideCancelButton();
+		stateManager.clearCurrentStreamId();
+		// 취소 후 새 채팅(+) 버튼 활성화
+		browserOperations.executeJavaScript("setNewChatEnabled(true);");
+		logger.debug("Stream cancel UI updated");
+	}
+
+	/**
 	 * Retries the WebSocket connection manually.
 	 *
 	 * <p>This operation:</p>

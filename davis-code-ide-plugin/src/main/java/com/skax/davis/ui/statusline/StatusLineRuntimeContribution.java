@@ -362,6 +362,9 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		RUNNING("Connected"),
 		DEGRADED("Degraded"),
 		INCOMPATIBLE("Update Required"),  // 버전 호환성 문제
+		// [이관국 임시] Graph 컴파일 중 /health 응답 불가 시 "오류" 대신 "설정 중..." 표시
+		// Runtime에서 project_context_ready 값을 /health에 제공하면 제거 예정
+		CONFIGURING("Configuring..."),
 		STOPPED("Stopped"),
 		STARTING("Starting..."),
 		STOPPING("Stopping..."),

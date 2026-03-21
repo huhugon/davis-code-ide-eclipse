@@ -62,7 +62,11 @@ public class ChatResponse {
     // workspace state / history state
     @JsonProperty("state")
     private String state;
-    
+
+    // auth error code (A-4: Backend 에러 코드 분리)
+    @JsonProperty("authErrorCode")
+    private String authErrorCode;
+
 	// chat history
     @JsonProperty("chat_id")
     private String chat_id;
@@ -300,7 +304,15 @@ public class ChatResponse {
 	public void setState(String state) {
 		this.state = state;
 	}
-	
+
+	public String getAuthErrorCode() {
+		return authErrorCode;
+	}
+
+	public void setAuthErrorCode(String authErrorCode) {
+		this.authErrorCode = authErrorCode;
+	}
+
 	public Map<String, Object> getData() {
 		return data;
 	}
@@ -347,5 +359,14 @@ public class ChatResponse {
         /** JWT token expiration; resend AUTH_REQUEST to reauthenticate */
         public static final String EXPIRED = "expired";
     }
-    
+
+    /** Auth error codes from Runtime (A-4: Backend 에러 코드 분리) */
+    public static final class AuthErrorCode {
+        public static final String AUTH_REQUIRED = "AUTH_REQUIRED";
+        public static final String AUTH_SERVER_UNAVAILABLE = "AUTH_SERVER_UNAVAILABLE";
+        public static final String AUTH_INVALID_KEY = "AUTH_INVALID_KEY";
+        public static final String AUTH_KEY_EXPIRED = "AUTH_KEY_EXPIRED";
+        public static final String AUTH_DEVICE_LIMIT = "AUTH_DEVICE_LIMIT";
+    }
+
 }

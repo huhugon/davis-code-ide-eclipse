@@ -235,6 +235,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'STOPPING': '종료 중...',
         'RESTARTING': '리로드 중...',
         'DEGRADED': '⚠ LLM 설정 필요',
+        'CONFIGURING': '설정 중...',
         'INCOMPATIBLE': '업데이트 필요',
         'ERROR': '오류',
         'UNKNOWN': '확인 중...',
@@ -242,7 +243,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
     };
 
     // In-progress states that need spinner
-    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'UNKNOWN'];
+    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
     var isInProgress = inProgressStates.indexOf(status) !== -1;
 
     // Update status text and class
