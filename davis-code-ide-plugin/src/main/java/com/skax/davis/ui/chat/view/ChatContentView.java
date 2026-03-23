@@ -211,6 +211,8 @@ public class ChatContentView implements
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
+	/** Guard: only send workspace_sync once per connection after auth (VS Code parity; avoids duplicate on repeated auth_state/auth_request valid). */
+	private boolean workspaceSyncSentAfterAuth = false;
 	private boolean isHistoryLoading = false;
 
 	// LLM configuration status tracking
@@ -378,30 +380,31 @@ public class ChatContentView implements
 		// Setup services if available
 		if (this.websocketManager != null) {
 			this.websocketManager.addListener(this);
-
-			// Mark connection as attempted immediately so viewConnectionStatus() polling works
-			this.connectionAttempted = true;
-
-			// Connect in background job to avoid blocking UI thread
-			// RuntimeManager.start() is synchronous and may take up to 60 seconds
-			Job connectJob = new Job("Connecting to DAVIS Runtime") {
-				@Override
-				protected IStatus run(IProgressMonitor monitor) {
-					try {
-						boolean connected = websocketManager.connect();
-						if (!connected) {
-							logger.warn("WebSocket connection failed");
-						}
-						return Status.OK_STATUS;
-					} catch (Exception e) {
-						logger.error("Failed to connect to runtime: {}", e.getMessage());
-						return Status.OK_STATUS; // Don't show error dialog
-					}
-				}
-			};
-			connectJob.setSystem(true); // Hide from Progress view
-			connectJob.schedule();
+			this.connectionAttempted = false;
 		}
+
+		// Auto-connect to runtime on view open (initial connection).
+		// ensureOwnRuntimeBeforeConnect() inside connect() prevents connecting to a foreign runtime.
+		Job connectJob = new Job("DAVIS Agent 연결") {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				monitor.beginTask("Agent 연결 중...", IProgressMonitor.UNKNOWN);
+				try {
+					if (websocketManager != null) {
+						connectionAttempted = true;
+						websocketManager.connect();
+					}
+				} catch (Exception e) {
+					logger.error("Failed to connect via Job", e);
+				}
+				// Connection status polling (retries up to 60s if not connected)
+				Display.getDefault().asyncExec(() -> viewConnectionStatus());
+				monitor.done();
+				return Status.OK_STATUS;
+			}
+		};
+		connectJob.setUser(false);
+		connectJob.schedule(1000);
 
 		// Setup resource repository listener
 		resourceRepository.addListener(this);
@@ -1041,18 +1044,16 @@ public class ChatContentView implements
 		// Register runtime action browser function
 		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
 
-		// Register settings browser functions
-		new LoadSettingsBrowserFunction(this.browser, "davisLoadSettings");
-		new SaveSettingsBrowserFunction(this.browser, "davisSaveSettings");
+		// [20260319] settings.json 읽기/쓰기 비활성화 — LoadSettings/SaveSettings BrowserFunction 제거
 
 		// Register runtime preferences browser functions
 		new RuntimePreferencesBrowserFunction(this.browser, "davisGetRuntimePreferences");
 		new OpenRuntimePreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
 		new OpenPreferencesBrowserFunction(this.browser, "davisOpenPreferences");
 
-		// Start runtime status polling
+		// RuntimeStatusPoller is created here but started in initViewAfterBrowserLoaded()
+		// to ensure Browser HTML (including updateRuntimeStatus JS function) is fully loaded.
 		this.runtimeStatusPoller = new RuntimeStatusPoller();
-		this.runtimeStatusPoller.start();
 	}
 
 	/**
@@ -1079,94 +1080,7 @@ public class ChatContentView implements
 		}
 	}
 
-	/**
-	 * BrowserFunction for loading settings.json
-	 */
-	private class LoadSettingsBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
-		public LoadSettingsBrowserFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			try {
-				java.nio.file.Path settingsPath = java.nio.file.Paths.get(
-					System.getProperty("user.home"), ".davis-code", "settings.json");
-
-				if (java.nio.file.Files.exists(settingsPath)) {
-					return new String(java.nio.file.Files.readAllBytes(settingsPath), StandardCharsets.UTF_8);
-				}
-				return "{}";
-			} catch (Exception e) {
-				logger.error("Failed to load settings", e);
-				return "{}";
-			}
-		}
-	}
-
-	/**
-	 * BrowserFunction for saving settings.json
-	 */
-	private class SaveSettingsBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
-		public SaveSettingsBrowserFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		@SuppressWarnings("unchecked")
-		public Object function(Object[] arguments) {
-			if (arguments.length < 1) return "error: no data";
-
-			try {
-				String jsonStr = String.valueOf(arguments[0]);
-				java.nio.file.Path settingsPath = java.nio.file.Paths.get(
-					System.getProperty("user.home"), ".davis-code", "settings.json");
-
-				// 디렉토리 생성
-				java.nio.file.Files.createDirectories(settingsPath.getParent());
-
-				// Jackson ObjectMapper 사용
-				com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-
-				// 기존 설정 로드 (있으면)
-				java.util.Map<String, Object> existingSettings = new java.util.HashMap<>();
-				if (java.nio.file.Files.exists(settingsPath)) {
-					String existing = new String(java.nio.file.Files.readAllBytes(settingsPath), StandardCharsets.UTF_8);
-					existingSettings = mapper.readValue(existing,
-						new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>(){});
-					if (existingSettings == null) {
-						existingSettings = new java.util.HashMap<>();
-					}
-				}
-
-				// 새 설정 병합
-				java.util.Map<String, Object> newSettings = mapper.readValue(jsonStr,
-					new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>(){});
-				if (newSettings != null) {
-					existingSettings.putAll(newSettings);
-				}
-
-				// 저장 (pretty print)
-				String output = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(existingSettings);
-				java.nio.file.Files.write(settingsPath, output.getBytes(StandardCharsets.UTF_8));
-
-				logger.info("Settings saved to: {}", settingsPath);
-
-				// Preference Store에도 admin_api_url 저장 (설치/업데이트용)
-				if (newSettings != null && newSettings.containsKey("admin_api_url")) {
-					String adminUrl = String.valueOf(newSettings.get("admin_api_url"));
-					org.eclipse.jface.preference.IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-					store.setValue(DavisPreferenceConstants.ADMIN_BACKEND_URL, adminUrl.replace("/api/", ""));
-					logger.debug("Admin Backend URL saved to preferences: {}", adminUrl);
-				}
-
-				return "success";
-			} catch (Exception e) {
-				logger.error("Failed to save settings", e);
-				return "error: " + e.getMessage();
-			}
-		}
-	}
+	// [20260319] settings.json 읽기/쓰기 비활성화 — LoadSettings/SaveSettings BrowserFunction 클래스 제거
 
 	/**
 	 * BrowserFunction for getting Runtime preferences from Eclipse Preferences
@@ -1307,12 +1221,16 @@ public class ChatContentView implements
 						runtimeStatusPoller.forceUpdate();
 					}
 
-					// Try to reconnect WebSocket after runtime is ready
-					Display.getDefault().asyncExec(() -> {
-						if (chatViewFacade != null) {
-							chatViewFacade.retryConnection();
-						}
-					});
+					// Connect WebSocket after runtime start/restart (user-initiated action).
+					// Uses connectManually() so ensureOwnRuntimeBeforeConnect() verifies ownership.
+					if ("start".equals(action) || "restart".equals(action)
+							|| "install".equals(action) || "update".equals(action)) {
+						Display.getDefault().asyncExec(() -> {
+							if (chatViewFacade != null) {
+								chatViewFacade.retryConnection();
+							}
+						});
+					}
 
 					return Status.OK_STATUS;
 				} catch (Exception e) {
@@ -1359,7 +1277,7 @@ public class ChatContentView implements
 			@Override
 			public void keyPressed(KeyEvent e) {
 				// Check if Enter key is pressed
-				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF) {
+				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF || e.keyCode == SWT.KEYPAD_CR) {
 					// Allow newline if any modifier key is pressed
 					if ((e.stateMask & (SWT.SHIFT | SWT.CTRL | SWT.ALT)) != 0) {
 						// Shift+Enter, Ctrl+Enter, Alt+Enter: allow newline (do nothing)
@@ -1750,27 +1668,26 @@ public class ChatContentView implements
 			stateManager.setInputEnabled(enabled);
 		}
 
-		// Enable/disable SWT input area, send button, new chat button, and history button together
+		// 단일 asyncExec로 SWT inputArea와 Browser JS 상태를 원자적으로 동기화
+		// Race condition 방지를 위해 모든 UI 상태 변경을 한 번에 처리
 		SwtUtils.invokeOnDisplayThread(() -> {
+			// 1. SWT inputArea 활성화/비활성화
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
 				this.inputArea.setEnabled(enabled);
 			}
 
-			// Set focus to input area when enabled
-			if (enabled) {
-				this.inputArea.setFocus();
-				// logger.debug("Input area focused");
-			}
-
-		}, this.inputArea);
-
-		// 두 번째 비동기 작업 - UI 버튼들 활성화 (전송, 새 채팅, 히스토리)
-		SwtUtils.invokeOnDisplayThread(() -> {
+			// 2. Browser JS 버튼들 활성화 (전송, 새 채팅, 히스토리)
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
-				logger.debug("UI buttons enabled: " + enabled);
 			}
-		}, this.browser);
+
+			// 3. 활성화 시 입력창에 포커스 설정 (마지막에 실행)
+			if (enabled && this.inputArea != null && !this.inputArea.isDisposed()) {
+				this.inputArea.setFocus();
+			}
+
+			logger.debug("Input enabled: {}", enabled);
+		}, this.inputArea);
 	}
 
 	/**
@@ -2052,8 +1969,10 @@ public class ChatContentView implements
 	
 	private void initViewAfterBrowserLoaded() {
 
-		// test: local history
-		//loadChatSessionLocalHistory(chatSessionId);
+		// Start runtime status polling now that Browser HTML is fully loaded
+		if (this.runtimeStatusPoller != null) {
+			this.runtimeStatusPoller.start();
+		}
 
 		// If connection was not attempted (e.g., API key missing),
 		// set disconnected status now that browser is ready
@@ -2528,7 +2447,7 @@ public class ChatContentView implements
 				// Convert taskParams to JSON string
 				String taskParamsJson = taskParams != null ? JsonUtil.toJsonString(taskParams) : null;
 
-				// Add agent task start as inline element
+				// Add agent task start as inline element only when taskDescription is present (CHAT_DEBUG=true, VSCode parity)
 				final String finalTaskTargetReplyTo = taskTargetReplyTo;
 				final String finalTaskId = taskId;
 				final String finalAgentName = agentName;
@@ -2536,51 +2455,62 @@ public class ChatContentView implements
 				final String finalTaskDescription = taskDescription;
 				final String finalTaskParamsJson = taskParamsJson;
 
-				if (USE_INCREMENTAL_RENDERING) {
-					// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
-					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+				boolean hasTaskDescription = (taskDescription != null && !taskDescription.isEmpty());
+				if (hasTaskDescription) {
+					if (USE_INCREMENTAL_RENDERING) {
+						// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+						this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
 
-					SwtUtils.invokeOnDisplayThread(() -> {
-						// Complete current paragraph before adding agent task
-						this.browser.execute("completeParagraph('" + finalTaskTargetReplyTo + "_ai');");
+						SwtUtils.invokeOnDisplayThread(() -> {
+							// Complete current paragraph before adding agent task
+							this.browser.execute("completeParagraph('" + finalTaskTargetReplyTo + "_ai');");
 
-						String script = String.format(
-							"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
-							finalTaskTargetReplyTo + "_ai",
-							StringEscapeUtil.escapeJavaScript(finalTaskId),
-							StringEscapeUtil.escapeJavaScript(finalAgentName),
-							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
-							StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
-							finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
-						);
-						logger.debug("🤖 Executing agent task incremental script: {}", script);
-						this.browser.execute(script);
-					}, this.browser);
-				} else {
-					// Legacy 모드: 마커 삽입
-					// Insert placeholder marker in current message for agent task position
-					// This will be converted to HTML comment after markdown parsing
-					// Add newlines to ensure marker is on its own line for proper markdown parsing
-					String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
-					if (this.stateManager.getCurrentAiMessage() != null) {
-						this.stateManager.getCurrentAiMessage().append(taskMarker);
-						logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
+							String script = String.format(
+								"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
+								finalTaskTargetReplyTo + "_ai",
+								StringEscapeUtil.escapeJavaScript(finalTaskId),
+								StringEscapeUtil.escapeJavaScript(finalAgentName),
+								StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+								StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+								finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
+							);
+							logger.debug("🤖 Executing agent task incremental script: {}", script);
+							this.browser.execute(script);
+						}, this.browser);
+					} else {
+						// Legacy 모드: 마커 삽입
+						// Insert placeholder marker in current message for agent task position
+						// This will be converted to HTML comment after markdown parsing
+						// Add newlines to ensure marker is on its own line for proper markdown parsing
+						String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
+						if (this.stateManager.getCurrentAiMessage() != null) {
+							this.stateManager.getCurrentAiMessage().append(taskMarker);
+							logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
+						}
+
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String taskStartScript = String.format(
+								"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
+								finalTaskTargetReplyTo + "_ai",
+								StringEscapeUtil.escapeJavaScript(finalTaskId),
+								StringEscapeUtil.escapeJavaScript(finalAgentName),
+								StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+								StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
+								finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
+							);
+							logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
+							this.browser.execute(taskStartScript);
+						}, this.browser);
 					}
-
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String taskStartScript = String.format(
-							"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
-							finalTaskTargetReplyTo + "_ai",
-							StringEscapeUtil.escapeJavaScript(finalTaskId),
-							StringEscapeUtil.escapeJavaScript(finalAgentName),
-							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
-							StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
-							finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
-						);
-						logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
-						this.browser.execute(taskStartScript);
-					}, this.browser);
 				}
+
+				// Show thinking indicator in status area with agent task message (always, VSCode parity)
+				String thinkingMsg = (finalTaskStartMessage != null && !finalTaskStartMessage.isEmpty())
+					? finalTaskStartMessage : "Processing...";
+				final String escapedThinkingMsg = StringEscapeUtil.escapeJavaScript(thinkingMsg);
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("showThinkingStatusWithMessage('" + escapedThinkingMsg + "');");
+				}, this.browser);
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_END:
@@ -2850,8 +2780,45 @@ public class ChatContentView implements
 
 		logger.debug("UI state reset completed for reconnection");
 	}
-	
-	
+
+	/**
+	 * VS Code parity: clear chat session id and UI when license key changes so outbound
+	 * requests do not use the previous chat_id and the webview does not show the old tenant's thread.
+	 */
+	private void resetChatSessionForLicenseChange() {
+		logger.debug("Resetting chat session for license key change");
+		this.chatSessionId = "";
+		if (this.websocketManager != null) {
+			this.websocketManager.setChatSessionId("");
+		}
+		this.isChatSessionReady = false;
+		this.workspaceSyncSentAfterAuth = false;
+		this.isProcessingMessage = false;
+		this.stateManager.clearCurrentStreamId();
+		this.stateManager.clearCurrentAiMessage();
+		if (DavisPreferenceUtil.isUseServerSession()) {
+			setInputEnabled(false);
+		} else {
+			setInputEnabled(true);
+		}
+		hideCancelButton();
+		cancelButtonTimerCancel();
+		this.lastUpdateTime = 0;
+		try {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("resetChatForLicenseChange();");
+				this.browser.execute("hideThinkingStatus();");
+			}
+		} catch (Exception e) {
+			logger.warn("resetChatForLicenseChange UI step failed", e);
+		}
+	}
+
+	@Override
+	public void onLicenseKeyChangeBeforeReconnect() {
+		resetChatSessionForLicenseChange();
+	}
+
 	@Override
 	public void onInitAfterConnected() {
 		// SwtUtils.invokeOnDisplayThread(() -> {
@@ -2888,6 +2855,16 @@ public class ChatContentView implements
 							this.browser.execute("hideConnectionCheckingMessage();");
 						}
 					});
+				}
+			}, this.browser);
+		}
+
+		// When connection closes, hide thinking indicator and reset workspace_sync guard (VSCode parity)
+		if (!isConnected) {
+			workspaceSyncSentAfterAuth = false;
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute("hideThinkingStatus();");
 				}
 			}, this.browser);
 		}
@@ -3677,21 +3654,32 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Handle auth_state response from server
+	 * Handle auth_state response from server.
+	 * state "valid" -> workspace_sync; "invalid" | "expired" -> send AUTH_REQUEST (re-authentication).
+	 * On expired (JWT refresh failed), IDE must resend AUTH_REQUEST with saved license key (protocol B-3).
 	 *
 	 * @param response auth_state response containing authentication status
 	 */
 	private void handleAuthState(ChatResponse response) {
 		String state = response.getState();
-		logger.debug("🔐 Auth state received: {}", state);
+		String serverMessage = response.getMessage();
+		logger.debug("🔐 Auth state received: {} {}", state, serverMessage != null ? serverMessage : "");
 
-		if ("valid".equals(state)) {
-			// 인증 완료 -> workspace_sync 진행
+		if (ChatResponse.AuthState.VALID.equals(state)) {
+			// Only proceed once per connection; server may send auth_state VALID multiple times
+			if (workspaceSyncSentAfterAuth) {
+				return;
+			}
 			logger.debug("Authentication already valid, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
-			// 인증 필요 -> auth_request 전송
-			logger.debug("Auth required, sending auth_request");
+			// invalid: unauthenticated / auth failed -> send auth_request
+			// expired: JWT expired -> resend auth_request (reauthentication, protocol B-3)
+			if (ChatResponse.AuthState.EXPIRED.equals(state)) {
+				logger.debug("Token expired, re-authenticating: {}", serverMessage != null ? serverMessage : "Session token expired.");
+			} else {
+				logger.debug("Auth required, sending auth_request: {}", serverMessage != null ? serverMessage : "Authentication required.");
+			}
 			String licenseKey = DavisPreferenceUtil.getLicenseKey();
 			String authRequestReqId = this.websocketManager.sendAuthRequest(licenseKey);
 			logger.debug("Sent auth_request, reqId: {}", authRequestReqId);
@@ -3708,8 +3696,11 @@ public class ChatContentView implements
 		String message = response.getMessage();
 		logger.debug("🔐 Auth request result: {}", state);
 
-		if ("valid".equals(state)) {
-			// 인증 성공 -> workspace_sync 진행
+		if (ChatResponse.AuthState.VALID.equals(state)) {
+			// Only proceed once per connection; server may send auth_request VALID multiple times
+			if (workspaceSyncSentAfterAuth) {
+				return;
+			}
 			logger.debug("Authentication successful, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
@@ -3720,9 +3711,15 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * Proceed to workspace sync after successful authentication
+	 * Proceed to workspace sync after successful authentication.
+	 * Only sends once per connection (guard: workspaceSyncSentAfterAuth).
 	 */
 	private void proceedAfterAuth() {
+		if (workspaceSyncSentAfterAuth) {
+			return;
+		}
+		workspaceSyncSentAfterAuth = true;
+
 		logger.debug("🔓 Authentication successful, proceeding to workspace sync");
 
 		// History 버튼 보이기
@@ -3980,13 +3977,17 @@ public class ChatContentView implements
 				case STOPPING:
 					return RuntimeStatus.STOPPING;
 				case STOPPED:
-					// Check if Runtime is externally running (e.g., self-restart completed)
-					RuntimeStatus stoppedHealthResult = checkHealthStatus(manager);
-					if (stoppedHealthResult == RuntimeStatus.RUNNING ||
-					    stoppedHealthResult == RuntimeStatus.DEGRADED ||
-					    stoppedHealthResult == RuntimeStatus.INCOMPATIBLE) {
-						manager.syncStatusFromHealth(true);
-						return stoppedHealthResult;
+					// Only check for self-restarted runtime if this session owned it.
+					// Without this guard, a health check could detect a FOREIGN runtime
+					// (e.g., VS Code on the same port) and show GREEN incorrectly.
+					if (manager.isStartedByThisSession()) {
+						RuntimeStatus stoppedHealthResult = checkHealthStatus(manager);
+						if (stoppedHealthResult == RuntimeStatus.RUNNING ||
+						    stoppedHealthResult == RuntimeStatus.DEGRADED ||
+						    stoppedHealthResult == RuntimeStatus.INCOMPATIBLE) {
+							manager.syncStatusFromHealth(true);
+							return stoppedHealthResult;
+						}
 					}
 					return RuntimeStatus.STOPPED;
 				case RUNNING:
@@ -4073,6 +4074,11 @@ public class ChatContentView implements
 	 */
 	private void updateRuntimeStatusUI(RuntimeStatus status, String provider, String model, String error) {
 		if (browser == null || browser.isDisposed()) return;
+
+		// Hide thinking indicator on runtime error or when runtime is not running (VSCode parity)
+		if (status == RuntimeStatus.ERROR || status == RuntimeStatus.DEGRADED || status == RuntimeStatus.STOPPED || status == RuntimeStatus.NOT_INSTALLED) {
+			browser.execute("hideThinkingStatus();");
+		}
 
 		// Determine action based on status
 		String action;

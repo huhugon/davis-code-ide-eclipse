@@ -337,51 +337,14 @@ public class DavisLLMPreferencePage extends PreferencePage implements IWorkbench
 
     @Override
     public boolean performOk() {
-        saveSettings();
+        // [20260319] settings.json 생성 비활성화
         return super.performOk();
     }
 
     @Override
     protected void performApply() {
-        saveSettings();
+        // [20260319] settings.json 생성 비활성화
         super.performApply();
-    }
-
-    private void saveSettings() {
-        try {
-            LLMSettingsManager manager = LLMSettingsManager.getInstance();
-            LLMSettings settings = new LLMSettings();
-
-            // Provider
-            int selectedIndex = providerCombo.getSelectionIndex();
-            if (selectedIndex >= 0 && selectedIndex < PROVIDER_KEYS.length) {
-                settings.setProvider(PROVIDER_KEYS[selectedIndex]);
-            }
-
-            // OpenRouter
-            settings.setOpenrouterApiKey(openrouterApiKeyText.getText().trim());
-            settings.setOpenrouterModel(openrouterModelText.getText().trim());
-
-            // OpenAI
-            settings.setOpenaiApiKey(openaiApiKeyText.getText().trim());
-            settings.setOpenaiModel(openaiModelText.getText().trim());
-            settings.setOpenaiBaseUrl(openaiBaseUrlText.getText().trim());
-
-            // Ollama
-            settings.setOllamaBaseUrl(ollamaBaseUrlText.getText().trim());
-            settings.setOllamaModel(ollamaModelText.getText().trim());
-
-            // vLLM
-            settings.setVllmBaseUrl(vllmBaseUrlText.getText().trim());
-            settings.setVllmApiKey(vllmApiKeyText.getText().trim());
-            settings.setVllmModel(vllmModelText.getText().trim());
-
-            manager.saveSettings(settings);
-            logger.debug("Saved LLM settings, provider: {}", settings.getProvider());
-        } catch (Exception e) {
-            logger.error("Failed to save LLM settings", e);
-            setErrorMessage("설정 저장에 실패했습니다: " + e.getMessage());
-        }
     }
 
     @Override

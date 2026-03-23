@@ -1,0 +1,25 @@
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+    authors:
+      - dependabot
+  categories:
+    - title: 🚀 새로운 기능
+      labels: [feat, feature, enhancement]
+    - title: 🐛 버그 수정
+      labels: [fix, bug, bugfix]
+    - title: ⚡ 성능 개선
+      labels: [perf, performance]
+    - title: 🔒 보안
+      labels: [security]
+    - title: 📝 문서
+      labels: [docs, documentation]
+    - title: 🔧 CI/CD
+      labels: [ci, cd, build]
+    - title: ♻️ 리팩토링
+      labels: [refactor]
+    - title: 🧪 테스트
+      labels: [test, tests]
+    - title: 🔀 기타 변경사항
+      labels: ["*"]

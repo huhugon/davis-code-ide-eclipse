@@ -56,24 +56,9 @@ public class LLMSettingsManager {
      *
      * @return LLMSettings object, never null (returns defaults if file doesn't exist)
      */
+    // [20260319] settings.json 읽기 비활성화 — 항상 기본값 반환
     public LLMSettings loadSettings() {
-        try {
-            File settingsFile = getSettingsFile();
-            if (!settingsFile.exists()) {
-                logger.debug("Settings file does not exist, returning defaults: {}", settingsFilePath);
-                return new LLMSettings();
-            }
-
-            Map<String, Object> allSettings = objectMapper.readValue(
-                settingsFile,
-                new TypeReference<Map<String, Object>>() {}
-            );
-
-            return extractLLMSettings(allSettings);
-        } catch (IOException e) {
-            logger.error("Failed to load settings from {}", settingsFilePath, e);
-            return new LLMSettings();
-        }
+        return new LLMSettings();
     }
 
     /**
@@ -82,39 +67,9 @@ public class LLMSettingsManager {
      *
      * @param settings LLMSettings to save
      */
+    // [20260319] settings.json 쓰기 비활성화
     public void saveSettings(LLMSettings settings) {
-        try {
-            // Ensure parent directory exists
-            File parentDir = getSettingsFile().getParentFile();
-            if (!parentDir.exists()) {
-                parentDir.mkdirs();
-                logger.debug("Created settings directory: {}", parentDir);
-            }
-
-            // Load existing settings to preserve non-LLM settings
-            Map<String, Object> allSettings = new HashMap<>();
-            File settingsFile = getSettingsFile();
-            if (settingsFile.exists()) {
-                try {
-                    allSettings = objectMapper.readValue(
-                        settingsFile,
-                        new TypeReference<Map<String, Object>>() {}
-                    );
-                } catch (IOException e) {
-                    logger.warn("Failed to read existing settings, will create new file", e);
-                }
-            }
-
-            // Update LLM-related settings
-            mergeLLMSettings(allSettings, settings);
-
-            // Write back
-            objectMapper.writeValue(settingsFile, allSettings);
-            logger.debug("Saved LLM settings to: {}", settingsFilePath);
-        } catch (IOException e) {
-            logger.error("Failed to save settings to {}", settingsFilePath, e);
-            throw new RuntimeException("Failed to save LLM settings", e);
-        }
+        // no-op
     }
 
     /**

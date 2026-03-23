@@ -290,6 +290,10 @@ body {
     max-width: 95%;
 }
 
+.chat-bubble.you.ai-message-empty {
+    display: none;
+}
+
 /* Text block wrapper for incremental updates */
 .text-block {
     /* Transparent wrapper - no visual styling */
@@ -430,6 +434,39 @@ pre code {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Thinking indicator (agent_task_start message in status area) */
+.thinking-status-indicator {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    margin-left: 8px;
+    font-size: 11px;
+    color: #8b949e;
+    background: rgba(128, 128, 128, 0.15);
+    border-radius: 10px;
+    max-width: 140px;
+    overflow: hidden;
+}
+
+.thinking-spinner-small {
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid rgba(128, 128, 128, 0.3);
+    border-top-color: #8b949e;
+    border-radius: 50%;
+    flex-shrink: 0;
+    animation: spin 0.8s linear infinite;
+}
+
+.thinking-status-text {
+    font-size: 11px;
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* Status Spinner for in-progress states */
@@ -2742,109 +2779,3 @@ table tbody tr:hover {
     line-height: 1.6;
 }
 
-/* Settings Popup */
-.settings-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: rgba(0, 0, 0, 0.5);
-    z-index: 1000;
-    display: none;
-    justify-content: center;
-    align-items: center;
-}
-
-.settings-popup {
-    background: #2d3748;
-    border: 1px solid #4a5568;
-    border-radius: 12px;
-    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
-    width: 400px;
-    max-width: 90%;
-    display: flex;
-    flex-direction: column;
-    color: #f0f0f0;
-    animation: bubbleIn 0.2s ease-out;
-}
-
-.settings-content {
-    padding: 20px;
-}
-
-.settings-group {
-    margin-bottom: 20px;
-}
-
-.settings-label {
-    display: block;
-    font-size: 13px;
-    font-weight: 600;
-    color: #e2e8f0;
-    margin-bottom: 6px;
-}
-
-.settings-input {
-    width: 100%;
-    padding: 10px 12px;
-    font-size: 13px;
-    background: #1a202c;
-    border: 1px solid #4a5568;
-    border-radius: 6px;
-    color: #f0f0f0;
-    box-sizing: border-box;
-}
-
-.settings-input:focus {
-    outline: none;
-    border-color: #63b3ed;
-}
-
-.settings-input::placeholder {
-    color: #718096;
-}
-
-.settings-hint {
-    display: block;
-    font-size: 11px;
-    color: #718096;
-    margin-top: 4px;
-}
-
-.settings-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-    margin-top: 10px;
-    padding-top: 15px;
-    border-top: 1px solid #4a5568;
-}
-
-.settings-cancel-btn {
-    padding: 8px 16px;
-    font-size: 13px;
-    background: #4a5568;
-    border: none;
-    border-radius: 6px;
-    color: #e2e8f0;
-    cursor: pointer;
-}
-
-.settings-cancel-btn:hover {
-    background: #5a6578;
-}
-
-.settings-save-btn {
-    padding: 8px 16px;
-    font-size: 13px;
-    background: #3182ce;
-    border: none;
-    border-radius: 6px;
-    color: white;
-    cursor: pointer;
-}
-
-.settings-save-btn:hover {
-    background: #2c5282;
-}

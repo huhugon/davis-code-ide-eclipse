@@ -104,57 +104,10 @@ public class ReloadRuntimeHandler extends AbstractHandler {
 		return null;
 	}
 
+	/**
+	 * No auto-reconnect after runtime restart: user must click Reconnect or Start (VS Code parity).
+	 */
 	private void triggerChatViewReconnect() {
-		logger.info("[AUTO-RECONNECT] triggerChatViewReconnect called");
-
-		Thread reconnectThread = new Thread(() -> {
-			try {
-				RuntimeManager runtimeManager = RuntimeManager.getInstance();
-				logger.info("[AUTO-RECONNECT] Waiting for runtime to be healthy...");
-
-				boolean healthy = runtimeManager.waitForHealthy(30);
-				if (!healthy) {
-					logger.warn("[AUTO-RECONNECT] Runtime did not become healthy within 30 seconds");
-					return;
-				}
-
-				logger.info("[AUTO-RECONNECT] Runtime is healthy, triggering ChatView reconnect");
-
-				Display display = Display.getDefault();
-				if (display == null || display.isDisposed()) {
-					logger.warn("[AUTO-RECONNECT] Display is null or disposed");
-					return;
-				}
-
-				display.asyncExec(() -> {
-					try {
-						IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-						if (window == null) return;
-
-						IWorkbenchPage page = window.getActivePage();
-						if (page == null) return;
-
-						IViewPart viewPart = page.findView(ChatView.ID);
-						if (viewPart instanceof ChatView) {
-							ChatView chatView = (ChatView) viewPart;
-							ChatContentView contentView = chatView.getActiveContentView();
-
-							if (contentView != null) {
-								logger.info("[AUTO-RECONNECT] Forcing fresh WebSocket connection after restart");
-								contentView.getChatViewFacade().getWebSocketFacade().resetReconnectAttempts();
-								contentView.getChatViewFacade().getWebSocketFacade().reconnect();
-							}
-						}
-					} catch (Exception e) {
-						logger.error("[AUTO-RECONNECT] Failed: " + e.getMessage(), e);
-					}
-				});
-			} catch (Exception e) {
-				logger.error("[AUTO-RECONNECT] Thread error: " + e.getMessage(), e);
-			}
-		}, "ChatView-Reconnect-Trigger");
-
-		reconnectThread.setDaemon(true);
-		reconnectThread.start();
+		logger.info("Runtime restart complete; user can click Reconnect to connect (no auto-reconnect).");
 	}
 }

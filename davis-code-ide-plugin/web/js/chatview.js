@@ -442,6 +442,9 @@ function appendMessage(messageId, role) {
     var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + messageId;
     messageDiv.className = cssClass;
+    if (role === 'assistant') {
+        messageDiv.classList.add('ai-message-empty');
+    }
 
     content.appendChild(messageDiv);
     smoothScrollToBottom();
@@ -546,6 +549,10 @@ function updateMessageContentLegacy(messageId, htmlContent) {
 
         // Update the message content
         messageElement.innerHTML = htmlContent;
+
+        if (htmlContent && htmlContent.replace(/<[^>]+>/g, '').trim().length > 0) {
+            messageElement.classList.remove('ai-message-empty');
+        }
 
         // Replace tool markers with actual tool containers
         replaceToolMarkers(messageElement, toolContainers);
@@ -699,6 +706,10 @@ function updateLastParagraph(messageId, paragraphHtml) {
 
         // Immediately apply code highlighting
         renderCodeForElement(incompleteBlock);
+    }
+
+    if (paragraphHtml && paragraphHtml.replace(/<[^>]+>/g, '').trim().length > 0) {
+        messageElement.classList.remove('ai-message-empty');
     }
 
     debouncedScroll();
@@ -1147,6 +1158,19 @@ function smoothScrollAfterRender() {
 function clearChat() {
     var content = document.getElementById('content');
     content.innerHTML = '';
+}
+
+/** Clear transcript, message stores, subtitle; show welcome — used when license key changes (VS Code parity). */
+function resetChatForLicenseChange() {
+    clearChat();
+    messageStore = { notify: {}, tool: {}, codeDiff: {} };
+    var subtitleElement = document.getElementById('subtitle');
+    if (subtitleElement) {
+        subtitleElement.textContent = '새 채팅';
+    }
+    if (typeof showWelcomeMessage === 'function') {
+        showWelcomeMessage();
+    }
 }
 
 // Message storage for notify and tool messages
@@ -1642,11 +1666,29 @@ function showThinkingStatus() {
     }
 }
 
+function showThinkingStatusWithMessage(message) {
+    var indicator = document.getElementById('thinking-status-indicator');
+    var textEl = indicator ? indicator.querySelector('.thinking-status-text') : null;
+    if (indicator && textEl) {
+        var msg = (message && typeof message === 'string' && message.trim()) ? message : 'Processing...';
+        textEl.textContent = msg;
+        indicator.style.display = '';
+    }
+}
+
 function hideThinkingStatus() {
     var runtimeStatus = document.getElementById('runtime-status');
     if (runtimeStatus && baseRuntimeStatus) {
         // Restore base runtime status
         runtimeStatus.textContent = baseRuntimeStatus;
+    }
+    var indicator = document.getElementById('thinking-status-indicator');
+    var textEl = indicator ? indicator.querySelector('.thinking-status-text') : null;
+    if (indicator) {
+        indicator.style.display = 'none';
+        if (textEl) {
+            textEl.textContent = '';
+        }
     }
 }
 
@@ -1697,14 +1739,6 @@ document.addEventListener('DOMContentLoaded', function() {
             } else {
                 console.warn('davisOpenPreferences not available');
             }
-        };
-    }
-
-    // Add event listener for version button
-    var versionBtn = document.getElementById('version-btn');
-    if (versionBtn) {
-        versionBtn.onclick = function() {
-            showVersionPopup();
         };
     }
 
@@ -2528,6 +2562,8 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
         return;
     }
 
+    messageElement.classList.remove('ai-message-empty');
+
     console.debug('✅ Message element found:', messageElement);
 
     // Create tool container
@@ -2908,6 +2944,8 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
         console.warn('⚠️ Message element not found for agent task:', messageId);
         return;
     }
+
+    messageElement.classList.remove('ai-message-empty');
 
     // Create agent task container
     var taskContainer = document.createElement('div');
@@ -3540,116 +3578,11 @@ function closeVersionPopup() {
  */
 function openSettingsFromVersionPopup() {
     closeVersionPopup();
-    // Open Eclipse Preferences instead of JavaScript settings popup
+    // Open Eclipse Preferences
     if (typeof davisOpenRuntimePreferences === 'function') {
         davisOpenRuntimePreferences();
     } else {
-        console.warn('davisOpenRuntimePreferences not available, falling back to settings popup');
-        showSettingsPopup();
-    }
-}
-
-/**
- * Show the settings popup
- */
-function showSettingsPopup() {
-    var overlay = document.getElementById('settingsOverlay');
-    if (overlay) {
-        overlay.style.display = 'flex';
-        loadSettingsToPopup();
-    }
-}
-
-/**
- * Close the settings popup
- */
-function closeSettingsPopup() {
-    var overlay = document.getElementById('settingsOverlay');
-    if (overlay) {
-        overlay.style.display = 'none';
-    }
-}
-
-/**
- * Load settings from file and populate popup fields
- */
-function loadSettingsToPopup() {
-    // Java BrowserFunction 호출하여 settings.json 로드
-    if (typeof davisLoadSettings === 'function') {
-        var settingsJson = davisLoadSettings();
-        try {
-            var settings = JSON.parse(settingsJson || '{}');
-
-            var serverUrlInput = document.getElementById('settings-server-url');
-            var apiKeyInput = document.getElementById('settings-api-key');
-            var stableOnlyCheckbox = document.getElementById('settings-stable-only');
-
-            if (serverUrlInput) {
-                serverUrlInput.value = settings.admin_api_url || '';
-            }
-            if (apiKeyInput) {
-                apiKeyInput.value = settings.openrouter_api_key || '';
-            }
-            if (stableOnlyCheckbox) {
-                // stable_only 기본값은 true (체크됨)
-                stableOnlyCheckbox.checked = settings.stable_only !== false;
-            }
-        } catch (e) {
-            console.error('Failed to parse settings:', e);
-        }
-    } else {
-        console.warn('davisLoadSettings function not available');
-    }
-}
-
-/**
- * Save settings from popup to file
- */
-function saveSettings() {
-    var serverUrlInput = document.getElementById('settings-server-url');
-    var apiKeyInput = document.getElementById('settings-api-key');
-    var stableOnlyCheckbox = document.getElementById('settings-stable-only');
-
-    var serverUrl = serverUrlInput ? serverUrlInput.value.trim() : '';
-    var apiKey = apiKeyInput ? apiKeyInput.value.trim() : '';
-    var stableOnly = stableOnlyCheckbox ? stableOnlyCheckbox.checked : true;
-
-    // Validate server URL
-    if (serverUrl && !serverUrl.match(/^https?:\/\//)) {
-        alert('서버 주소는 http:// 또는 https://로 시작해야 합니다.');
-        serverUrlInput.focus();
-        return;
-    }
-
-    // Build settings object
-    var settings = {};
-    if (serverUrl) {
-        // Ensure URL ends with /api/ (IE11 호환: endsWith() 대신 slice() 사용)
-        if (serverUrl.slice(-1) !== '/') {
-            serverUrl += '/';
-        }
-        if (serverUrl.slice(-4) !== 'api/') {
-            serverUrl += 'api/';
-        }
-        settings.admin_api_url = serverUrl;
-    }
-    if (apiKey) {
-        settings.openrouter_api_key = apiKey;
-    }
-    settings.stable_only = stableOnly;
-
-    // Java BrowserFunction 호출하여 settings.json 저장
-    if (typeof davisSaveSettings === 'function') {
-        var result = davisSaveSettings(JSON.stringify(settings));
-        if (result === 'success') {
-            closeSettingsPopup();
-            console.info('Settings saved successfully');
-        } else {
-            alert('설정 저장 실패: ' + result);
-        }
-    } else {
-        console.warn('davisSaveSettings function not available');
-        alert('설정 저장 기능을 사용할 수 없습니다.');
+        console.warn('davisOpenRuntimePreferences not available');
     }
 }
 

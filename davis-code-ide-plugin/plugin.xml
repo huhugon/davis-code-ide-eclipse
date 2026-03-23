@@ -402,12 +402,7 @@
             id="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
             name="Runtime">
       </page>
-      <page
-            category="com.skax.davis.ui.preference.DavisPreferencePage"
-            class="com.skax.davis.ui.preference.DavisLLMPreferencePage"
-            id="com.skax.davis.ui.preference.DavisLLMPreferencePage"
-            name="LLM 설정">
-      </page>
+      <!-- [20260319] LLM 설정 페이지 비활성화 -->
    </extension>
 
    <!-- Preference Initializer -->
