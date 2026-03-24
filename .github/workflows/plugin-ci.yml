@@ -306,12 +306,8 @@ jobs:
           MINOR=$(echo $CURRENT | cut -d. -f2)
           PATCH=$(echo $CURRENT | cut -d. -f3)
 
-          # 패치가 0이면 마이너 버전 증가, 아니면 패치 버전 증가
-          if [ "$PATCH" = "0" ]; then
-            NEXT="${MAJOR}.$((MINOR+1)).0"
-          else
-            NEXT="${MAJOR}.${MINOR}.$((PATCH+1))"
-          fi
+          # 항상 PATCH 증가 (실제 릴리즈 버전은 태그 생성 시 결정)
+          NEXT="${MAJOR}.${MINOR}.$((PATCH+1))"
 
           # 현재 dev 브랜치의 버전 확인
           DEV_VERSION=$(grep -oP 'Bundle-Version: \K[0-9]+\.[0-9]+\.[0-9]+' davis-code-ide-plugin/META-INF/MANIFEST.MF)
