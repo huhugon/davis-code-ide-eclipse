@@ -2136,6 +2136,12 @@ public class RuntimeManager {
      * @return EnsureOwnResult with portChanged and newPort (preferences are updated by start() when port changes)
      */
     public synchronized EnsureOwnResult ensureOwnRuntimeBeforeConnect() throws Exception {
+        // 우리 Runtime이 살아 있으면 현재 포트 유지 (임시 포트 보호: 설정 8000인데 8001에서 돌고 있을 때 리셋 방지)
+        if (runtimeProcess != null && runtimeProcess.isAlive()) {
+            return new EnsureOwnResult(false, runtimePort);
+        }
+
+        // 우리 프로세스가 없을 때만 Preference에서 읽기
         int configuredPort = DavisPreferenceUtil.getRuntimePort();
         this.runtimePort = configuredPort;
         this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(configuredPort));
@@ -2143,21 +2149,11 @@ public class RuntimeManager {
         if (!isPortInUse(runtimePort)) {
             return new EnsureOwnResult(false, runtimePort);
         }
-        boolean weOwnIt = runtimeProcess != null && runtimeProcess.isAlive();
-        if (weOwnIt) {
-            return new EnsureOwnResult(false, runtimePort);
-        }
 
-        // 기존 포트의 Runtime이 healthy이면 그대로 연결 (새 Runtime 시작 안 함)
-        if (isHealthy()) {
-            logger.info("Existing runtime on port {} is healthy, connecting to it", configuredPort);
-            this.isRunning = true;
-            this.status = RuntimeStatus.RUNNING;
-            return new EnsureOwnResult(false, runtimePort);
-        }
-
-        // 기존 Runtime이 unhealthy이면 새 포트에서 시작
-        logger.info("Port {} in use but not healthy, starting own runtime...", configuredPort);
+        // 포트가 사용 중이고 우리 프로세스가 없음 → 다른 IDE(VSCode 등)가 점유 중일 수 있음
+        // isHealthy()만으로 "우리 것"이라 판단하면 다른 IDE Runtime에 연결되는 버그 발생
+        // start()가 포트 충돌을 감지하고 free port를 할당함
+        logger.info("Port {} in use but no process handle, starting own runtime...", configuredPort);
         start();
         return new EnsureOwnResult(this.runtimePort != configuredPort, this.runtimePort);
     }
@@ -2198,8 +2194,8 @@ public class RuntimeManager {
     /**
      * Runtime 재시작 요청 (설정 변경 후 적용용)
      *
-     * IDE 주도 아키텍처: Runtime을 중지하고 다시 시작합니다.
-     * 외부 Runtime도 강제 종료합니다.
+     * IDE 주도 아키텍처: stop(true)로 종료 후 start()로 재시작합니다.
+     * start()가 Preference에서 포트를 읽고 충돌 시 free port를 할당합니다.
      *
      * @return 재시작 성공 여부
      */
@@ -2212,58 +2208,14 @@ public class RuntimeManager {
         }
 
         try {
-            logLifecycle(contextId, "Restarting Runtime (force stop + start)...");
-
-            // 상태 업데이트
+            logLifecycle(contextId, "Restarting Runtime (stop + start)...");
             status = RuntimeStatus.RESTARTING;
-            manuallyStopped = false;
 
-            // 1. Graceful shutdown 시도
-            boolean gracefulRequested = requestGracefulShutdown(contextId);
-            if (gracefulRequested) {
-                logLifecycle(contextId, "Graceful shutdown requested, waiting 3s...");
-                Thread.sleep(3000);
-            }
+            // 1. 강제 종료 (외부 Runtime 포함)
+            stop(true);
+            manuallyStopped = false;  // stop()이 true로 설정하므로 재시작 시 다시 해제
 
-            // 2. 포트가 아직 사용 중이면 강제 종료 (최대 2회 시도)
-            if (isPortInUse(runtimePort)) {
-                logLifecycle(contextId, "Port " + runtimePort + " still in use, force killing process...");
-                boolean killed = killProcessUsingPort(runtimePort);
-                if (!killed) {
-                    logLifecycle(contextId, "First kill attempt failed, retrying...");
-                    Thread.sleep(2000);
-                    killed = killProcessUsingPort(runtimePort);
-                }
-                if (!killed) {
-                    // 재시도도 실패: 안내 + 새 포트로 전환
-                    logLifecycle(contextId, "Port " + runtimePort + " cannot be released, switching to new port");
-                    int freePort = findFreePort();
-                    if (freePort > 0) {
-                        logger.warn("기존 Runtime(포트 {})을 종료할 수 없습니다. 수동으로 종료해주세요. 새 포트 {}에서 시작합니다.",
-                            runtimePort, freePort);
-                        this.runtimePort = freePort;
-                        this.instanceDir = Paths.get(System.getProperty("user.home"),
-                            ".davis-code", "instances", String.valueOf(freePort));
-                    } else {
-                        throw new Exception("포트 " + runtimePort + " 해제 실패. 사용 가능한 포트도 없습니다.");
-                    }
-                }
-                Thread.sleep(2000);
-            }
-
-            // 3. 프로세스 참조 초기화
-            runtimeProcess = null;
-            runtimePid = null;
-            isRunning = false;
-            status = RuntimeStatus.STOPPED;
-
-            // 5. 재시작 전 포트/인스턴스 디렉토리를 preferences에서 갱신 (사용자가 포트 변경 후 Restart 시 새 포트로 기동)
-            int newPort = DavisPreferenceUtil.getRuntimePort();
-            this.runtimePort = newPort;
-            this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(newPort));
-            logLifecycle(contextId, "Refreshed port from preferences for restart: " + newPort);
-
-            // 6. 재시작
+            // 2. 재시작: start()가 Preference에서 포트를 읽고 충돌 처리까지 수행
             start();
 
             logLifecycle(contextId, "Runtime restart completed successfully");

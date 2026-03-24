@@ -237,6 +237,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'DEGRADED': '⚠ LLM 설정 필요',
         'CONFIGURING': '설정 중...',
         'INCOMPATIBLE': '업데이트 필요',
+        'AUTH_FAILED': '인증 실패',
         'ERROR': '오류',
         'UNKNOWN': '확인 중...',
         'NOT_INSTALLED': '미설치'
@@ -4206,6 +4207,7 @@ function getRuntimeStatusLabel(status) {
         'RESTARTING': '↻ 리로드 중...',
         'DEGRADED': '⚠ LLM 설정 필요',
         'INCOMPATIBLE': '⬆ 업데이트 필요',
+        'AUTH_FAILED': '⊘ 인증 실패',
         'ERROR': '✕ 오류',
         'UNKNOWN': '? 확인 중...',
         'NOT_INSTALLED': '○ 미설치'

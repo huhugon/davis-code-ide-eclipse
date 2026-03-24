@@ -369,6 +369,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		STARTING("Starting..."),
 		STOPPING("Stopping..."),
 		RESTARTING("Reloading..."),  // 설정 리로드 중
+		AUTH_FAILED("Auth Failed"),    // 인증 실패
 		ERROR("Error"),
 		NOT_INSTALLED("Not Installed"),  // Runtime 미설치
 		UNKNOWN("Checking...");

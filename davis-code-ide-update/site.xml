@@ -3,7 +3,7 @@
    <description name="DAVIS Code Update Site" url="http://www.example.com/updatesite/">
       Update site for DAVIS Code - AI-powered coding assistant for Eclipse IDE.
    </description>
-   <feature url="features/com.skax.davis.feature_2.4.4.202603192209.jar" id="com.skax.davis.feature" version="2.4.4.202603192209">
+   <feature url="features/com.skax.davis.feature_2.5.0.202603241351.jar" id="com.skax.davis.feature" version="2.5.0.202603241351">
       <category name="davis.code"/>
    </feature>
    <category-def name="davis.code" label="DAVIS Code">

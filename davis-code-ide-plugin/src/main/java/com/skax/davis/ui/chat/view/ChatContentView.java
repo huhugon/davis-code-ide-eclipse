@@ -216,6 +216,8 @@ public class ChatContentView implements
 	private boolean workspaceSyncSentAfterAuth = false;
 	/** auth_required 자동 재인증 시도 카운터 (최대 3회, 신기능 2번) */
 	private int authRequiredRetryCount = 0;
+	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
+	private volatile boolean authFailed = false;
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
 	private boolean isHistoryLoading = false;
 
@@ -3591,6 +3593,7 @@ public class ChatContentView implements
 		if (ChatResponse.AuthState.VALID.equals(state)) {
 			// 인증 성공: auth_required 재시도 카운터 리셋
 			authRequiredRetryCount = 0;
+			authFailed = false;
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
 				return;
@@ -3648,6 +3651,9 @@ public class ChatContentView implements
 		logger.debug("🔐 Auth request result: {}", state);
 
 		if (ChatResponse.AuthState.VALID.equals(state)) {
+			// 인증 성공: 플래그 리셋
+			authRequiredRetryCount = 0;
+			authFailed = false;
 			// Only proceed once per connection; server may send auth_request VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
 				return;
@@ -3666,16 +3672,18 @@ public class ChatContentView implements
 	 * 인증 에러 코드별 분기 처리 (신기능 1번: Backend 에러 코드 분리)
 	 */
 	private void handleAuthFailureByErrorCode(String errorCode, String message) {
+		// 인증 실패 플래그 설정 → RuntimeStatusPoller가 상태를 덮어쓰지 않도록 함
+		this.authFailed = true;
+
 		if (ChatResponse.AuthErrorCode.AUTH_SERVER_UNAVAILABLE.equals(errorCode)) {
-			// Backend 연결 불가 — 재연결 버튼 제공
-			String displayMessage = message != null ? message : "관리 서버에 연결할 수 없습니다.";
+			// Backend 연결 불가 — 팝업 안내 + Runtime 설정 페이지 열기
+			String displayMessage = "관리 서버에 연결할 수 없습니다.";
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (this.browser != null && !this.browser.isDisposed()) {
-					this.browser.execute(String.format(
-						"showConnectionFailedOverlay('%s');",
-						StringEscapeUtil.escapeJavaScript(displayMessage)));
+					updateRuntimeStatusUI(RuntimeStatus.AUTH_FAILED, null, null, displayMessage);
 				}
 			}, this.browser);
+			showAuthFailureAndOpenRuntimeSettings(displayMessage);
 		} else {
 			// AUTH_INVALID_KEY, AUTH_KEY_EXPIRED, AUTH_DEVICE_LIMIT — 설정 다이얼로그 자동 열기
 			String displayMessage;
@@ -3688,6 +3696,11 @@ public class ChatContentView implements
 			} else {
 				displayMessage = message != null ? message : "인증에 실패했습니다.";
 			}
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					updateRuntimeStatusUI(RuntimeStatus.AUTH_FAILED, null, null, displayMessage);
+				}
+			}, this.browser);
 			showAuthFailureAndOpenSettings(displayMessage);
 		}
 	}
@@ -3711,6 +3724,29 @@ public class ChatContentView implements
 				prefDialog.open();
 			} catch (Exception e) {
 				logger.error("Failed to open settings dialog after auth failure", e);
+			}
+		}, this.browser);
+	}
+
+	/**
+	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용)
+	 */
+	private void showAuthFailureAndOpenRuntimeSettings(String message) {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			try {
+				MessageDialog.openError(
+					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+					"인증 실패",
+					message + "\n\n설정에서 서버 주소를 확인해주세요.");
+
+				org.eclipse.jface.preference.PreferenceDialog prefDialog =
+					new org.eclipse.jface.preference.PreferenceDialog(
+						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+						PlatformUI.getWorkbench().getPreferenceManager());
+				prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisRuntimePreferencePage");
+				prefDialog.open();
+			} catch (Exception e) {
+				logger.error("Failed to open runtime settings dialog after auth failure", e);
 			}
 		}, this.browser);
 	}
@@ -3934,6 +3970,9 @@ public class ChatContentView implements
 		private void updateStatus() {
 			if (disposed) return;
 
+			// 인증 실패 상태이면 폴러가 상태를 덮어쓰지 않음
+			if (authFailed) return;
+
 			RuntimeManager manager = RuntimeManager.getInstance();
 			RuntimeStatus newStatus = determineStatus(manager);
 
@@ -4124,7 +4163,7 @@ public class ChatContentView implements
 		if (browser == null || browser.isDisposed()) return;
 
 		// Hide thinking indicator on runtime error or when runtime is not running (VSCode parity)
-		if (status == RuntimeStatus.ERROR || status == RuntimeStatus.DEGRADED || status == RuntimeStatus.STOPPED || status == RuntimeStatus.NOT_INSTALLED) {
+		if (status == RuntimeStatus.AUTH_FAILED || status == RuntimeStatus.ERROR || status == RuntimeStatus.DEGRADED || status == RuntimeStatus.STOPPED || status == RuntimeStatus.NOT_INSTALLED) {
 			browser.execute("hideThinkingStatus();");
 		}
 
