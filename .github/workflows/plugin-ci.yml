@@ -323,7 +323,7 @@ jobs:
             echo "Skipping: dev version ($DEV_VERSION) >= next version ($NEXT)"
           fi
 
-      - name: Update MANIFEST.MF version
+      - name: Update versions
         if: steps.calc.outputs.should_bump == 'true'
         run: |
           NEXT="${{ steps.calc.outputs.next_version }}"
@@ -336,15 +336,20 @@ jobs:
           sed -i "s/version=\"[0-9.]*\.qualifier\"/version=\"${NEXT}.qualifier\"/" \
             davis-code-ide-feature/feature.xml
 
+          # pom.xml 버전 업데이트 (parent + 3 modules)
+          for POM in pom.xml davis-code-ide-plugin/pom.xml davis-code-ide-feature/pom.xml davis-code-ide-update/pom.xml; do
+            sed -i "s/<version>[0-9.]*-SNAPSHOT<\/version>/<version>${NEXT}-SNAPSHOT<\/version>/" "$POM"
+          done
+
           echo "Updated MANIFEST.MF:"
           grep "Bundle-Version" davis-code-ide-plugin/META-INF/MANIFEST.MF
-
-          echo "Updated feature.xml:"
-          grep "version=" davis-code-ide-feature/feature.xml | head -3
+          echo "Updated pom.xml:"
+          grep "<version>" pom.xml | head -1
 
       - name: Commit and push
         if: steps.calc.outputs.should_bump == 'true'
         run: |
-          git add davis-code-ide-plugin/META-INF/MANIFEST.MF davis-code-ide-feature/feature.xml
+          git add davis-code-ide-plugin/META-INF/MANIFEST.MF davis-code-ide-feature/feature.xml \
+            pom.xml davis-code-ide-plugin/pom.xml davis-code-ide-feature/pom.xml davis-code-ide-update/pom.xml
           git commit -m "chore(eclipse): bump version to ${{ steps.calc.outputs.next_version }}"
           git push origin dev
