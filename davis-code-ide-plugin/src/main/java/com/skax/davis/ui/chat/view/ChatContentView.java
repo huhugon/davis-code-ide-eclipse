@@ -192,6 +192,9 @@ public class ChatContentView implements
 	// Tool message tracking
 	private java.util.Map<String, String> toolMessageIds = new java.util.HashMap<>();
 
+	// Autocomplete manager for @ mentions and / commands
+	private com.skax.davis.ui.chat.autocomplete.AutocompleteManager autocompleteManager = null;
+
 	// Code diff tracking
 	private java.util.Map<String, String> codeDiffMessageIds = new java.util.HashMap<>();
 
@@ -1288,12 +1291,40 @@ public class ChatContentView implements
 		// Add recent req msg context menu
 		createRecentRequestMessageMenu(this.inputArea);
 
+		// Setup autocomplete manager for @ mentions and / commands
+		this.autocompleteManager = new com.skax.davis.ui.chat.autocomplete.AutocompleteManager(this.inputArea);
+		this.autocompleteManager.setOnItemSelected((item, triggerIndex) -> {
+			// When @ file is selected, auto-register it as a resource
+			if (item.getType() == com.skax.davis.ui.chat.autocomplete.AutocompleteItem.ItemType.FILE
+				|| item.getType() == com.skax.davis.ui.chat.autocomplete.AutocompleteItem.ItemType.DIRECTORY) {
+				if (item.getAbsolutePath() != null) {
+					org.eclipse.core.resources.IResource resource = com.skax.davis.util.ResourceUtil.findResourceByAbsolutePath(item.getAbsolutePath());
+					if (resource != null) {
+						addResourceToChat(resource);
+					}
+				}
+			}
+		});
+
+		// Add ModifyListener for autocomplete trigger detection
+		this.inputArea.addModifyListener(e -> {
+			if (autocompleteManager != null) {
+				autocompleteManager.handleTextModified();
+			}
+		});
+
 		// Add KeyListener to handle Enter key
 		// - Plain Enter: send message
 		// - Shift+Enter, Ctrl+Enter: allow newline for multiline input
 		this.inputArea.addKeyListener(new KeyListener() {
 			@Override
 			public void keyPressed(KeyEvent e) {
+				// Let autocomplete consume key events first (↑↓/Enter/Esc/Tab)
+				if (autocompleteManager != null && autocompleteManager.handleKeyPressed(e)) {
+					e.doit = false;
+					return;
+				}
+
 				// Check if Enter key is pressed
 				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF || e.keyCode == SWT.KEYPAD_CR) {
 					// Allow newline if any modifier key is pressed
@@ -1732,6 +1763,12 @@ public class ChatContentView implements
 	 */
 	public void dispose() {
 		logger.debug("ChatContentView dispose for session: {}", this.csid);
+
+		// Dispose autocomplete manager
+		if (this.autocompleteManager != null) {
+			this.autocompleteManager.dispose();
+			this.autocompleteManager = null;
+		}
 
 		// Stop runtime status poller
 		if (this.runtimeStatusPoller != null) {
