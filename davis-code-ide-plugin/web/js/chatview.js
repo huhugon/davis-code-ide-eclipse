@@ -1,25 +1,5 @@
 /* ChatView JavaScript Functions */
 
-// Element.closest polyfill for IE11
-if (!Element.prototype.closest) {
-    Element.prototype.closest = function(selector) {
-        var el = this;
-        while (el) {
-            if (el.matches && el.matches(selector)) {
-                return el;
-            }
-            el = el.parentElement;
-        }
-        return null;
-    };
-}
-
-// Element.matches polyfill for IE11
-if (!Element.prototype.matches) {
-    Element.prototype.matches = Element.prototype.msMatchesSelector ||
-                                 Element.prototype.webkitMatchesSelector;
-}
-
 // Console 로그를 Eclipse로 리다이렉트
 (function() {
     // 원본 console 메서드들 백업
@@ -281,6 +261,9 @@ function updateRuntimeStatus(status, action, provider, model, error) {
     var canSend = (status === 'RUNNING');
     setSendButtonEnabled(canSend);
 
+    // Update model badge
+    updateModelBadge(model);
+
     console.debug('Runtime status updated: ' + status + ', action: ' + action + ', canSend: ' + canSend);
 }
 
@@ -430,6 +413,16 @@ function hideWelcomeMessage() {
     }
 }
 
+function insertWelcomePrompt(text) {
+    if (typeof davisInsertPrompt === 'function') {
+        try {
+            davisInsertPrompt(text);
+        } catch (e) {
+            console.warn('davisInsertPrompt not available:', e);
+        }
+    }
+}
+
 function showChatInterface() {
     var welcomeDiv = document.getElementById('welcome');
     if (welcomeDiv) {
@@ -444,12 +437,66 @@ function appendMessage(messageId, role) {
     var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + messageId;
     messageDiv.className = cssClass;
+    messageDiv.setAttribute('data-role', role);
     if (role === 'assistant') {
         messageDiv.classList.add('ai-message-empty');
+        // Add skeleton loading placeholder
+        messageDiv.innerHTML = '<div class="skeleton-line" style="width:80%"></div>' +
+                              '<div class="skeleton-line" style="width:60%"></div>';
+    }
+
+    // Add action buttons for user messages
+    if (role === 'user') {
+        var actions = document.createElement('div');
+        actions.className = 'message-actions';
+        actions.innerHTML = '<button class="msg-action-btn edit-btn" onclick="editMessage(\'' + messageId + '\')" title="편집">&#9998;</button>';
+        messageDiv.appendChild(actions);
     }
 
     content.appendChild(messageDiv);
     smoothScrollToBottom();
+}
+
+function editMessage(messageId) {
+    var msgEl = document.getElementById('message-' + messageId);
+    if (!msgEl) return;
+
+    // Get the text content of the message (strip HTML)
+    var textContent = msgEl.textContent || msgEl.innerText || '';
+    // Remove the edit button text from the end
+    textContent = textContent.replace(/\u270E$/, '').trim();
+
+    // Remove this message and all subsequent messages
+    var content = document.getElementById('content');
+    var messages = content.querySelectorAll('.chat-bubble');
+    var found = false;
+    var toRemove = [];
+    for (var i = 0; i < messages.length; i++) {
+        if (messages[i].id === 'message-' + messageId) {
+            found = true;
+        }
+        if (found) {
+            toRemove.push(messages[i]);
+        }
+    }
+    for (var j = 0; j < toRemove.length; j++) {
+        toRemove[j].remove();
+    }
+
+    // Insert text into input area
+    if (typeof davisInsertPrompt === 'function') {
+        try {
+            davisInsertPrompt(textContent);
+        } catch (e) {
+            console.warn('davisInsertPrompt not available:', e);
+        }
+    }
+
+    // Show welcome if no messages left
+    var remaining = content.querySelectorAll('.chat-bubble');
+    if (remaining.length === 0) {
+        showWelcomeMessage();
+    }
 }
 
 function setMessageHtml(messageId, messageHtml) {
@@ -461,7 +508,7 @@ function setMessageHtml(messageId, messageHtml) {
         clearTimeout(messageUpdateTimers[messageId]);
     }
 
-    // 200ms 후 업데이트 (chunk가 계속 오면 계속 연기됨)
+    // 80ms 후 업데이트 (chunk가 계속 오면 계속 연기됨, 체감 속도 향상)
     messageUpdateTimers[messageId] = setTimeout(function() {
         var messageElement = document.getElementById('message-' + messageId);
         if (messageElement) {
@@ -471,7 +518,7 @@ function setMessageHtml(messageId, messageHtml) {
         }
         delete messageUpdateTimers[messageId];
         delete pendingMessageUpdates[messageId];
-    }, 200);
+    }, 80);
 }
 
 function appendMessageChunk(messageId, chunk) {
@@ -1690,6 +1737,130 @@ function hideThinkingStatus() {
         indicator.style.display = 'none';
         if (textEl) {
             textEl.textContent = '';
+        }
+    }
+}
+
+// ========== Token Usage & Model Badge Functions ==========
+
+var sessionTokens = { prompt: 0, completion: 0, total: 0 };
+
+function updateTokenUsage(promptTokens, completionTokens, totalTokens, cost) {
+    sessionTokens.prompt += (promptTokens || 0);
+    sessionTokens.completion += (completionTokens || 0);
+    sessionTokens.total += (totalTokens || 0);
+
+    var el = document.getElementById('token-usage');
+    if (!el) return;
+
+    var display = formatTokenCount(sessionTokens.total);
+    if (cost && cost > 0) {
+        display += ' · $' + cost.toFixed(4);
+    }
+    el.textContent = display;
+    el.title = 'Prompt: ' + sessionTokens.prompt.toLocaleString() +
+               ' | Completion: ' + sessionTokens.completion.toLocaleString() +
+               ' | Total: ' + sessionTokens.total.toLocaleString();
+    el.style.display = '';
+}
+
+function resetTokenUsage() {
+    sessionTokens = { prompt: 0, completion: 0, total: 0 };
+    var el = document.getElementById('token-usage');
+    if (el) el.style.display = 'none';
+}
+
+function formatTokenCount(count) {
+    if (count >= 1000000) return (count / 1000000).toFixed(1) + 'M';
+    if (count >= 1000) return (count / 1000).toFixed(1) + 'K';
+    return String(count);
+}
+
+function updateModelBadge(modelName) {
+    var el = document.getElementById('model-badge');
+    if (!el) return;
+    if (modelName && modelName.trim()) {
+        el.textContent = modelName;
+        el.style.display = '';
+    } else {
+        el.style.display = 'none';
+    }
+}
+
+// ========== Thinking Block Functions ==========
+
+function startThinkingBlock(messageId) {
+    var bubble = document.getElementById('message-' + messageId);
+    if (!bubble) return;
+
+    // Check if thinking block already exists
+    var existing = bubble.querySelector('.thinking-block');
+    if (existing) return;
+
+    var thinkingBlock = document.createElement('div');
+    thinkingBlock.className = 'thinking-block';
+    thinkingBlock.innerHTML =
+        '<div class="thinking-header" onclick="toggleThinkingBlock(this)">' +
+            '<span class="thinking-icon">&#9662;</span>' +
+            '<span class="thinking-label">Thinking...</span>' +
+            '<span class="thinking-spinner-inline"></span>' +
+        '</div>' +
+        '<div class="thinking-content expanded"></div>';
+
+    // Insert at the beginning of the bubble
+    bubble.insertBefore(thinkingBlock, bubble.firstChild);
+}
+
+function appendThinkingChunk(messageId, chunk) {
+    var bubble = document.getElementById('message-' + messageId);
+    if (!bubble) return;
+
+    var content = bubble.querySelector('.thinking-content');
+    if (!content) return;
+
+    content.textContent += chunk;
+    smoothScrollToBottom();
+}
+
+function endThinkingBlock(messageId) {
+    var bubble = document.getElementById('message-' + messageId);
+    if (!bubble) return;
+
+    var block = bubble.querySelector('.thinking-block');
+    if (!block) return;
+
+    // Remove spinner
+    var spinner = block.querySelector('.thinking-spinner-inline');
+    if (spinner) spinner.remove();
+
+    // Update label
+    var label = block.querySelector('.thinking-label');
+    if (label) label.textContent = 'Thought process';
+
+    // Collapse the thinking content
+    var content = block.querySelector('.thinking-content');
+    if (content) {
+        content.classList.remove('expanded');
+    }
+
+    // Update icon to collapsed state
+    var icon = block.querySelector('.thinking-icon');
+    if (icon) {
+        icon.textContent = '\u25B8'; // right-pointing triangle
+    }
+}
+
+function toggleThinkingBlock(headerEl) {
+    var content = headerEl.nextElementSibling;
+    var icon = headerEl.querySelector('.thinking-icon');
+    if (content) {
+        var isExpanded = content.classList.contains('expanded');
+        if (isExpanded) {
+            content.classList.remove('expanded');
+            if (icon) icon.textContent = '\u25B8'; // ▸
+        } else {
+            content.classList.add('expanded');
+            if (icon) icon.textContent = '\u25BE'; // ▾
         }
     }
 }

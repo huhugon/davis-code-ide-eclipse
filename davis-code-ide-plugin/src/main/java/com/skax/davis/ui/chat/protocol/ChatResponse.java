@@ -335,6 +335,7 @@ public class ChatResponse {
 
         // Think 상태 표시용
         public static final String THINKING_START = "thinking_start";
+        public static final String THINKING_CHUNK = "thinking_chunk";
         public static final String THINKING_END = "thinking_end";
         
         // workspace state

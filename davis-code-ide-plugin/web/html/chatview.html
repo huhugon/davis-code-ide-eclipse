@@ -2,7 +2,6 @@
 <html>
 <head>
 	<meta charset="UTF-8">
-	<meta http-equiv="X-UA-Compatible" content="IE=edge">
 	<style>
 		${css}
 	</style>
@@ -10,32 +9,40 @@
 <body>
 	<div id="header">
 		<div id="header-left">
-			<div id="title">Chat</div>
+			<div id="title"><span class="brand-icon"></span>Davis</div>
 			<div id="subtitle">새 채팅</div>
 		</div>
 		<div id="header-actions">
-			<button id="new-chat-btn" title="새 채팅">+</button>
-			<button id="history-btn" title="채팅 히스토리" style="display:none;">🕐</button>
-			<button id="settings-btn" title="설정">⚙</button>
+			<button id="new-chat-btn" title="새 채팅"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2z"/></svg></button>
+			<button id="history-btn" title="채팅 히스토리" style="display:none;"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3.5a.5.5 0 0 0-1 0V8a.5.5 0 0 0 .252.434l3.5 2a.5.5 0 0 0 .496-.868L8 7.71V3.5z"/><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16zm7-8A7 7 0 1 1 1 8a7 7 0 0 1 14 0z"/></svg></button>
+			<button id="settings-btn" title="설정"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492zM5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0z"/><path d="M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.901 3.434 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52l-.094-.319zm-2.633.283c.246-.835 1.428-.835 1.674 0l.094.319a1.873 1.873 0 0 0 2.693 1.115l.291-.16c.764-.415 1.6.42 1.184 1.185l-.159.292a1.873 1.873 0 0 0 1.116 2.692l.318.094c.835.246.835 1.428 0 1.674l-.319.094a1.873 1.873 0 0 0-1.115 2.693l.16.291c.415.764-.42 1.6-1.185 1.184l-.291-.159a1.873 1.873 0 0 0-2.693 1.116l-.094.318c-.246.835-1.428.835-1.674 0l-.094-.319a1.873 1.873 0 0 0-2.692-1.115l-.292.16c-.764.415-1.6-.42-1.184-1.185l.159-.291A1.873 1.873 0 0 0 1.945 8.93l-.319-.094c-.835-.246-.835-1.428 0-1.674l.319-.094A1.873 1.873 0 0 0 3.06 4.377l-.16-.292c-.415-.764.42-1.6 1.185-1.184l.292.159a1.873 1.873 0 0 0 2.692-1.115l.094-.319z"/></svg></button>
 		</div>
 	</div>
 
-	<div id="content">
+	<div id="content" role="log" aria-live="polite" aria-label="채팅 메시지">
 		<div id="welcome" class="status-message">
+			<div class="welcome-logo"></div>
 			<h2>안녕하세요!</h2>
-			<p>코딩 작업을 도와드릴 준비가 되었습니다. 어떤 작업을 도와드릴까요?</p>
-			<ul>
-				<li>🆕 새로운 프로젝트 시작</li>
-				<li>🔧 기존 코드 수정이나 개선</li>
-				<li>🐛 버그 수정</li>
-				<li>🧑‍💻 특정 기능 구현</li>
-				<li>💡 코드 리뷰나 최적화</li>
-			</ul>
-			<p>무엇을 도와드릴지 말씀해 주세요!</p>
-			<div style="margin-top: 20px; padding: 10px; background: rgba(251, 191, 36, 0.1); border-left: 3px solid #fbbf24; border-radius: 4px;">
-				<p style="margin: 0; color: #fbbf24; font-weight: bold;">💡 Tip</p>
-				<p style="margin: 5px 0 0 0;">파일이나 폴더를 입력창에 <strong>드래그 앤 드롭</strong>하여 리소스를 추가할 수 있습니다.</p>
+			<p class="welcome-subtitle">코딩 작업을 도와드릴 준비가 되었습니다.</p>
+			<div class="welcome-cards">
+				<button class="welcome-card" onclick="insertWelcomePrompt('새로운 프로젝트를 시작하고 싶어요')">
+					<span class="welcome-card-icon">+</span>
+					<span class="welcome-card-text">새 프로젝트 시작</span>
+				</button>
+				<button class="welcome-card" onclick="insertWelcomePrompt('코드를 리뷰하고 개선해주세요')">
+					<span class="welcome-card-icon">&lt;/&gt;</span>
+					<span class="welcome-card-text">코드 리뷰</span>
+				</button>
+				<button class="welcome-card" onclick="insertWelcomePrompt('버그를 찾아서 수정해주세요')">
+					<span class="welcome-card-icon">!</span>
+					<span class="welcome-card-text">버그 수정</span>
+				</button>
+				<button class="welcome-card" onclick="insertWelcomePrompt('기능을 구현해주세요')">
+					<span class="welcome-card-icon">&#9670;</span>
+					<span class="welcome-card-text">기능 구현</span>
+				</button>
 			</div>
+			<p class="welcome-tip">파일이나 폴더를 입력창에 <strong>드래그 앤 드롭</strong>하여 리소스를 추가할 수 있습니다.</p>
 		</div>
 	</div>
 
@@ -44,13 +51,15 @@
 			<span id="runtime-status" class="unknown">● 확인 중...</span>
 			<span id="thinking-status-indicator" class="thinking-status-indicator" style="display: none;"><span class="thinking-spinner-small"></span><span class="thinking-status-text"></span></span>
 			<span id="runtime-status-info"></span>
+			<span id="token-usage" class="token-usage" style="display: none;"></span>
 			<button id="runtime-action-btn" style="display: none;"></button>
 		</div>
 		<div id="button-group">
+			<span id="model-badge" class="model-badge" style="display: none;"></span>
 			<span id="selected-resource" class="selected-resource"></span>
-			<button id="file-btn" title="컨텍스트 리소스">📁</button>
-			<button id="cancel-btn" title="스트림 취소" style="display: none;">취소</button>
-			<button id="send-btn" title="메시지 전송" disabled>전송</button>
+			<button id="file-btn" title="컨텍스트 리소스"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M.54 3.87.5 3a2 2 0 0 1 2-2h3.672a2 2 0 0 1 1.414.586l.828.828A2 2 0 0 0 9.828 3H13.5a2 2 0 0 1 2 2v.217a.5.5 0 0 1 0 .569V13a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2V4.687a.5.5 0 0 1 .04-.816zM2.5 2a1 1 0 0 0-1 1v.602l6.018 2.005a1 1 0 0 0 .964-.182l.858-.858A1 1 0 0 0 9.828 4H2.5zm11 3H9.828a2 2 0 0 1-1.414-.586l-.828-.828A2 2 0 0 0 6.172 3H2.5a1 1 0 0 0-.146.011l5.976 1.992a2 2 0 0 0 1.929-.364l.856-.857zM1.5 5.809V13a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V5.5H9.828a3 3 0 0 1-2.121-.879l-.857-.857A1 1 0 0 0 6.172 4H1.5z"/></svg></button>
+			<button id="cancel-btn" title="스트림 취소 (Esc)" aria-label="스트림 취소" style="display: none;">취소</button>
+			<button id="send-btn" title="메시지 전송 (Enter)" aria-label="메시지 전송" disabled>전송</button>
 		</div>
 	</div>
 
@@ -100,14 +109,14 @@
 		</div>
 	</div>
 
-	<!-- 정보 팝업 (IE11 호환: 인라인 스타일) -->
-	<div id="versionOverlay" class="version-overlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1000;">
-		<div class="version-popup" style="position: absolute; top: 50px; right: 10px; background: #2d3748; border: 1px solid #4a5568; border-radius: 8px; width: 340px; max-height: 500px; overflow: hidden;">
+	<!-- 정보 팝업 -->
+	<div id="versionOverlay" class="version-overlay">
+		<div class="version-popup">
 			<div class="popup-header">
 				<h3 class="popup-title">정보</h3>
 				<button class="close-btn" onclick="closeVersionPopup()">&times;</button>
 			</div>
-			<div class="version-content" id="versionContent" style="padding: 12px; overflow-y: auto; max-height: 440px;">
+			<div class="version-content" id="versionContent">
 				<div class="version-loading">
 					<span class="loading-spinner"></span>
 					<span>정보 로딩 중...</span>
@@ -117,12 +126,11 @@
 	</div>
 
 	<!-- 업데이트 알림 배너 -->
-	<!-- 업데이트 알림 배너 (IE11 호환: 인라인 스타일) -->
-	<div id="updateBanner" class="update-banner" style="display: none; position: fixed; top: 44px; left: 0; right: 0; background: rgba(251, 191, 36, 0.15); border-bottom: 1px solid rgba(251, 191, 36, 0.3); z-index: 999;">
-		<div class="update-banner-content" style="display: block; padding: 8px 16px;">
-			<span class="update-icon" style="margin-right: 8px;">🆕</span>
-			<span class="update-text" style="color: #fbbf24; font-size: 12px;">새 버전이 있습니다!</span>
-			<button class="update-dismiss-btn" onclick="dismissUpdateBanner()" style="margin-left: 10px; background: transparent; border: none; color: #fbbf24; cursor: pointer; font-size: 16px;">&times;</button>
+	<div id="updateBanner" class="update-banner">
+		<div class="update-banner-content">
+			<span class="update-icon">🆕</span>
+			<span class="update-text">새 버전이 있습니다!</span>
+			<button class="update-dismiss-btn" onclick="dismissUpdateBanner()">&times;</button>
 		</div>
 	</div>
 

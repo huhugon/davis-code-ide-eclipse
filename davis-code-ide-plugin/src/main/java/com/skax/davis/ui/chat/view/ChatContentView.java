@@ -55,6 +55,7 @@ import org.eclipse.swt.events.MenuListener;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.graphics.Font;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.layout.GridData;
@@ -1269,6 +1270,17 @@ public class ChatContentView implements
 		this.inputArea = new Text(inputContainer, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL);
 		this.inputArea.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
 		this.inputArea.setEnabled(false);  // health=healthy(RUNNING) 전까지 입력 비활성
+		this.inputArea.setMessage("메시지를 입력하세요...");
+
+		// Style input area to match theme
+		if (DavisPreferenceUtil.isDarkTheme()) {
+			this.inputArea.setBackground(new Color(Display.getDefault(), 34, 39, 46));  // #22272e
+			this.inputArea.setForeground(new Color(Display.getDefault(), 240, 240, 240));  // #f0f0f0
+		} else {
+			this.inputArea.setBackground(new Color(Display.getDefault(), 240, 242, 245));  // #f0f2f5
+			this.inputArea.setForeground(new Color(Display.getDefault(), 36, 41, 47));  // #24292f
+		}
+		this.inputArea.setFont(new Font(Display.getDefault(), "Consolas", 12, SWT.NORMAL));
 
 		// Setup drag and drop support for input area
 		setupInputDropTarget(this.inputArea);
@@ -1299,6 +1311,25 @@ public class ChatContentView implements
 						inputArea.setText("");
 						handleSendMessage(text);
 					}
+				}
+
+				// Ctrl+L: Clear chat
+				if (e.keyCode == 'l' && (e.stateMask & SWT.CTRL) != 0) {
+					e.doit = false;
+					SwtUtils.invokeOnDisplayThread(() -> {
+						if (browser != null && !browser.isDisposed()) {
+							browser.execute("davisClearChatKeepSession();");
+						}
+					}, browser);
+				}
+
+				// Escape: Cancel stream
+				if (e.keyCode == SWT.ESC) {
+					SwtUtils.invokeOnDisplayThread(() -> {
+						if (browser != null && !browser.isDisposed()) {
+							browser.execute("davisCancelStream();");
+						}
+					}, browser);
 				}
 			}
 
@@ -2009,16 +2040,38 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.THINKING_START:
-				// Start thinking mode
+				// Start thinking mode - show status indicator and create inline thinking block
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("showThinkingStatus();");
+					String currentReqId = this.stateManager.getCurrentReqId();
+					if (currentReqId != null) {
+						this.browser.execute("startThinkingBlock('" + currentReqId + "_ai');");
+					}
 				}, this.browser);
 				break;
 
+			case ChatResponse.Type.THINKING_CHUNK:
+				// Append thinking content to inline block
+				String thinkingContent = chatResponse.getMessage();
+				if (thinkingContent != null && !thinkingContent.isEmpty()) {
+					String escapedThinking = StringEscapeUtil.escapeJavaScript(thinkingContent);
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String currentReqId = this.stateManager.getCurrentReqId();
+						if (currentReqId != null) {
+							this.browser.execute("appendThinkingChunk('" + currentReqId + "_ai', '" + escapedThinking + "');");
+						}
+					}, this.browser);
+				}
+				break;
+
 			case ChatResponse.Type.THINKING_END:
-				// End thinking mode
+				// End thinking mode - collapse thinking block
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
+					String currentReqId = this.stateManager.getCurrentReqId();
+					if (currentReqId != null) {
+						this.browser.execute("endThinkingBlock('" + currentReqId + "_ai');");
+					}
 				}, this.browser);
 				break;
 
@@ -2080,6 +2133,24 @@ public class ChatContentView implements
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
+
+				// Update token usage if data available
+				if (chatResponse.getData() != null) {
+					Map<String, Object> data = chatResponse.getData();
+					Object promptTokens = data.get("prompt_tokens");
+					Object completionTokens = data.get("completion_tokens");
+					Object totalTokens = data.get("total_tokens");
+					Object cost = data.get("cost");
+					if (totalTokens != null) {
+						SwtUtils.invokeOnDisplayThread(() -> {
+							this.browser.execute("updateTokenUsage(" +
+								(promptTokens != null ? promptTokens : 0) + "," +
+								(completionTokens != null ? completionTokens : 0) + "," +
+								totalTokens + "," +
+								(cost != null ? cost : 0) + ");");
+						}, this.browser);
+					}
+				}
 
 				// Cancel timer, clear streamId and hide cancel button
 				cancelButtonTimerCancel();

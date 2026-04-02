@@ -1,4 +1,36 @@
 /* ChatView Custom Styles */
+
+/* Design Tokens */
+:root {
+    /* Surface hierarchy */
+    --surface-0: #1e1e1e;
+    --surface-1: #22272e;
+    --surface-2: #2d333b;
+    --surface-3: #3d444d;
+
+    /* Borders */
+    --border-subtle: rgba(255, 255, 255, 0.06);
+    --border-default: rgba(255, 255, 255, 0.1);
+    --border-strong: #444c56;
+
+    /* Text */
+    --text-primary: #f0f0f0;
+    --text-secondary: #8b949e;
+    --text-tertiary: #6e7681;
+    --text-inverse: #1e1e1e;
+    --text-heading: #58a6ff;
+
+    /* Accent */
+    --accent-blue: #58a6ff;
+    --accent-green: #3fb950;
+    --accent-yellow: #fbbf24;
+    --accent-red: #f85149;
+    --accent-purple: #a78bfa;
+
+    /* Code */
+    --code-bg: #161b22;
+}
+
 * {
     box-sizing: border-box;
     margin: 0;
@@ -12,23 +44,20 @@ html, body {
 }
 
 body {
-    background-color: #1e1e1e;
-    color: #f0f0f0;
+    background-color: var(--surface-0, #1e1e1e);
+    color: var(--text-primary, #f0f0f0);
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-size: 13px;
-    line-height: 1.4;
+    line-height: 1.5;
     display: flex;
     flex-direction: column;
-    /* GPU acceleration for smoother rendering and to prevent artifacts on resize */
-    transform: translateZ(0);
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
+    /* Removed GPU acceleration hacks - unnecessary in modern Chromium-based SWT Browser */
 }
 
 #header {
-    background-color: #1e1e1e;
+    background-color: var(--surface-0, #1e1e1e);
     padding: 10px 16px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    border-bottom: 1px solid var(--border-default, rgba(255, 255, 255, 0.1));
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -42,13 +71,26 @@ body {
 }
 
 #title {
-    font-weight: bold;
+    font-weight: 700;
     font-size: 14px;
     color: #ffffff;
+    letter-spacing: -0.2px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.brand-icon {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    background: linear-gradient(135deg, #58a6ff 0%, #a78bfa 100%);
+    border-radius: 4px;
+    flex-shrink: 0;
 }
 
 #subtitle {
-    color: #8b949e;
+    color: var(--text-secondary, #8b949e);
     font-size: 12px;
     margin-left: 10px;
     overflow: hidden;
@@ -63,8 +105,8 @@ body {
 }
 
 #header-actions button {
-    background-color: #2d333b;
-    border: 1px solid #444c56;
+    background-color: var(--surface-2, #2d333b);
+    border: 1px solid var(--border-strong, #444c56);
     border-radius: 6px;
     color: #adbac7;
     cursor: pointer;
@@ -106,6 +148,90 @@ body {
     margin: 0 auto;
     text-align: center;
 }
+
+/* Welcome Screen */
+.welcome-logo {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto 16px;
+    background: linear-gradient(135deg, #58a6ff 0%, #a78bfa 100%);
+    border-radius: 12px;
+}
+
+.welcome-subtitle {
+    color: #8b949e;
+    margin-bottom: 24px;
+}
+
+.welcome-cards {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 20px auto;
+    max-width: 400px;
+}
+
+.welcome-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    background: #22272e;
+    border: 1px solid #3d444d;
+    border-radius: 8px;
+    color: #adbac7;
+    cursor: pointer;
+    font-size: 12.5px;
+    text-align: left;
+    transition: all 0.15s ease;
+}
+
+.welcome-card:hover {
+    background: #2d333b;
+    border-color: #58a6ff;
+    color: #f0f0f0;
+}
+
+.welcome-card:hover .welcome-card-icon {
+    background: rgba(88, 166, 255, 0.2);
+    color: #79c0ff;
+}
+
+.welcome-card-icon {
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(88, 166, 255, 0.1);
+    border-radius: 6px;
+    color: #58a6ff;
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.welcome-tip {
+    margin-top: 20px;
+    padding: 10px 14px;
+    background: rgba(88, 166, 255, 0.06);
+    border-left: 3px solid #58a6ff;
+    border-radius: 4px;
+    color: #8b949e;
+    font-size: 12px;
+    text-align: left;
+}
+
+/* Welcome card staggered animation */
+@keyframes staggerFade {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.welcome-card:nth-child(1) { animation: staggerFade 0.2s 0.05s both; }
+.welcome-card:nth-child(2) { animation: staggerFade 0.2s 0.10s both; }
+.welcome-card:nth-child(3) { animation: staggerFade 0.2s 0.15s both; }
+.welcome-card:nth-child(4) { animation: staggerFade 0.2s 0.20s both; }
 
 .temporary-status {
     position: sticky;
@@ -269,25 +395,28 @@ body {
 .chat-bubble {
     display: block;
     width: 100%;
-    padding: 10px 14px;
-    margin: 6px 0;
-    border-radius: 8px;
+    padding: 12px 16px;
+    margin: 8px 0;
+    border-radius: 10px;
     word-wrap: break-word;
     overflow-wrap: break-word;
     max-width: 100%;
+    animation: bubbleIn 0.15s ease-out;
 }
 
 .chat-bubble.me {
-    background-color: #2d333b;
-    margin-left: 5%;
-    max-width: 95%;
+    background-color: var(--surface-2, #2d333b);
+    margin-left: 8%;
+    max-width: 92%;
+    border-radius: 10px 10px 2px 10px;
 }
 
 .chat-bubble.you {
-    background-color: #1e1e1e;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    margin-right: 5%;
-    max-width: 95%;
+    background-color: transparent;
+    border: none;
+    margin-right: 0;
+    max-width: 100%;
+    padding: 12px 4px;
 }
 
 .chat-bubble.you.ai-message-empty {
@@ -313,19 +442,14 @@ body {
 
 .codeBlockButtons {
     position: absolute;
-    top: 12px;
-    right: 24px;
+    top: 1px;
+    right: 1px;
     display: flex;
     gap: 6px;
-    background-color: rgba(45, 51, 59, 0.9);
-    padding: 4px;
-    border-radius: 6px;
-    backdrop-filter: blur(4px);
-    opacity: 0;
-    transition: opacity 0.2s ease;
-}
-
-.codeBlockButtons:hover {
+    background-color: rgba(22, 27, 34, 0.85);
+    padding: 3px 4px;
+    border-radius: 0 5px 0 6px;
+    backdrop-filter: blur(8px);
     opacity: 1;
 }
 
@@ -335,13 +459,15 @@ body {
     border-radius: 4px;
     color: #adbac7;
     cursor: pointer;
-    font-size: 11px;
-    padding: 4px 8px;
+    font-size: 10.5px;
+    padding: 3px 7px;
     font-weight: 500;
-    transition: all 0.2s ease;
+    opacity: 0.6;
+    transition: all 0.15s ease;
 }
 
 .codeBlockButtons button:hover {
+    opacity: 1;
     background-color: #586069;
     border-color: #6a737d;
     color: #ffffff;
@@ -364,8 +490,8 @@ body {
 }
 
 pre {
-    background-color: #161b22;
-    border: 1px solid #444c56;
+    background-color: var(--code-bg, #161b22);
+    border: 1px solid var(--border-strong, #444c56);
     border-radius: 5px;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
     font-size: 12px;
@@ -381,8 +507,8 @@ code {
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
     background-color: rgba(110, 118, 129, 0.4);
     border-radius: 3px;
-    font-size: 12px;
-    padding: 0.1em 0.3em;
+    font-size: 0.9em;
+    padding: 0.15em 0.4em;
 }
 
 /* Code blocks inside pre elements should preserve whitespace */
@@ -394,13 +520,15 @@ pre code {
 }
 
 #status-area {
-    background-color: #2d333b;
-    padding: 8px 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-    font-size: 12px;
+    background-color: var(--surface-1, #22272e);
+    padding: 6px 12px;
+    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    font-size: 11.5px;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+    min-height: 36px;
 }
 
 /* Runtime Status Container */
@@ -408,6 +536,9 @@ pre code {
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
 }
 
 #runtime-status {
@@ -447,7 +578,8 @@ pre code {
     color: #8b949e;
     background: rgba(128, 128, 128, 0.15);
     border-radius: 10px;
-    max-width: 140px;
+    max-width: 120px;
+    flex-shrink: 1;
     overflow: hidden;
 }
 
@@ -546,8 +678,9 @@ pre code {
 
 #button-group {
     display: flex;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
+    flex-shrink: 0;
 }
 
 #file-btn {
@@ -710,17 +843,16 @@ pre code {
 
 /* Markdown content styling */
 h1, h2, h3 {
-    color: #58a6ff;
-    margin: 16px 0 8px 0;
+    color: var(--text-heading, #58a6ff);
 }
 
-h1 { font-size: 18px; }
-h2 { font-size: 16px; }
-h3 { font-size: 14px; }
+h1 { font-size: 20px; font-weight: 700; margin: 20px 0 10px 0; }
+h2 { font-size: 17px; font-weight: 600; margin: 18px 0 8px 0; }
+h3 { font-size: 14px; font-weight: 600; margin: 14px 0 6px 0; }
 
 p {
-    margin: 8px 0;
-    line-height: 1.6;
+    margin: 6px 0;
+    line-height: 1.65;
 }
 
 ul, ol {
@@ -739,6 +871,21 @@ a {
 
 a:hover {
     text-decoration: underline;
+}
+
+/* Accessibility: Focus visible */
+button:focus-visible,
+a:focus-visible {
+    outline: 2px solid var(--accent-blue, #58a6ff);
+    outline-offset: 2px;
+}
+
+/* Accessibility: Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
 }
 
 strong {
@@ -1025,6 +1172,129 @@ table tbody tr:hover {
     font-size: 14px;
 }
 
+/* Message Action Buttons (edit/regenerate) */
+.message-actions {
+    display: flex;
+    gap: 4px;
+    justify-content: flex-end;
+    margin-top: 6px;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+.chat-bubble:hover .message-actions {
+    opacity: 1;
+}
+
+.msg-action-btn {
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: #6e7681;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 6px;
+    transition: all 0.15s ease;
+}
+
+.msg-action-btn:hover {
+    background: rgba(110, 118, 129, 0.15);
+    border-color: rgba(110, 118, 129, 0.3);
+    color: #adbac7;
+}
+
+/* Token Usage Display */
+.token-usage {
+    font-size: 10px;
+    color: #6e7681;
+    padding: 2px 6px;
+    background: rgba(110, 118, 129, 0.1);
+    border-radius: 4px;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    white-space: nowrap;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Model Badge */
+.model-badge {
+    font-size: 10px;
+    color: #a78bfa;
+    padding: 2px 8px;
+    background: rgba(167, 139, 250, 0.1);
+    border: 1px solid rgba(167, 139, 250, 0.2);
+    border-radius: 10px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: default;
+}
+
+/* Thinking Block Styles */
+.thinking-block {
+    margin: 0 0 12px 0;
+    border: 1px solid rgba(167, 139, 250, 0.2);
+    border-radius: 8px;
+    overflow: hidden;
+    background: rgba(167, 139, 250, 0.05);
+}
+
+.thinking-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    cursor: pointer;
+    font-size: 12px;
+    color: #a78bfa;
+    user-select: none;
+    transition: background-color 0.15s ease;
+}
+
+.thinking-header:hover {
+    background: rgba(167, 139, 250, 0.08);
+}
+
+.thinking-icon {
+    font-size: 10px;
+    min-width: 10px;
+    transition: transform 0.2s ease;
+}
+
+.thinking-label {
+    font-weight: 500;
+    font-size: 12px;
+}
+
+.thinking-spinner-inline {
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid rgba(167, 139, 250, 0.3);
+    border-top-color: #a78bfa;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin-left: 4px;
+}
+
+.thinking-content {
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.3s ease, padding 0.3s ease;
+    padding: 0 12px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #8b949e;
+    font-style: italic;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.thinking-content.expanded {
+    max-height: 500px;
+    padding: 0 12px 10px;
+    overflow-y: auto;
+}
+
 /* Animation keyframes */
 @keyframes fadeIn {
     from {
@@ -1088,10 +1358,10 @@ table tbody tr:hover {
     position: absolute;
     bottom: 70px;
     right: 20px;
-    background: #2d3748;
-    border: 1px solid #4a5568;
-    border-radius: 12px;
-    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    background: var(--surface-1, #22272e);
+    border: 1px solid var(--border-strong, #444c56);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04);
     width: 420px;
     max-height: calc(100vh - 150px);
     display: flex;
@@ -1129,6 +1399,21 @@ table tbody tr:hover {
     to {
         transform: rotate(360deg);
     }
+}
+
+/* Skeleton Loading */
+@keyframes shimmer {
+    0% { background-position: -200px 0; }
+    100% { background-position: 200px 0; }
+}
+
+.skeleton-line {
+    height: 12px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, var(--surface-2, #2d333b) 25%, var(--surface-3, #3d444d) 50%, var(--surface-2, #2d333b) 75%);
+    background-size: 400px 100%;
+    animation: shimmer 1.5s infinite linear;
+    margin: 8px 0;
 }
 
 .temporary-status .status-message {
@@ -1368,10 +1653,10 @@ table tbody tr:hover {
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    background: #1e1e1e;
-    border: 1px solid #484f58;
-    border-radius: 8px;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+    background: var(--surface-1, #22272e);
+    border: 1px solid var(--border-strong, #444c56);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04);
     width: 500px;
     max-height: 400px;
     color: #f0f0f0;
@@ -1965,10 +2250,10 @@ table tbody tr:hover {
     position: absolute;
     top: 70px;
     right: 20px;
-    background: #2d3748;
-    border: 1px solid #4a5568;
-    border-radius: 12px;
-    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    background: var(--surface-1, #22272e);
+    border: 1px solid var(--border-strong, #444c56);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04);
     width: 420px;
     max-height: 600px;
     display: flex;
@@ -2130,10 +2415,10 @@ table tbody tr:hover {
     position: absolute;
     top: 70px;
     right: 20px;
-    background: #2d3748;
-    border: 1px solid #4a5568;
-    border-radius: 12px;
-    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
+    background: var(--surface-1, #22272e);
+    border: 1px solid var(--border-strong, #444c56);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04);
     width: 360px;
     max-height: calc(100vh - 100px);
     display: flex;

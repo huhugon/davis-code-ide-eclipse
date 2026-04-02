@@ -193,9 +193,9 @@ public class MessageFactory {
                 }
             }
 
-            // Thinking 모드 중이면 null 반환 (중간 chunk 필터링)
+            // Thinking 모드 중이면 THINKING_CHUNK로 반환 (UI에서 thinking 블록에 표시)
             if (isThinkingMode.get()) {
-                return null;
+                return new ChatResponse(ChatResponse.Type.THINKING_CHUNK, textMessage);
             }
 
             // 구문 내에 <think>...</think>, <thinking>...</thinking>이 포함되어 있으면 제거 처리

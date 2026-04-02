@@ -50,6 +50,9 @@ public class BrowserFunctionRegistry {
 		// Chat history functions
 		new GetChatHistoryFunction(browser, "getChatHistory", view);
 
+		// Welcome screen functions
+		new InsertPromptFunction(browser, "davisInsertPrompt", view);
+
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
 		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");
