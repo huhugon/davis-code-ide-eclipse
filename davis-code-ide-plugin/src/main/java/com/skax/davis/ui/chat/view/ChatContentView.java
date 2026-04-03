@@ -1272,7 +1272,8 @@ public class ChatContentView implements
 		// Create input text area
 		this.inputArea = new Text(inputContainer, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL);
 		this.inputArea.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
-		this.inputArea.setEnabled(false);  // health=healthy(RUNNING) 전까지 입력 비활성
+		// TODO: 테스트용 - 런타임 없이도 입력 활성화 (배포 시 false로 복원)
+		this.inputArea.setEnabled(true);
 		this.inputArea.setMessage("메시지를 입력하세요...");
 
 		// Style input area to match theme
@@ -2903,8 +2904,8 @@ public class ChatContentView implements
 				}
 			}, this.browser);
 
-			// 입력 비활성화 + 세션 리셋
-			if (!isProcessingMessage) {
+			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
+			if (false && !isProcessingMessage) {
 				setInputEnabled(false);
 				if (DavisPreferenceUtil.isUseServerSession()) {
 					this.isChatSessionReady = false;

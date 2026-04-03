@@ -142,6 +142,7 @@ public class AutocompleteManager {
 			}
 
 			if (!inputArea.isDisposed()) {
+				popup.setTrigger(activeTrigger);
 				popup.show(results);
 			}
 		};

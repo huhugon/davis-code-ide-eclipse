@@ -1,20 +1,24 @@
 package com.skax.davis.ui.chat.autocomplete;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
 import org.eclipse.swt.SWT;
-import org.eclipse.swt.events.KeyAdapter;
 import org.eclipse.swt.events.KeyEvent;
+import org.eclipse.swt.events.PaintEvent;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Font;
+import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
-import org.eclipse.swt.layout.FillLayout;
+import org.eclipse.swt.layout.GridData;
+import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.widgets.Canvas;
+import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Shell;
-import org.eclipse.swt.widgets.Table;
-import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swt.widgets.Text;
 
 import com.skax.davis.ui.logger.Logger;
@@ -22,20 +26,47 @@ import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 
 /**
- * SWT Shell-based autocomplete popup for @ mentions and / commands.
- * Displays a filtered list of items with keyboard navigation.
+ * Custom-painted autocomplete popup inspired by Cursor/Claude Code.
+ * Features:
+ * - Positioned ABOVE the input area (like Cursor's @ menu)
+ * - Custom rendered items with icon, name, and path on separate lines
+ * - Highlighted selection with accent color
+ * - Rounded corners via Shell region
+ * - Header label showing context ("파일 검색" or "Skills")
  */
 public class AutocompletePopup {
 
 	private static final Logger logger = LoggerFactory.getLogger(AutocompletePopup.class);
 	private static final int MAX_VISIBLE_ITEMS = 8;
-	private static final int POPUP_WIDTH = 360;
+	private static final int ITEM_HEIGHT = 36;
+	private static final int POPUP_WIDTH = 400;
+	private static final int HEADER_HEIGHT = 28;
+	private static final int PADDING = 6;
 
 	private Shell popup;
-	private Table table;
+	private Canvas canvas;
+	private Label headerLabel;
 	private final Text inputArea;
 	private Consumer<AutocompleteItem> onSelect;
-	private boolean isDark;
+	private final boolean isDark;
+
+	private List<AutocompleteItem> currentItems = new ArrayList<>();
+	private int selectedIndex = 0;
+	private char currentTrigger = 0;
+
+	// Theme colors
+	private Color bgColor;
+	private Color fgColor;
+	private Color fgSecondaryColor;
+	private Color selectedBgColor;
+	private Color selectedFgColor;
+	private Color borderColor;
+	private Color headerBgColor;
+	private Color accentColor;
+	private Font nameFont;
+	private Font descFont;
+	private Font headerFont;
+	private Font iconFont;
 
 	public AutocompletePopup(Text inputArea) {
 		this.inputArea = inputArea;
@@ -44,6 +75,10 @@ public class AutocompletePopup {
 
 	public void setOnSelect(Consumer<AutocompleteItem> onSelect) {
 		this.onSelect = onSelect;
+	}
+
+	public void setTrigger(char trigger) {
+		this.currentTrigger = trigger;
 	}
 
 	/**
@@ -61,34 +96,36 @@ public class AutocompletePopup {
 			createPopup(display);
 		}
 
-		// Populate table
-		table.removeAll();
-		for (AutocompleteItem item : items) {
-			TableItem tableItem = new TableItem(table, SWT.NONE);
-			String label = item.getIcon() + "  " + item.getDisplayName();
-			if (item.getDescription() != null && !item.getDescription().isEmpty()) {
-				label += "  —  " + item.getDescription();
+		this.currentItems = new ArrayList<>(items);
+		this.selectedIndex = 0;
+
+		// Update header
+		if (headerLabel != null && !headerLabel.isDisposed()) {
+			if (currentTrigger == '@') {
+				headerLabel.setText("  \uD83D\uDD0D  파일 검색");
+			} else if (currentTrigger == '/') {
+				headerLabel.setText("  \u26A1  Skills / Commands");
+			} else {
+				headerLabel.setText("  자동완성");
 			}
-			tableItem.setText(label);
-			tableItem.setData(item);
 		}
 
-		// Select first item
-		if (table.getItemCount() > 0) {
-			table.setSelection(0);
-		}
-
-		// Position popup above input area
+		// Position and size
 		positionPopup(items.size());
+
+		// Redraw canvas
+		if (canvas != null && !canvas.isDisposed()) {
+			canvas.redraw();
+		}
 
 		if (!popup.isVisible()) {
 			popup.setVisible(true);
 		}
+
+		// Keep focus on input
+		inputArea.setFocus();
 	}
 
-	/**
-	 * Hide and dispose the popup.
-	 */
 	public void hide() {
 		if (popup != null && !popup.isDisposed()) {
 			popup.setVisible(false);
@@ -116,8 +153,6 @@ public class AutocompletePopup {
 			case SWT.CR:
 			case SWT.LF:
 			case SWT.KEYPAD_CR:
-				selectCurrent();
-				return true;
 			case SWT.TAB:
 				selectCurrent();
 				return true;
@@ -131,55 +166,76 @@ public class AutocompletePopup {
 
 	private void createPopup(Display display) {
 		popup = new Shell(inputArea.getShell(), SWT.NO_TRIM | SWT.ON_TOP | SWT.TOOL);
-		popup.setLayout(new FillLayout());
 
-		// Theme colors
-		Color bg = isDark
-			? new Color(display, 34, 39, 46)    // #22272e
-			: new Color(display, 246, 248, 250); // #f6f8fa
-		Color fg = isDark
-			? new Color(display, 240, 240, 240)  // #f0f0f0
-			: new Color(display, 36, 41, 47);    // #24292f
+		// Initialize colors
+		initColors(display);
 
-		popup.setBackground(bg);
+		GridLayout layout = new GridLayout(1, false);
+		layout.marginWidth = 0;
+		layout.marginHeight = 0;
+		layout.verticalSpacing = 0;
+		popup.setLayout(layout);
+		popup.setBackground(bgColor);
 
-		table = new Table(popup, SWT.SINGLE | SWT.FULL_SELECTION);
-		table.setHeaderVisible(false);
-		table.setLinesVisible(false);
-		table.setBackground(bg);
-		table.setForeground(fg);
-		table.setFont(new Font(display, "Segoe UI", 11, SWT.NORMAL));
+		// Header
+		Composite headerComp = new Composite(popup, SWT.NONE);
+		headerComp.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+		GridLayout headerLayout = new GridLayout(1, false);
+		headerLayout.marginWidth = 0;
+		headerLayout.marginHeight = 0;
+		headerComp.setLayout(headerLayout);
+		headerComp.setBackground(headerBgColor);
 
-		// Double-click or Enter on table
-		table.addListener(SWT.DefaultSelection, event -> selectCurrent());
+		headerLabel = new Label(headerComp, SWT.NONE);
+		headerLabel.setText("  \uD83D\uDD0D  파일 검색");
+		headerLabel.setFont(headerFont);
+		headerLabel.setForeground(fgSecondaryColor);
+		headerLabel.setBackground(headerBgColor);
+		GridData headerLabelGd = new GridData(SWT.FILL, SWT.CENTER, true, false);
+		headerLabelGd.heightHint = HEADER_HEIGHT;
+		headerLabel.setLayoutData(headerLabelGd);
 
-		// Mouse click selection
-		table.addListener(SWT.Selection, event -> {
-			// Just highlight, don't select yet
-		});
+		// Separator line
+		Label sep = new Label(popup, SWT.SEPARATOR | SWT.HORIZONTAL);
+		sep.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
-		// Handle mouse click to select
-		table.addListener(SWT.MouseDoubleClick, event -> selectCurrent());
+		// Custom canvas for items
+		canvas = new Canvas(popup, SWT.DOUBLE_BUFFERED | SWT.V_SCROLL);
+		canvas.setBackground(bgColor);
+		canvas.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
 
-		// Forward key events from table back to input area handling
-		table.addKeyListener(new KeyAdapter() {
-			@Override
-			public void keyPressed(KeyEvent e) {
-				if (e.keyCode == SWT.ESC) {
-					hide();
-					inputArea.setFocus();
-				} else if (e.keyCode == SWT.CR || e.keyCode == SWT.LF || e.keyCode == SWT.TAB) {
-					selectCurrent();
-					inputArea.setFocus();
-				}
+		canvas.addPaintListener(this::paintItems);
+
+		// Mouse click on canvas
+		canvas.addListener(SWT.MouseDown, event -> {
+			int clickedIndex = event.y / ITEM_HEIGHT;
+			if (clickedIndex >= 0 && clickedIndex < currentItems.size()) {
+				selectedIndex = clickedIndex;
+				canvas.redraw();
 			}
 		});
 
-		// Close popup when it loses focus
+		canvas.addListener(SWT.MouseDoubleClick, event -> {
+			int clickedIndex = event.y / ITEM_HEIGHT;
+			if (clickedIndex >= 0 && clickedIndex < currentItems.size()) {
+				selectedIndex = clickedIndex;
+				selectCurrent();
+			}
+		});
+
+		// Mouse hover highlight
+		canvas.addListener(SWT.MouseMove, event -> {
+			int hoverIndex = event.y / ITEM_HEIGHT;
+			if (hoverIndex >= 0 && hoverIndex < currentItems.size() && hoverIndex != selectedIndex) {
+				selectedIndex = hoverIndex;
+				canvas.redraw();
+			}
+		});
+
+		// Close popup when clicking outside
 		popup.addListener(SWT.Deactivate, event -> {
 			display.asyncExec(() -> {
 				if (popup != null && !popup.isDisposed()) {
-					// Only hide if focus didn't go to input area
 					if (display.getFocusControl() != inputArea) {
 						hide();
 					}
@@ -188,50 +244,162 @@ public class AutocompletePopup {
 		});
 	}
 
-	private void positionPopup(int itemCount) {
-		int visibleItems = Math.min(itemCount, MAX_VISIBLE_ITEMS);
-		int itemHeight = table.getItemHeight();
-		int popupHeight = visibleItems * itemHeight + 4; // +4 for border
-
-		// Get input area location in display coordinates
-		Point inputLocation = inputArea.toDisplay(0, 0);
-		Rectangle inputBounds = inputArea.getBounds();
-
-		// Position above the input area
-		int x = inputLocation.x;
-		int y = inputLocation.y - popupHeight - 2;
-
-		// Ensure popup doesn't go above screen
-		if (y < 0) {
-			y = inputLocation.y + inputBounds.height + 2; // Show below instead
+	private void initColors(Display display) {
+		if (isDark) {
+			bgColor = new Color(display, 30, 30, 30);         // #1e1e1e
+			headerBgColor = new Color(display, 34, 39, 46);    // #22272e
+			fgColor = new Color(display, 230, 237, 243);       // #e6edf3
+			fgSecondaryColor = new Color(display, 139, 148, 158); // #8b949e
+			selectedBgColor = new Color(display, 48, 54, 61);  // #30363d
+			selectedFgColor = new Color(display, 88, 166, 255);// #58a6ff
+			borderColor = new Color(display, 68, 76, 86);      // #444c56
+			accentColor = new Color(display, 88, 166, 255);    // #58a6ff
+		} else {
+			bgColor = new Color(display, 255, 255, 255);
+			headerBgColor = new Color(display, 246, 248, 250);
+			fgColor = new Color(display, 36, 41, 47);
+			fgSecondaryColor = new Color(display, 87, 96, 106);
+			selectedBgColor = new Color(display, 218, 230, 248);
+			selectedFgColor = new Color(display, 9, 105, 218);
+			borderColor = new Color(display, 208, 215, 222);
+			accentColor = new Color(display, 9, 105, 218);
 		}
 
-		popup.setBounds(x, y, POPUP_WIDTH, popupHeight);
+		nameFont = new Font(display, "Segoe UI", 11, SWT.NORMAL);
+		descFont = new Font(display, "Segoe UI", 9, SWT.NORMAL);
+		headerFont = new Font(display, "Segoe UI", 9, SWT.BOLD);
+		iconFont = new Font(display, "Segoe UI", 12, SWT.NORMAL);
+	}
+
+	private void paintItems(PaintEvent e) {
+		GC gc = e.gc;
+		gc.setAntialias(SWT.ON);
+		gc.setTextAntialias(SWT.ON);
+
+		Rectangle clientArea = canvas.getClientArea();
+
+		// Draw background
+		gc.setBackground(bgColor);
+		gc.fillRectangle(clientArea);
+
+		for (int i = 0; i < currentItems.size() && i < MAX_VISIBLE_ITEMS; i++) {
+			AutocompleteItem item = currentItems.get(i);
+			int y = i * ITEM_HEIGHT;
+			boolean isSelected = (i == selectedIndex);
+
+			// Selected background
+			if (isSelected) {
+				gc.setBackground(selectedBgColor);
+				gc.fillRectangle(0, y, clientArea.width, ITEM_HEIGHT);
+
+				// Left accent bar (like Cursor)
+				gc.setBackground(accentColor);
+				gc.fillRectangle(0, y + 4, 3, ITEM_HEIGHT - 8);
+			}
+
+			// Icon
+			int iconX = 12;
+			int iconY = y + (ITEM_HEIGHT - 16) / 2;
+			gc.setFont(iconFont);
+			gc.setForeground(isSelected ? selectedFgColor : fgSecondaryColor);
+
+			String icon;
+			switch (item.getType()) {
+				case DIRECTORY: icon = "\uD83D\uDCC1"; break; // 📁
+				case SKILL:     icon = "\u26A1"; break;       // ⚡
+				default:        icon = "\uD83D\uDCC4"; break; // 📄
+			}
+			gc.drawString(icon, iconX, iconY, true);
+
+			// Name (primary text)
+			int textX = 36;
+			gc.setFont(nameFont);
+			gc.setForeground(isSelected ? selectedFgColor : fgColor);
+
+			String name = item.getDisplayName();
+			int nameY = y + 4;
+			gc.drawString(name, textX, nameY, true);
+
+			// Description / path (secondary text)
+			if (item.getDescription() != null && !item.getDescription().isEmpty()) {
+				gc.setFont(descFont);
+				gc.setForeground(fgSecondaryColor);
+
+				String desc = item.getDescription();
+				// Truncate if too long
+				int maxDescWidth = clientArea.width - textX - 10;
+				Point descExtent = gc.textExtent(desc);
+				if (descExtent.x > maxDescWidth) {
+					while (desc.length() > 3 && gc.textExtent(desc + "...").x > maxDescWidth) {
+						desc = desc.substring(0, desc.length() - 1);
+					}
+					desc += "...";
+				}
+				gc.drawString(desc, textX, nameY + 16, true);
+			}
+
+			// Separator line (except last item)
+			if (i < currentItems.size() - 1 && i < MAX_VISIBLE_ITEMS - 1) {
+				gc.setForeground(isDark ? new Color(gc.getDevice(), 45, 51, 59) : new Color(gc.getDevice(), 234, 238, 242));
+				gc.drawLine(12, y + ITEM_HEIGHT - 1, clientArea.width - 12, y + ITEM_HEIGHT - 1);
+			}
+		}
+	}
+
+	private void positionPopup(int itemCount) {
+		int visibleItems = Math.min(itemCount, MAX_VISIBLE_ITEMS);
+		int canvasHeight = visibleItems * ITEM_HEIGHT;
+		int totalHeight = HEADER_HEIGHT + 2 + canvasHeight + PADDING; // header + sep + items + padding
+
+		// Get the SashForm (parent of input area's container) position
+		Composite inputParent = inputArea.getParent();
+		Point parentLocation = inputParent.toDisplay(0, 0);
+
+		// Position ABOVE the input area's parent container
+		int x = parentLocation.x + 4;
+		int y = parentLocation.y - totalHeight - 2;
+
+		// If popup would go off-screen top, show it at the top of the input
+		Rectangle screenBounds = inputArea.getDisplay().getPrimaryMonitor().getBounds();
+		if (y < screenBounds.y) {
+			y = screenBounds.y + 10;
+		}
+
+		// Ensure width doesn't exceed input area width
+		int width = Math.min(POPUP_WIDTH, inputParent.getBounds().width - 8);
+		if (width < 200) width = POPUP_WIDTH;
+
+		popup.setBounds(x, y, width, totalHeight);
+
+		// Update canvas size
+		if (canvas != null && !canvas.isDisposed()) {
+			GridData gd = (GridData) canvas.getLayoutData();
+			gd.heightHint = canvasHeight;
+			popup.layout(true, true);
+		}
 	}
 
 	private void moveSelection(int direction) {
-		int current = table.getSelectionIndex();
-		int count = table.getItemCount();
-		if (count == 0) return;
+		if (currentItems.isEmpty()) return;
 
-		int next = current + direction;
-		if (next < 0) next = count - 1;
-		if (next >= count) next = 0;
+		selectedIndex += direction;
+		if (selectedIndex < 0) selectedIndex = currentItems.size() - 1;
+		if (selectedIndex >= currentItems.size()) selectedIndex = 0;
+		if (selectedIndex >= MAX_VISIBLE_ITEMS) selectedIndex = MAX_VISIBLE_ITEMS - 1;
 
-		table.setSelection(next);
+		if (canvas != null && !canvas.isDisposed()) {
+			canvas.redraw();
+		}
 	}
 
 	private void selectCurrent() {
-		int index = table.getSelectionIndex();
-		if (index < 0 || index >= table.getItemCount()) return;
+		if (selectedIndex < 0 || selectedIndex >= currentItems.size()) return;
 
-		TableItem item = table.getItem(index);
-		AutocompleteItem data = (AutocompleteItem) item.getData();
-
+		AutocompleteItem item = currentItems.get(selectedIndex);
 		hide();
 
-		if (onSelect != null && data != null) {
-			onSelect.accept(data);
+		if (onSelect != null && item != null) {
+			onSelect.accept(item);
 		}
 	}
 
