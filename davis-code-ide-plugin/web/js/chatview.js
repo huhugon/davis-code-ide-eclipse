@@ -1741,6 +1741,49 @@ function hideThinkingStatus() {
     }
 }
 
+// ========== Resource Chips Functions ==========
+
+function updateResourceChips(resourcesJson) {
+    var container = document.getElementById('resource-chips');
+    if (!container) return;
+
+    var resources;
+    try {
+        resources = JSON.parse(resourcesJson);
+    } catch (e) {
+        container.innerHTML = '';
+        return;
+    }
+
+    if (!resources || resources.length === 0) {
+        container.innerHTML = '';
+        return;
+    }
+
+    var html = '';
+    for (var i = 0; i < resources.length; i++) {
+        var r = resources[i];
+        var icon = r.type === 'dir' ? '📁' : '📄';
+        html += '<span class="resource-chip">' +
+            '<span>' + icon + '</span>' +
+            '<span class="resource-chip-name">' + escapeHtml(r.name) + '</span>' +
+            '<span class="resource-chip-remove" onclick="removeResourceChip(\'' + escapeHtml(r.path) + '\')">&times;</span>' +
+        '</span>';
+    }
+    container.innerHTML = html;
+}
+
+function removeResourceChip(path) {
+    if (typeof removeResource === 'function') {
+        removeResource(path);
+    }
+}
+
+function clearResourceChips() {
+    var container = document.getElementById('resource-chips');
+    if (container) container.innerHTML = '';
+}
+
 // ========== Autocomplete Popup Functions ==========
 
 var autocompleteSelectedIndex = 0;

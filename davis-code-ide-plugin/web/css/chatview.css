@@ -18,7 +18,7 @@
     --text-secondary: #8b949e;
     --text-tertiary: #6e7681;
     --text-inverse: #1e1e1e;
-    --text-heading: #58a6ff;
+    --text-heading: #f0f0f0;  /* Same as primary - no colored headings */
 
     /* Accent */
     --accent-blue: #58a6ff;
@@ -558,6 +558,49 @@ pre code {
 
 #chat-input::placeholder {
     color: var(--text-tertiary, #6e7681);
+}
+
+/* Resource Chips (inline file badges in input container) */
+.resource-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 0 12px;
+}
+
+.resource-chips:empty {
+    display: none;
+}
+
+.resource-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    background: rgba(110, 118, 129, 0.12);
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--text-secondary, #8b949e);
+    max-width: 200px;
+    overflow: hidden;
+}
+
+.resource-chip-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.resource-chip-remove {
+    cursor: pointer;
+    opacity: 0.5;
+    font-size: 13px;
+    line-height: 1;
+    transition: opacity 0.1s;
+}
+
+.resource-chip-remove:hover {
+    opacity: 1;
 }
 
 #input-toolbar {
