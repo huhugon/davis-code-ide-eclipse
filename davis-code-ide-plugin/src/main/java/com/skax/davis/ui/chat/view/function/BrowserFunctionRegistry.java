@@ -60,6 +60,9 @@ public class BrowserFunctionRegistry {
 		new HtmlSendMessageFunction(browser, "davisHtmlSendMessage", view);
 		new SyncInputTextFunction(browser, "davisSyncInputText", view);
 
+		// Announcement functions
+		new DismissAnnouncementFunction(browser, "davisDismissAnnouncement");
+
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
 		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");

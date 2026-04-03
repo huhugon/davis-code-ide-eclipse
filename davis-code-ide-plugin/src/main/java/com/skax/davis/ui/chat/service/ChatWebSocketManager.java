@@ -594,6 +594,20 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             	}
             }
 
+            // Handle system announcements from Runtime (push channel)
+            if ("system".equals(wsMessage.getKind()) && "announcement".equals(wsMessage.getAction())) {
+                try {
+                    Object data = wsMessage.getData();
+                    if (data != null) {
+                        String annJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(data);
+                        com.skax.davis.ui.announcement.AnnouncementManager.getInstance().handlePushAnnouncement(annJson);
+                    }
+                } catch (Exception e) {
+                    logger.debug("Failed to process announcement push: {}", e.getMessage());
+                }
+                return; // Don't process as chat message
+            }
+
             response = MessageFactory.toLegacyChatResponse(this, wsMessage);
 
             // Track reqId for responses

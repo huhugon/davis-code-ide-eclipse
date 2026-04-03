@@ -1741,6 +1741,76 @@ function hideThinkingStatus() {
     }
 }
 
+// ========== Announcement Banner Functions ==========
+
+function showAnnouncements(announcementsJson) {
+    var area = document.getElementById('announcement-area');
+    if (!area) return;
+
+    var announcements;
+    try {
+        announcements = JSON.parse(announcementsJson);
+    } catch (e) {
+        console.error('Failed to parse announcements', e);
+        return;
+    }
+
+    area.innerHTML = '';
+
+    if (!announcements || announcements.length === 0) return;
+
+    for (var i = 0; i < announcements.length; i++) {
+        var ann = announcements[i];
+        var typeClass = ann.type || 'info';
+
+        var icons = { info: 'ℹ️', warning: '⚠️', critical: '🚨', maintenance: '🔧' };
+        var icon = icons[typeClass] || 'ℹ️';
+
+        var div = document.createElement('div');
+        div.className = 'announcement-banner ' + typeClass;
+        div.setAttribute('data-id', ann.id);
+
+        var html = '<span class="announcement-icon">' + icon + '</span>' +
+            '<div class="announcement-body">' +
+                '<div class="announcement-title">' + escapeHtml(ann.title || '') + '</div>' +
+                '<div class="announcement-message">' + escapeHtml(ann.message || '') + '</div>';
+
+        if (ann.actionUrl && ann.actionLabel) {
+            html += '<a class="announcement-action" href="' + escapeHtml(ann.actionUrl) + '" target="_blank">' +
+                escapeHtml(ann.actionLabel) + '</a>';
+        }
+
+        html += '</div>';
+
+        if (ann.dismissible !== false) {
+            html += '<button class="announcement-dismiss" onclick="dismissAnnouncement(\'' +
+                escapeHtml(ann.id) + '\')">&times;</button>';
+        }
+
+        div.innerHTML = html;
+        area.appendChild(div);
+    }
+}
+
+function dismissAnnouncement(announcementId) {
+    // Remove from UI
+    var area = document.getElementById('announcement-area');
+    if (area) {
+        var banner = area.querySelector('[data-id="' + announcementId + '"]');
+        if (banner) banner.remove();
+    }
+
+    // Notify Java to persist dismissal
+    if (typeof davisDismissAnnouncement === 'function') {
+        davisDismissAnnouncement(announcementId);
+    }
+}
+
+function clearAnnouncements() {
+    var area = document.getElementById('announcement-area');
+    if (area) area.innerHTML = '';
+}
+
 // ========== Resource Chips Functions ==========
 
 function updateResourceChips(resourcesJson) {

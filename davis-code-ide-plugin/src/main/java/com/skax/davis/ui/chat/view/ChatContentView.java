@@ -1049,6 +1049,17 @@ public class ChatContentView implements
 		// Register runtime action browser function
 		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
 
+		// Setup announcement listener
+		com.skax.davis.ui.announcement.AnnouncementManager.getInstance().addListener(announcements -> {
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					String json = com.skax.davis.ui.announcement.AnnouncementManager.getInstance().toJson();
+					String escaped = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(json);
+					this.browser.execute("showAnnouncements('" + escaped + "');");
+				}
+			}, this.browser);
+		});
+
 		// [20260319] settings.json 읽기/쓰기 비활성화 — LoadSettings/SaveSettings BrowserFunction 제거
 
 		// Register runtime preferences browser functions
