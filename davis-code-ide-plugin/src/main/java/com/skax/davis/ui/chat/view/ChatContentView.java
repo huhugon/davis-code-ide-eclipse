@@ -1268,19 +1268,9 @@ public class ChatContentView implements
 		// Create input text area
 		this.inputArea = new Text(inputContainer, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL);
 		this.inputArea.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
-		// TODO: 테스트용 - 런타임 없이도 입력 활성화 (배포 시 false로 복원)
+		// Hidden SWT Text - used internally for Java compat only (UI is HTML textarea)
+		// Input starts enabled - HTML textarea handles visual enable/disable
 		this.inputArea.setEnabled(true);
-		this.inputArea.setMessage("메시지를 입력하세요...");
-
-		// Style input area to match theme
-		if (DavisPreferenceUtil.isDarkTheme()) {
-			this.inputArea.setBackground(new Color(Display.getDefault(), 34, 39, 46));  // #22272e
-			this.inputArea.setForeground(new Color(Display.getDefault(), 240, 240, 240));  // #f0f0f0
-		} else {
-			this.inputArea.setBackground(new Color(Display.getDefault(), 240, 242, 245));  // #f0f2f5
-			this.inputArea.setForeground(new Color(Display.getDefault(), 36, 41, 47));  // #24292f
-		}
-		this.inputArea.setFont(new Font(Display.getDefault(), "Consolas", 12, SWT.NORMAL));
 
 		// Setup drag and drop support for input area
 		setupInputDropTarget(this.inputArea);
@@ -1746,14 +1736,15 @@ public class ChatContentView implements
 				this.inputArea.setEnabled(enabled);
 			}
 
-			// 2. Browser JS 버튼들 활성화 (전송, 새 채팅, 히스토리)
+			// 2. Browser JS 버튼 + HTML textarea 활성화/비활성화
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
+				this.browser.execute("setHtmlTextareaEnabled(" + enabled + ");");
 			}
 
-			// 3. 활성화 시 입력창에 포커스 설정 (마지막에 실행)
-			if (enabled && this.inputArea != null && !this.inputArea.isDisposed()) {
-				this.inputArea.setFocus();
+			// 3. 활성화 시 HTML textarea에 포커스 설정
+			if (enabled && this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("document.getElementById('chat-input') && document.getElementById('chat-input').focus();");
 			}
 
 			logger.debug("Input enabled: {}", enabled);

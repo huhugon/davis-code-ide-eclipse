@@ -3219,6 +3219,19 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // Send button enable/disable function (also controls history button)
 // Note: New chat button is always enabled to allow reconnection attempts
+function setHtmlTextareaEnabled(enabled) {
+    var chatInput = document.getElementById('chat-input');
+    if (chatInput) {
+        chatInput.disabled = !enabled;
+        chatInput.style.opacity = enabled ? '1' : '0.5';
+        if (enabled) {
+            chatInput.placeholder = '메시지를 입력하세요...';
+        } else {
+            chatInput.placeholder = '런타임 연결 대기 중...';
+        }
+    }
+}
+
 function setSendButtonEnabled(enabled) {
     var sendBtn = document.getElementById('send-btn');
     if (sendBtn) {

@@ -199,27 +199,24 @@ public class AutocompleteManager {
 	}
 
 	private void showPopup(List<AutocompleteItem> items) {
-		if (browser.isDisposed()) return;
+		if (browser == null || browser.isDisposed()) return;
 
 		try {
-			// Convert items to JSON array
-			StringBuilder json = new StringBuilder("[");
-			for (int i = 0; i < items.size(); i++) {
-				AutocompleteItem item = items.get(i);
-				if (i > 0) json.append(",");
-				json.append("{");
-				json.append("\"name\":").append(escapeJsonValue(item.getDisplayName())).append(",");
-				json.append("\"desc\":").append(escapeJsonValue(item.getDescription())).append(",");
-				json.append("\"insertText\":").append(escapeJsonValue(item.getInsertText())).append(",");
-				json.append("\"absolutePath\":").append(escapeJsonValue(item.getAbsolutePath())).append(",");
-				json.append("\"type\":\"").append(item.getType().name()).append("\"");
-				json.append("}");
-			}
-			json.append("]");
+			// Use Jackson ObjectMapper for safe JSON serialization (no manual escaping)
+			String jsonArray = mapper.writeValueAsString(items.stream().map(item -> {
+				java.util.Map<String, String> map = new java.util.LinkedHashMap<>();
+				map.put("name", item.getDisplayName());
+				map.put("desc", item.getDescription());
+				map.put("insertText", item.getInsertText());
+				map.put("absolutePath", item.getAbsolutePath());
+				map.put("type", item.getType().name());
+				return map;
+			}).collect(java.util.stream.Collectors.toList()));
 
-			String trigger = String.valueOf(activeTrigger);
-			String escaped = json.toString().replace("\\", "\\\\").replace("'", "\\'");
-			executeBrowserJS("showAutocompletePopup('" + trigger + "', '" + escaped + "');");
+			// Safe JS injection: use Jackson-escaped JSON inside single-quoted string
+			String safeJson = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(jsonArray);
+			String safeTrigger = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(String.valueOf(activeTrigger));
+			executeBrowserJS("showAutocompletePopup('" + safeTrigger + "', '" + safeJson + "');");
 			popupVisible = true;
 		} catch (Exception e) {
 			logger.error("Error showing autocomplete popup", e);
@@ -239,10 +236,7 @@ public class AutocompleteManager {
 		}
 	}
 
-	private String escapeJsonValue(String value) {
-		if (value == null) return "null";
-		return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\"";
-	}
+	// JSON escaping is now handled safely by Jackson ObjectMapper
 
 	public void refreshSkills() {
 		skillsSearchProvider.refresh();
