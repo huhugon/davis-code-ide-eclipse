@@ -56,6 +56,10 @@ public class BrowserFunctionRegistry {
 		// Autocomplete functions
 		new AutocompleteSelectFunction(browser, "davisAutocompleteSelect", view);
 
+		// HTML input container functions
+		new HtmlSendMessageFunction(browser, "davisHtmlSendMessage", view);
+		new SyncInputTextFunction(browser, "davisSyncInputText", view);
+
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
 		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");

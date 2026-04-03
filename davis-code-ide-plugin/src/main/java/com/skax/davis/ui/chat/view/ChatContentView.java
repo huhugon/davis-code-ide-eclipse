@@ -366,23 +366,19 @@ public class ChatContentView implements
 		initializeBrowser();
 		initializeBrowserFunctions();
 
-		// Create controls container
+		// Hidden controls container (input moved to HTML, SWT Text kept for Java compat)
 		Composite controlsContainer = new Composite(this.sashForm, SWT.NONE);
-		if (DavisPreferenceUtil.isDarkTheme()) {
-			controlsContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));  // #2d333b (dark)
-		} else {
-			controlsContainer.setBackground(new Color(Display.getDefault(), 246, 248, 250));  // #f6f8fa (light)
-		}
+		controlsContainer.setBackground(new Color(Display.getDefault(), 0, 0, 0));
 		GridLayout controlsLayout = new GridLayout(1, false);
-		controlsLayout.marginWidth = 5;
-		controlsLayout.marginHeight = 5;
+		controlsLayout.marginWidth = 0;
+		controlsLayout.marginHeight = 0;
 		controlsContainer.setLayout(controlsLayout);
 
-		// Create input area
+		// Create hidden input area (used internally for Java keylistener/autocomplete compat)
 		createInputArea(controlsContainer);
 
-		// Set weights: 87% browser, 13% controls
-		this.sashForm.setWeights(new int[] { 87, 13 });
+		// Browser takes 100%, SWT input hidden (1px to keep alive)
+		this.sashForm.setWeights(new int[] { 100, 0 });
 
 		// Always show welcome message on initialization
 		showWelcomeMessage();

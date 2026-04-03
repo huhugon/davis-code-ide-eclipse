@@ -1995,11 +1995,91 @@ function toggleThinkingBlock(headerEl) {
 document.addEventListener('DOMContentLoaded', function() {
     showWelcomeMessage();
 
-    // Add event listener for send button in status area
+    // ========== HTML Input Container Setup ==========
+    var chatInput = document.getElementById('chat-input');
+    if (chatInput) {
+        // Auto-resize textarea
+        chatInput.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = Math.min(this.scrollHeight, 150) + 'px';
+
+            // Sync to SWT inputArea via BrowserFunction
+            if (typeof davisSyncInputText === 'function') {
+                davisSyncInputText(this.value);
+            }
+        });
+
+        // Handle Enter to send, Shift+Enter for newline
+        chatInput.addEventListener('keydown', function(e) {
+            // Let autocomplete handle keys first
+            if (isAutocompleteVisible()) {
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    moveAutocompleteSelection(e.key === 'ArrowUp' ? -1 : 1);
+                    return;
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault();
+                    confirmAutocompleteSelection();
+                    return;
+                }
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    hideAutocompletePopup();
+                    return;
+                }
+            }
+
+            // Plain Enter = send
+            if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+                e.preventDefault();
+                var text = chatInput.value.trim();
+                if (text) {
+                    if (typeof davisHtmlSendMessage === 'function') {
+                        davisHtmlSendMessage(text);
+                    }
+                    chatInput.value = '';
+                    chatInput.style.height = 'auto';
+                }
+            }
+
+            // Ctrl+L = clear chat
+            if (e.key === 'l' && e.ctrlKey) {
+                e.preventDefault();
+                if (typeof davisClearChatKeepSession === 'function') {
+                    davisClearChatKeepSession();
+                }
+            }
+
+            // Escape = cancel stream
+            if (e.key === 'Escape' && !isAutocompleteVisible()) {
+                if (typeof davisCancelStream === 'function') {
+                    davisCancelStream();
+                }
+            }
+        });
+
+        // Trigger autocomplete on input change (debounced in Java side)
+        chatInput.addEventListener('input', function() {
+            if (typeof davisSyncInputText === 'function') {
+                davisSyncInputText(this.value);
+            }
+        });
+    }
+
+    // Add event listener for send button
     var sendBtn = document.getElementById('send-btn');
     if (sendBtn) {
         sendBtn.onclick = function() {
-            davisSendMessage();
+            var chatInput = document.getElementById('chat-input');
+            if (chatInput) {
+                var text = chatInput.value.trim();
+                if (text && typeof davisHtmlSendMessage === 'function') {
+                    davisHtmlSendMessage(text);
+                    chatInput.value = '';
+                    chatInput.style.height = 'auto';
+                }
+            }
         };
     }
 

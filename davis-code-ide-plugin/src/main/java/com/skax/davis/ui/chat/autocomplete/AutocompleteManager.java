@@ -76,20 +76,32 @@ public class AutocompleteManager {
 	}
 
 	/**
-	 * Called from ModifyListener (via asyncExec).
+	 * Called from HTML textarea via SyncInputTextFunction.
+	 * Uses text directly (no SWT caret position needed).
+	 */
+	public void handleTextModifiedFromHtml(String text) {
+		if (text == null) { hidePopup(); return; }
+		// For HTML textarea, caret is always at end of text
+		handleTextWithCaret(text, text.length());
+	}
+
+	/**
+	 * Called from SWT ModifyListener (via asyncExec). Fallback path.
 	 */
 	public void handleTextModified() {
 		if (inputArea.isDisposed()) return;
-
 		String text = inputArea.getText();
 		int caretPos = inputArea.getCaretPosition();
+		if (caretPos <= 0 || caretPos > text.length()) caretPos = text.length();
+		handleTextWithCaret(text, caretPos);
+	}
 
-		if (text.isEmpty()) {
+	private void handleTextWithCaret(String text, int caretPos) {
+		if (text == null || text.isEmpty()) {
 			hidePopup();
 			return;
 		}
 
-		// Ensure caretPos is valid
 		if (caretPos <= 0 || caretPos > text.length()) {
 			caretPos = text.length();
 		}
