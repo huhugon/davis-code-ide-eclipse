@@ -53,6 +53,9 @@ public class BrowserFunctionRegistry {
 		// Welcome screen functions
 		new InsertPromptFunction(browser, "davisInsertPrompt", view);
 
+		// Autocomplete functions
+		new AutocompleteSelectFunction(browser, "davisAutocompleteSelect", view);
+
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
 		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");

@@ -1,19 +1,29 @@
 package com.skax.davis.ui.chat.autocomplete;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 /**
  * Represents a single item in the autocomplete popup.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class AutocompleteItem {
 
 	public enum ItemType {
 		FILE, DIRECTORY, SKILL
 	}
 
-	private final String displayName;
-	private final String description;
-	private final String insertText;
-	private final String absolutePath;
-	private final ItemType type;
+	@JsonProperty("name")
+	private String displayName;
+
+	@JsonProperty("desc")
+	private String description;
+
+	private String insertText;
+	private String absolutePath;
+	private ItemType type;
+
+	public AutocompleteItem() {}
 
 	public AutocompleteItem(String displayName, String description, String insertText, String absolutePath, ItemType type) {
 		this.displayName = displayName;
@@ -28,12 +38,4 @@ public class AutocompleteItem {
 	public String getInsertText() { return insertText; }
 	public String getAbsolutePath() { return absolutePath; }
 	public ItemType getType() { return type; }
-
-	public String getIcon() {
-		switch (type) {
-			case DIRECTORY: return "\uD83D\uDCC1";
-			case SKILL: return "\u2699";
-			default: return "\uD83D\uDCC4";
-		}
-	}
 }

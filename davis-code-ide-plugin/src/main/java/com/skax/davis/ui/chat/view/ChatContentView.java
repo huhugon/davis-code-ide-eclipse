@@ -1293,7 +1293,7 @@ public class ChatContentView implements
 		createRecentRequestMessageMenu(this.inputArea);
 
 		// Setup autocomplete manager for @ mentions and / commands
-		this.autocompleteManager = new com.skax.davis.ui.chat.autocomplete.AutocompleteManager(this.inputArea);
+		this.autocompleteManager = new com.skax.davis.ui.chat.autocomplete.AutocompleteManager(this.inputArea, this.browser);
 		this.autocompleteManager.setOnItemSelected((item, triggerIndex) -> {
 			// When @ file is selected, auto-register it as a resource
 			if (item.getType() == com.skax.davis.ui.chat.autocomplete.AutocompleteItem.ItemType.FILE
@@ -3226,6 +3226,10 @@ public class ChatContentView implements
 	// Input Management
 	public Text getInputArea() {
 		return inputArea;
+	}
+
+	public com.skax.davis.ui.chat.autocomplete.AutocompleteManager getAutocompleteManager() {
+		return autocompleteManager;
 	}
 
 	@Override

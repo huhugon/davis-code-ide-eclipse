@@ -1741,6 +1741,132 @@ function hideThinkingStatus() {
     }
 }
 
+// ========== Autocomplete Popup Functions ==========
+
+var autocompleteSelectedIndex = 0;
+var autocompleteItems = [];
+
+function showAutocompletePopup(trigger, itemsJson) {
+    var popup = document.getElementById('autocomplete-popup');
+    var header = document.getElementById('autocomplete-header');
+    var list = document.getElementById('autocomplete-list');
+    if (!popup || !list) return;
+
+    try {
+        autocompleteItems = JSON.parse(itemsJson);
+    } catch (e) {
+        console.error('Failed to parse autocomplete items', e);
+        return;
+    }
+
+    if (autocompleteItems.length === 0) {
+        list.innerHTML = '<div class="autocomplete-empty">결과 없음</div>';
+        header.textContent = trigger === '@' ? '🔍 파일 검색' : '⚡ Skills / Commands';
+        popup.style.display = 'flex';
+        return;
+    }
+
+    // Set header
+    if (trigger === '@') {
+        header.textContent = '🔍 파일 검색 — ' + autocompleteItems.length + '개';
+    } else {
+        header.textContent = '⚡ Skills / Commands';
+    }
+
+    // Render items
+    autocompleteSelectedIndex = 0;
+    list.innerHTML = '';
+    for (var i = 0; i < autocompleteItems.length; i++) {
+        var item = autocompleteItems[i];
+        var div = document.createElement('div');
+        div.className = 'autocomplete-item' + (i === 0 ? ' selected' : '');
+        div.setAttribute('data-index', i);
+
+        var icon = '📄';
+        if (item.type === 'DIRECTORY') icon = '📁';
+        else if (item.type === 'SKILL') icon = '⚡';
+
+        var badge = '';
+        if (item.type === 'DIRECTORY') badge = '<span class="autocomplete-item-badge">폴더</span>';
+        else if (item.type === 'SKILL') badge = '<span class="autocomplete-item-badge">skill</span>';
+
+        div.innerHTML =
+            '<span class="autocomplete-item-icon">' + icon + '</span>' +
+            '<div class="autocomplete-item-text">' +
+                '<div class="autocomplete-item-name">' + escapeHtml(item.name) + '</div>' +
+                (item.desc ? '<div class="autocomplete-item-desc">' + escapeHtml(item.desc) + '</div>' : '') +
+            '</div>' + badge;
+
+        div.addEventListener('click', (function(idx) {
+            return function() { selectAutocompleteItem(idx); };
+        })(i));
+
+        div.addEventListener('mouseenter', (function(idx) {
+            return function() { highlightAutocompleteItem(idx); };
+        })(i));
+
+        list.appendChild(div);
+    }
+
+    popup.style.display = 'flex';
+}
+
+function hideAutocompletePopup() {
+    var popup = document.getElementById('autocomplete-popup');
+    if (popup) popup.style.display = 'none';
+    autocompleteItems = [];
+    autocompleteSelectedIndex = 0;
+}
+
+function moveAutocompleteSelection(direction) {
+    if (autocompleteItems.length === 0) return;
+    var oldIndex = autocompleteSelectedIndex;
+    autocompleteSelectedIndex += direction;
+    if (autocompleteSelectedIndex < 0) autocompleteSelectedIndex = autocompleteItems.length - 1;
+    if (autocompleteSelectedIndex >= autocompleteItems.length) autocompleteSelectedIndex = 0;
+    highlightAutocompleteItem(autocompleteSelectedIndex);
+}
+
+function highlightAutocompleteItem(index) {
+    var list = document.getElementById('autocomplete-list');
+    if (!list) return;
+    var items = list.querySelectorAll('.autocomplete-item');
+    for (var i = 0; i < items.length; i++) {
+        items[i].classList.toggle('selected', i === index);
+    }
+    autocompleteSelectedIndex = index;
+    // Scroll into view
+    if (items[index]) {
+        items[index].scrollIntoView({ block: 'nearest' });
+    }
+}
+
+function confirmAutocompleteSelection() {
+    if (autocompleteSelectedIndex >= 0 && autocompleteSelectedIndex < autocompleteItems.length) {
+        var item = autocompleteItems[autocompleteSelectedIndex];
+        // Call Java to insert the selected item
+        if (typeof davisAutocompleteSelect === 'function') {
+            davisAutocompleteSelect(JSON.stringify(item));
+        }
+    }
+    hideAutocompletePopup();
+}
+
+function selectAutocompleteItem(index) {
+    autocompleteSelectedIndex = index;
+    confirmAutocompleteSelection();
+}
+
+function isAutocompleteVisible() {
+    var popup = document.getElementById('autocomplete-popup');
+    return popup && popup.style.display !== 'none';
+}
+
+function escapeHtml(text) {
+    if (!text) return '';
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 // ========== Token Usage & Model Badge Functions ==========
 
 var sessionTokens = { prompt: 0, completion: 0, total: 0 };
