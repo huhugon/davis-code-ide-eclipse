@@ -120,17 +120,27 @@ body {
 }
 
 /* Welcome Screen */
-.welcome-logo {
-    width: 48px;
-    height: 48px;
-    margin: 0 auto 16px;
-    background: linear-gradient(135deg, #0969da 0%, #8250df 100%);
-    border-radius: 12px;
+.welcome-hero {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.welcome-icon { flex-shrink: 0; }
+
+.welcome-title {
+    font-size: 22px;
+    font-weight: 700;
+    color: #24292f;
+    letter-spacing: -0.3px;
 }
 
 .welcome-subtitle {
     color: #57606a;
-    margin-bottom: 24px;
+    font-size: 14px;
+    margin-bottom: 28px;
 }
 
 .welcome-cards {

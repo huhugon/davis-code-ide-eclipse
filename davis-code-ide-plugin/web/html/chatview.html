@@ -21,9 +21,15 @@
 
 	<div id="content" role="log" aria-live="polite" aria-label="채팅 메시지">
 		<div id="welcome" class="status-message">
-			<div class="welcome-logo"></div>
-			<h2>안녕하세요!</h2>
-			<p class="welcome-subtitle">코딩 작업을 도와드릴 준비가 되었습니다.</p>
+			<div class="welcome-hero">
+				<svg class="welcome-icon" width="40" height="40" viewBox="0 0 40 40" fill="none">
+					<rect width="40" height="40" rx="10" fill="url(#wg)"/>
+					<path d="M12 20l5 5 11-11" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+					<defs><linearGradient id="wg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#58a6ff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs>
+				</svg>
+				<span class="welcome-title">Davis Code</span>
+			</div>
+			<p class="welcome-subtitle">무엇을 도와드릴까요?</p>
 			<div class="welcome-cards">
 				<button class="welcome-card" onclick="insertWelcomePrompt('새로운 프로젝트를 시작하고 싶어요')">
 					<span class="welcome-card-icon">+</span>
