@@ -90,10 +90,17 @@ public class AutocompletePopup {
 			return;
 		}
 
+		logger.debug("AutocompletePopup.show() called with {} items, trigger='{}'", items.size(), currentTrigger);
+
 		Display display = inputArea.getDisplay();
 
-		if (popup == null || popup.isDisposed()) {
-			createPopup(display);
+		try {
+			if (popup == null || popup.isDisposed()) {
+				createPopup(display);
+			}
+		} catch (Exception e) {
+			logger.error("Error creating popup", e);
+			return;
 		}
 
 		this.currentItems = new ArrayList<>(items);

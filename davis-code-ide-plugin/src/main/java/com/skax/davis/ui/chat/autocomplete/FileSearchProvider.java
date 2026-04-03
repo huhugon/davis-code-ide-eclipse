@@ -36,11 +36,33 @@ public class FileSearchProvider {
 	public List<AutocompleteItem> search(String query) {
 		List<AutocompleteItem> results = new ArrayList<>();
 
-		IProject project = ProjectUtil.getCurrentProject();
-		if (project == null || !project.isOpen()) {
-			logger.debug("No active project found for file search");
-			return results;
+		IProject project = null;
+		try {
+			project = ProjectUtil.getCurrentProject();
+		} catch (Exception e) {
+			logger.debug("Error getting current project: {}", e.getMessage());
 		}
+		if (project == null || !project.isOpen()) {
+			logger.debug("No active project found for file search, searching all open projects");
+			// Fallback: search all open projects
+			try {
+				org.eclipse.core.resources.IProject[] allProjects =
+					org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getProjects();
+				for (org.eclipse.core.resources.IProject p : allProjects) {
+					if (p.isOpen()) {
+						project = p;
+						break;
+					}
+				}
+			} catch (Exception e) {
+				logger.debug("Error getting workspace projects: {}", e.getMessage());
+			}
+			if (project == null) {
+				logger.debug("No open projects found at all");
+				return results;
+			}
+		}
+		logger.debug("Searching files in project: {}", project.getName());
 
 		String lowerQuery = query.toLowerCase();
 

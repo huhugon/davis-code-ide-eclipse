@@ -59,16 +59,27 @@ public class AutocompleteManager {
 	 * Analyzes current text to detect triggers and update popup.
 	 */
 	public void handleTextModified() {
+		if (inputArea.isDisposed()) return;
+
 		String text = inputArea.getText();
 		int caretPos = inputArea.getCaretPosition();
 
-		if (text.isEmpty() || caretPos == 0) {
+		logger.debug("handleTextModified: text='{}', caretPos={}, textLen={}", text, caretPos, text.length());
+
+		if (text.isEmpty()) {
 			deactivate();
 			return;
 		}
 
+		// Ensure caretPos is within bounds
+		if (caretPos <= 0 || caretPos > text.length()) {
+			caretPos = text.length();
+		}
+
 		// Check for active trigger
 		TriggerInfo trigger = detectTrigger(text, caretPos);
+
+		logger.debug("detectTrigger result: {}", trigger != null ? "trigger='" + trigger.triggerChar + "' at " + trigger.startIndex : "null");
 
 		if (trigger == null) {
 			deactivate();
@@ -89,32 +100,39 @@ public class AutocompleteManager {
 	 * Detect if there's an active trigger at the current caret position.
 	 */
 	private TriggerInfo detectTrigger(String text, int caretPos) {
-		// Scan backwards from caret to find trigger character
-		for (int i = caretPos - 1; i >= 0; i--) {
-			char c = text.charAt(i);
+		if (text == null || text.isEmpty() || caretPos <= 0) return null;
 
-			// Found a space or newline before finding a trigger → no trigger
-			if (c == ' ' || c == '\n' || c == '\r') {
-				// Exception: '/' must be at position 0 or after a newline
+		// Normalize: ensure caretPos doesn't exceed text length
+		int pos = Math.min(caretPos, text.length());
+
+		// Get the text before the caret
+		String beforeCaret = text.substring(0, pos);
+
+		// Check for '/' at position 0 (slash commands)
+		if (beforeCaret.length() >= 1 && beforeCaret.charAt(0) == '/') {
+			// '/' triggers only when it's the first character and no spaces follow
+			if (!beforeCaret.contains(" ") && !beforeCaret.contains("\n")) {
+				logger.debug("Detected / trigger at 0");
+				return new TriggerInfo('/', 0);
+			}
+		}
+
+		// Scan backwards from caret to find '@' trigger
+		for (int i = pos - 1; i >= 0; i--) {
+			char c = beforeCaret.charAt(i);
+
+			// Stop at whitespace
+			if (c == ' ' || c == '\n' || c == '\r' || c == '\t') {
 				break;
 			}
 
 			if (c == '@') {
-				// '@' can appear anywhere (after space or at start)
-				if (i == 0 || text.charAt(i - 1) == ' ' || text.charAt(i - 1) == '\n') {
+				// '@' is valid if it's at the start OR preceded by whitespace
+				if (i == 0 || Character.isWhitespace(beforeCaret.charAt(i - 1))) {
+					logger.debug("Detected @ trigger at {}", i);
 					return new TriggerInfo('@', i);
 				}
 				break;
-			}
-		}
-
-		// Check for '/' at the very beginning of the text
-		if (text.charAt(0) == '/' && caretPos >= 1) {
-			// '/' only triggers at the start of input
-			// Make sure there's no space before caret that breaks the command
-			String beforeCaret = text.substring(0, caretPos);
-			if (!beforeCaret.contains(" ") && !beforeCaret.contains("\n")) {
-				return new TriggerInfo('/', 0);
 			}
 		}
 

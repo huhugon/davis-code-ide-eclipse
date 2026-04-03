@@ -1308,9 +1308,14 @@ public class ChatContentView implements
 		});
 
 		// Add ModifyListener for autocomplete trigger detection
+		// Use asyncExec to ensure caret position is updated after the modify event
 		this.inputArea.addModifyListener(e -> {
 			if (autocompleteManager != null) {
-				autocompleteManager.handleTextModified();
+				Display.getDefault().asyncExec(() -> {
+					if (inputArea != null && !inputArea.isDisposed() && autocompleteManager != null) {
+						autocompleteManager.handleTextModified();
+					}
+				});
 			}
 		});
 
