@@ -513,6 +513,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return chatRequest.getReqId();
     }
 
+    // Chat mode (quick/edit/agent) - set by plugin before sending
+    private volatile String chatMode = "quick";
+
+    public void setChatMode(String mode) {
+        this.chatMode = mode;
+    }
+
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
         // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
@@ -526,6 +533,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+
+        // Add mode to request data (quick/edit/agent)
+        if (chatRequest.getData() != null && this.chatMode != null) {
+            chatRequest.getData().put("mode", this.chatMode);
+        }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)

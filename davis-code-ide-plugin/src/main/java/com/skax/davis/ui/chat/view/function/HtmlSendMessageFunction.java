@@ -10,7 +10,7 @@ import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * BrowserFunction called from HTML textarea when user presses Enter to send.
- * Bridges the HTML input to the existing Java handleSendMessage flow.
+ * Accepts message text and optional mode (quick/edit/agent).
  */
 public class HtmlSendMessageFunction extends BrowserFunction {
 
@@ -26,10 +26,15 @@ public class HtmlSendMessageFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		if (arguments.length > 0 && arguments[0] instanceof String) {
 			String message = ((String) arguments[0]).trim();
+			String mode = (arguments.length > 1 && arguments[1] instanceof String)
+				? (String) arguments[1] : "quick";
+
 			if (!message.isEmpty()) {
-				logger.debug("HTML input send: {}", message.substring(0, Math.min(50, message.length())));
+				logger.debug("HTML send [{}]: {}", mode, message.substring(0, Math.min(50, message.length())));
 				Display.getDefault().asyncExec(() -> {
 					try {
+						// Store mode for WebSocket message construction
+						view.setCurrentMode(mode);
 						view.handleSendMessage(message);
 					} catch (Exception e) {
 						logger.error("Error sending message from HTML input", e);

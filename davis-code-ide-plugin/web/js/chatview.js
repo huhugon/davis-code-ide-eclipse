@@ -1741,6 +1741,51 @@ function hideThinkingStatus() {
     }
 }
 
+// ========== Mode System (Quick / Edit / Agent) ==========
+
+var MODES = [
+    { id: 'quick',  icon: '💬', label: 'Quick',  cssClass: 'mode-quick',  placeholder: '간단한 질문을 입력하세요...' },
+    { id: 'edit',   icon: '✏️', label: 'Edit',   cssClass: 'mode-edit',   placeholder: '편집할 내용을 입력하세요...' },
+    { id: 'agent',  icon: '🤖', label: 'Agent',  cssClass: 'mode-agent',  placeholder: '작업을 지시하세요...' }
+];
+var currentModeIndex = 0;
+
+function getCurrentMode() {
+    return MODES[currentModeIndex];
+}
+
+function cycleMode() {
+    currentModeIndex = (currentModeIndex + 1) % MODES.length;
+    applyMode();
+}
+
+function setMode(modeId) {
+    for (var i = 0; i < MODES.length; i++) {
+        if (MODES[i].id === modeId) {
+            currentModeIndex = i;
+            applyMode();
+            return;
+        }
+    }
+}
+
+function applyMode() {
+    var mode = MODES[currentModeIndex];
+    var btn = document.getElementById('mode-selector');
+    var input = document.getElementById('chat-input');
+
+    if (btn) {
+        btn.textContent = mode.icon + ' ' + mode.label;
+        btn.className = 'mode-selector ' + mode.cssClass;
+    }
+
+    if (input) {
+        input.placeholder = mode.placeholder;
+    }
+
+    console.debug('Mode changed to:', mode.id);
+}
+
 // ========== Announcement Banner Functions ==========
 
 function showAnnouncements(announcementsJson) {
@@ -2143,13 +2188,23 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             }
 
-            // Plain Enter = send
+            // Tab = cycle mode (only when input is empty or at start)
+            if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+                if (!isAutocompleteVisible()) {
+                    e.preventDefault();
+                    cycleMode();
+                    return;
+                }
+            }
+
+            // Plain Enter = send (with mode)
             if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
                 e.preventDefault();
                 var text = chatInput.value.trim();
                 if (text) {
+                    var mode = getCurrentMode();
                     if (typeof davisHtmlSendMessage === 'function') {
-                        davisHtmlSendMessage(text);
+                        davisHtmlSendMessage(text, mode.id);
                     }
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
@@ -2188,7 +2243,8 @@ document.addEventListener('DOMContentLoaded', function() {
             if (chatInput) {
                 var text = chatInput.value.trim();
                 if (text && typeof davisHtmlSendMessage === 'function') {
-                    davisHtmlSendMessage(text);
+                    var mode = getCurrentMode();
+                    davisHtmlSendMessage(text, mode.id);
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
                 }

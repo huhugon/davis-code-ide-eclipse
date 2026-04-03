@@ -195,6 +195,9 @@ public class ChatContentView implements
 	// Autocomplete manager for @ mentions and / commands
 	private com.skax.davis.ui.chat.autocomplete.AutocompleteManager autocompleteManager = null;
 
+	// Current chat mode (quick/edit/agent)
+	private volatile String currentMode = "quick";
+
 	// Code diff tracking
 	private java.util.Map<String, String> codeDiffMessageIds = new java.util.HashMap<>();
 
@@ -1677,6 +1680,9 @@ public class ChatContentView implements
 
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
+
+			// Set mode on WebSocket manager before sending
+			this.websocketManager.setChatMode(this.currentMode);
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
@@ -3228,6 +3234,14 @@ public class ChatContentView implements
 
 	public com.skax.davis.ui.chat.autocomplete.AutocompleteManager getAutocompleteManager() {
 		return autocompleteManager;
+	}
+
+	public void setCurrentMode(String mode) {
+		this.currentMode = mode;
+	}
+
+	public String getCurrentMode() {
+		return currentMode;
 	}
 
 	@Override
