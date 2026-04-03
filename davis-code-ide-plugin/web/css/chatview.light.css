@@ -392,12 +392,32 @@ body {
     border-radius: 10px 10px 2px 10px;
 }
 
+.chat-bubble.me::before {
+    content: 'You';
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    color: #8b949e;
+    margin-bottom: 4px;
+    letter-spacing: 0.3px;
+}
+
 .chat-bubble.you {
     background-color: transparent;
     border: none;
     margin-right: 0;
     max-width: 100%;
-    padding: 12px 4px;
+    padding: 12px 16px;
+}
+
+.chat-bubble.you::before {
+    content: 'Davis';
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    color: #0969da;
+    margin-bottom: 4px;
+    letter-spacing: 0.3px;
 }
 
 .chat-bubble.you.ai-message-empty {
@@ -475,8 +495,8 @@ body {
 
 pre {
     background-color: #f6f8fa;
-    border: 1px solid #d0d7de;
-    border-radius: 5px;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 8px;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
     font-size: 12px;
     line-height: 1.4;
@@ -881,6 +901,19 @@ li {
     margin: 4px 0;
 }
 
+blockquote {
+    border-left: 3px solid rgba(0, 0, 0, 0.1);
+    margin: 8px 0;
+    padding: 4px 16px;
+    color: #57606a;
+}
+
+hr {
+    border: none;
+    border-top: 1px solid rgba(0, 0, 0, 0.06);
+    margin: 16px 0;
+}
+
 a {
     color: #0969da;
     text-decoration: none;
@@ -924,13 +957,13 @@ table {
 
 table th,
 table td {
-    border: 1px solid #d0d7de;
+    border: 1px solid rgba(0, 0, 0, 0.08);
     padding: 8px 12px;
     text-align: left;
 }
 
 table th {
-    background-color: #f6f8fa;
+    background-color: rgba(0, 0, 0, 0.02);
     color: #24292f;
     font-weight: 600;
 }
@@ -961,18 +994,18 @@ table tbody tr:hover {
 }
 
 .chat-bubble.notify.info {
-    background-color: rgba(9, 105, 218, 0.1);
-    border-left-color: #0969da;
+    background-color: rgba(9, 105, 218, 0.05);
+    border-left-color: rgba(9, 105, 218, 0.3);
 }
 
 .chat-bubble.notify.warning {
-    background-color: rgba(255, 168, 0, 0.1);
-    border-left-color: #d4a72c;
+    background-color: rgba(191, 135, 0, 0.05);
+    border-left-color: rgba(191, 135, 0, 0.3);
 }
 
 .chat-bubble.notify.error {
-    background-color: rgba(209, 36, 47, 0.1);
-    border-left-color: #d1242f;
+    background-color: rgba(209, 36, 47, 0.05);
+    border-left-color: rgba(209, 36, 47, 0.3);
 }
 
 .chat-bubble.notify.success {
