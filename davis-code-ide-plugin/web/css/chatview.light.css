@@ -158,13 +158,13 @@ body {
 
 .welcome-card:hover {
     background: #eef2f6;
-    border-color: #0969da;
+    border-color: #afb8c1;
     color: #24292f;
 }
 
 .welcome-card:hover .welcome-card-icon {
-    background: rgba(9, 105, 218, 0.15);
-    color: #0550ae;
+    background: rgba(0, 0, 0, 0.06);
+    color: #24292f;
 }
 
 .welcome-card-icon {
@@ -173,9 +173,9 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(9, 105, 218, 0.08);
+    background: rgba(0, 0, 0, 0.04);
     border-radius: 6px;
-    color: #0969da;
+    color: #57606a;
     font-size: 13px;
     font-weight: 700;
     flex-shrink: 0;
@@ -184,12 +184,11 @@ body {
 .welcome-tip {
     margin-top: 20px;
     padding: 10px 14px;
-    background: rgba(9, 105, 218, 0.04);
-    border-left: 3px solid #0969da;
-    border-radius: 4px;
-    color: #57606a;
+    background: rgba(0, 0, 0, 0.02);
+    border-radius: 6px;
+    color: #8b949e;
     font-size: 12px;
-    text-align: left;
+    text-align: center;
 }
 
 @keyframes staggerFade {
@@ -346,7 +345,9 @@ body {
 }
 
 .status-message h2 {
-    color: #0969da;
+    color: #24292f;
+    font-size: 18px;
+    font-weight: 600;
     margin-bottom: 16px;
 }
 
@@ -534,17 +535,17 @@ pre code {
     transition: color 0.2s;
 }
 
-/* Runtime Status Colors - Light Theme */
-#runtime-status.running { color: #1a7f37; }      /* GREEN */
-#runtime-status.degraded { color: #9a6700; }     /* YELLOW/AMBER */
-#runtime-status.incompatible { color: #8250df; } /* PURPLE */
-#runtime-status.stopped { color: #57606a; }      /* GRAY */
+/* Runtime Status Colors - Light Theme (muted tones) */
+#runtime-status.running { color: #2da44e; }       /* Soft green */
+#runtime-status.degraded { color: #bf8700; }      /* Muted amber */
+#runtime-status.incompatible { color: #8250df; }   /* Soft purple */
+#runtime-status.stopped { color: #8b949e; }        /* Light gray */
 #runtime-status.starting,
 #runtime-status.stopping,
-#runtime-status.restarting { color: #0969da; }   /* BLUE/CYAN */
-#runtime-status.error { color: #cf222e; }        /* RED */
-#runtime-status.unknown { color: #57606a; }      /* GRAY */
-#runtime-status.not-installed { color: #57606a; } /* GRAY */
+#runtime-status.restarting { color: #218bff; }    /* Soft blue */
+#runtime-status.error { color: #e5534b; }          /* Soft red */
+#runtime-status.unknown { color: #8b949e; }        /* Light gray */
+#runtime-status.not-installed { color: #8b949e; }  /* Light gray */
 
 #runtime-status-info {
     font-size: 11px;
@@ -837,7 +838,7 @@ pre code {
 
 /* Markdown content styling */
 h1, h2, h3 {
-    color: #0969da;
+    color: #24292f;
 }
 
 h1 { font-size: 20px; font-weight: 700; margin: 20px 0 10px 0; }
