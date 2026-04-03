@@ -25,7 +25,7 @@ body {
 #header {
     background-color: #f6f8fa;
     padding: 10px 16px;
-    border-bottom: 1px solid #d0d7de;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -73,23 +73,25 @@ body {
 }
 
 #header-actions button {
-    background-color: #f6f8fa;
-    border: 1px solid #d0d7de;
+    background-color: transparent;
+    border: 1px solid transparent;
     border-radius: 6px;
-    color: #24292f;
+    color: #57606a;
     cursor: pointer;
-    padding: 8px 12px;
+    padding: 6px;
     font-size: 14px;
-    min-width: 32px;
-    height: 32px;
+    min-width: 28px;
+    height: 28px;
     display: flex;
     align-items: center;
     justify-content: center;
+    transition: all 0.15s ease;
 }
 
 #header-actions button:hover {
-    background-color: #e7eaed;
-    border-color: #afb8c1;
+    background-color: rgba(0, 0, 0, 0.06);
+    border-color: transparent;
+    color: #24292f;
 }
 
 #new-chat-keep-session-btn {
@@ -491,9 +493,9 @@ pre code {
 }
 
 #status-area {
-    background-color: #f0f2f5;
-    padding: 6px 12px;
-    border-top: 1px solid #d0d7de;
+    background-color: #ffffff;
+    padding: 8px 16px;
+    border-top: 1px solid rgba(0, 0, 0, 0.06);
     font-size: 11.5px;
     display: flex;
     justify-content: space-between;
@@ -655,20 +657,20 @@ pre code {
 }
 
 #file-btn {
-    background-color: #f6f8fa;
-    color: #24292f;
-    border: 1px solid #d0d7de;
-    border-radius: 4px;
-    padding: 6px 12px;
+    background-color: transparent;
+    color: #57606a;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 5px 8px;
     font-size: 12px;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: all 0.15s ease;
     position: relative;
-    margin-right: 8px;
 }
 
 #file-btn:hover {
-    background-color: #e7eaed;
+    background-color: rgba(0, 0, 0, 0.06);
+    color: #24292f;
 }
 
 #file-btn.has-resources {
@@ -760,42 +762,51 @@ pre code {
 }
 
 #send-btn {
-    background-color: #1a7f37;
-    color: white;
-    border: 1px solid #1a7f37;
-    border-radius: 4px;
-    padding: 6px 12px;
-    font-size: 12px;
+    background-color: #0969da;
+    color: #ffffff;
+    border: none;
+    border-radius: 50%;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
-    transition: background-color 0.2s;
+    transition: all 0.15s ease;
+    flex-shrink: 0;
 }
 
 #send-btn:hover {
-    background-color: #2da44e;
+    background-color: #0550ae;
+    transform: scale(1.05);
 }
 
 #send-btn:disabled {
-    background-color: #f6f8fa;
-    border-color: #d0d7de;
+    background-color: rgba(0, 0, 0, 0.08);
     color: #8c959f;
     cursor: not-allowed;
+    transform: none;
 }
 
 #cancel-btn {
-    background-color: #d1242f;
-    color: white;
-    border: 1px solid #d1242f;
-    border-radius: 4px;
-    padding: 6px 12px;
-    font-size: 12px;
+    background-color: transparent;
+    color: #57606a;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 11px;
     cursor: pointer;
-    transition: background-color 0.2s;
-    margin-right: 8px;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    gap: 4px;
 }
 
 #cancel-btn:hover {
-    background-color: #a40e26;
-    border-color: #a40e26;
+    background-color: rgba(208, 36, 47, 0.08);
+    border-color: rgba(208, 36, 47, 0.4);
+    color: #cf222e;
 }
 
 #cancel-btn:disabled {
