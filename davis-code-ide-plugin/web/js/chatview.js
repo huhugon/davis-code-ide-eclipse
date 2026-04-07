@@ -440,9 +440,13 @@ function appendMessage(messageId, role) {
     messageDiv.setAttribute('data-role', role);
     if (role === 'assistant') {
         messageDiv.classList.add('ai-message-empty');
-        // Add skeleton loading placeholder
-        messageDiv.innerHTML = '<div class="skeleton-line" style="width:80%"></div>' +
-                              '<div class="skeleton-line" style="width:60%"></div>';
+        // Add loading indicator with pulsing dot
+        messageDiv.innerHTML = '<div class="response-loading">' +
+                '<span class="streaming-dot"></span>' +
+                '<span class="response-loading-text">응답 생성 중...</span>' +
+            '</div>';
+        // Track as current streaming message
+        _currentStreamingMessageId = messageId;
     }
 
     // Add action buttons for user messages
@@ -560,7 +564,13 @@ function updateMessageContent(messageId, htmlContent) {
 function updateMessageContentLegacy(messageId, htmlContent) {
     var messageElement = document.getElementById('message-' + messageId);
     if (messageElement) {
-        // Extract tool containers with their marker positions
+        // Extract activity zone (new style) if present
+        var activityZone = messageElement.querySelector('.tool-activity-zone');
+        if (activityZone) {
+            activityZone.parentNode.removeChild(activityZone);
+        }
+
+        // Extract tool containers with their marker positions (legacy)
         var toolContainers = {};
         var existingToolContainers = Array.prototype.slice.call(messageElement.querySelectorAll('.tool-container'));
 
@@ -611,6 +621,11 @@ function updateMessageContentLegacy(messageId, htmlContent) {
 
         // Replace agent task markers with actual agent task containers
         replaceAgentTaskMarkers(messageElement, agentTaskContainers);
+
+        // Re-attach activity zone if it existed
+        if (activityZone) {
+            messageElement.appendChild(activityZone);
+        }
 
         console.debug('✅ [Legacy] Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
 
@@ -1108,7 +1123,7 @@ function addCodeActionButtons(pre) {
     var copyBtn = document.createElement('button');
     copyBtn.textContent = 'Copy';
     copyBtn.title = '코드 복사';
-    copyBtn.onclick = function() { davisCopyCode(pre.innerText); };
+    copyBtn.onclick = function() { davisCopyCode(pre.innerText); showToast('복사됨!'); };
 
     var insertBtn = document.createElement('button');
     insertBtn.textContent = 'Insert';
@@ -1744,9 +1759,9 @@ function hideThinkingStatus() {
 // ========== Mode System (Quick / Edit / Agent) ==========
 
 var MODES = [
-    { id: 'quick',  icon: '💬', label: 'Quick',  cssClass: 'mode-quick',  placeholder: '간단한 질문을 입력하세요...' },
-    { id: 'edit',   icon: '✏️', label: 'Edit',   cssClass: 'mode-edit',   placeholder: '편집할 내용을 입력하세요...' },
-    { id: 'agent',  icon: '🤖', label: 'Agent',  cssClass: 'mode-agent',  placeholder: '작업을 지시하세요...' }
+    { id: 'quick',  icon: '💬', label: 'Quick',  cssClass: 'mode-quick',  placeholder: '간단한 질문을 입력하세요...', budget: '~1.7K tokens', desc: '간단한 질문, 개념 설명 (토큰 최소)' },
+    { id: 'edit',   icon: '✏️', label: 'Edit',   cssClass: 'mode-edit',   placeholder: '편집할 내용을 입력하세요...', budget: '~9.5K tokens', desc: '파일 편집, 리팩토링 (토큰 중간)' },
+    { id: 'agent',  icon: '🤖', label: 'Agent',  cssClass: 'mode-agent',  placeholder: '작업을 지시하세요...', budget: '~21K tokens', desc: '멀티스텝 자율 작업 (토큰 최대)' }
 ];
 var currentModeIndex = 0;
 
@@ -1773,14 +1788,34 @@ function applyMode() {
     var mode = MODES[currentModeIndex];
     var btn = document.getElementById('mode-selector');
     var input = document.getElementById('chat-input');
+    var container = document.getElementById('input-container');
 
     if (btn) {
-        btn.textContent = mode.icon + ' ' + mode.label;
-        btn.className = 'mode-selector ' + mode.cssClass;
+        // Slide transition: briefly shrink, update, expand
+        btn.style.transform = 'scale(0.9)';
+        btn.style.opacity = '0.6';
+        setTimeout(function() {
+            btn.textContent = mode.icon + ' ' + mode.label;
+            btn.className = 'mode-selector ' + mode.cssClass;
+            btn.style.transform = 'scale(1)';
+            btn.style.opacity = '1';
+        }, 100);
+        btn.title = mode.desc + ' | ' + mode.budget + ' | Tab으로 전환';
     }
 
     if (input) {
         input.placeholder = mode.placeholder;
+        // Update rotation base hint to current mode placeholder
+        if (typeof placeholderRotation !== 'undefined') {
+            placeholderRotation.hints[0] = mode.placeholder;
+            placeholderRotation.index = 0;
+        }
+    }
+
+    // Apply mode-specific border tint to container
+    if (container) {
+        container.classList.remove('container-mode-quick', 'container-mode-edit', 'container-mode-agent');
+        container.classList.add('container-mode-' + mode.id);
     }
 
     console.debug('Mode changed to:', mode.id);
@@ -1910,6 +1945,8 @@ function showAutocompletePopup(trigger, itemsJson) {
     var list = document.getElementById('autocomplete-list');
     if (!popup || !list) return;
 
+    autocompleteActiveTrigger = trigger || '';
+
     try {
         autocompleteItems = JSON.parse(itemsJson);
     } catch (e) {
@@ -1924,12 +1961,11 @@ function showAutocompletePopup(trigger, itemsJson) {
         return;
     }
 
-    // Set header
-    if (trigger === '@') {
-        header.textContent = '🔍 파일 검색 — ' + autocompleteItems.length + '개';
-    } else {
-        header.textContent = '⚡ Skills / Commands';
-    }
+    // Set header with Esc hint
+    var headerText = trigger === '@'
+        ? '🔍 파일 검색 — ' + autocompleteItems.length + '개'
+        : '⚡ Skills / Commands';
+    header.innerHTML = '<span>' + headerText + '</span><span class="autocomplete-hint">Esc로 닫기</span>';
 
     // Render items
     autocompleteSelectedIndex = 0;
@@ -1974,7 +2010,11 @@ function hideAutocompletePopup() {
     if (popup) popup.style.display = 'none';
     autocompleteItems = [];
     autocompleteSelectedIndex = 0;
+    autocompleteActiveTrigger = '';
 }
+
+// Track which trigger character (@, /) opened the autocomplete
+var autocompleteActiveTrigger = '';
 
 function moveAutocompleteSelection(direction) {
     if (autocompleteItems.length === 0) return;
@@ -2037,14 +2077,23 @@ function updateTokenUsage(promptTokens, completionTokens, totalTokens, cost) {
     var el = document.getElementById('token-usage');
     if (!el) return;
 
+    // Get mode budget for progress bar
+    var mode = getCurrentMode();
+    var budgets = { quick: 1700, edit: 9500, agent: 21000 };
+    var budget = budgets[mode.id] || 9500;
+    var pct = Math.min((sessionTokens.total / budget) * 100, 100);
+    var barColor = pct > 80 ? '#ffa198' : pct > 50 ? '#e3b341' : '#7ee787';
+
     var display = formatTokenCount(sessionTokens.total);
     if (cost && cost > 0) {
         display += ' · $' + cost.toFixed(4);
     }
-    el.textContent = display;
+    el.innerHTML = '<span class="token-text">' + display + '</span>' +
+        '<span class="token-bar"><span class="token-bar-fill" style="width:' + pct + '%;background:' + barColor + '"></span></span>';
     el.title = 'Prompt: ' + sessionTokens.prompt.toLocaleString() +
                ' | Completion: ' + sessionTokens.completion.toLocaleString() +
-               ' | Total: ' + sessionTokens.total.toLocaleString();
+               ' | Total: ' + sessionTokens.total.toLocaleString() +
+               ' | Budget: ~' + formatTokenCount(budget);
     el.style.display = '';
 }
 
@@ -2156,10 +2205,26 @@ document.addEventListener('DOMContentLoaded', function() {
     // ========== HTML Input Container Setup ==========
     var chatInput = document.getElementById('chat-input');
     if (chatInput) {
-        // Auto-resize textarea
+        // Auto-resize textarea + typing glow
+        var typingGlowTimer = null;
         chatInput.addEventListener('input', function() {
             this.style.height = 'auto';
             this.style.height = Math.min(this.scrollHeight, 150) + 'px';
+
+            // Typing glow effect
+            var container = document.getElementById('input-container');
+            if (container && this.value.trim().length > 0) {
+                var mode = getCurrentMode();
+                container.classList.add('typing-active');
+                container.classList.remove('mode-edit-glow', 'mode-agent-glow');
+                if (mode.id === 'edit') container.classList.add('mode-edit-glow');
+                else if (mode.id === 'agent') container.classList.add('mode-agent-glow');
+            }
+            clearTimeout(typingGlowTimer);
+            typingGlowTimer = setTimeout(function() {
+                var c = document.getElementById('input-container');
+                if (c) c.classList.remove('typing-active', 'mode-edit-glow', 'mode-agent-glow');
+            }, 1500);
 
             // Sync to SWT inputArea via BrowserFunction
             if (typeof davisSyncInputText === 'function') {
@@ -2225,12 +2290,44 @@ document.addEventListener('DOMContentLoaded', function() {
                     davisCancelStream();
                 }
             }
+
+            // Ctrl+/ = shortcut help
+            if (e.key === '/' && e.ctrlKey) {
+                e.preventDefault();
+                toggleShortcutPopup();
+            }
         });
 
         // Trigger autocomplete on input change (debounced in Java side)
         chatInput.addEventListener('input', function() {
             if (typeof davisSyncInputText === 'function') {
                 davisSyncInputText(this.value);
+            }
+        });
+    }
+
+    // Close autocomplete on outside click
+    document.addEventListener('click', function(e) {
+        if (!isAutocompleteVisible()) return;
+        var popup = document.getElementById('autocomplete-popup');
+        var input = document.getElementById('chat-input');
+        if (popup && !popup.contains(e.target) && e.target !== input) {
+            hideAutocompletePopup();
+        }
+    });
+
+    // Close autocomplete when trigger character is deleted
+    if (chatInput) {
+        chatInput.addEventListener('input', function() {
+            if (isAutocompleteVisible() && autocompleteActiveTrigger) {
+                var val = this.value;
+                var cursorPos = this.selectionStart;
+                var textBefore = val.substring(0, cursorPos);
+                // Find the last occurrence of the trigger character before cursor
+                var triggerIdx = textBefore.lastIndexOf(autocompleteActiveTrigger);
+                if (triggerIdx === -1) {
+                    hideAutocompletePopup();
+                }
             }
         });
     }
@@ -3087,117 +3184,180 @@ function openInlineCodeDiffAutoSave(codeDiffId) {
     }
 }
 
-// Inline tool functions for new WebSocket protocol
-function addInlineToolStart(messageId, toolCallId, toolName, query) {
-    console.debug('🔧 addInlineToolStart called:', {
-        messageId: messageId,
-        toolCallId: toolCallId,
-        toolName: toolName,
-        query: query
+// ========== Tool Activity Zone (Claude Code style) ==========
+// All tool calls render inside a single "activity zone" per message.
+// Only the CURRENT tool is visible; previous tools are hidden behind a counter.
+// Text blocks flow normally outside the zone.
+
+// Hidden registry: toolCallId -> {toolName, query, result, success, status}
+var _toolRegistry = {};
+
+/**
+ * Get or create the single Activity Zone for a message
+ */
+function getOrCreateActivityZone(messageElement) {
+    var zone = messageElement.querySelector('.tool-activity-zone');
+    if (zone) return zone;
+
+    zone = document.createElement('div');
+    zone.className = 'tool-activity-zone';
+    zone.innerHTML =
+        '<div class="taz-summary" onclick="toggleActivityZoneHistory(this)" style="display:none;">' +
+            '<span class="taz-summary-icon">▶</span>' +
+            '<span class="taz-summary-text"></span>' +
+        '</div>' +
+        '<div class="taz-history" style="display:none;"></div>' +
+        '<div class="taz-current"></div>' +
+        '<div class="taz-status-text"></div>';
+
+    // Insert before any streaming indicator, or append at end
+    var streamingInd = messageElement.querySelector('.message-streaming-indicator');
+    if (streamingInd) {
+        messageElement.insertBefore(zone, streamingInd);
+    } else {
+        messageElement.appendChild(zone);
+    }
+    return zone;
+}
+
+/**
+ * Absorb intermediate text blocks into the Activity Zone status line.
+ * Text between tool calls is AI narration ("이제 파일들을 확인하겠습니다...")
+ * that clutters the chat. Hide them and show only the last line as status.
+ */
+function absorbIntermediateText(messageElement, zone) {
+    var statusDiv = zone.querySelector('.taz-status-text');
+    if (!statusDiv) return;
+
+    // Find all text-block.complete elements that are NOT inside the zone
+    var textBlocks = Array.prototype.slice.call(messageElement.querySelectorAll('.text-block.complete'));
+    var lastText = '';
+
+    textBlocks.forEach(function(block) {
+        // Skip blocks inside the activity zone
+        if (zone.contains(block)) return;
+
+        // Extract plain text (last meaningful line)
+        var text = (block.textContent || '').trim();
+        if (text) {
+            // Get last non-empty line
+            var lines = text.split('\n').filter(function(l) { return l.trim(); });
+            if (lines.length > 0) {
+                lastText = lines[lines.length - 1].trim();
+            }
+        }
+
+        // Hide the intermediate text block
+        block.classList.add('text-block-intermediate');
     });
 
-    // Try with 'message-' prefix first, then without
-    var messageElement = document.getElementById('message-' + messageId);
-    if (!messageElement) {
-        messageElement = document.getElementById(messageId);
-    }
+    // Also absorb incomplete text blocks (currently streaming intermediate text)
+    var incompleteBlocks = Array.prototype.slice.call(messageElement.querySelectorAll('.text-block.incomplete'));
+    incompleteBlocks.forEach(function(block) {
+        if (zone.contains(block)) return;
+        var text = (block.textContent || '').trim();
+        if (text) {
+            var lines = text.split('\n').filter(function(l) { return l.trim(); });
+            if (lines.length > 0) {
+                lastText = lines[lines.length - 1].trim();
+            }
+        }
+        block.classList.add('text-block-intermediate');
+    });
 
+    // Show last absorbed text as zone status
+    if (lastText) {
+        // Truncate if too long
+        if (lastText.length > 60) {
+            lastText = lastText.substring(0, 57) + '...';
+        }
+        statusDiv.textContent = lastText;
+        statusDiv.style.display = '';
+    }
+}
+
+function addInlineToolStart(messageId, toolCallId, toolName, query) {
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
     if (!messageElement) {
-        console.error('❌ Message element not found:', messageId);
-        console.debug('Tried IDs:', ['message-' + messageId, messageId]);
-        var allElementsWithIds = Array.prototype.slice.call(document.querySelectorAll('[id]'));
-        console.debug('Available elements with IDs:', allElementsWithIds.map(function(el) { return el.id; }));
+        console.error('Message element not found:', messageId);
         return;
     }
-
     messageElement.classList.remove('ai-message-empty');
 
-    console.debug('✅ Message element found:', messageElement);
+    // Register this tool
+    _toolRegistry[toolCallId] = { toolName: toolName, query: query, status: 'running' };
 
-    // Create tool container
-    var toolContainer = document.createElement('div');
-    toolContainer.className = 'tool-container';
-    toolContainer.setAttribute('data-tool-call-id', toolCallId);
+    var zone = getOrCreateActivityZone(messageElement);
+    var currentDiv = zone.querySelector('.taz-current');
+    var historyDiv = zone.querySelector('.taz-history');
 
-    // Create inline tool element
+    // Absorb intermediate text blocks into zone status (Claude Code style)
+    // These are AI narration between tools that users don't need to see
+    absorbIntermediateText(messageElement, zone);
+
+    // Move previous current tool to history (if any)
+    var prevTool = currentDiv.querySelector('.inline-tool');
+    if (prevTool) {
+        historyDiv.appendChild(prevTool);
+    }
+
+    // Create the new current tool element (header only, details always closed)
     var toolElement = document.createElement('div');
     toolElement.className = 'inline-tool';
     toolElement.id = 'inline-tool-' + toolCallId;
+    toolElement.setAttribute('data-tool-call-id', toolCallId);
 
-    var queryHtml = '';
+    // Details always hidden by default - user can click to expand
+    var detailHtml = '<div class="tool-content" id="tool-content-' + toolCallId + '" style="display:none;">';
     if (query) {
-        queryHtml = '<div class="tool-query">' +
+        detailHtml += '<div class="tool-query">' +
                 '<div class="tool-query-label">Query:</div>' +
                 '<div class="tool-query-value">' + escapeHtml(query) + '</div>' +
             '</div>';
     }
+    detailHtml += '<div class="tool-result" style="display:none;"></div></div>';
 
-    var toolHtml = '<div class="tool-header" onclick="toggleToolAccordion(\'' + toolCallId + '\')">' +
+    toolElement.innerHTML =
+        '<div class="tool-header" onclick="toggleToolAccordion(\'' + toolCallId + '\')">' +
             '<span class="tool-accordion-icon">▶</span>' +
-            '<span class="tool-icon"> 🔧 </span>' +
+            '<span class="tool-icon">🔧</span>' +
             '<span class="tool-name">' + escapeHtml(toolName) + '</span>' +
-            '<span class="tool-status running">실행 중...</span>' +
-        '</div>' +
-        '<div class="tool-content collapsed" id="tool-content-' + toolCallId + '">' +
-            queryHtml +
-            '<div class="tool-result" style="display: none;"></div>' +
-        '</div>';
+            '<span class="tool-status running"><span class="tool-spinner"></span>실행 중...</span>' +
+        '</div>' + detailHtml;
 
-    toolElement.innerHTML = toolHtml;
-    toolContainer.appendChild(toolElement);
+    currentDiv.innerHTML = '';
+    currentDiv.appendChild(toolElement);
 
-    // Look for the marker in the message and replace it, or append at the end
-    var marker = findAndReplaceToolMarker(messageElement, toolCallId, toolContainer);
-    if (!marker) {
-        console.debug('📍 No marker found, appending tool at end of message');
-        messageElement.appendChild(toolContainer);
-    } else {
-        console.debug('📍 Tool positioned at marker location');
-    }
+    // Update summary counter
+    updateActivityZoneSummary(zone, messageId);
 
-    console.debug('✅ Tool element added successfully');
+    // Show streaming indicator
+    showMessageStreamingIndicator(messageId);
 }
 
 // Toggle tool accordion
 function toggleToolAccordion(toolCallId) {
     var toolContent = document.getElementById('tool-content-' + toolCallId);
+    if (!toolContent) return;
     var accordionIcon = document.querySelector('#inline-tool-' + toolCallId + ' .tool-accordion-icon');
+    if (!accordionIcon) return;
 
-    if (!toolContent || !accordionIcon) {
-        console.error('❌ Tool content or icon not found for:', toolCallId);
-        return;
-    }
-
-    var isCollapsed = toolContent.classList.contains('collapsed');
-
-    if (isCollapsed) {
-        // Expand
-        toolContent.classList.remove('collapsed');
-        accordionIcon.classList.add('expanded');
+    var isHidden = toolContent.style.display === 'none';
+    if (isHidden) {
+        toolContent.style.display = '';
         accordionIcon.textContent = '▼';
-        console.debug('🔽 Tool expanded:', toolCallId);
     } else {
-        // Collapse
-        toolContent.classList.add('collapsed');
-        accordionIcon.classList.remove('expanded');
+        toolContent.style.display = 'none';
         accordionIcon.textContent = '▶';
-        console.debug('🔼 Tool collapsed:', toolCallId);
     }
 }
 
-// Find and replace tool marker with container
+// Find and replace tool marker (kept for legacy/marker-based rendering)
 function findAndReplaceToolMarker(messageElement, toolCallId, toolContainer) {
-    var walker = document.createTreeWalker(
-        messageElement,
-        NodeFilter.SHOW_COMMENT,
-        null,
-        false
-    );
-
+    var walker = document.createTreeWalker(messageElement, NodeFilter.SHOW_COMMENT, null, false);
     var node;
     while (node = walker.nextNode()) {
-        var content = node.textContent.trim();
-        if (content === 'TOOL:' + toolCallId) {
+        if (node.textContent.trim() === 'TOOL:' + toolCallId) {
             node.parentNode.replaceChild(toolContainer, node);
             return true;
         }
@@ -3206,59 +3366,179 @@ function findAndReplaceToolMarker(messageElement, toolCallId, toolContainer) {
 }
 
 function updateInlineToolResult(messageId, toolCallId, result, success) {
-    console.debug('🔄 updateInlineToolResult called:', {
-        messageId: messageId,
-        toolCallId: toolCallId,
-        result: result,
-        success: success
-    });
+    // Update registry
+    if (_toolRegistry[toolCallId]) {
+        _toolRegistry[toolCallId].status = success ? 'success' : 'error';
+        _toolRegistry[toolCallId].result = result;
+        _toolRegistry[toolCallId].success = success;
+    }
 
     var toolElement = document.getElementById('inline-tool-' + toolCallId);
-
-    // Fallback: if tool element not found, create a new tool call bubble
     if (!toolElement) {
-        console.warn('🔍 Tool element not found, creating fallback tool bubble');
-
-        // Try to find message element
-        var messageElement = document.getElementById('message-' + messageId);
-        if (!messageElement) {
-            messageElement = document.getElementById(messageId);
-        }
-
+        // Fallback: create then update
+        var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
         if (messageElement) {
-            // Create fallback tool call
-            addInlineToolStart(messageId, toolCallId, 'Tool Call', 'Result received without matching call');
+            addInlineToolStart(messageId, toolCallId, 'tool_call', '');
             toolElement = document.getElementById('inline-tool-' + toolCallId);
-        } else {
-            console.error('❌ Message element not found for fallback:', messageId);
-            return;
         }
     }
+    if (!toolElement) return;
 
-    if (!toolElement) {
-        console.error('❌ Unable to create or find tool element for ID:', 'inline-tool-' + toolCallId);
-        return;
-    }
-
-    console.debug('✅ Tool element found/created:', toolElement);
-
-    // Update status
+    // Update status badge
     var statusElement = toolElement.querySelector('.tool-status');
     if (statusElement) {
         statusElement.textContent = success ? '완료' : '실패';
         statusElement.className = success ? 'tool-status success' : 'tool-status error';
-        console.debug('✅ Status updated:', statusElement.textContent);
     }
 
-    // Update result
+    // Update result content
     var resultElement = toolElement.querySelector('.tool-result');
     if (resultElement) {
         var resultText = result || (success ? '작업이 완료되었습니다.' : '작업이 실패했습니다.');
         resultElement.innerHTML = '<div class="tool-result-label">Result:</div>' +
             '<div class="tool-result-value">' + escapeHtml(resultText) + '</div>';
-        resultElement.style.display = 'block'; // 결과가 업데이트될 때만 보이게 함
-        console.debug('✅ Result updated and shown:', resultText);
+        resultElement.style.display = 'block';
     }
+
+    // Update the activity zone summary
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    if (messageElement) {
+        var zone = messageElement.querySelector('.tool-activity-zone');
+        if (zone) updateActivityZoneSummary(zone, messageId);
+    }
+}
+
+/**
+ * Update the summary line in the Activity Zone
+ * Shows: "▶ N개 작업 완료" (click to expand history)
+ */
+function updateActivityZoneSummary(zone, messageId) {
+    var historyDiv = zone.querySelector('.taz-history');
+    var summaryDiv = zone.querySelector('.taz-summary');
+    if (!historyDiv || !summaryDiv) return;
+
+    var historyTools = historyDiv.querySelectorAll('.inline-tool');
+    var completedCount = 0;
+
+    // Count completed tools in history
+    Array.prototype.slice.call(historyTools).forEach(function(t) {
+        var s = t.querySelector('.tool-status');
+        if (s && (s.classList.contains('success') || s.classList.contains('error') || s.classList.contains('cancelled'))) {
+            completedCount++;
+        }
+    });
+
+    // Also count current tool if completed
+    var currentTool = zone.querySelector('.taz-current .tool-status');
+    if (currentTool && (currentTool.classList.contains('success') || currentTool.classList.contains('error') || currentTool.classList.contains('cancelled'))) {
+        completedCount++;
+    }
+
+    if (completedCount > 0) {
+        summaryDiv.style.display = '';
+        var textEl = summaryDiv.querySelector('.taz-summary-text');
+        if (textEl) {
+            textEl.textContent = completedCount + '개 작업 완료';
+        }
+    } else {
+        summaryDiv.style.display = 'none';
+    }
+}
+
+/**
+ * Toggle history visibility in Activity Zone
+ */
+function toggleActivityZoneHistory(summaryEl) {
+    var zone = summaryEl.closest('.tool-activity-zone');
+    if (!zone) return;
+    var history = zone.querySelector('.taz-history');
+    var icon = summaryEl.querySelector('.taz-summary-icon');
+    if (!history || !icon) return;
+
+    if (history.style.display === 'none' || !history.style.display) {
+        history.style.display = '';
+        icon.textContent = '▼';
+    } else {
+        history.style.display = 'none';
+        icon.textContent = '▶';
+    }
+}
+
+// ========== Message Streaming Indicator ==========
+
+/**
+ * Show streaming indicator on an AI message (pulsing dot + "작업 중...")
+ */
+function showMessageStreamingIndicator(messageId) {
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) {
+        messageElement = document.getElementById(messageId);
+    }
+    if (!messageElement || messageElement.getAttribute('data-role') !== 'assistant') return;
+
+    var existing = messageElement.querySelector('.message-streaming-indicator');
+    if (existing) return; // already showing
+
+    var indicator = document.createElement('div');
+    indicator.className = 'message-streaming-indicator';
+    indicator.innerHTML = '<span class="streaming-dot"></span> 작업 중...';
+    messageElement.appendChild(indicator);
+}
+
+/**
+ * Hide streaming indicator and briefly show completion badge
+ */
+function hideMessageStreamingIndicator(messageId) {
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    if (!messageElement) return;
+
+    var indicator = messageElement.querySelector('.message-streaming-indicator');
+    if (indicator) {
+        indicator.remove();
+    }
+
+    // Finalize activity zone: move current to history if completed
+    var zone = messageElement.querySelector('.tool-activity-zone');
+    if (zone) {
+        var currentDiv = zone.querySelector('.taz-current');
+        var historyDiv = zone.querySelector('.taz-history');
+        var currentTool = currentDiv ? currentDiv.querySelector('.inline-tool') : null;
+        if (currentTool && historyDiv) {
+            historyDiv.appendChild(currentTool);
+            currentDiv.innerHTML = '';
+        }
+        updateActivityZoneSummary(zone, messageId);
+
+        // Hide zone entirely if no current tool and only history
+        if (currentDiv && !currentDiv.querySelector('.inline-tool')) {
+            zone.querySelector('.taz-current').style.display = 'none';
+        }
+    }
+}
+
+/**
+ * Called from Java side when the full response is complete
+ */
+function onResponseComplete(messageId) {
+    hideMessageStreamingIndicator(messageId);
+
+    // Hide zone status text on completion
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    if (messageElement) {
+        var zone = messageElement.querySelector('.tool-activity-zone');
+        if (zone) {
+            var statusDiv = zone.querySelector('.taz-status-text');
+            if (statusDiv) statusDiv.style.display = 'none';
+        }
+    }
+}
+
+// Track current streaming message ID for cancel/complete
+var _currentStreamingMessageId = null;
+
+function setCurrentStreamingMessage(messageId) {
+    _currentStreamingMessageId = messageId;
+    showMessageStreamingIndicator(messageId);
 }
 
 // Cancel button functions
@@ -3275,6 +3555,47 @@ function hideCancelButton() {
     if (cancelBtn) {
         cancelBtn.style.display = 'none';
         console.debug('Cancel button hidden');
+    }
+    // Mark all running tools as cancelled and hide streaming indicator
+    if (_currentStreamingMessageId) {
+        cancelRunningTools(_currentStreamingMessageId);
+        hideMessageStreamingIndicator(_currentStreamingMessageId);
+        _currentStreamingMessageId = null;
+    }
+}
+
+/**
+ * Mark all running tools/agent-tasks as cancelled (called on stream cancel or end)
+ */
+function cancelRunningTools(messageId) {
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    if (!messageElement) return;
+
+    // Cancel all running tool statuses
+    var runningStatuses = Array.prototype.slice.call(messageElement.querySelectorAll('.tool-status.running'));
+    runningStatuses.forEach(function(statusEl) {
+        statusEl.textContent = '취소됨';
+        statusEl.className = 'tool-status cancelled';
+    });
+
+    // Cancel running agent tasks
+    var runningTasks = Array.prototype.slice.call(messageElement.querySelectorAll('.task-status.running'));
+    runningTasks.forEach(function(statusEl) {
+        statusEl.textContent = '취소됨';
+        statusEl.className = 'task-status cancelled';
+    });
+
+    // Finalize activity zone
+    var zone = messageElement.querySelector('.tool-activity-zone');
+    if (zone) {
+        var currentDiv = zone.querySelector('.taz-current');
+        var historyDiv = zone.querySelector('.taz-history');
+        var currentTool = currentDiv ? currentDiv.querySelector('.inline-tool') : null;
+        if (currentTool && historyDiv) {
+            historyDiv.appendChild(currentTool);
+            currentDiv.innerHTML = '';
+        }
+        updateActivityZoneSummary(zone, messageId);
     }
 }
 
@@ -3333,6 +3654,7 @@ function davisCopyCodeById(codeDiffId) {
     var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
     if (codeDiffData && codeDiffData.newContent) {
         davisCopyCode(codeDiffData.newContent);
+        showToast('복사됨!');
     } else {
         console.error('Code diff data not found for ID:', codeDiffId);
     }
@@ -5661,4 +5983,100 @@ function retryReconnect() {
             '</div>';
     }
     pollServerAndReconnect();
+}
+
+// ========== Shortcut Help Popup ==========
+
+function toggleShortcutPopup() {
+    var overlay = document.getElementById('shortcutOverlay');
+    if (!overlay) return;
+    overlay.style.display = overlay.style.display === 'flex' ? 'none' : 'flex';
+}
+
+function closeShortcutPopup() {
+    var overlay = document.getElementById('shortcutOverlay');
+    if (overlay) overlay.style.display = 'none';
+}
+
+// Global Ctrl+/ handler (works even when input not focused)
+document.addEventListener('keydown', function(e) {
+    if (e.key === '/' && e.ctrlKey) {
+        e.preventDefault();
+        toggleShortcutPopup();
+    }
+    // Esc closes shortcut popup
+    if (e.key === 'Escape') {
+        var overlay = document.getElementById('shortcutOverlay');
+        if (overlay && overlay.style.display === 'flex') {
+            closeShortcutPopup();
+            e.stopPropagation();
+        }
+    }
+});
+
+// ========== Toast Notification ==========
+
+function showToast(message, duration) {
+    duration = duration || 1500;
+    var toast = document.getElementById('toast');
+    if (!toast) return;
+    toast.textContent = message;
+    toast.classList.add('toast-visible');
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(function() {
+        toast.classList.remove('toast-visible');
+    }, duration);
+}
+
+// ========== Placeholder Hint Rotation ==========
+
+var placeholderRotation = {
+    timer: null,
+    index: 0,
+    hints: [
+        '메시지를 입력하세요...',
+        '@ 파일 검색  /  / 명령어',
+        'Tab — 모드 전환  (Quick → Edit → Agent)',
+        'Ctrl+/ — 단축키 보기'
+    ]
+};
+
+function startPlaceholderRotation() {
+    var input = document.getElementById('chat-input');
+    if (!input) return;
+
+    stopPlaceholderRotation();
+    placeholderRotation.index = 0;
+    input.placeholder = placeholderRotation.hints[0];
+
+    placeholderRotation.timer = setInterval(function() {
+        if (document.activeElement === input || input.value.length > 0) return;
+        placeholderRotation.index = (placeholderRotation.index + 1) % placeholderRotation.hints.length;
+        input.style.transition = 'opacity 0.2s ease';
+        input.style.opacity = '0.4';
+        setTimeout(function() {
+            input.placeholder = placeholderRotation.hints[placeholderRotation.index];
+            input.style.opacity = '1';
+        }, 200);
+    }, 4000);
+
+    // Stop rotation on focus, restart on blur (if empty)
+    input.addEventListener('focus', function() { stopPlaceholderRotation(); });
+    input.addEventListener('blur', function() {
+        if (!this.value) startPlaceholderRotation();
+    });
+}
+
+function stopPlaceholderRotation() {
+    if (placeholderRotation.timer) {
+        clearInterval(placeholderRotation.timer);
+        placeholderRotation.timer = null;
+    }
+}
+
+// Start placeholder rotation on load
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startPlaceholderRotation);
+} else {
+    startPlaceholderRotation();
 }

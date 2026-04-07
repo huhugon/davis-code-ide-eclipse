@@ -2224,11 +2224,13 @@ public class ChatContentView implements
 							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
 							this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 							this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
+							this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
 							this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
 						} else {
 							// Legacy 모드: 전체 최종 렌더링
 							String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
 							this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
 						}
 					}, this.browser);
 				} else {

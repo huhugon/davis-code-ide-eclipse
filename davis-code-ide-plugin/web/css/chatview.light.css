@@ -175,6 +175,11 @@ body {
 .welcome-card:hover .welcome-card-icon {
     background: rgba(0, 0, 0, 0.06);
     color: #24292f;
+    transform: scale(1.12) rotate(-3deg);
+}
+
+.welcome-card-icon {
+    transition: transform 0.2s ease, background 0.15s ease, color 0.15s ease;
 }
 
 .welcome-card-icon {
@@ -415,13 +420,33 @@ body {
     display: block;
     font-size: 11px;
     font-weight: 600;
-    color: #0969da;
+    color: #8b949e;
     margin-bottom: 4px;
     letter-spacing: 0.3px;
 }
 
 .chat-bubble.you.ai-message-empty {
-    display: none;
+    display: block;
+    min-height: 32px;
+}
+
+/* Response loading indicator */
+.response-loading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+}
+
+.response-loading-text {
+    font-size: 13px;
+    color: #57606a;
+    animation: loadingPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes loadingPulse {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 1; }
 }
 
 /* Text block wrapper for incremental updates */
@@ -525,14 +550,37 @@ pre code {
 
 /* Unified Input Container (Claude Code style) - Light */
 #input-container {
+    position: relative;
     margin: 8px 12px 10px;
     background-color: #f6f8fa;
     border: 1px solid #d0d7de;
     border-radius: 12px;
-    overflow: hidden;
+    overflow: visible;
     transition: border-color 0.15s ease;
 }
-#input-container:focus-within { border-color: #0969da; }
+#input-container:focus-within {
+    border-color: #0969da;
+    box-shadow: 0 0 0 1px rgba(9, 105, 218, 0.1);
+}
+
+#input-container.typing-active {
+    box-shadow: 0 0 8px rgba(9, 105, 218, 0.12), 0 0 0 1px rgba(9, 105, 218, 0.1);
+    animation: typingGlow 2s ease-in-out infinite;
+}
+@keyframes typingGlow {
+    0%, 100% { box-shadow: 0 0 8px rgba(9, 105, 218, 0.12), 0 0 0 1px rgba(9, 105, 218, 0.1); }
+    50% { box-shadow: 0 0 14px rgba(9, 105, 218, 0.2), 0 0 0 1px rgba(9, 105, 218, 0.15); }
+}
+#input-container.typing-active.mode-edit-glow { animation-name: typingGlowEdit; }
+@keyframes typingGlowEdit {
+    0%, 100% { box-shadow: 0 0 8px rgba(9, 105, 218, 0.15), 0 0 0 1px rgba(9, 105, 218, 0.12); }
+    50% { box-shadow: 0 0 14px rgba(9, 105, 218, 0.25), 0 0 0 1px rgba(9, 105, 218, 0.18); }
+}
+#input-container.typing-active.mode-agent-glow { animation-name: typingGlowAgent; }
+@keyframes typingGlowAgent {
+    0%, 100% { box-shadow: 0 0 8px rgba(130, 80, 223, 0.15), 0 0 0 1px rgba(130, 80, 223, 0.12); }
+    50% { box-shadow: 0 0 14px rgba(130, 80, 223, 0.25), 0 0 0 1px rgba(130, 80, 223, 0.18); }
+}
 #chat-input {
     width: 100%; min-height: 40px; max-height: 150px;
     padding: 12px 14px 8px; background: transparent;
@@ -551,6 +599,11 @@ pre code {
 .mode-selector.mode-quick { border-color: #d0d7de; color: #57606a; }
 .mode-selector.mode-edit { border-color: rgba(9,105,218,0.3); color: #0969da; background: rgba(9,105,218,0.04); }
 .mode-selector.mode-agent { border-color: rgba(130,80,223,0.3); color: #8250df; background: rgba(130,80,223,0.04); }
+
+/* Mode-specific container border tint */
+#input-container.container-mode-edit:focus-within { border-color: rgba(9, 105, 218, 0.5); }
+#input-container.container-mode-agent:focus-within { border-color: rgba(130, 80, 223, 0.5); }
+
 .toolbar-separator { color: #d0d7de; font-size: 12px; opacity: 0.6; user-select: none; }
 
 /* Resource Chips */
@@ -843,13 +896,25 @@ pre code {
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
     flex-shrink: 0;
+}
+
+#send-btn:not(:disabled) {
+    animation: sendBtnReady 2s ease-in-out infinite;
+}
+@keyframes sendBtnReady {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(9, 105, 218, 0); }
+    50% { box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.12); }
 }
 
 #send-btn:hover {
     background-color: #0550ae;
-    transform: scale(1.05);
+    transform: scale(1.08);
+}
+
+#send-btn:active {
+    transform: scale(0.92) translateY(1px);
 }
 
 #send-btn:disabled {
@@ -857,6 +922,8 @@ pre code {
     color: #8c959f;
     cursor: not-allowed;
     transform: none;
+    animation: none;
+    box-shadow: none;
 }
 
 #cancel-btn {
@@ -874,9 +941,9 @@ pre code {
 }
 
 #cancel-btn:hover {
-    background-color: rgba(208, 36, 47, 0.08);
-    border-color: rgba(208, 36, 47, 0.4);
-    color: #cf222e;
+    background-color: rgba(0, 0, 0, 0.06);
+    border-color: #afb8c1;
+    color: #24292f;
 }
 
 #cancel-btn:disabled {
@@ -1267,6 +1334,9 @@ table tbody tr:hover {
 
 /* Token Usage Display */
 .token-usage {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     font-size: 10px;
     color: #57606a;
     padding: 2px 6px;
@@ -1276,8 +1346,10 @@ table tbody tr:hover {
     white-space: nowrap;
     flex-shrink: 1;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
+.token-text { overflow: hidden; text-overflow: ellipsis; }
+.token-bar { width: 36px; height: 4px; background: rgba(0,0,0,0.08); border-radius: 2px; overflow: hidden; flex-shrink: 0; }
+.token-bar-fill { display: block; height: 100%; border-radius: 2px; transition: width 0.4s ease, background 0.3s ease; }
 
 /* Model Badge */
 .model-badge {
@@ -1292,12 +1364,13 @@ table tbody tr:hover {
     cursor: default;
 }
 
-/* Autocomplete Popup */
+/* Autocomplete Popup (inside input-container, positioned above it) */
 .autocomplete-popup {
     position: absolute;
-    bottom: 40px;
-    left: 8px;
-    right: 8px;
+    bottom: 100%;
+    left: -1px;
+    right: -1px;
+    margin-bottom: 4px;
     background: #ffffff;
     border: 1px solid #d0d7de;
     border-radius: 10px;
@@ -1310,6 +1383,9 @@ table tbody tr:hover {
     animation: slideUp 0.15s ease-out;
 }
 .autocomplete-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     padding: 8px 14px;
     font-size: 11px;
     font-weight: 600;
@@ -1318,17 +1394,26 @@ table tbody tr:hover {
     border-bottom: 1px solid rgba(0, 0, 0, 0.06);
     letter-spacing: 0.3px;
 }
+.autocomplete-hint {
+    font-size: 10px;
+    font-weight: 400;
+    color: #57606a;
+    opacity: 0.6;
+    padding: 1px 6px;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    border-radius: 4px;
+}
 .autocomplete-list { overflow-y: auto; max-height: 300px; padding: 4px 0; }
 .autocomplete-item {
     display: flex; align-items: center; padding: 8px 14px; cursor: pointer;
     transition: background-color 0.1s ease; gap: 10px; position: relative;
 }
-.autocomplete-item:hover, .autocomplete-item.selected { background-color: rgba(9, 105, 218, 0.06); }
-.autocomplete-item.selected { border-left: 3px solid #0969da; padding-left: 11px; }
+.autocomplete-item:hover, .autocomplete-item.selected { background-color: rgba(0, 0, 0, 0.04); }
+.autocomplete-item.selected { background-color: rgba(0, 0, 0, 0.07); }
 .autocomplete-item-icon { font-size: 14px; width: 20px; text-align: center; flex-shrink: 0; opacity: 0.7; }
 .autocomplete-item-text { flex: 1; min-width: 0; overflow: hidden; }
 .autocomplete-item-name { font-size: 13px; color: #24292f; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.autocomplete-item.selected .autocomplete-item-name { color: #0969da; }
+.autocomplete-item.selected .autocomplete-item-name { color: #24292f; }
 .autocomplete-item-desc { font-size: 11px; color: #8b949e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 .autocomplete-item-badge { font-size: 10px; color: #57606a; background: rgba(0,0,0,0.06); padding: 1px 6px; border-radius: 8px; flex-shrink: 0; }
 .autocomplete-empty { padding: 16px; text-align: center; color: #8b949e; font-size: 12px; }
@@ -1517,6 +1602,14 @@ table tbody tr:hover {
     background-size: 400px 100%;
     animation: shimmer 1.5s infinite linear;
     margin: 8px 0;
+}
+
+.chat-bubble.you:not(.ai-message-empty) {
+    animation: contentReveal 0.3s ease-out;
+}
+@keyframes contentReveal {
+    from { opacity: 0.6; transform: translateY(2px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
 .temporary-status .status-message {
@@ -2069,8 +2162,99 @@ table tbody tr:hover {
 }
 
 /* Inline Tool Styles */
-.tool-container {
+
+/* Tool Activity Zone (Claude Code style - single area, replace not stack) */
+.tool-activity-zone {
     margin: 6px 0;
+}
+
+.taz-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: #57606a;
+    cursor: pointer;
+    padding: 3px 8px;
+    border-radius: 4px;
+    transition: background-color 0.15s ease;
+    user-select: none;
+    margin-bottom: 4px;
+}
+
+.taz-summary:hover {
+    background-color: rgba(87, 96, 106, 0.08);
+    color: #24292f;
+}
+
+.taz-summary-icon {
+    font-size: 10px;
+    color: #8c959f;
+}
+
+.taz-summary-text {
+    color: #57606a;
+}
+
+.taz-history {
+    border-left: 2px solid rgba(208, 215, 222, 0.5);
+    margin-left: 8px;
+    padding-left: 8px;
+    margin-bottom: 4px;
+}
+
+.taz-history .inline-tool {
+    margin: 2px 0;
+    border: none;
+    border-left: none;
+    background-color: transparent;
+}
+
+.taz-history .tool-header {
+    padding: 2px 6px;
+    background-color: transparent;
+    border-bottom: none;
+    gap: 6px;
+}
+
+.taz-history .tool-header:hover {
+    background-color: rgba(87, 96, 106, 0.04);
+}
+
+.taz-history .tool-name {
+    font-size: 12px;
+    color: #57606a;
+    font-weight: 400;
+}
+
+.taz-history .tool-status {
+    font-size: 10px;
+    padding: 1px 5px;
+}
+
+.taz-history .tool-icon {
+    font-size: 11px;
+}
+
+.taz-current .inline-tool {
+    animation: fadeIn 0.2s ease;
+}
+
+/* Status text - shows current AI narration as single line */
+.taz-status-text {
+    font-size: 12px;
+    color: #8c959f;
+    padding: 2px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+    font-style: italic;
+}
+
+/* Hide intermediate text blocks absorbed into activity zone */
+.text-block-intermediate {
+    display: none !important;
 }
 
 .inline-tool {
@@ -2078,8 +2262,9 @@ table tbody tr:hover {
     border: 1px solid #d0d7de;
     border-left: 3px solid #0969da;
     border-radius: 6px;
-    margin: 6px 0;
+    margin: 4px 0;
     overflow: hidden;
+    transition: all 0.2s ease;
 }
 
 .tool-header {
@@ -2123,6 +2308,20 @@ table tbody tr:hover {
     padding: 2px 8px;
     border-radius: 3px;
     font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+/* Tool spinner for running state */
+.tool-spinner {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid rgba(212, 167, 44, 0.3);
+    border-top-color: #9a6700;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
 }
 
 .tool-status.running {
@@ -2135,9 +2334,54 @@ table tbody tr:hover {
     color: #1a7f37;
 }
 
+.tool-status.success .tool-spinner {
+    display: none;
+}
+
 .tool-status.error {
     background-color: rgba(209, 36, 47, 0.2);
     color: #d1242f;
+}
+
+.tool-status.error .tool-spinner,
+.tool-status.cancelled .tool-spinner {
+    display: none;
+}
+
+.tool-status.cancelled,
+.task-status.cancelled {
+    background-color: rgba(87, 96, 106, 0.12);
+    color: #57606a;
+}
+
+/* Message Streaming Indicator */
+.message-streaming-indicator {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 0 2px 0;
+    font-size: 12px;
+    color: #57606a;
+    animation: fadeIn 0.3s ease;
+}
+
+.streaming-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: #0969da;
+    animation: streamPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes streamPulse {
+    0%, 100% { opacity: 0.4; transform: scale(0.8); }
+    50% { opacity: 1; transform: scale(1.2); }
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 
 .tool-content {
@@ -2596,4 +2840,98 @@ table tbody tr:hover {
 
 .update-install-btn:hover {
     background: #2c974b !important;
+}
+
+/* ========== Shortcut Help Popup ========== */
+.shortcut-overlay {
+    display: none;
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: rgba(0, 0, 0, 0.3);
+    justify-content: center;
+    align-items: center;
+    z-index: 1100;
+    backdrop-filter: blur(4px);
+    animation: fadeIn 0.15s ease-out;
+}
+
+.shortcut-popup {
+    background-color: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 12px;
+    width: 320px;
+    max-width: 90%;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.15);
+    animation: slideUp 0.15s ease-out;
+}
+
+.shortcut-body {
+    padding: 12px 20px 20px;
+}
+
+.shortcut-section {
+    margin-bottom: 16px;
+}
+
+.shortcut-section:last-child {
+    margin-bottom: 0;
+}
+
+.shortcut-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+}
+
+.shortcut-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 5px 0;
+}
+
+.shortcut-desc {
+    font-size: 13px;
+    color: #24292f;
+}
+
+kbd {
+    display: inline-block;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-family: inherit;
+    color: #57606a;
+    background: #f6f8fa;
+    border: 1px solid #d0d7de;
+    border-radius: 4px;
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
+    line-height: 1.4;
+}
+
+/* ========== Toast Notification ========== */
+.toast {
+    position: fixed;
+    bottom: 80px;
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    background-color: #ffffff;
+    color: #24292f;
+    border: 1px solid #d0d7de;
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 1200;
+}
+
+.toast-visible {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
 }

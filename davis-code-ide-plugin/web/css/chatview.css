@@ -215,6 +215,11 @@ body {
 .welcome-card:hover .welcome-card-icon {
     background: rgba(255, 255, 255, 0.1);
     color: #e6edf3;
+    transform: scale(1.12) rotate(-3deg);
+}
+
+.welcome-card-icon {
+    transition: transform 0.2s ease, background 0.15s ease, color 0.15s ease;
 }
 
 .welcome-card-icon {
@@ -448,13 +453,33 @@ body {
     display: block;
     font-size: 11px;
     font-weight: 600;
-    color: var(--accent-blue, #58a6ff);
+    color: var(--text-tertiary, #6e7681);
     margin-bottom: 4px;
     letter-spacing: 0.3px;
 }
 
 .chat-bubble.you.ai-message-empty {
-    display: none;
+    display: block;
+    min-height: 32px;
+}
+
+/* Response loading indicator */
+.response-loading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+}
+
+.response-loading-text {
+    font-size: 13px;
+    color: #8b949e;
+    animation: loadingPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes loadingPulse {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 1; }
 }
 
 /* Text block wrapper for incremental updates */
@@ -553,16 +578,46 @@ pre code {
 
 /* Unified Input Container (Claude Code style) */
 #input-container {
+    position: relative;
     margin: 8px 12px 10px;
     background-color: var(--surface-1, #22272e);
     border: 1px solid var(--border-strong, #444c56);
     border-radius: 12px;
-    overflow: hidden;
+    overflow: visible;
     transition: border-color 0.15s ease;
 }
 
 #input-container:focus-within {
     border-color: var(--accent-blue, #58a6ff);
+    box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.1);
+}
+
+/* Typing glow — subtle pulse when user is actively typing */
+#input-container.typing-active {
+    box-shadow: 0 0 8px rgba(88, 166, 255, 0.15), 0 0 0 1px rgba(88, 166, 255, 0.12);
+    animation: typingGlow 2s ease-in-out infinite;
+}
+
+@keyframes typingGlow {
+    0%, 100% { box-shadow: 0 0 8px rgba(88, 166, 255, 0.15), 0 0 0 1px rgba(88, 166, 255, 0.12); }
+    50% { box-shadow: 0 0 14px rgba(88, 166, 255, 0.22), 0 0 0 1px rgba(88, 166, 255, 0.18); }
+}
+
+/* Mode-specific glow tints */
+#input-container.typing-active.mode-edit-glow {
+    animation-name: typingGlowEdit;
+}
+@keyframes typingGlowEdit {
+    0%, 100% { box-shadow: 0 0 8px rgba(88, 166, 255, 0.18), 0 0 0 1px rgba(88, 166, 255, 0.15); }
+    50% { box-shadow: 0 0 14px rgba(88, 166, 255, 0.28), 0 0 0 1px rgba(88, 166, 255, 0.22); }
+}
+
+#input-container.typing-active.mode-agent-glow {
+    animation-name: typingGlowAgent;
+}
+@keyframes typingGlowAgent {
+    0%, 100% { box-shadow: 0 0 8px rgba(167, 139, 250, 0.18), 0 0 0 1px rgba(167, 139, 250, 0.15); }
+    50% { box-shadow: 0 0 14px rgba(167, 139, 250, 0.28), 0 0 0 1px rgba(167, 139, 250, 0.22); }
 }
 
 #chat-input {
@@ -620,6 +675,14 @@ pre code {
     border-color: rgba(188, 140, 255, 0.3);
     color: #bc8cff;
     background: rgba(188, 140, 255, 0.06);
+}
+
+/* Mode-specific container border tint */
+#input-container.container-mode-edit:focus-within {
+    border-color: rgba(108, 182, 255, 0.5);
+}
+#input-container.container-mode-agent:focus-within {
+    border-color: rgba(188, 140, 255, 0.5);
 }
 
 .toolbar-separator {
@@ -979,13 +1042,26 @@ pre code {
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
     flex-shrink: 0;
+}
+
+#send-btn:not(:disabled) {
+    animation: sendBtnReady 2s ease-in-out infinite;
+}
+
+@keyframes sendBtnReady {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0); }
+    50% { box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.15); }
 }
 
 #send-btn:hover {
     background-color: #79c0ff;
-    transform: scale(1.05);
+    transform: scale(1.08);
+}
+
+#send-btn:active {
+    transform: scale(0.92) translateY(1px);
 }
 
 #send-btn:disabled {
@@ -993,6 +1069,8 @@ pre code {
     color: var(--text-tertiary, #6e7681);
     cursor: not-allowed;
     transform: none;
+    animation: none;
+    box-shadow: none;
 }
 
 #cancel-btn {
@@ -1010,9 +1088,9 @@ pre code {
 }
 
 #cancel-btn:hover {
-    background-color: rgba(248, 81, 73, 0.1);
-    border-color: rgba(248, 81, 73, 0.4);
-    color: #f85149;
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: #6e7681;
+    color: var(--text-primary, #f0f0f0);
 }
 
 #cancel-btn:disabled {
@@ -1403,6 +1481,9 @@ table tbody tr:hover {
 
 /* Token Usage Display */
 .token-usage {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     font-size: 10px;
     color: #6e7681;
     padding: 2px 6px;
@@ -1412,7 +1493,27 @@ table tbody tr:hover {
     white-space: nowrap;
     flex-shrink: 1;
     overflow: hidden;
+}
+
+.token-text {
+    overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.token-bar {
+    width: 36px;
+    height: 4px;
+    background: rgba(110, 118, 129, 0.15);
+    border-radius: 2px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.token-bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.4s ease, background 0.3s ease;
 }
 
 /* Model Badge */
@@ -1514,12 +1615,13 @@ table tbody tr:hover {
 
 .announcement-dismiss:hover { opacity: 1; }
 
-/* Autocomplete Popup (inline in browser, above status area) */
+/* Autocomplete Popup (inside input-container, positioned above it) */
 .autocomplete-popup {
     position: absolute;
-    bottom: 40px;
-    left: 8px;
-    right: 8px;
+    bottom: 100%;
+    left: -1px;
+    right: -1px;
+    margin-bottom: 4px;
     background: var(--surface-0, #1e1e1e);
     border: 1px solid var(--border-strong, #444c56);
     border-radius: 10px;
@@ -1533,6 +1635,9 @@ table tbody tr:hover {
 }
 
 .autocomplete-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     padding: 8px 14px;
     font-size: 11px;
     font-weight: 600;
@@ -1540,6 +1645,16 @@ table tbody tr:hover {
     background: var(--surface-1, #22272e);
     border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
     letter-spacing: 0.3px;
+}
+
+.autocomplete-hint {
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--text-secondary, #8b949e);
+    opacity: 0.6;
+    padding: 1px 6px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 4px;
 }
 
 .autocomplete-list {
@@ -1560,12 +1675,11 @@ table tbody tr:hover {
 
 .autocomplete-item:hover,
 .autocomplete-item.selected {
-    background-color: rgba(88, 166, 255, 0.08);
+    background-color: rgba(255, 255, 255, 0.06);
 }
 
 .autocomplete-item.selected {
-    border-left: 3px solid var(--accent-blue, #58a6ff);
-    padding-left: 11px;
+    background-color: rgba(255, 255, 255, 0.1);
 }
 
 .autocomplete-item-icon {
@@ -1592,7 +1706,7 @@ table tbody tr:hover {
 }
 
 .autocomplete-item.selected .autocomplete-item-name {
-    color: var(--accent-blue, #58a6ff);
+    color: var(--text-primary, #f0f0f0);
 }
 
 .autocomplete-item-desc {
@@ -1804,6 +1918,16 @@ table tbody tr:hover {
     background-size: 400px 100%;
     animation: shimmer 1.5s infinite linear;
     margin: 8px 0;
+}
+
+/* Skeleton → content transition */
+.chat-bubble.you:not(.ai-message-empty) {
+    animation: contentReveal 0.3s ease-out;
+}
+
+@keyframes contentReveal {
+    from { opacity: 0.6; transform: translateY(2px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
 .temporary-status .status-message {
@@ -2357,8 +2481,99 @@ table tbody tr:hover {
 }
 
 /* Inline Tool Styles for New WebSocket Protocol */
-.tool-container {
+
+/* Tool Activity Zone (Claude Code style - single area, replace not stack) */
+.tool-activity-zone {
     margin: 6px 0;
+}
+
+.taz-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: #8b949e;
+    cursor: pointer;
+    padding: 3px 8px;
+    border-radius: 4px;
+    transition: background-color 0.15s ease;
+    user-select: none;
+    margin-bottom: 4px;
+}
+
+.taz-summary:hover {
+    background-color: rgba(139, 148, 158, 0.1);
+    color: #c9d1d9;
+}
+
+.taz-summary-icon {
+    font-size: 10px;
+    color: #6e7681;
+}
+
+.taz-summary-text {
+    color: #8b949e;
+}
+
+.taz-history {
+    border-left: 2px solid rgba(48, 54, 61, 0.5);
+    margin-left: 8px;
+    padding-left: 8px;
+    margin-bottom: 4px;
+}
+
+.taz-history .inline-tool {
+    margin: 2px 0;
+    border: none;
+    border-left: none;
+    background-color: transparent;
+}
+
+.taz-history .tool-header {
+    padding: 2px 6px;
+    background-color: transparent;
+    border-bottom: none;
+    gap: 6px;
+}
+
+.taz-history .tool-header:hover {
+    background-color: rgba(139, 148, 158, 0.06);
+}
+
+.taz-history .tool-name {
+    font-size: 12px;
+    color: #8b949e;
+    font-weight: 400;
+}
+
+.taz-history .tool-status {
+    font-size: 10px;
+    padding: 1px 5px;
+}
+
+.taz-history .tool-icon {
+    font-size: 11px;
+}
+
+.taz-current .inline-tool {
+    animation: fadeIn 0.2s ease;
+}
+
+/* Status text - shows current AI narration as single line */
+.taz-status-text {
+    font-size: 12px;
+    color: #6e7681;
+    padding: 2px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+    font-style: italic;
+}
+
+/* Hide intermediate text blocks absorbed into activity zone */
+.text-block-intermediate {
+    display: none !important;
 }
 
 .inline-tool {
@@ -2366,8 +2581,9 @@ table tbody tr:hover {
     border: 1px solid #30363d;
     border-left: 3px solid #58a6ff;
     border-radius: 6px;
-    margin: 6px 0;
+    margin: 4px 0;
     overflow: hidden;
+    transition: all 0.2s ease;
 }
 
 .tool-header {
@@ -2411,6 +2627,20 @@ table tbody tr:hover {
     padding: 2px 8px;
     border-radius: 3px;
     font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+/* Tool spinner for running state */
+.tool-spinner {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid rgba(251, 191, 36, 0.3);
+    border-top-color: #fbbf24;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
 }
 
 .tool-status.running {
@@ -2423,9 +2653,54 @@ table tbody tr:hover {
     color: #22c55e;
 }
 
+.tool-status.success .tool-spinner {
+    display: none;
+}
+
 .tool-status.error {
     background-color: rgba(248, 113, 113, 0.2);
     color: #f87171;
+}
+
+.tool-status.error .tool-spinner,
+.tool-status.cancelled .tool-spinner {
+    display: none;
+}
+
+.tool-status.cancelled,
+.task-status.cancelled {
+    background-color: rgba(139, 148, 158, 0.15);
+    color: #8b949e;
+}
+
+/* Message Streaming Indicator */
+.message-streaming-indicator {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 0 2px 0;
+    font-size: 12px;
+    color: #8b949e;
+    animation: fadeIn 0.3s ease;
+}
+
+.streaming-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: #58a6ff;
+    animation: streamPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes streamPulse {
+    0%, 100% { opacity: 0.4; transform: scale(0.8); }
+    50% { opacity: 1; transform: scale(1.2); }
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 
 .tool-content {
@@ -3452,5 +3727,99 @@ table tbody tr:hover {
     font-size: 12px;
     color: #a0aec0;
     line-height: 1.6;
+}
+
+/* ========== Shortcut Help Popup ========== */
+.shortcut-overlay {
+    display: none;
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: rgba(0, 0, 0, 0.6);
+    justify-content: center;
+    align-items: center;
+    z-index: 1100;
+    backdrop-filter: blur(4px);
+    animation: fadeIn 0.15s ease-out;
+}
+
+.shortcut-popup {
+    background-color: var(--surface-1, #22272e);
+    border: 1px solid var(--border-default, rgba(255, 255, 255, 0.1));
+    border-radius: 12px;
+    width: 320px;
+    max-width: 90%;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4);
+    animation: slideUp 0.15s ease-out;
+}
+
+.shortcut-body {
+    padding: 12px 20px 20px;
+}
+
+.shortcut-section {
+    margin-bottom: 16px;
+}
+
+.shortcut-section:last-child {
+    margin-bottom: 0;
+}
+
+.shortcut-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-tertiary, #6e7681);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 8px;
+}
+
+.shortcut-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 5px 0;
+}
+
+.shortcut-desc {
+    font-size: 13px;
+    color: var(--text-primary, #f0f0f0);
+}
+
+kbd {
+    display: inline-block;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-family: inherit;
+    color: var(--text-secondary, #8b949e);
+    background: var(--surface-2, #2d333b);
+    border: 1px solid var(--border-default, rgba(255, 255, 255, 0.1));
+    border-radius: 4px;
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2);
+    line-height: 1.4;
+}
+
+/* ========== Toast Notification ========== */
+.toast {
+    position: fixed;
+    bottom: 80px;
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    background-color: var(--surface-2, #2d333b);
+    color: var(--text-primary, #f0f0f0);
+    border: 1px solid var(--border-default, rgba(255, 255, 255, 0.1));
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 1200;
+}
+
+.toast-visible {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
 }
 
