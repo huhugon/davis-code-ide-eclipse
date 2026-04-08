@@ -201,6 +201,46 @@ var currentRuntimeInfo = {
     error: null
 };
 
+// ========== External Runtime Mode ==========
+var _externalMode = false;
+
+/**
+ * Set external Runtime mode (called from Java).
+ * When enabled, status texts show (외부) suffix and
+ * the action button for STOPPED shows '연결' instead of '시작'.
+ */
+function setExternalMode(enabled) {
+    _externalMode = (enabled === true || enabled === 'true');
+    console.debug('External mode set to: ' + _externalMode);
+    updateExternalModeTexts();
+}
+
+/**
+ * Get external mode suffix for display texts.
+ */
+function getExternalSuffix() {
+    return _externalMode ? '(외부)' : '';
+}
+
+/**
+ * Update UI elements to reflect external mode.
+ * Appends (외부) suffix to status text and changes button labels.
+ */
+function updateExternalModeTexts() {
+    // Update runtime status text if already displayed
+    var statusEl = document.getElementById('runtime-status');
+    if (statusEl && currentRuntimeInfo.status) {
+        // Re-trigger status update with current cached info
+        updateRuntimeStatus(
+            currentRuntimeInfo.status,
+            null,  // action will be recalculated
+            currentRuntimeInfo.provider,
+            currentRuntimeInfo.model,
+            currentRuntimeInfo.error
+        );
+    }
+}
+
 /**
  * Update runtime status display
  * Called from Java: ChatContentView.updateRuntimeStatusUI()
@@ -248,7 +288,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
     var isInProgress = inProgressStates.indexOf(status) !== -1;
 
     // Update status text and class
-    var statusText = statusTexts[status] || status;
+    var statusText = (statusTexts[status] || status) + getExternalSuffix();
     if (isInProgress) {
         // Show spinner for in-progress states
         statusEl.innerHTML = '<span class="status-spinner"></span>' + statusText;
@@ -268,8 +308,8 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         }
     }
 
-    // Update action button
-    if (btn) {
+    // Update action button (skip if action is null — e.g. from updateExternalModeTexts)
+    if (btn && action) {
         updateRuntimeActionButton(btn, action);
     }
 
@@ -300,7 +340,7 @@ function updateRuntimeActionButton(btn, action) {
             btn.onclick = function() { runtimeActionClicked('install'); };
             break;
         case 'start':
-            btn.textContent = '시작';
+            btn.textContent = _externalMode ? '연결' : '시작';
             btn.className = 'start';
             btn.style.display = 'inline-block';
             btn.disabled = false;
@@ -380,7 +420,7 @@ function showConnectionFailedOverlay(message) {
         '</div>' +
         '<div class="error-message">' + message + '</div>' +
         '<div class="overlay-actions">' +
-            '<button onclick="handleRetryConnection();" class="retry-btn">재연결</button>' +
+            '<button onclick="handleRetryConnection();" class="retry-btn">재연결' + getExternalSuffix() + '</button>' +
             '<button onclick="hideConnectionFailedOverlay(); davisClearChat();" class="new-chat-btn">새 채팅 시작</button>' +
         '</div>' +
     '</div>';
@@ -2367,9 +2407,23 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDi
     var language = detectLanguageFromPath(resourcePath);
     var languageClass = language ? ' language-' + language : '';
 
+    // Non-code block detection (bash, shell, terminal, etc.)
+    var NON_CODE_LANGUAGES = ['bash', 'shell', 'terminal', 'sh', 'zsh', 'powershell', 'cmd', 'bat'];
+    var isNonCodeBlock = false;
+    if (language) {
+        for (var i = 0; i < NON_CODE_LANGUAGES.length; i++) {
+            if (language.toLowerCase() === NON_CODE_LANGUAGES[i]) {
+                isNonCodeBlock = true;
+                break;
+            }
+        }
+    }
+
     // Create inline code diff structure
-    // Hide diff actions if resource is not diffable
-    var diffActionsStyle = (isDiffable === false || isDiffable === 'false') ? ' style="display:none;"' : '';
+    // Hide diff actions if resource is not diffable or is a non-code block
+    var diffActionsStyle = (isDiffable === false || isDiffable === 'false' || isNonCodeBlock)
+        ? ' style="display:none;"'
+        : '';
 
     var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
         '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
@@ -4212,7 +4266,7 @@ function getRuntimeStatusLabel(status) {
         'UNKNOWN': '? 확인 중...',
         'NOT_INSTALLED': '○ 미설치'
     };
-    return labels[status] || status || '알 수 없음';
+    return (labels[status] || status || '알 수 없음') + getExternalSuffix();
 }
 
 function getUpdateModeLabel(mode) {
@@ -5102,4 +5156,369 @@ function retryReconnect() {
             '</div>';
     }
     pollServerAndReconnect();
+}
+
+// ========== Diff Engine Panel ==========
+
+/**
+ * Render Diff Engine Panel into the chat area.
+ * Called from Java: browser.execute("renderDiffPanel('...')")
+ */
+function renderDiffPanel(changeSetJson) {
+    try {
+        var changeSet = JSON.parse(changeSetJson);
+        var panelHtml = buildDiffPanelHtml(changeSet);
+        var newChangeSetId = changeSet.id || '';
+
+        var existing = document.getElementById('diff-engine-panel');
+        if (existing) {
+            var existingChangeSetId = existing.getAttribute('data-changeset-id') || '';
+            if (existingChangeSetId === newChangeSetId) {
+                // 같은 changeSet 업데이트 (파일 누적) → 교체
+                existing.parentNode.removeChild(existing);
+            } else {
+                // 새 changeSet → 기존 패널 비활성 유지
+                completeDiffPanel('disabled');
+                existing.removeAttribute('id');
+            }
+        }
+
+        // 채팅 영역 끝에 삽입
+        var chatMessages = document.getElementById('content');
+        if (!chatMessages) {
+            console.error('content element not found');
+            return;
+        }
+
+        var container = document.createElement('div');
+        container.id = 'diff-engine-panel';
+        container.className = 'diff-engine-panel';
+        container.setAttribute('data-changeset-id', newChangeSetId);
+        container.innerHTML = panelHtml;
+        chatMessages.appendChild(container);
+
+        // 스크롤
+        debouncedScroll();
+    } catch (e) {
+        console.error('renderDiffPanel error:', e);
+    }
+}
+
+/**
+ * Build the full Diff Panel HTML from a changeSet object.
+ */
+function buildDiffPanelHtml(changeSet) {
+    var files = changeSet.files || [];
+    var totalHunks = changeSet.totalHunks || 0;
+
+    var html = '<div class="diff-panel-header">';
+    html += '<span class="diff-panel-title">변경 사항</span>';
+    html += '<span class="diff-panel-info">' + files.length + '개 파일, ' + totalHunks + '개 변경</span>';
+    html += '</div>';
+
+    for (var i = 0; i < files.length; i++) {
+        var file = files[i];
+        // var isFirst = (i === 0);
+        html += buildFileSection(file, false, changeSet.id);
+    }
+
+    // 하단 버튼
+    html += '<div class="diff-panel-footer">';
+    html += '<button class="diff-btn diff-btn-apply" onclick="davisDiffApplyAll(\'' + changeSet.id + '\')">전체적용</button>';
+    html += '<button class="diff-btn diff-btn-cancel" onclick="davisDiffCancel(\'' + changeSet.id + '\')">전체취소</button>';
+    html += '</div>';
+
+    return html;
+}
+
+/**
+ * Build a file accordion section within the Diff Panel.
+ */
+function buildFileSection(fileDiff, expanded, changeSetId) {
+    var fileId = fileDiff.id;
+    var path = fileDiff.path || '';
+    var operation = fileDiff.operation || 'modify';
+    var hunks = fileDiff.hunks || [];
+
+    // 파일 아이콘
+    var icon = '[M]';
+    if (operation === 'create') icon = '[C]';
+    else if (operation === 'delete') icon = '[D]';
+
+    // 변경 통계 계산 (+N -N)
+    var insertCount = 0;
+    var deleteCount = 0;
+    for (var j = 0; j < hunks.length; j++) {
+        var changes = hunks[j].changes || [];
+        for (var k = 0; k < changes.length; k++) {
+            if (changes[k].type === 'insert') insertCount++;
+            else if (changes[k].type === 'delete') deleteCount++;
+        }
+    }
+    var statsText = '+' + insertCount + ' -' + deleteCount;
+    if (operation === 'create') statsText = '+' + insertCount;
+    if (operation === 'delete') statsText = '-' + deleteCount;
+
+    // Hunk 카운트
+    var hunkLabel = '[' + hunks.length + ' hunks]';
+
+    // 아코디언 상태
+    var arrowIcon = expanded ? '▼' : '▶';
+    var contentClass = expanded ? 'diff-file-content' : 'diff-file-content collapsed';
+
+    var html = '<div class="diff-file-section" id="diff-file-' + fileId + '">';
+
+    // 파일 헤더 (화살표만 아코디언 토글)
+    // IE11: float:right 요소는 소스에서 먼저 와야 레이아웃에 영향 없음
+    html += '<div class="diff-file-header">';
+    html += '<span class="diff-file-actions">';
+    html += '<button class="diff-btn diff-btn-file-accept" onclick="event.stopPropagation(); davisDiffAcceptHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">✓</button>';
+    html += '<button class="diff-btn diff-btn-file-reject" onclick="event.stopPropagation(); davisDiffRejectHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">✗</button>';
+    html += '</span>';
+    html += '<span class="diff-file-arrow" id="diff-file-arrow-' + fileId + '" onclick="toggleDiffFile(\'' + fileId + '\')" style="cursor:pointer;">' + arrowIcon + '</span> ';
+    html += '<span class="diff-file-icon">' + icon + '</span> ';
+    html += '<span class="diff-file-path diff-file-clickable" onclick="event.stopPropagation(); davisDiffOpenFile(\'' + changeSetId + '\',\'' + fileId + '\')">' + escapeHtml(path) + '</span> ';
+    html += '<span class="diff-file-stats">' + statsText + '</span> ';
+    html += '<span class="diff-file-dot">●</span> ';
+    html += '<span class="diff-file-hunk-count" id="diff-file-hunk-count-' + fileId + '">' + hunkLabel + '</span>';
+    html += '</div>';
+
+    // 파일 내용 (Hunk들)
+    html += '<div class="' + contentClass + '" id="diff-file-body-' + fileId + '">';
+    for (var h = 0; h < hunks.length; h++) {
+        html += buildHunkSection(fileDiff, hunks[h], changeSetId);
+    }
+    html += '</div>';
+
+    html += '</div>';
+    return html;
+}
+
+/**
+ * Build a single hunk section with code lines (read-only preview).
+ */
+function buildHunkSection(fileDiff, hunk, changeSetId) {
+    var hunkId = hunk.id;
+    var fileId = fileDiff.id;
+    var header = hunk.header;
+    var changes = hunk.changes || [];
+    var status = hunk.status || 'pending';
+
+    var statusClass = 'diff-hunk';
+    if (status === 'accepted') statusClass += ' diff-hunk-accepted';
+    else if (status === 'rejected') statusClass += ' diff-hunk-rejected';
+
+    var html = '<div class="' + statusClass + '" id="diff-hunk-' + hunkId + '">';
+
+    // Hunk 구분선 (여러 hunk 시 시각 분리)
+    html += '<div class="diff-hunk-separator"></div>';
+
+    // 변경 라인들
+    html += '<div class="diff-hunk-code">';
+    for (var k = 0; k < changes.length; k++) {
+        html += buildChangeLine(changes[k]);
+    }
+    html += '</div>';
+
+    html += '</div>';
+    return html;
+}
+
+/**
+ * Build a single change line (context, insert, or delete).
+ */
+function buildChangeLine(change) {
+    var type = change.type || 'context';
+    var content = change.content || '';
+    var lineClass = 'diff-line diff-line-' + type;
+    var prefix = ' ';
+    if (type === 'insert') prefix = '+';
+    else if (type === 'delete') prefix = '-';
+
+    return '<div class="' + lineClass + '"><span class="diff-line-prefix">' + prefix + '</span><span class="diff-line-content">' + escapeHtml(content) + '</span></div>';
+}
+
+/**
+ * Toggle file accordion in the Diff Panel.
+ */
+function toggleDiffFile(fileId) {
+    var body = document.getElementById('diff-file-body-' + fileId);
+    var arrow = document.getElementById('diff-file-arrow-' + fileId);
+    var header = document.getElementById('diff-file-' + fileId);
+    if (!body || !arrow) return;
+
+    if (body.classList.contains('collapsed')) {
+        body.classList.remove('collapsed');
+        arrow.textContent = '▼';
+    } else {
+        body.classList.add('collapsed');
+        arrow.textContent = '▶';
+    }
+
+    // 헤더 위치를 기준으로 스크롤 — 위는 안 움직이고 아래만 접히는 효과
+    if (header) {
+        setTimeout(function() {
+            header.scrollIntoView({ block: 'nearest' });
+        }, 50);
+    }
+}
+
+/**
+ * Update a hunk's status (called from Java).
+ * browser.execute("updateHunkStatus('fileId','hunkId','accepted')")
+ */
+function updateHunkStatus(fileId, hunkId, status) {
+    var hunkEl = document.getElementById('diff-hunk-' + hunkId);
+    if (!hunkEl) return;
+
+    // CSS 클래스 갱신
+    hunkEl.className = 'diff-hunk';
+    if (status === 'accepted') hunkEl.className += ' diff-hunk-accepted';
+    else if (status === 'rejected') hunkEl.className += ' diff-hunk-rejected';
+
+    // 버튼 영역 갱신
+    var actionsEl = document.getElementById('diff-hunk-actions-' + hunkId);
+    if (actionsEl) {
+        if (status === 'accepted') {
+            actionsEl.innerHTML = '<span class="diff-status-accepted">✓ Accepted</span>';
+        } else if (status === 'rejected') {
+            actionsEl.innerHTML = '<span class="diff-status-rejected">✗ Rejected</span>';
+        }
+    }
+
+    // 파일 헤더 Hunk 카운트 갱신
+    updateFileHunkCount(fileId);
+}
+
+/**
+ * Update the hunk count label in the file header.
+ */
+function updateFileHunkCount(fileId) {
+    var fileSection = document.getElementById('diff-file-' + fileId);
+    if (!fileSection) return;
+
+    var hunks = fileSection.querySelectorAll('.diff-hunk');
+    var accepted = fileSection.querySelectorAll('.diff-hunk-accepted').length;
+    var rejected = fileSection.querySelectorAll('.diff-hunk-rejected').length;
+    var total = hunks.length;
+
+    var countEl = document.getElementById('diff-file-hunk-count-' + fileId);
+    if (countEl) {
+        if (accepted + rejected === total) {
+            countEl.textContent = '[' + accepted + '/' + total + ' accepted]';
+        } else {
+            countEl.textContent = '[' + (accepted + rejected) + '/' + total + ' decided]';
+        }
+    }
+}
+
+/**
+ * Remove the Diff Engine Panel from the DOM.
+ */
+function closeDiffPanel() {
+    var panel = document.getElementById('diff-engine-panel');
+    if (panel) {
+        panel.parentNode.removeChild(panel);
+    }
+}
+
+/**
+ * Mark all hunks in a file as accepted/rejected (called from Java).
+ * browser.execute("updateFileStatus('fileId','accepted')")
+ */
+function updateFileStatus(fileId, status) {
+    var fileSection = document.getElementById('diff-file-' + fileId);
+    if (!fileSection) return;
+
+    // 모든 pending hunk에 상태 적용
+    var hunks = fileSection.querySelectorAll('.diff-hunk');
+    for (var i = 0; i < hunks.length; i++) {
+        var hunk = hunks[i];
+        if (hunk.classList.contains('diff-hunk-accepted') || hunk.classList.contains('diff-hunk-rejected')) continue;
+        hunk.className = 'diff-hunk diff-hunk-' + status;
+    }
+
+    // 파일 헤더 버튼 상태 갱신
+    var fileActions = fileSection.querySelector('.diff-file-actions');
+    if (fileActions) {
+        if (status === 'accepted') {
+            fileActions.innerHTML = '<span class="diff-file-status-accept">✓</span> <span class="diff-file-status-inactive">✗</span>';
+        } else if (status === 'rejected') {
+            fileActions.innerHTML = '<span class="diff-file-status-inactive">✓</span> <span class="diff-file-status-reject">✗</span>';
+        } else if (status === 'disabled') {
+            // 에디터 hunk 버튼으로 결정 완료 — 양쪽 다 비활성
+            fileActions.innerHTML = '<span class="diff-file-status-inactive">✓</span> <span class="diff-file-status-inactive">✗</span>';
+        }
+    }
+
+    updateFileHunkCount(fileId);
+}
+
+/**
+ * Complete the entire Diff Panel with visual feedback (called from Java).
+ * Replaces closeDiffPanel() — panel stays visible but shows completed state.
+ * browser.execute("completeDiffPanel('accepted')") or completeDiffPanel('rejected')
+ */
+function completeDiffPanel(mode) {
+    var panel = document.getElementById('diff-engine-panel');
+    if (!panel) return;
+
+    var status;
+    if (mode === 'accepted') {
+        status = 'accepted';
+    } else if (mode === 'disabled') {
+        status = 'disabled';
+    } else {
+        status = 'rejected';
+    }
+
+    // 모든 hunk 상태 적용
+    var hunks = panel.querySelectorAll('.diff-hunk');
+    for (var i = 0; i < hunks.length; i++) {
+        if (!hunks[i].classList.contains('diff-hunk-accepted') && !hunks[i].classList.contains('diff-hunk-rejected')) {
+            hunks[i].className = 'diff-hunk diff-hunk-' + status;
+        }
+    }
+
+    // 모든 파일 헤더 버튼 상태 갱신
+    var fileActions = panel.querySelectorAll('.diff-file-actions');
+    for (var i = 0; i < fileActions.length; i++) {
+        if (status === 'accepted') {
+            fileActions[i].innerHTML = '<span class="diff-file-status-inactive">✗</span> <span class="diff-file-status-accept">✓</span>';
+        } else if (status === 'disabled') {
+            fileActions[i].innerHTML = '<span class="diff-file-status-inactive">✗</span> <span class="diff-file-status-inactive">✓</span>';
+        } else {
+            fileActions[i].innerHTML = '<span class="diff-file-status-reject">✗</span> <span class="diff-file-status-inactive">✓</span>';
+        }
+    }
+
+    // 파일별 hunk 카운트 갱신
+    var fileSections = panel.querySelectorAll('.diff-file-section');
+    for (var i = 0; i < fileSections.length; i++) {
+        var fId = fileSections[i].id.replace('diff-file-', '');
+        updateFileHunkCount(fId);
+    }
+
+    // 하단 버튼 상태 갱신
+    var footer = panel.querySelector('.diff-panel-footer');
+    if (footer) {
+        if (status === 'accepted') {
+            footer.innerHTML = '<span class="diff-file-status-accept">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
+        } else {
+            footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
+        }
+    }
+}
+
+/**
+ * 채팅 패널 하단 footer만 비활성화 (개별 파일 상태는 건드리지 않음).
+ * 모든 파일 결정 완료 시 checkAllFilesDecided에서 호출.
+ */
+function disableDiffPanelFooter() {
+    var panel = document.getElementById('diff-engine-panel');
+    if (!panel) return;
+    var footer = panel.querySelector('.diff-panel-footer');
+    if (footer) {
+        footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
+    }
 }

@@ -94,6 +94,7 @@ import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.service.DiffController;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
@@ -168,6 +169,9 @@ public class ChatContentView implements
 	// Service components (keep existing)
 	private ChatWebSocketManager websocketManager = null;
 
+	// Diff Engine controller
+	private DiffController diffController;
+
 	// Facade components (v2.0.0 refactoring)
 	private ChatStateManager stateManager = null;
 	private WebSocketFacade webSocketFacade = null;
@@ -212,6 +216,7 @@ public class ChatContentView implements
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
+	private org.eclipse.jface.util.IPropertyChangeListener externalModeListener;  // 외부 모드 변경 감지
 	/** Guard: only send workspace_sync once per connection after auth (VS Code parity; avoids duplicate on repeated auth_state/auth_request valid). */
 	private boolean workspaceSyncSentAfterAuth = false;
 	/** auth_required 자동 재인증 시도 카운터 (최대 3회, 신기능 2번) */
@@ -1574,8 +1579,18 @@ public class ChatContentView implements
 	// These methods are now handled by ChatViewHtmlLoader
 
 	public void handleSendMessage(String message) {
-		
+		// [TIMING] T0: 메시지 전송 시작
+		long t0 = System.currentTimeMillis();
+		com.skax.davis.ui.chat.service.DiffController.setTimingSendMs(t0);
+		System.out.println("[TIMING] T0 handleSendMessage " + new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new java.util.Date(t0)));
+		System.out.println("[임시..이관국] ★ " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date()) + " handleSendMessage 호출됨! message=" + (message != null ? message.substring(0, Math.min(message.length(), 30)) : "null"));
+
 		if(message.trim().isEmpty()) return;
+
+		// diff 세션 초기화 (어떤 경로로 전송하든 공통 처리)
+		if (getDiffController() != null) {
+			getDiffController().discardPendingDiffs();
+		}
 		
 		if (this.websocketManager != null) {
 			// Add message to recent area
@@ -1615,6 +1630,7 @@ public class ChatContentView implements
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
+			System.out.println("[임시..이관국] ★ Runtime으로 채팅 전송! message=" + message.substring(0, Math.min(message.length(), 30)));
 			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository);
 			this.stateManager.setCurrentReqId(reqId);
 		}
@@ -1701,6 +1717,22 @@ public class ChatContentView implements
 	 */
 	public void dispose() {
 		logger.debug("ChatContentView dispose for session: {}", this.csid);
+
+		// Remove external mode preference listener
+		if (externalModeListener != null) {
+			try {
+				DavisCodeUI.getDefault().getPreferenceStore().removePropertyChangeListener(externalModeListener);
+			} catch (Exception e) {
+				logger.debug("Failed to remove external mode listener: {}", e.getMessage());
+			}
+			externalModeListener = null;
+		}
+
+		// Dispose Diff Engine controller
+		if (this.diffController != null) {
+			this.diffController.dispose();
+			this.diffController = null;
+		}
 
 		// Stop runtime status poller
 		if (this.runtimeStatusPoller != null) {
@@ -1863,6 +1895,9 @@ public class ChatContentView implements
 	
 	private void initCommAfterConnected() {
 
+		// Diff Engine controller 초기화
+		initDiffController();
+
 		/***************************************************
 		 * 초기 전송 정보 (NEW SPEC)
 		 ***************************************************/
@@ -1893,7 +1928,36 @@ public class ChatContentView implements
 		}
 	}
 
+	private void initDiffController() {
+		if (this.websocketManager != null && this.browser != null) {
+			this.diffController = new DiffController(this.websocketManager, this.browser);
+			this.websocketManager.setDiffController(this.diffController);
+			logger.debug("DiffController initialized for session: {}", this.csid);
+		}
+	}
+
 	private void initViewAfterBrowserLoaded() {
+
+		// External Runtime 모드 상태를 JS에 전달
+		boolean isExternal = DavisPreferenceUtil.isRuntimeExternal();
+		browser.execute("setExternalMode(" + isExternal + ");");
+
+		// 외부 모드 변경 시 실시간 반영
+		externalModeListener = new org.eclipse.jface.util.IPropertyChangeListener() {
+			@Override
+			public void propertyChange(org.eclipse.jface.util.PropertyChangeEvent event) {
+				if (DavisPreferenceConstants.RUNTIME_EXTERNAL.equals(event.getProperty())) {
+					boolean ext = DavisPreferenceUtil.isRuntimeExternal();
+					SwtUtils.invokeOnDisplayThread(new Runnable() {
+						@Override
+						public void run() {
+							browser.execute("setExternalMode(" + ext + ");");
+						}
+					}, browser);
+				}
+			}
+		};
+		DavisCodeUI.getDefault().getPreferenceStore().addPropertyChangeListener(externalModeListener);
 
 		// Start runtime status polling now that Browser HTML is fully loaded
 		if (this.runtimeStatusPoller != null) {
@@ -2121,6 +2185,31 @@ public class ChatContentView implements
 				
 				// Reset update time tracking
 				lastUpdateTime = 0;
+
+				// [TIMING] T5: STREAM_END 수신
+				long t5 = System.currentTimeMillis();
+				long t0ref = com.skax.davis.ui.chat.service.DiffController.getTimingSendMs();
+				System.out.println("[TIMING] T5 STREAM_END +" + (t5 - t0ref) + "ms (총 소요)");
+				// [임시..이관국] STREAM_END 시각 + modifiedCode 내용 (항상 출력)
+				System.out.println("[임시..이관국] ★ " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date()) + " STREAM_END 수신");
+				if (diffController != null && diffController.getMergedChangeSet() != null) {
+					for (com.skax.davis.ui.diff.model.FileDiffInfo f : diffController.getMergedChangeSet().getFiles()) {
+						System.out.println("[임시..이관국] STREAM_END modifiedCode (" + f.getPath() + "):");
+						System.out.println(f.getModifiedCode() != null ? f.getModifiedCode() : "(null)");
+						System.out.println("[임시..이관국] --- modifiedCode 끝 ---");
+					}
+				}
+
+				// autoApply: 스트리밍 완료 후 pending diff 일괄 적용 (UI 스레드 필수)
+				if (diffController != null) {
+					Display.getDefault().asyncExec(new Runnable() {
+						@Override
+						public void run() {
+							diffController.applyAllIfAutoApply();
+						}
+					});
+				}
+
 				break;
 
 			case ChatResponse.Type.ERROR:
@@ -2271,6 +2360,12 @@ public class ChatContentView implements
 					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
 					toolMessageIds.put(trackingKey, displayToolId + ":" + targetReplyTo);
 
+					// 상태바에 도구 실행 스피너 표시
+					final String escapedToolName = StringEscapeUtil.escapeJavaScript(toolName != null ? toolName : "Tool");
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("showThinkingStatusWithMessage('" + escapedToolName + " 실행 중...');");
+					}, this.browser);
+
 				} else if ("end".equalsIgnoreCase(status)) {
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
@@ -2361,6 +2456,11 @@ public class ChatContentView implements
 						}
 
 					}
+
+					// 도구 실행 완료 시 상태바 스피너 숨김
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("hideThinkingStatus();");
+					}, this.browser);
 				}
 				break;
 
@@ -2506,6 +2606,22 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.CODE_DIFF:
 
+				// ★ Diff Engine 우선 시도
+				if (diffController != null) {
+					try {
+						String workspacePath = ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString();
+						String rawDiff = chatResponse.getDiff() != null
+							? chatResponse.getDiff() : chatResponse.getModifiedCode();
+						if (rawDiff != null && workspacePath != null) {
+							diffController.handleLLMResponse(rawDiff, workspacePath);
+							break; // Diff Engine이 처리 완료
+						}
+					} catch (Exception e) {
+						logger.warn("Diff Engine fallback to legacy CODE_DIFF handler: {}", e.getMessage());
+					}
+				}
+
+				// 기존 code_diff 처리 (폴백)
 				// Get code diff data (new field names)
 				String filePath = chatResponse.getFilePath();
 				String modifiedCode = chatResponse.getModifiedCode();
@@ -2520,6 +2636,11 @@ public class ChatContentView implements
 				// 자동으로 DIFF_VIEW 실행 Flag. default:false;
 				if(AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null) {
 					FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
+					// Runtime이 이미 파일에 modifiedCode를 write했으므로,
+					// 디스크 읽기 대신 originalCode를 원본으로 사용
+					if (originalCode != null && fileInfo != null) {
+						fileInfo = new FileInfo(fileInfo.file, originalCode, fileInfo.editor);
+					}
 					DiffUtil.codeDiffExecute("editor", false, modifiedCode, fileInfo, true, filePath);
 				}
 
@@ -2658,6 +2779,16 @@ public class ChatContentView implements
 					setInputEnabled(true);
 				}
 				logger.debug("🔍 new chat session started (chat_history_add) : {}", chatId);
+
+				// 이전 diff 세션 정리 (pending hunk 원본 복원 + 시각화 제거) — UI 스레드에서 실행
+				if (diffController != null) {
+					Display.getDefault().syncExec(new Runnable() {
+						@Override
+						public void run() {
+							diffController.discardPendingDiffs();
+						}
+					});
+				}
 
 				// Reset subtitle to "새 채팅" when new chat session starts
 				SwtUtils.invokeOnDisplayThread(() -> {
@@ -2959,6 +3090,48 @@ public class ChatContentView implements
 		}, this.browser);
 	}
 	
+
+	//////////////////////////////////////////////////////
+	// Diff Engine callback methods (called from BrowserFunctions)
+	//////////////////////////////////////////////////////
+
+	public void onDiffHunkDecide(String changeSetId, String fileId, String hunkId, String action) {
+		if (diffController != null) {
+			if ("ALL".equals(hunkId)) {
+				// 파일 전체 Accept/Reject
+				if ("accept".equals(action)) {
+					diffController.handleFileAccept(fileId);
+				} else {
+					diffController.handleFileReject(fileId);
+				}
+			} else {
+				diffController.handleHunkDecide(changeSetId, fileId, hunkId, action);
+			}
+		}
+	}
+
+	public DiffController getDiffController() {
+		return this.diffController;
+	}
+
+	public void onDiffOpenFile(String changeSetId, String fileId) {
+		if (diffController != null) {
+			diffController.openFileInEditor(fileId);
+		}
+	}
+
+	public void onDiffApplyAll(String changeSetId) {
+		System.out.println("[임시..이관국] ★★★ onDiffApplyAll 호출됨! changeSetId=" + changeSetId);
+		if (diffController != null) {
+			diffController.handleApplyAll(changeSetId);
+		}
+	}
+
+	public void onDiffCancel(String changeSetId) {
+		if (diffController != null) {
+			diffController.handleCancel(changeSetId);
+		}
+	}
 
 	//////////////////////////////////////////////////////
 	// WebSocket Management (delegated to WebSocketFacade since v2.0.0)
@@ -4010,6 +4183,17 @@ public class ChatContentView implements
 		}
 
 		private RuntimeStatus determineStatus(RuntimeManager manager) {
+			// External Runtime 모드: 내부 상태 무시, health 체크로만 판단
+			if (DavisPreferenceUtil.isRuntimeExternal()) {
+				RuntimeStatus healthResult = checkHealthStatus(manager);
+				if (healthResult == RuntimeStatus.RUNNING ||
+				    healthResult == RuntimeStatus.DEGRADED ||
+				    healthResult == RuntimeStatus.INCOMPATIBLE) {
+					return healthResult;
+				}
+				return RuntimeStatus.STOPPED;
+			}
+
 			// Check if installed first
 			if (!manager.isInstalled()) {
 				// Even if not installed, check if an external runtime is running

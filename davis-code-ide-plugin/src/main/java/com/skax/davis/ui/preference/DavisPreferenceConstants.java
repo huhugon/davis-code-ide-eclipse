@@ -26,4 +26,10 @@ public class DavisPreferenceConstants {
 	public static final String RUNTIME_STABLE_ONLY = "davis.runtime.stable.only";
 	public static final String RUNTIME_AUTO_UPDATE_CHECK = "davis.runtime.auto.update.check";
 
+	// Diff Engine 설정
+	public static final String DIFF_AUTO_APPLY = "davis.diff.auto.apply";
+
+	// External Runtime 설정
+	public static final String RUNTIME_EXTERNAL = "davis.runtime.external";
+
 }

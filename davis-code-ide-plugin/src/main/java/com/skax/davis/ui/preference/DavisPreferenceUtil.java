@@ -160,4 +160,20 @@ public class DavisPreferenceUtil {
 		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK);
 	}
 
+	/**
+	 * Check if auto-apply mode is enabled for Diff Engine
+	 * @return true if changes should be auto-applied, false for Compare view (default: false)
+	 */
+	public static boolean isDiffAutoApply() {
+		return getStore().getBoolean(DavisPreferenceConstants.DIFF_AUTO_APPLY);
+	}
+
+	/**
+	 * Check if external Runtime mode is enabled
+	 * @return true if using external Runtime, false for internal (default: false)
+	 */
+	public static boolean isRuntimeExternal() {
+		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_EXTERNAL);
+	}
+
 }

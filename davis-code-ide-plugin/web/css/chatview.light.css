@@ -897,17 +897,9 @@ table tbody tr:hover {
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
 }
 
-/* Tool message styles */
+/* Tool message styles — 도구 호출 카드는 숨김 (상태바 스피너로 대체) */
 .chat-bubble.tool {
-    width: 95%;
-    max-width: 95%;
-    margin: 6px 0;
-    background-color: #ffffff;
-    border: 1px solid #d0d7de;
-    border-radius: 0;
-    border-left: 3px solid #0969da;
-    padding: 0;
-    overflow: hidden;
+    display: none;
 }
 
 .tool-header {
@@ -1678,9 +1670,9 @@ table tbody tr:hover {
     color: #ffffff;
 }
 
-/* Inline Tool Styles */
+/* Inline Tool Styles — 도구 호출 카드는 숨김 (상태바 스피너로 대체) */
 .tool-container {
-    margin: 6px 0;
+    display: none;
 }
 
 .inline-tool {
@@ -2206,4 +2198,287 @@ table tbody tr:hover {
 
 .update-install-btn:hover {
     background: #2c974b !important;
+}
+
+/* ========== Diff Engine Panel (Light Theme) ========== */
+.diff-engine-panel {
+    margin: 10px 0;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    background: #ffffff;
+    overflow: hidden;
+}
+
+.diff-panel-header {
+    padding: 8px 12px;
+    background: #f6f8fa;
+    border-bottom: 1px solid #d0d7de;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.diff-panel-title {
+    font-weight: bold;
+    color: #1f2328;
+}
+
+.diff-panel-info {
+    color: #656d76;
+    font-size: 12px;
+}
+
+.diff-file-section {
+    border-bottom: 1px solid #d0d7de;
+}
+
+.diff-file-section:last-child {
+    border-bottom: none;
+}
+
+.diff-file-header {
+    padding: 6px 12px;
+    cursor: default;
+    background: #f6f8fa;
+    color: #1f2328;
+    font-size: 13px;
+}
+
+.diff-file-header:hover {
+    background: #eef1f5;
+}
+
+.diff-file-arrow {
+    display: inline-block;
+    width: 14px;
+    cursor: pointer;
+}
+
+.diff-file-path {
+    color: #0969da;
+}
+
+.diff-file-clickable {
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.diff-file-clickable:hover {
+    color: #0550ae;
+}
+
+.diff-file-stats {
+    color: #656d76;
+    font-size: 12px;
+    margin-left: 6px;
+}
+
+.diff-file-dot {
+    color: #d29922;
+    font-size: 10px;
+    margin: 0 4px;
+}
+
+.diff-file-actions {
+    float: right;
+    margin-right: 8px;
+}
+
+.diff-btn-file-reject {
+    color: #cf222e;
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 2px 6px;
+}
+
+.diff-btn-file-accept {
+    color: #1a7f37;
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 2px 6px;
+}
+
+.diff-btn-file-reject:hover {
+    background: #fde5e7;
+    border-radius: 3px;
+}
+
+.diff-btn-file-accept:hover {
+    background: #dff5e1;
+    border-radius: 3px;
+}
+
+.diff-file-hunk-count {
+    color: #656d76;
+    font-size: 11px;
+    margin-left: 8px;
+}
+
+.diff-file-content {
+    padding: 0;
+    max-height: 270px;
+    overflow-y: auto;
+}
+
+.diff-file-content.collapsed {
+    display: none;
+}
+
+.diff-hunk {
+    margin: 4px 8px;
+    border: 1px solid #d0d7de;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.diff-hunk-code {
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.diff-hunk-accepted {
+    border-color: rgba(26, 127, 55, 0.4);
+    background: rgba(26, 127, 55, 0.05);
+}
+.diff-hunk-accepted .diff-line-insert,
+.diff-hunk-accepted .diff-line-delete {
+    background: none;
+}
+.diff-hunk-accepted .diff-line-prefix {
+    visibility: hidden;
+}
+
+.diff-hunk-rejected {
+    border-color: rgba(207, 34, 46, 0.4);
+    opacity: 0.5;
+}
+.diff-hunk-rejected .diff-line-insert,
+.diff-hunk-rejected .diff-line-delete {
+    background: none;
+}
+.diff-hunk-rejected .diff-line-prefix {
+    visibility: hidden;
+}
+
+.diff-hunk-header {
+    display: none;
+}
+.diff-hunk-separator {
+    height: 1px;
+    background: #d0d7de;
+    margin: 2px 0;
+}
+
+.diff-line {
+    padding: 0 8px;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.diff-line-context {
+    color: #1f2328;
+}
+
+.diff-line-insert {
+    background: #dafbe1;
+    color: #1f2328;
+}
+
+.diff-line-delete {
+    background: #ffebe9;
+    color: #1f2328;
+}
+
+.diff-line-prefix {
+    display: inline-block;
+    width: 16px;
+    color: #656d76;
+    user-select: none;
+}
+
+.diff-hunk-actions {
+    padding: 4px 8px;
+    text-align: right;
+    background: #f6f8fa;
+}
+
+.diff-btn {
+    padding: 3px 10px;
+    border: 1px solid #d0d7de;
+    border-radius: 3px;
+    cursor: pointer;
+    font-size: 12px;
+    margin-left: 4px;
+    color: #1f2328;
+    background: #f6f8fa;
+}
+
+.diff-btn:hover {
+    background: #eef1f5;
+}
+
+.diff-btn-accept {
+    color: #1a7f37;
+    border-color: #1a7f37;
+}
+
+.diff-btn-reject {
+    color: #cf222e;
+    border-color: #cf222e;
+}
+
+.diff-btn-apply {
+    background: #2da44e;
+    color: #fff;
+    border-color: #2da44e;
+}
+
+.diff-btn-apply:hover {
+    background: #2c974b;
+}
+
+.diff-btn-cancel {
+    color: #cf222e;
+    border-color: #cf222e;
+}
+
+.diff-status-accepted {
+    color: #1a7f37;
+    font-size: 12px;
+}
+
+.diff-status-rejected {
+    color: #cf222e;
+    font-size: 12px;
+    text-decoration: line-through;
+}
+
+.diff-file-status-accept {
+    color: #1a7f37;
+    cursor: default;
+    font-size: 12px;
+    font-weight: 600;
+}
+.diff-file-status-reject {
+    color: #cf222e;
+    cursor: default;
+    font-size: 12px;
+    font-weight: 600;
+}
+.diff-file-status-inactive {
+    color: #afb8c1;
+    cursor: default;
+    font-size: 12px;
+}
+
+.diff-panel-footer {
+    padding: 8px 12px;
+    text-align: right;
+    background: #f6f8fa;
+    border-top: 1px solid #d0d7de;
 }

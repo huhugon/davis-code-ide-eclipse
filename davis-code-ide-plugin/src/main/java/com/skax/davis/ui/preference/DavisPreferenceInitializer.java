@@ -29,5 +29,7 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		store.setDefault(DavisPreferenceConstants.RUNTIME_STABLE_ONLY, true);  // 기본값: stable 버전만
 		store.setDefault(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK, true);  // 기본값: 자동 체크
 		store.setDefault(DavisPreferenceConstants.RUNTIME_SHOW_CONSOLE, false);  // 기본값: 콘솔 숨김
+		store.setDefault(DavisPreferenceConstants.DIFF_AUTO_APPLY, false);
+		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, false);
 	}
 }

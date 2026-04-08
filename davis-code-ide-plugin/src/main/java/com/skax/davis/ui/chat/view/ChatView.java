@@ -48,7 +48,7 @@ public class ChatView extends ViewPart {
 	private int tabCounter = 1;
 
 	// Global message input history shared across all tabs
-	private static final int MAX_HISTORY_SIZE = 5;
+	private static final int MAX_HISTORY_SIZE = 10;
 	private List<String> recentRequestMessage = new ArrayList<>();
 
 	// Resources for tab styling

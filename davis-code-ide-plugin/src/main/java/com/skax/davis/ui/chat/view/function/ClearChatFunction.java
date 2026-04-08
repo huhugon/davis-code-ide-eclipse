@@ -36,6 +36,10 @@ public class ClearChatFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		Display.getDefault().asyncExec(() -> {
 			try {
+				// diff 세션 초기화: pending hunk 원본 복원 후 시각화 제거
+				if (chatView.getDiffController() != null) {
+					chatView.getDiffController().discardPendingDiffs();
+				}
 				chatView.getChatViewFacade().clearChatAndReconnect();
 			} catch (Exception e) {
 				logger.error("Error clearing chat", e);

@@ -59,5 +59,12 @@ public class BrowserFunctionRegistry {
 		new CheckUpdateFunction(browser, "davisCheckUpdate");
 		new GetUpdateInfoFunction(browser, "davisGetUpdateInfo");
 		new StartUpdateFunction(browser, "davisStartUpdate", view);
+
+		// Diff Engine functions
+		new DiffAcceptHunkFunction(browser, "davisDiffAcceptHunk", view);
+		new DiffRejectHunkFunction(browser, "davisDiffRejectHunk", view);
+		new DiffApplyAllFunction(browser, "davisDiffApplyAll", view);
+		new DiffCancelFunction(browser, "davisDiffCancel", view);
+		new DiffOpenFileFunction(browser, "davisDiffOpenFile", view);
 	}
 }

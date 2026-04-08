@@ -14,6 +14,7 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.ProjectChangeMonitor;
@@ -138,6 +139,12 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	 * 수동 실행과 자동 실행 모두 동일하게 Job으로 실행
 	 */
 	private void startRuntimeInBackground() {
+		// External Runtime 모드: IDE가 프로세스를 시작하지 않음
+		if (DavisPreferenceUtil.isRuntimeExternal()) {
+			logger.debug("External Runtime mode — skipping auto-start. WebSocket will connect directly.");
+			return;
+		}
+
 		Job job = new Job("DAVIS Runtime 시작") {
 			@Override
 			protected IStatus run(IProgressMonitor monitor) {
@@ -220,6 +227,12 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	 * Eclipse 종료 시에는 graceful shutdown만 요청하고 바로 리턴 (Shutdown Hook이 실제 종료 처리)
 	 */
 	private void stopRuntime() {
+		// External Runtime 모드: IDE가 프로세스를 종료하지 않음
+		if (DavisPreferenceUtil.isRuntimeExternal()) {
+			logger.debug("External Runtime mode — skipping shutdown");
+			return;
+		}
+
 		try {
 			RuntimeManager manager = RuntimeManager.getInstance();
 			// Eclipse 종료 시에는 빠른 종료를 위해 graceful shutdown만 요청
