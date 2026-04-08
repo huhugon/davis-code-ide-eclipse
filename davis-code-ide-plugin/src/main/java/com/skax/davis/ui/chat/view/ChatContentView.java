@@ -143,6 +143,9 @@ public class ChatContentView implements
 
 	private static final boolean AUTO_DIFF_AI_ASSISTED_CODE = false;
 
+	// Edit mode: "ask" (default), "auto", "plan"
+	private volatile String editMode = "ask";
+
 	/**
 	 * Incremental rendering mode feature flag
 	 *
@@ -2637,8 +2640,15 @@ public class ChatContentView implements
 				logger.debug("🔍 Processing CODE_DIFF: filePath={}, modifiedCodeLength={}, replyTo={}",
 					filePath, modifiedCode != null ? modifiedCode.length() : 0, codeDiffReplyTo);
 
-				// 자동으로 DIFF_VIEW 실행 Flag. default:false;
-				if(AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null) {
+				// Plan mode: skip code edits entirely
+				if ("plan".equals(this.editMode)) {
+					logger.debug("Plan mode: skipping CODE_DIFF display for {}", filePath);
+					break;
+				}
+
+				// Auto mode: automatically apply edits without user confirmation
+				boolean shouldAutoApply = "auto".equals(this.editMode) || (AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null);
+				if (shouldAutoApply && filePath != null && modifiedCode != null) {
 					FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
 					DiffUtil.codeDiffExecute("editor", false, modifiedCode, fileInfo, true, filePath);
 				}
@@ -3151,6 +3161,15 @@ public class ChatContentView implements
 
 	public void setStreamCancelled(boolean cancelled) {
 		this.streamCancelled = cancelled;
+	}
+
+	public void setEditMode(String mode) {
+		this.editMode = mode;
+		logger.info("Edit mode set to: {}", mode);
+	}
+
+	public String getEditMode() {
+		return this.editMode;
 	}
 
 	public void sendStreamCancel(String streamId) {

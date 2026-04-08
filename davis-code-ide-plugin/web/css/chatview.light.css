@@ -117,6 +117,11 @@ body {
     max-width: 600px;
     margin: 0 auto;
     text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: calc(100vh - 120px);
 }
 
 /* Welcome Screen */
@@ -125,7 +130,12 @@ body {
     align-items: center;
     justify-content: center;
     gap: 12px;
-    margin-bottom: 8px;
+    margin-bottom: 12px;
+}
+
+.welcome-mascot {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
 }
 
 .welcome-icon { flex-shrink: 0; }
@@ -430,23 +440,29 @@ body {
     min-height: 32px;
 }
 
-/* Response loading indicator */
+/* Response loading indicator (Claude Code "Churning..." style) */
 .response-loading {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 0;
+    padding: 6px 0;
+}
+
+.response-loading-star {
+    color: #9a6700;
+    font-size: 14px;
+    animation: starPulse 1.2s ease-in-out infinite;
 }
 
 .response-loading-text {
-    font-size: 13px;
-    color: #57606a;
-    animation: loadingPulse 1.5s ease-in-out infinite;
+    font-size: 14px;
+    color: #9a6700;
+    font-weight: 500;
 }
 
-@keyframes loadingPulse {
-    0%, 100% { opacity: 0.5; }
-    50% { opacity: 1; }
+@keyframes starPulse {
+    0%, 100% { opacity: 0.4; transform: scale(0.9); }
+    50% { opacity: 1; transform: scale(1.1); }
 }
 
 /* Text block wrapper for incremental updates */
@@ -534,7 +550,7 @@ pre {
 
 code {
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    background-color: rgba(175, 184, 193, 0.2);
+    background-color: rgba(175, 184, 193, 0.12);
     border-radius: 3px;
     font-size: 0.9em;
     padding: 0.15em 0.4em;
@@ -829,7 +845,7 @@ pre code {
 }
 
 .selected-resource::before {
-    content: "▶️ ";
+    content: "› ";
     margin-right: 2px;
 }
 
@@ -850,7 +866,7 @@ pre code {
 }
 
 .selected-resource.disabled::before {
-    content: "⏸️ ";
+    content: "∥ ";
     margin-right: 2px;
 }
 
@@ -1018,13 +1034,21 @@ a:focus-visible {
 }
 
 strong {
-    font-weight: bold;
-    color: #24292f;
+    font-weight: 600;
+    color: inherit;
 }
 
 em {
     font-style: italic;
-    color: #24292f;
+    color: inherit;
+}
+
+/* Mark/highlight — nearly invisible, Claude Code style */
+mark {
+    background-color: transparent;
+    color: inherit;
+    padding: 0;
+    font-weight: 600;
 }
 
 /* Table styles for markdown */
@@ -2163,98 +2187,188 @@ table tbody tr:hover {
 
 /* Inline Tool Styles */
 
-/* Tool Activity Zone (Claude Code style - single area, replace not stack) */
-.tool-activity-zone {
-    margin: 6px 0;
+/* Tool Activity — Claude Code style (replace, not stack) */
+
+.taz-area {
+    margin: 8px 0;
 }
 
-.taz-summary {
+.taz-counter {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     font-size: 12px;
-    color: #57606a;
-    cursor: pointer;
-    padding: 3px 8px;
-    border-radius: 4px;
-    transition: background-color 0.15s ease;
-    user-select: none;
-    margin-bottom: 4px;
-}
-
-.taz-summary:hover {
-    background-color: rgba(87, 96, 106, 0.08);
-    color: #24292f;
-}
-
-.taz-summary-icon {
-    font-size: 10px;
     color: #8c959f;
+    cursor: pointer;
+    padding: 3px 0;
+    user-select: none;
 }
 
-.taz-summary-text {
+.taz-counter:hover {
     color: #57606a;
 }
 
-.taz-history {
-    border-left: 2px solid rgba(208, 215, 222, 0.5);
-    margin-left: 8px;
-    padding-left: 8px;
-    margin-bottom: 4px;
+.taz-counter-icon {
+    font-size: 10px;
 }
 
-.taz-history .inline-tool {
-    margin: 2px 0;
-    border: none;
-    border-left: none;
-    background-color: transparent;
+.taz-expanded {
+    border-left: 2px solid rgba(175, 184, 193, 0.2);
+    margin-left: 3px;
+    padding-left: 12px;
+    margin-bottom: 6px;
 }
 
-.taz-history .tool-header {
-    padding: 2px 6px;
-    background-color: transparent;
-    border-bottom: none;
-    gap: 6px;
+.taz-expanded .taz-item {
+    opacity: 0.6;
+    margin: 4px 0;
 }
 
-.taz-history .tool-header:hover {
-    background-color: rgba(87, 96, 106, 0.04);
+.taz-expanded .taz-item:hover {
+    opacity: 0.9;
 }
 
-.taz-history .tool-name {
+.taz-item {
+    margin: 8px 0;
+}
+
+.taz-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+    cursor: pointer;
+    border-radius: 4px;
+    padding: 2px 4px;
+    margin: 0 -4px;
+}
+
+.taz-header:hover {
+    background-color: rgba(0, 0, 0, 0.03);
+}
+
+.taz-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.taz-dot-running {
+    background-color: #9a6700;
+    animation: dotPulse 1.2s ease-in-out infinite;
+}
+
+.taz-dot-success {
+    background-color: #1a7f37;
+}
+
+.taz-dot-error {
+    background-color: #d1242f;
+}
+
+.taz-dot-cancelled {
+    background-color: #8c959f;
+}
+
+@keyframes dotPulse {
+    0%, 100% { opacity: 0.4; }
+    50% { opacity: 1; }
+}
+
+.taz-tool-name {
+    font-weight: 700;
+    color: #24292f;
+    white-space: nowrap;
+}
+
+/* SVG inline icons */
+.mode-selector svg,
+.edit-mode-btn svg,
+.autocomplete-header svg,
+.autocomplete-item-icon svg,
+.taz-header svg,
+.taz-thinking svg,
+.history-icon svg,
+.history-delete-btn svg,
+.edit-mode-option-icon svg,
+.clear-all-btn svg,
+.response-loading-star svg {
+    vertical-align: middle;
+    display: inline-block;
+}
+
+.taz-time {
     font-size: 12px;
-    color: #57606a;
+    color: #8c959f;
+    margin-left: auto;
+    white-space: nowrap;
     font-weight: 400;
 }
 
-.taz-history .tool-status {
-    font-size: 10px;
-    padding: 1px 5px;
-}
-
-.taz-history .tool-icon {
-    font-size: 11px;
-}
-
-.taz-current .inline-tool {
-    animation: fadeIn 0.2s ease;
-}
-
-/* Status text - shows current AI narration as single line */
-.taz-status-text {
-    font-size: 12px;
-    color: #8c959f;
-    padding: 2px 8px;
+.taz-desc {
+    color: #57606a;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 100%;
-    font-style: italic;
 }
 
-/* Hide intermediate text blocks absorbed into activity zone */
-.text-block-intermediate {
-    display: none !important;
+.taz-io-block,
+.taz-out-block {
+    margin: 4px 0 4px 16px;
+    background-color: rgba(175, 184, 193, 0.1);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-x: auto;
+}
+
+.taz-io-row {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+}
+
+.taz-io-label {
+    color: #8c959f;
+    font-weight: 700;
+    font-size: 11px;
+    min-width: 28px;
+    flex-shrink: 0;
+    padding-top: 1px;
+}
+
+.taz-io-content {
+    color: #24292f;
+    white-space: pre-wrap;
+    word-break: break-all;
+    flex: 1;
+}
+
+.taz-io-content.taz-io-error {
+    color: #d1242f;
+}
+
+.taz-item.taz-cancelled {
+    opacity: 0.4;
+}
+
+.taz-thinking {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    font-size: 14px;
+    margin: 8px 0;
+}
+
+.taz-thinking-text {
+    color: #9a6700;
+    font-weight: 500;
 }
 
 .inline-tool {
@@ -2352,6 +2466,116 @@ table tbody tr:hover {
 .task-status.cancelled {
     background-color: rgba(87, 96, 106, 0.12);
     color: #57606a;
+}
+
+/* Edit Mode Button & Popup (Claude Code style) */
+.edit-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: #57606a;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 3px 8px;
+    border-radius: 4px;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    white-space: nowrap;
+}
+
+.edit-mode-btn:hover {
+    background-color: rgba(87, 96, 106, 0.08);
+    color: #24292f;
+}
+
+.edit-mode-btn svg {
+    opacity: 0.7;
+}
+
+.edit-mode-popup {
+    position: fixed;
+    bottom: 60px;
+    right: 12px;
+    width: 300px;
+    background-color: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 10px;
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.12);
+    z-index: 1000;
+    overflow: hidden;
+    animation: slideUp 0.15s ease-out;
+}
+
+.edit-mode-popup-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #24292f;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.edit-mode-hint {
+    font-size: 11px;
+    color: #8c959f;
+    font-weight: 400;
+}
+
+.edit-mode-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 14px;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.edit-mode-option:hover {
+    background-color: rgba(87, 96, 106, 0.06);
+}
+
+.edit-mode-option.edit-mode-selected {
+    background-color: rgba(9, 105, 218, 0.1);
+}
+
+.edit-mode-option-icon {
+    color: #57606a;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.edit-mode-option.edit-mode-selected .edit-mode-option-icon {
+    color: #0969da;
+}
+
+.edit-mode-option-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.edit-mode-option-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #24292f;
+    line-height: 1.3;
+}
+
+.edit-mode-option-desc {
+    font-size: 11px;
+    color: #57606a;
+    margin-top: 2px;
+    line-height: 1.3;
+}
+
+.edit-mode-check {
+    color: #0969da;
+    font-size: 14px;
+    font-weight: 700;
+    flex-shrink: 0;
+    margin-top: 2px;
 }
 
 /* Message Streaming Indicator */

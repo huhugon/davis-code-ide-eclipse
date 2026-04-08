@@ -25,49 +25,24 @@
 	<div id="content" role="log" aria-live="polite" aria-label="채팅 메시지">
 		<div id="welcome" class="status-message">
 			<div class="welcome-hero">
-				<svg class="welcome-icon" width="40" height="40" viewBox="0 0 40 40" fill="none">
-					<rect width="40" height="40" rx="10" fill="url(#wg)"/>
-					<path d="M12 20l5 5 11-11" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-					<defs><linearGradient id="wg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#58a6ff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs>
-				</svg>
-				<span class="welcome-title">Davis Code</span>
+				<img class="welcome-mascot" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAA50lEQVR4nO3b4U3DMBBA4ecnRmEUhkCswRysgRiCUdil3aBRFTelff7+Wnfyn7ucE2dwsPfv0+nS+s/HGMftBiRO4iRO4iRO4iRuHP2c32v2nCBxEidx47/X/K17gsRJnMSNR6v52T1B4iRO4l5mJ/z9fL24/vb1d9P4a0mcxEmcxEmcxEncuDZgnQWejMRJ3NibYKsnbM32W7Zm//VOcCeJk7gxO+H6NvhgJE7ixrUB6yzwZCRO4sbsu71HzwF77x5LnMRJ3JidcG9NHv0/gcRJnMRJnMRJnMRJnMRJnPfewLIsC3d0BmB3PXE6rqcvAAAAAElFTkSuQmCC" alt="Davis" width="48" height="48" />
 			</div>
 			<p class="welcome-subtitle">무엇을 도와드릴까요?</p>
-			<div class="welcome-cards">
-				<button class="welcome-card" onclick="insertWelcomePrompt('새로운 프로젝트를 시작하고 싶어요')">
-					<span class="welcome-card-icon">+</span>
-					<span class="welcome-card-text">새 프로젝트 시작</span>
-				</button>
-				<button class="welcome-card" onclick="insertWelcomePrompt('코드를 리뷰하고 개선해주세요')">
-					<span class="welcome-card-icon">&lt;/&gt;</span>
-					<span class="welcome-card-text">코드 리뷰</span>
-				</button>
-				<button class="welcome-card" onclick="insertWelcomePrompt('버그를 찾아서 수정해주세요')">
-					<span class="welcome-card-icon">!</span>
-					<span class="welcome-card-text">버그 수정</span>
-				</button>
-				<button class="welcome-card" onclick="insertWelcomePrompt('기능을 구현해주세요')">
-					<span class="welcome-card-icon">&#9670;</span>
-					<span class="welcome-card-text">기능 구현</span>
-				</button>
-			</div>
-			<p class="welcome-tip">파일이나 폴더를 입력창에 드래그 앤 드롭하여 리소스를 추가하거나, @로 파일을 검색할 수 있습니다.</p>
 		</div>
-	</div>
-
-	<!-- 자동완성 팝업 (@ 파일검색, / 커맨드) -->
-	<div id="autocomplete-popup" class="autocomplete-popup" style="display: none;">
-		<div class="autocomplete-header" id="autocomplete-header">🔍 파일 검색</div>
-		<div class="autocomplete-list" id="autocomplete-list"></div>
 	</div>
 
 	<!-- 통합 입력 컨테이너 (Claude Code 스타일) -->
 	<div id="input-container">
+		<!-- 자동완성 팝업 (@ 파일검색, / 커맨드) — input-container 기준 배치 -->
+		<div id="autocomplete-popup" class="autocomplete-popup" style="display: none;">
+			<div class="autocomplete-header" id="autocomplete-header"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg> 파일 검색</div>
+			<div class="autocomplete-list" id="autocomplete-list"></div>
+		</div>
 		<textarea id="chat-input" placeholder="메시지를 입력하세요..." rows="1" aria-label="채팅 입력"></textarea>
 		<div id="resource-chips" class="resource-chips"></div>
 		<div id="input-toolbar">
 			<div id="input-toolbar-left">
-				<button id="mode-selector" class="mode-selector" onclick="cycleMode()" title="모드 전환 (Tab)">💬 Quick</button>
+				<button id="mode-selector" class="mode-selector" onclick="toggleModesPopup()" title="모드 전환 (↑+Tab)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h12v8H4l-2 2V3z"/></svg> Quick</button>
 				<span class="toolbar-separator">│</span>
 				<span id="runtime-status" class="unknown">● 확인 중...</span>
 				<button id="runtime-action-btn" style="display: none;"></button>
@@ -80,6 +55,7 @@
 				<span id="selected-resource" class="selected-resource"></span>
 				<button id="file-btn" title="컨텍스트 리소스 (+)"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2z"/></svg></button>
 				<button id="cancel-btn" title="스트림 취소 (Esc)" aria-label="스트림 취소" style="display: none;"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/></svg> 취소</button>
+				<button id="edit-mode-btn" class="edit-mode-btn" onclick="toggleModesPopup()" title="편집 모드" aria-label="편집 모드"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M12.854 1.146a.5.5 0 0 0-.707 0L4.5 8.793l-.354.354-.5 2.5a.5.5 0 0 0 .598.598l2.5-.5.354-.354 7.647-7.647a.5.5 0 0 0 0-.707l-1.891-1.891zM5.1 10.9l-.4 2 2-.4 7.247-7.247-1.6-1.6L5.1 10.9z"/></svg> <span id="edit-mode-label">Ask before edits</span></button>
 				<button id="send-btn" title="메시지 전송 (Enter)" aria-label="메시지 전송" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a.5.5 0 0 0 .5-.5V5.707l2.146 2.147a.5.5 0 0 0 .708-.708l-3-3a.5.5 0 0 0-.708 0l-3 3a.5.5 0 1 0 .708.708L7.5 5.707V11.5a.5.5 0 0 0 .5.5z"/></svg></button>
 			</div>
 		</div>
@@ -91,7 +67,7 @@
 			<div class="popup-header">
 				<h3 class="popup-title">컨텍스트 리소스</h3>
 				<div class="header-actions">
-					<button class="clear-all-btn" id="clearAllBtn" onclick="clearAllResources()" title="전체 삭제">🗑️</button>
+					<button class="clear-all-btn" id="clearAllBtn" onclick="clearAllResources()" title="전체 삭제"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5"/><path d="M3 4l1 10h8l1-10"/></svg></button>
 					<button class="close-btn" onclick="closeResourcePopup()" title="닫기">&times;</button>
 				</div>
 			</div>
@@ -146,6 +122,83 @@
 			</div>
 		</div>
 	</div>
+
+	<!-- Unified Modes Popup (Claude Code style) -->
+	<div id="modesPopup" class="edit-mode-popup" style="display:none;">
+		<div class="edit-mode-popup-header">
+			<span>Modes</span>
+			<span class="edit-mode-hint">↑ + tab to switch</span>
+		</div>
+		<div class="edit-mode-option edit-mode-selected" data-mode="quick" onclick="selectUnifiedMode('quick')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h12v8H4l-2 2V3z"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Quick</div>
+				<div class="edit-mode-option-desc">간단한 질문, 개념 설명 (토큰 최소)</div>
+			</div>
+			<div class="edit-mode-check">✓</div>
+		</div>
+		<div class="edit-mode-option" data-mode="edit-ask" onclick="selectUnifiedMode('edit-ask')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M12.854 1.146a.5.5 0 0 0-.707 0L4.5 8.793l-.354.354-.5 2.5a.5.5 0 0 0 .598.598l2.5-.5.354-.354 7.647-7.647a.5.5 0 0 0 0-.707l-1.891-1.891z"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Edit — Ask before edits</div>
+				<div class="edit-mode-option-desc">파일 편집, 편집 전 사용자 승인 요청</div>
+			</div>
+			<div class="edit-mode-check" style="visibility:hidden;">✓</div>
+		</div>
+		<div class="edit-mode-option" data-mode="edit-auto" onclick="selectUnifiedMode('edit-auto')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M5.854 4.854a.5.5 0 1 0-.708-.708l-3.5 3.5a.5.5 0 0 0 0 .708l3.5 3.5a.5.5 0 0 0 .708-.708L2.707 8l3.147-3.146zm4.292 0a.5.5 0 0 1 .708-.708l3.5 3.5a.5.5 0 0 1 0 .708l-3.5 3.5a.5.5 0 0 1-.708-.708L13.293 8l-3.147-3.146z"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Edit — Auto apply</div>
+				<div class="edit-mode-option-desc">파일 편집, 변경 자동 적용</div>
+			</div>
+			<div class="edit-mode-check" style="visibility:hidden;">✓</div>
+		</div>
+		<div class="edit-mode-option" data-mode="agent-ask" onclick="selectUnifiedMode('agent-ask')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="10" height="8" rx="1"/><path d="M6 4V2M10 4V2M6 9h.01M10 9h.01M5 12v2M11 12v2"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Agent — Ask before edits</div>
+				<div class="edit-mode-option-desc">멀티스텝 자율 작업, 편집 전 확인</div>
+			</div>
+			<div class="edit-mode-check" style="visibility:hidden;">✓</div>
+		</div>
+		<div class="edit-mode-option" data-mode="agent-auto" onclick="selectUnifiedMode('agent-auto')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="10" height="8" rx="1"/><path d="M6 4V2M10 4V2M6 9h.01M10 9h.01M5 12v2M11 12v2"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Agent — Auto apply</div>
+				<div class="edit-mode-option-desc">멀티스텝 자율 작업, 변경 자동 적용</div>
+			</div>
+			<div class="edit-mode-check" style="visibility:hidden;">✓</div>
+		</div>
+	</div>
+
+	<!-- 키보드 단축키 도움말 팝업 -->
+	<div id="shortcutOverlay" class="shortcut-overlay">
+		<div class="shortcut-popup">
+			<div class="popup-header">
+				<h3 class="popup-title">키보드 단축키</h3>
+				<button class="close-btn" onclick="closeShortcutPopup()">&times;</button>
+			</div>
+			<div class="shortcut-body">
+				<div class="shortcut-section">
+					<div class="shortcut-section-title">입력</div>
+					<div class="shortcut-row"><span class="shortcut-desc">메시지 전송</span><kbd>Enter</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">줄바꿈</span><kbd>Shift</kbd> + <kbd>Enter</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">모드 전환</span><kbd>Tab</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">파일 검색</span><kbd>@</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">명령어</span><kbd>/</kbd></div>
+				</div>
+				<div class="shortcut-section">
+					<div class="shortcut-section-title">제어</div>
+					<div class="shortcut-row"><span class="shortcut-desc">스트림 취소</span><kbd>Esc</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">채팅 클리어</span><kbd>Ctrl</kbd> + <kbd>L</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">단축키 도움말</span><kbd>Ctrl</kbd> + <kbd>/</kbd></div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- 토스트 알림 -->
+	<div id="toast" class="toast"></div>
 
 	<!-- 업데이트 알림 배너 -->
 	<div id="updateBanner" class="update-banner">

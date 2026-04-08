@@ -63,6 +63,9 @@ public class BrowserFunctionRegistry {
 		// Announcement functions
 		new DismissAnnouncementFunction(browser, "davisDismissAnnouncement");
 
+		// Edit mode function
+		new SetEditModeFunction(browser, "davisSetEditMode", view);
+
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
 		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");

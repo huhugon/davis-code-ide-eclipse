@@ -106,6 +106,25 @@
 })();
 
 // Feature Flags
+// ========== SVG Icon Constants (Claude Code style, 14x14, stroke 1.5) ==========
+var SVG = {
+    chat:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h12v8H4l-2 2V3z"/></svg>',
+    edit:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 1.5l3 3L5 14H2v-3L11.5 1.5z"/></svg>',
+    agent:   '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="10" height="8" rx="1"/><path d="M6 4V2M10 4V2M6 9h.01M10 9h.01M5 12v2M11 12v2"/></svg>',
+    tool:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2a3 3 0 0 0-2.8 4.1L2 11.3V14h2.7l5.2-5.2A3 3 0 1 0 10 2z"/></svg>',
+    search:  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>',
+    bolt:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1L3 9h4l-1 6 6-8H8l1-6z"/></svg>',
+    gear:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M13 3l-1.4 1.4M4.4 11.6L3 13"/></svg>',
+    trash:   '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5"/><path d="M3 4l1 10h8l1-10"/></svg>',
+    info:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 7v4M8 5h.01"/></svg>',
+    warn:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1L1 14h14L8 1zM8 6v4M8 12h.01"/></svg>',
+    alert:   '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 4v5M8 11h.01"/></svg>',
+    save:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2h9l3 3v9H2V2z"/><path d="M5 2v4h5V2M5 14v-4h6v4"/></svg>',
+    sparkle: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0l1.5 5.5L15 8l-5.5 1.5L8 15l-1.5-5.5L1 8l5.5-1.5z"/></svg>',
+    code:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4L1 8l4 4M11 4l4 4-4 4M9 2l-2 12"/></svg>',
+    file:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 1h7l3 3v11H3V1z"/><path d="M10 1v3h3"/></svg>'
+};
+
 var FEATURE_FLAGS = {
     // Incremental message update: only update last incomplete text block
     // true: New incremental update (optimized, less DOM redraw)
@@ -214,7 +233,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'STARTING': '시작 중...',
         'STOPPING': '종료 중...',
         'RESTARTING': '리로드 중...',
-        'DEGRADED': '⚠ LLM 설정 필요',
+        'DEGRADED': 'LLM 설정 필요',
         'CONFIGURING': '설정 중...',
         'INCOMPATIBLE': '업데이트 필요',
         'AUTH_FAILED': '인증 실패',
@@ -358,7 +377,7 @@ function showConnectionFailedOverlay(message) {
     overlayDiv.className = 'connection-failed-overlay';
     overlayDiv.innerHTML = '<div class="overlay-content">' +
         '<div class="overlay-header">' +
-            '<div class="error-icon">⚠️</div>' +
+            '<div class="error-icon">' + SVG.warn + '</div>' +
             '<button onclick="hideConnectionFailedOverlay();" class="close-btn">✕</button>' +
         '</div>' +
         '<div class="error-message">' + message + '</div>' +
@@ -440,11 +459,8 @@ function appendMessage(messageId, role) {
     messageDiv.setAttribute('data-role', role);
     if (role === 'assistant') {
         messageDiv.classList.add('ai-message-empty');
-        // Add loading indicator with pulsing dot
-        messageDiv.innerHTML = '<div class="response-loading">' +
-                '<span class="streaming-dot"></span>' +
-                '<span class="response-loading-text">응답 생성 중...</span>' +
-            '</div>';
+        // Show typing "Davising..." at the bottom
+        showDavisingIndicator(messageDiv);
         // Track as current streaming message
         _currentStreamingMessageId = messageId;
     }
@@ -1266,10 +1282,10 @@ function generateMessageId(prefix) {
 // Get icon for notify type
 function getNotifyIcon(type) {
     var icons = {
-        info: 'ℹ️',
-        warning: '⚠️',
-        error: '⊗',
-        success: '✅'
+        info: SVG.info,
+        warning: SVG.warn,
+        error: SVG.alert,
+        success: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M5.5 8l2 2 3.5-3.5"/></svg>'
     };
     return icons[type] || icons.info;
 }
@@ -1478,7 +1494,7 @@ function renderCodeDiffBubble(data) {
 
     var html = '<div class="code-diff-header">' +
             '<div class="code-diff-left">' +
-                '<div class="code-diff-icon">💾</div>' +
+                '<div class="code-diff-icon">' + SVG.save + '</div>' +
                 '<div class="code-diff-title">' + data.title + '</div>' +
             '</div>' +
             '<div class="code-diff-header-actions">' +
@@ -1726,7 +1742,7 @@ function showThinkingStatus() {
             baseRuntimeStatus = runtimeStatus.textContent;
         }
         // Add thinking indicator to runtime status
-        runtimeStatus.textContent = baseRuntimeStatus + ' 🤔 생각중...';
+        runtimeStatus.textContent = baseRuntimeStatus + ' 생각중...';
     }
 }
 
@@ -1759,9 +1775,9 @@ function hideThinkingStatus() {
 // ========== Mode System (Quick / Edit / Agent) ==========
 
 var MODES = [
-    { id: 'quick',  icon: '💬', label: 'Quick',  cssClass: 'mode-quick',  placeholder: '간단한 질문을 입력하세요...', budget: '~1.7K tokens', desc: '간단한 질문, 개념 설명 (토큰 최소)' },
-    { id: 'edit',   icon: '✏️', label: 'Edit',   cssClass: 'mode-edit',   placeholder: '편집할 내용을 입력하세요...', budget: '~9.5K tokens', desc: '파일 편집, 리팩토링 (토큰 중간)' },
-    { id: 'agent',  icon: '🤖', label: 'Agent',  cssClass: 'mode-agent',  placeholder: '작업을 지시하세요...', budget: '~21K tokens', desc: '멀티스텝 자율 작업 (토큰 최대)' }
+    { id: 'quick',  svgIcon: SVG.chat,  label: 'Quick',  cssClass: 'mode-quick',  placeholder: '간단한 질문을 입력하세요...', budget: '~1.7K tokens', desc: '간단한 질문, 개념 설명 (토큰 최소)' },
+    { id: 'edit',   svgIcon: SVG.edit,  label: 'Edit',   cssClass: 'mode-edit',   placeholder: '편집할 내용을 입력하세요...', budget: '~9.5K tokens', desc: '파일 편집, 리팩토링 (토큰 중간)' },
+    { id: 'agent',  svgIcon: SVG.agent, label: 'Agent',  cssClass: 'mode-agent',  placeholder: '작업을 지시하세요...', budget: '~21K tokens', desc: '멀티스텝 자율 작업 (토큰 최대)' }
 ];
 var currentModeIndex = 0;
 
@@ -1770,8 +1786,11 @@ function getCurrentMode() {
 }
 
 function cycleMode() {
-    currentModeIndex = (currentModeIndex + 1) % MODES.length;
-    applyMode();
+    // Cycle through unified modes via Tab
+    var keys = Object.keys(UNIFIED_MODES);
+    var idx = keys.indexOf(currentUnifiedMode);
+    var nextKey = keys[(idx + 1) % keys.length];
+    selectUnifiedMode(nextKey);
 }
 
 function setMode(modeId) {
@@ -1795,7 +1814,7 @@ function applyMode() {
         btn.style.transform = 'scale(0.9)';
         btn.style.opacity = '0.6';
         setTimeout(function() {
-            btn.textContent = mode.icon + ' ' + mode.label;
+            btn.innerHTML = mode.svgIcon + ' ' + mode.label;
             btn.className = 'mode-selector ' + mode.cssClass;
             btn.style.transform = 'scale(1)';
             btn.style.opacity = '1';
@@ -1843,8 +1862,8 @@ function showAnnouncements(announcementsJson) {
         var ann = announcements[i];
         var typeClass = ann.type || 'info';
 
-        var icons = { info: 'ℹ️', warning: '⚠️', critical: '🚨', maintenance: '🔧' };
-        var icon = icons[typeClass] || 'ℹ️';
+        var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
+        var icon = icons[typeClass] || SVG.info;
 
         var div = document.createElement('div');
         div.className = 'announcement-banner ' + typeClass;
@@ -1913,7 +1932,7 @@ function updateResourceChips(resourcesJson) {
     var html = '';
     for (var i = 0; i < resources.length; i++) {
         var r = resources[i];
-        var icon = r.type === 'dir' ? '📁' : '📄';
+        var icon = r.type === 'dir' ? '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h4l2 2h6v8H2V3z"/></svg>' : SVG.file;
         html += '<span class="resource-chip">' +
             '<span>' + icon + '</span>' +
             '<span class="resource-chip-name">' + escapeHtml(r.name) + '</span>' +
@@ -1956,15 +1975,15 @@ function showAutocompletePopup(trigger, itemsJson) {
 
     if (autocompleteItems.length === 0) {
         list.innerHTML = '<div class="autocomplete-empty">결과 없음</div>';
-        header.textContent = trigger === '@' ? '🔍 파일 검색' : '⚡ Skills / Commands';
+        header.innerHTML = trigger === '@' ? SVG.search + ' 파일 검색' : SVG.bolt + ' Skills / Commands';
         popup.style.display = 'flex';
         return;
     }
 
     // Set header with Esc hint
     var headerText = trigger === '@'
-        ? '🔍 파일 검색 — ' + autocompleteItems.length + '개'
-        : '⚡ Skills / Commands';
+        ? SVG.search + ' 파일 검색 — ' + autocompleteItems.length + '개'
+        : SVG.bolt + ' Skills / Commands';
     header.innerHTML = '<span>' + headerText + '</span><span class="autocomplete-hint">Esc로 닫기</span>';
 
     // Render items
@@ -1976,9 +1995,9 @@ function showAutocompletePopup(trigger, itemsJson) {
         div.className = 'autocomplete-item' + (i === 0 ? ' selected' : '');
         div.setAttribute('data-index', i);
 
-        var icon = '📄';
-        if (item.type === 'DIRECTORY') icon = '📁';
-        else if (item.type === 'SKILL') icon = '⚡';
+        var icon = SVG.file;
+        if (item.type === 'DIRECTORY') icon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h4l2 2h6v8H2V3z"/></svg>';
+        else if (item.type === 'SKILL') icon = SVG.bolt;
 
         var badge = '';
         if (item.type === 'DIRECTORY') badge = '<span class="autocomplete-item-badge">폴더</span>';
@@ -2568,7 +2587,7 @@ function renderResourceList() {
         }
 
         return '<div class="resource-item" onclick="showResourceDetail(' + index + ')">' +
-            '<div class="resource-icon">' + (resource.type === 'FILE' ? '📄' : '📁') + '</div>' +
+            '<div class="resource-icon">' + (resource.type === 'FILE' ? SVG.file : '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h4l2 2h6v8H2V3z"/></svg>') + '</div>' +
             '<div class="resource-info">' +
                 '<div class="' + nameClass + '" title="' + escapeHtml(resource.name) + '">' + displayName + '</div>' +
             '</div>' +
@@ -2887,7 +2906,7 @@ function openResourceInEditor(resourcePath) {
             var originalTitle = selectedResourceElement.title;
 
             // Show opened feedback
-            selectedResourceElement.textContent = '📖 열림';
+            selectedResourceElement.textContent = '열림';
             selectedResourceElement.style.color = '#58a6ff';
 
             setTimeout(function() {
@@ -3017,7 +3036,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDi
     var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
         '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
             '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▼</span>' +
-            '<span class="code-diff-icon">💾</span>' +
+            '<span class="code-diff-icon">' + SVG.save + '</span>' +
             '<span class="code-diff-title">AI Generated Code</span>' +
             '<div class="code-diff-actions"' + diffActionsStyle + '>' +
                 '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff-Pop</button>' +
@@ -3026,7 +3045,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDi
             '</div>' +
         '</div>' +
         '<div class="code-diff-content" id="code-diff-content-' + codeDiffId + '">' +
-            '<div class="code-diff-resource"><span style="color: #6e7681;">📄</span><span>' + escapeHtml(resourcePath) + '</span></div>' +
+            '<div class="code-diff-resource"><span style="color: #6e7681;">' + SVG.file + '</span> <span>' + escapeHtml(resourcePath) + '</span></div>' +
             '<div class="codeBlock">' +
                 '<div class="codeBlockButtons">' +
                     '<button onclick="event.stopPropagation(); davisCopyCodeById(\'' + codeDiffId + '\')">Copy</button>' +
@@ -3184,175 +3203,179 @@ function openInlineCodeDiffAutoSave(codeDiffId) {
     }
 }
 
-// ========== Tool Activity Zone (Claude Code style) ==========
-// All tool calls render inside a single "activity zone" per message.
-// Only the CURRENT tool is visible; previous tools are hidden behind a counter.
-// Text blocks flow normally outside the zone.
+// ========== Tool Activity (Claude Code Plugin exact style) ==========
+// All tools shown stacked with IN/OUT blocks. No hiding behind counters.
+// ● ToolName description
+//   IN  command/query
+//   OUT result
 
-// Hidden registry: toolCallId -> {toolName, query, result, success, status}
 var _toolRegistry = {};
 
 /**
- * Get or create the single Activity Zone for a message
+ * Truncate text to max length
  */
-function getOrCreateActivityZone(messageElement) {
-    var zone = messageElement.querySelector('.tool-activity-zone');
-    if (zone) return zone;
-
-    zone = document.createElement('div');
-    zone.className = 'tool-activity-zone';
-    zone.innerHTML =
-        '<div class="taz-summary" onclick="toggleActivityZoneHistory(this)" style="display:none;">' +
-            '<span class="taz-summary-icon">▶</span>' +
-            '<span class="taz-summary-text"></span>' +
-        '</div>' +
-        '<div class="taz-history" style="display:none;"></div>' +
-        '<div class="taz-current"></div>' +
-        '<div class="taz-status-text"></div>';
-
-    // Insert before any streaming indicator, or append at end
-    var streamingInd = messageElement.querySelector('.message-streaming-indicator');
-    if (streamingInd) {
-        messageElement.insertBefore(zone, streamingInd);
-    } else {
-        messageElement.appendChild(zone);
-    }
-    return zone;
+function truncText(text, max) {
+    if (!text) return '';
+    var t = text.replace(/\n/g, ' ').trim();
+    return t.length > max ? t.substring(0, max - 3) + '...' : t;
 }
 
 /**
- * Absorb intermediate text blocks into the Activity Zone status line.
- * Text between tool calls is AI narration ("이제 파일들을 확인하겠습니다...")
- * that clutters the chat. Hide them and show only the last line as status.
+ * Build tool description from query (Claude Code style inline summary)
  */
-function absorbIntermediateText(messageElement, zone) {
-    var statusDiv = zone.querySelector('.taz-status-text');
-    if (!statusDiv) return;
-
-    // Find all text-block.complete elements that are NOT inside the zone
-    var textBlocks = Array.prototype.slice.call(messageElement.querySelectorAll('.text-block.complete'));
-    var lastText = '';
-
-    textBlocks.forEach(function(block) {
-        // Skip blocks inside the activity zone
-        if (zone.contains(block)) return;
-
-        // Extract plain text (last meaningful line)
-        var text = (block.textContent || '').trim();
-        if (text) {
-            // Get last non-empty line
-            var lines = text.split('\n').filter(function(l) { return l.trim(); });
-            if (lines.length > 0) {
-                lastText = lines[lines.length - 1].trim();
-            }
-        }
-
-        // Hide the intermediate text block
-        block.classList.add('text-block-intermediate');
-    });
-
-    // Also absorb incomplete text blocks (currently streaming intermediate text)
-    var incompleteBlocks = Array.prototype.slice.call(messageElement.querySelectorAll('.text-block.incomplete'));
-    incompleteBlocks.forEach(function(block) {
-        if (zone.contains(block)) return;
-        var text = (block.textContent || '').trim();
-        if (text) {
-            var lines = text.split('\n').filter(function(l) { return l.trim(); });
-            if (lines.length > 0) {
-                lastText = lines[lines.length - 1].trim();
-            }
-        }
-        block.classList.add('text-block-intermediate');
-    });
-
-    // Show last absorbed text as zone status
-    if (lastText) {
-        // Truncate if too long
-        if (lastText.length > 60) {
-            lastText = lastText.substring(0, 57) + '...';
-        }
-        statusDiv.textContent = lastText;
-        statusDiv.style.display = '';
+function buildToolDesc(toolName, query) {
+    if (!query) return '';
+    var lower = toolName.toLowerCase();
+    if (lower === 'read' || lower === 'read_file') {
+        // Extract file_path from JSON-like query
+        var fp = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
+        return fp ? fp[1].trim() : truncText(query, 80);
+    } else if (lower === 'glob' || lower === 'glob_search') {
+        var gp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
+        return gp ? 'pattern: "' + gp[1].trim() + '"' : truncText(query, 80);
+    } else if (lower === 'grep' || lower === 'grep_search') {
+        var grp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
+        return grp ? 'pattern: "' + grp[1].trim() + '"' : truncText(query, 80);
+    } else if (lower === 'edit' || lower === 'edit_file') {
+        var ef = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
+        return ef ? ef[1].trim() : truncText(query, 60);
+    } else if (lower === 'create_file') {
+        var cf = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
+        return cf ? cf[1].trim() : truncText(query, 60);
+    } else if (lower === 'bash' || lower === 'run_command') {
+        return ''; // shown in IN block
     }
+    return truncText(query, 80);
+}
+
+/**
+ * Build IN block content for a tool
+ */
+function buildToolInBlock(toolName, query) {
+    if (!query) return '';
+    var lower = toolName.toLowerCase();
+
+    // For bash/run_command: show command
+    if (lower === 'bash' || lower === 'run_command') {
+        var cmd = query.match(/command["\s:]*"?([^"}\n]+)/i);
+        var cmdText = cmd ? cmd[1].trim() : query.replace(/\n/g, ' ').trim();
+        return cmdText;
+    }
+
+    // For agent tasks: show multi-line description
+    if (lower === 'agent' || lower.indexOf('agent') >= 0) {
+        return query.length > 200 ? query.substring(0, 197) + '...' : query;
+    }
+
+    return null; // no IN block for simple tools
 }
 
 function addInlineToolStart(messageId, toolCallId, toolName, query) {
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
-    if (!messageElement) {
-        console.error('Message element not found:', messageId);
-        return;
-    }
+    if (!messageElement) return;
     messageElement.classList.remove('ai-message-empty');
 
-    // Register this tool
-    _toolRegistry[toolCallId] = { toolName: toolName, query: query, status: 'running' };
+    _toolRegistry[toolCallId] = { toolName: toolName, query: query, status: 'running', startTime: Date.now() };
 
-    var zone = getOrCreateActivityZone(messageElement);
-    var currentDiv = zone.querySelector('.taz-current');
-    var historyDiv = zone.querySelector('.taz-history');
+    // Remove "Davising..." (will re-add at bottom after tool is placed)
+    removeDavisingIndicator(messageElement);
 
-    // Absorb intermediate text blocks into zone status (Claude Code style)
-    // These are AI narration between tools that users don't need to see
-    absorbIntermediateText(messageElement, zone);
-
-    // Move previous current tool to history (if any)
-    var prevTool = currentDiv.querySelector('.inline-tool');
-    if (prevTool) {
-        historyDiv.appendChild(prevTool);
+    // Find or create the tool display area
+    var toolArea = messageElement.querySelector('.taz-area');
+    if (!toolArea) {
+        toolArea = document.createElement('div');
+        toolArea.className = 'taz-area';
+        toolArea.innerHTML = '<div class="taz-counter" style="display:none;" onclick="toggleTazExpand(this)"></div>' +
+            '<div class="taz-expanded" style="display:none;"></div>' +
+            '<div class="taz-current"></div>';
+        messageElement.appendChild(toolArea);
     }
 
-    // Create the new current tool element (header only, details always closed)
-    var toolElement = document.createElement('div');
-    toolElement.className = 'inline-tool';
-    toolElement.id = 'inline-tool-' + toolCallId;
-    toolElement.setAttribute('data-tool-call-id', toolCallId);
+    var currentDiv = toolArea.querySelector('.taz-current');
+    var expandedDiv = toolArea.querySelector('.taz-expanded');
 
-    // Details always hidden by default - user can click to expand
-    var detailHtml = '<div class="tool-content" id="tool-content-' + toolCallId + '" style="display:none;">';
-    if (query) {
-        detailHtml += '<div class="tool-query">' +
-                '<div class="tool-query-label">Query:</div>' +
-                '<div class="tool-query-value">' + escapeHtml(query) + '</div>' +
-            '</div>';
+    // Move previous tool to completed list (hidden)
+    var prevItem = currentDiv.querySelector('.taz-item');
+    if (prevItem) {
+        prevItem.classList.remove('taz-running');
+        prevItem.classList.add('taz-done');
+        var prevDot = prevItem.querySelector('.taz-dot');
+        if (prevDot) prevDot.className = 'taz-dot taz-dot-success';
+        // Collapse details
+        var prevDetails = prevItem.querySelector('.taz-details');
+        if (prevDetails) prevDetails.style.display = 'none';
+        expandedDiv.appendChild(prevItem);
+        updateTazCounter(toolArea);
     }
-    detailHtml += '<div class="tool-result" style="display:none;"></div></div>';
 
-    toolElement.innerHTML =
-        '<div class="tool-header" onclick="toggleToolAccordion(\'' + toolCallId + '\')">' +
-            '<span class="tool-accordion-icon">▶</span>' +
-            '<span class="tool-icon">🔧</span>' +
-            '<span class="tool-name">' + escapeHtml(toolName) + '</span>' +
-            '<span class="tool-status running"><span class="tool-spinner"></span>실행 중...</span>' +
-        '</div>' + detailHtml;
+    // Build new current tool
+    var item = document.createElement('div');
+    item.className = 'taz-item taz-running';
+    item.id = 'inline-tool-' + toolCallId;
+    item.setAttribute('data-tool-call-id', toolCallId);
 
+    var desc = buildToolDesc(toolName, query);
+    var inContent = buildToolInBlock(toolName, query);
+
+    // Header (always visible)
+    var html = '<div class="taz-header" onclick="toggleTazDetails(\'' + toolCallId + '\')">' +
+        '<span class="taz-dot taz-dot-running"></span>' +
+        '<span class="taz-tool-name">' + escapeHtml(toolName) + '</span>';
+    if (desc) {
+        html += ' <span class="taz-desc">' + escapeHtml(desc) + '</span>';
+    }
+    html += '</div>';
+
+    // Collapsible details (default: hidden)
+    html += '<div class="taz-details" id="taz-details-' + toolCallId + '" style="display:none;">';
+    if (inContent) {
+        html += '<div class="taz-io-block"><div class="taz-io-row">' +
+            '<span class="taz-io-label">IN</span>' +
+            '<span class="taz-io-content">' + escapeHtml(inContent) + '</span>' +
+            '</div></div>';
+    }
+    html += '<div class="taz-out-block" id="taz-out-' + toolCallId + '" style="display:none;"></div>';
+    html += '</div>';
+
+    item.innerHTML = html;
     currentDiv.innerHTML = '';
-    currentDiv.appendChild(toolElement);
+    currentDiv.appendChild(item);
 
-    // Update summary counter
-    updateActivityZoneSummary(zone, messageId);
-
-    // Show streaming indicator
-    showMessageStreamingIndicator(messageId);
+    debouncedScroll();
 }
 
-// Toggle tool accordion
-function toggleToolAccordion(toolCallId) {
-    var toolContent = document.getElementById('tool-content-' + toolCallId);
-    if (!toolContent) return;
-    var accordionIcon = document.querySelector('#inline-tool-' + toolCallId + ' .tool-accordion-icon');
-    if (!accordionIcon) return;
+function toggleTazDetails(toolCallId) {
+    var details = document.getElementById('taz-details-' + toolCallId);
+    if (!details) return;
+    details.style.display = details.style.display === 'none' ? '' : 'none';
+}
 
-    var isHidden = toolContent.style.display === 'none';
-    if (isHidden) {
-        toolContent.style.display = '';
-        accordionIcon.textContent = '▼';
+function updateTazCounter(toolArea) {
+    var expandedDiv = toolArea.querySelector('.taz-expanded');
+    var counterDiv = toolArea.querySelector('.taz-counter');
+    if (!expandedDiv || !counterDiv) return;
+
+    var count = expandedDiv.querySelectorAll('.taz-item').length;
+    if (count > 0) {
+        var isOpen = expandedDiv.style.display !== 'none';
+        counterDiv.innerHTML = '<span class="taz-counter-icon">' + (isOpen ? '▼' : '▶') + '</span> ' +
+            count + '개 작업 완료';
+        counterDiv.style.display = '';
     } else {
-        toolContent.style.display = 'none';
-        accordionIcon.textContent = '▶';
+        counterDiv.style.display = 'none';
     }
 }
 
-// Find and replace tool marker (kept for legacy/marker-based rendering)
+function toggleTazExpand(counterEl) {
+    var toolArea = counterEl.closest('.taz-area');
+    if (!toolArea) return;
+    var expandedDiv = toolArea.querySelector('.taz-expanded');
+    if (!expandedDiv) return;
+    expandedDiv.style.display = expandedDiv.style.display === 'none' ? '' : 'none';
+    updateTazCounter(toolArea);
+}
+
+// Legacy marker support
 function findAndReplaceToolMarker(messageElement, toolCallId, toolContainer) {
     var walker = document.createTreeWalker(messageElement, NodeFilter.SHOW_COMMENT, null, false);
     var node;
@@ -3366,102 +3389,57 @@ function findAndReplaceToolMarker(messageElement, toolCallId, toolContainer) {
 }
 
 function updateInlineToolResult(messageId, toolCallId, result, success) {
-    // Update registry
     if (_toolRegistry[toolCallId]) {
         _toolRegistry[toolCallId].status = success ? 'success' : 'error';
         _toolRegistry[toolCallId].result = result;
-        _toolRegistry[toolCallId].success = success;
     }
 
-    var toolElement = document.getElementById('inline-tool-' + toolCallId);
-    if (!toolElement) {
-        // Fallback: create then update
-        var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
-        if (messageElement) {
-            addInlineToolStart(messageId, toolCallId, 'tool_call', '');
-            toolElement = document.getElementById('inline-tool-' + toolCallId);
+    var item = document.getElementById('inline-tool-' + toolCallId);
+    if (!item) return;
+
+    // Update dot color
+    item.classList.remove('taz-running');
+    item.classList.add(success ? 'taz-done' : 'taz-error');
+    var dot = item.querySelector('.taz-dot');
+    if (dot) dot.className = success ? 'taz-dot taz-dot-success' : 'taz-dot taz-dot-error';
+
+    // Show elapsed time
+    var reg = _toolRegistry[toolCallId];
+    if (reg && reg.startTime) {
+        var elapsed = ((Date.now() - reg.startTime) / 1000);
+        var timeText = elapsed < 1 ? '<1s' : elapsed.toFixed(1) + 's';
+        var header = item.querySelector('.taz-header');
+        if (header && !header.querySelector('.taz-time')) {
+            var timeSpan = document.createElement('span');
+            timeSpan.className = 'taz-time';
+            timeSpan.textContent = timeText;
+            header.appendChild(timeSpan);
         }
     }
-    if (!toolElement) return;
 
-    // Update status badge
-    var statusElement = toolElement.querySelector('.tool-status');
-    if (statusElement) {
-        statusElement.textContent = success ? '완료' : '실패';
-        statusElement.className = success ? 'tool-status success' : 'tool-status error';
+    // Store OUT result in details (hidden by default)
+    var outBlock = document.getElementById('taz-out-' + toolCallId);
+    if (outBlock && result) {
+        var resultText = result.length > 500 ? result.substring(0, 497) + '...' : result;
+        outBlock.innerHTML = '<div class="taz-io-row">' +
+            '<span class="taz-io-label">' + (success ? 'OUT' : 'ERR') + '</span>' +
+            '<span class="taz-io-content' + (success ? '' : ' taz-io-error') + '">' +
+            escapeHtml(resultText) + '</span></div>';
+        outBlock.style.display = '';
+        // For errors, auto-expand details so user can see the error
+        if (!success) {
+            var details = document.getElementById('taz-details-' + toolCallId);
+            if (details) details.style.display = '';
+        }
     }
 
-    // Update result content
-    var resultElement = toolElement.querySelector('.tool-result');
-    if (resultElement) {
-        var resultText = result || (success ? '작업이 완료되었습니다.' : '작업이 실패했습니다.');
-        resultElement.innerHTML = '<div class="tool-result-label">Result:</div>' +
-            '<div class="tool-result-value">' + escapeHtml(resultText) + '</div>';
-        resultElement.style.display = 'block';
-    }
-
-    // Update the activity zone summary
+    // Show "Davising..." at bottom after tool completes
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
     if (messageElement) {
-        var zone = messageElement.querySelector('.tool-activity-zone');
-        if (zone) updateActivityZoneSummary(zone, messageId);
-    }
-}
-
-/**
- * Update the summary line in the Activity Zone
- * Shows: "▶ N개 작업 완료" (click to expand history)
- */
-function updateActivityZoneSummary(zone, messageId) {
-    var historyDiv = zone.querySelector('.taz-history');
-    var summaryDiv = zone.querySelector('.taz-summary');
-    if (!historyDiv || !summaryDiv) return;
-
-    var historyTools = historyDiv.querySelectorAll('.inline-tool');
-    var completedCount = 0;
-
-    // Count completed tools in history
-    Array.prototype.slice.call(historyTools).forEach(function(t) {
-        var s = t.querySelector('.tool-status');
-        if (s && (s.classList.contains('success') || s.classList.contains('error') || s.classList.contains('cancelled'))) {
-            completedCount++;
-        }
-    });
-
-    // Also count current tool if completed
-    var currentTool = zone.querySelector('.taz-current .tool-status');
-    if (currentTool && (currentTool.classList.contains('success') || currentTool.classList.contains('error') || currentTool.classList.contains('cancelled'))) {
-        completedCount++;
+        showDavisingIndicator(messageElement);
     }
 
-    if (completedCount > 0) {
-        summaryDiv.style.display = '';
-        var textEl = summaryDiv.querySelector('.taz-summary-text');
-        if (textEl) {
-            textEl.textContent = completedCount + '개 작업 완료';
-        }
-    } else {
-        summaryDiv.style.display = 'none';
-    }
-}
-
-/**
- * Toggle history visibility in Activity Zone
- */
-function toggleActivityZoneHistory(summaryEl) {
-    var zone = summaryEl.closest('.tool-activity-zone');
-    if (!zone) return;
-    var history = zone.querySelector('.taz-history');
-    var icon = summaryEl.querySelector('.taz-summary-icon');
-    if (!history || !icon) return;
-
-    if (history.style.display === 'none' || !history.style.display) {
-        history.style.display = '';
-        icon.textContent = '▼';
-    } else {
-        history.style.display = 'none';
-        icon.textContent = '▶';
-    }
+    debouncedScroll();
 }
 
 // ========== Message Streaming Indicator ==========
@@ -3470,19 +3448,7 @@ function toggleActivityZoneHistory(summaryEl) {
  * Show streaming indicator on an AI message (pulsing dot + "작업 중...")
  */
 function showMessageStreamingIndicator(messageId) {
-    var messageElement = document.getElementById('message-' + messageId);
-    if (!messageElement) {
-        messageElement = document.getElementById(messageId);
-    }
-    if (!messageElement || messageElement.getAttribute('data-role') !== 'assistant') return;
-
-    var existing = messageElement.querySelector('.message-streaming-indicator');
-    if (existing) return; // already showing
-
-    var indicator = document.createElement('div');
-    indicator.className = 'message-streaming-indicator';
-    indicator.innerHTML = '<span class="streaming-dot"></span> 작업 중...';
-    messageElement.appendChild(indicator);
+    // No-op: "Davising..." is managed by appendMessage and updateInlineToolResult
 }
 
 /**
@@ -3492,27 +3458,28 @@ function hideMessageStreamingIndicator(messageId) {
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
     if (!messageElement) return;
 
-    var indicator = messageElement.querySelector('.message-streaming-indicator');
-    if (indicator) {
-        indicator.remove();
-    }
+    // Remove all thinking/loading indicators
+    removeDavisingIndicator(messageElement);
+    var els = messageElement.querySelectorAll('.message-streaming-indicator, .response-loading');
+    Array.prototype.slice.call(els).forEach(function(el) { el.remove(); });
 
-    // Finalize activity zone: move current to history if completed
-    var zone = messageElement.querySelector('.tool-activity-zone');
-    if (zone) {
-        var currentDiv = zone.querySelector('.taz-current');
-        var historyDiv = zone.querySelector('.taz-history');
-        var currentTool = currentDiv ? currentDiv.querySelector('.inline-tool') : null;
-        if (currentTool && historyDiv) {
-            historyDiv.appendChild(currentTool);
-            currentDiv.innerHTML = '';
+    // Move current tool to completed
+    var toolArea = messageElement.querySelector('.taz-area');
+    if (toolArea) {
+        var currentDiv = toolArea.querySelector('.taz-current');
+        var expandedDiv = toolArea.querySelector('.taz-expanded');
+        var currentItem = currentDiv ? currentDiv.querySelector('.taz-item') : null;
+        if (currentItem && expandedDiv) {
+            currentItem.classList.remove('taz-running');
+            currentItem.classList.add('taz-done');
+            var dot = currentItem.querySelector('.taz-dot');
+            if (dot && dot.classList.contains('taz-dot-running')) dot.className = 'taz-dot taz-dot-success';
+            var details = currentItem.querySelector('.taz-details');
+            if (details) details.style.display = 'none';
+            expandedDiv.appendChild(currentItem);
         }
-        updateActivityZoneSummary(zone, messageId);
-
-        // Hide zone entirely if no current tool and only history
-        if (currentDiv && !currentDiv.querySelector('.inline-tool')) {
-            zone.querySelector('.taz-current').style.display = 'none';
-        }
+        if (currentDiv) currentDiv.innerHTML = '';
+        updateTazCounter(toolArea);
     }
 }
 
@@ -3521,16 +3488,6 @@ function hideMessageStreamingIndicator(messageId) {
  */
 function onResponseComplete(messageId) {
     hideMessageStreamingIndicator(messageId);
-
-    // Hide zone status text on completion
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
-    if (messageElement) {
-        var zone = messageElement.querySelector('.tool-activity-zone');
-        if (zone) {
-            var statusDiv = zone.querySelector('.taz-status-text');
-            if (statusDiv) statusDiv.style.display = 'none';
-        }
-    }
 }
 
 // Track current streaming message ID for cancel/complete
@@ -3571,32 +3528,34 @@ function cancelRunningTools(messageId) {
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
     if (!messageElement) return;
 
-    // Cancel all running tool statuses
-    var runningStatuses = Array.prototype.slice.call(messageElement.querySelectorAll('.tool-status.running'));
-    runningStatuses.forEach(function(statusEl) {
-        statusEl.textContent = '취소됨';
-        statusEl.className = 'tool-status cancelled';
+    // Mark running tools as cancelled
+    var runningItems = messageElement.querySelectorAll('.taz-item.taz-running');
+    Array.prototype.slice.call(runningItems).forEach(function(item) {
+        item.classList.remove('taz-running');
+        item.classList.add('taz-cancelled');
+        var dot = item.querySelector('.taz-dot');
+        if (dot) dot.className = 'taz-dot taz-dot-cancelled';
     });
 
-    // Cancel running agent tasks
+    // Move current to completed
+    var toolArea = messageElement.querySelector('.taz-area');
+    if (toolArea) {
+        var currentDiv = toolArea.querySelector('.taz-current');
+        var expandedDiv = toolArea.querySelector('.taz-expanded');
+        var currentItem = currentDiv ? currentDiv.querySelector('.taz-item') : null;
+        if (currentItem && expandedDiv) {
+            expandedDiv.appendChild(currentItem);
+        }
+        if (currentDiv) currentDiv.innerHTML = '';
+        updateTazCounter(toolArea);
+    }
+
+    // Cancel agent tasks
     var runningTasks = Array.prototype.slice.call(messageElement.querySelectorAll('.task-status.running'));
     runningTasks.forEach(function(statusEl) {
         statusEl.textContent = '취소됨';
         statusEl.className = 'task-status cancelled';
     });
-
-    // Finalize activity zone
-    var zone = messageElement.querySelector('.tool-activity-zone');
-    if (zone) {
-        var currentDiv = zone.querySelector('.taz-current');
-        var historyDiv = zone.querySelector('.taz-history');
-        var currentTool = currentDiv ? currentDiv.querySelector('.inline-tool') : null;
-        if (currentTool && historyDiv) {
-            historyDiv.appendChild(currentTool);
-            currentDiv.innerHTML = '';
-        }
-        updateActivityZoneSummary(zone, messageId);
-    }
 }
 
 // Language to file extension mapping
@@ -3845,7 +3804,7 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
 
     var taskHtml = '<div class="agent-task-header" onclick="toggleAgentTask(\'' + taskId + '\')">' +
             '<span class="task-accordion-icon" id="task-icon-' + taskId + '">▶</span>' +
-            '<span class="task-icon">⚙️</span>' +
+            '<span class="task-icon">' + SVG.gear + '</span>' +
             '<span class="task-message-start">' + displayMessage + '</span>' +
             '<span class="task-message-end" style="display:none"></span>' +
             '<span class="task-status running">실행 중...</span>' +
@@ -4128,12 +4087,12 @@ function renderChatHistoryList(sessions) {
         console.info('★★★ Rendering session:', sessionId, sessionTitle, dateStr);
 
         return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
-            '<div class="history-icon">💬</div>' +
+            '<div class="history-icon">' + SVG.chat + '</div>' +
             '<div class="history-info" onclick="handleSessionClick(\'' + escapeHtml(sessionId) + '\')">' +
                 '<div class="history-title">' + escapeHtml(sessionTitle) + '</div>' +
                 '<div class="history-date" title="' + fullDateTime + '">' + dateStr + '</div>' +
             '</div>' +
-            '<button class="history-delete-btn" onclick="event.stopPropagation(); handleSessionDelete(\'' + escapeHtml(sessionId) + '\');" title="삭제">🗑️</button>' +
+            '<button class="history-delete-btn" onclick="event.stopPropagation(); handleSessionDelete(\'' + escapeHtml(sessionId) + '\');" title="삭제">' + SVG.trash + '</button>' +
         '</div>';
     }).join('');
 
@@ -4649,7 +4608,7 @@ function renderVersionInfo(data) {
 
     // Settings button
     html += '<div class="version-row" style="margin-top: 10px;">';
-    html += '<button class="version-settings-btn" onclick="openSettingsFromVersionPopup()" style="padding: 6px 12px; font-size: 12px; background: rgba(99, 102, 241, 0.2); border: 1px solid rgba(99, 102, 241, 0.4); border-radius: 4px; color: #a5b4fc; cursor: pointer; width: 100%;">⚙ Runtime 설정</button>';
+    html += '<button class="version-settings-btn" onclick="openSettingsFromVersionPopup()" style="padding: 6px 12px; font-size: 12px; background: rgba(99, 102, 241, 0.2); border: 1px solid rgba(99, 102, 241, 0.4); border-radius: 4px; color: #a5b4fc; cursor: pointer; width: 100%;">Runtime 설정</button>';
     html += '</div>';
     html += '</div>';
 
@@ -4718,7 +4677,7 @@ function renderUpdateSection(data) {
 
     var html = '<div class="update-section" style="background: ' + bgColor + '; border: 1px solid ' + borderColor + '; border-radius: 8px; padding: 12px; margin-top: 12px;">';
     html += '<div class="update-section-header" style="margin-bottom: 8px;">';
-    html += '<span class="update-section-icon" style="font-size: 16px; margin-right: 8px;">' + (isCritical ? '⚠️' : '🆕') + '</span>';
+    html += '<span class="update-section-icon" style="margin-right: 8px;">' + (isCritical ? SVG.warn : SVG.info) + '</span>';
     html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
     html += '</div>';
 
@@ -4768,7 +4727,7 @@ function renderVersionInfoWithoutApi() {
 
     // Settings button
     html += '<div class="version-row" style="margin-top: 10px;">';
-    html += '<button class="version-settings-btn" onclick="openSettingsFromVersionPopup()">⚙ Runtime 설정</button>';
+    html += '<button class="version-settings-btn" onclick="openSettingsFromVersionPopup()">Runtime 설정</button>';
     html += '</div>';
     html += '</div>';
 
@@ -4826,7 +4785,7 @@ function showVersionError(message) {
 
     // IE11 호환: 인라인 스타일 사용
     content.innerHTML = '<div class="version-error" style="padding: 20px; text-align: center; color: #f56565;">' +
-        '<div class="version-error-icon" style="font-size: 32px; margin-bottom: 10px;">⚠️</div>' +
+        '<div class="version-error-icon" style="margin-bottom: 10px;">' + SVG.warn + '</div>' +
         '<div class="version-error-message" style="font-size: 13px; margin-bottom: 15px;">' + escapeHtml(message) + '</div>' +
         '<button class="version-retry-btn" onclick="fetchVersionInfo()" style="background: #4a5568; border: 1px solid #718096; border-radius: 6px; color: #e2e8f0; cursor: pointer; padding: 8px 16px; font-size: 12px;">다시 시도</button>' +
         '</div>';
@@ -5086,7 +5045,7 @@ function getRuntimeStatusLabel(status) {
         'STARTING': '◐ 시작 중...',
         'STOPPING': '◑ 종료 중...',
         'RESTARTING': '↻ 리로드 중...',
-        'DEGRADED': '⚠ LLM 설정 필요',
+        'DEGRADED': 'LLM 설정 필요',
         'INCOMPATIBLE': '⬆ 업데이트 필요',
         'AUTH_FAILED': '⊘ 인증 실패',
         'ERROR': '✕ 오류',
@@ -5767,7 +5726,7 @@ function showManualInstallGuide() {
     container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
         '<div class="version-section-title" style="' + titleStyle + '">수동 설치 필요</div>' +
         '<div class="manual-install-container" style="text-align: center; padding: 24px 16px;">' +
-        '<div class="manual-install-icon" style="font-size: 32px; margin-bottom: 12px;">ℹ️</div>' +
+        '<div class="manual-install-icon" style="margin-bottom: 12px;">' + SVG.info + '</div>' +
         '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 Runtime 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
         '<div class="manual-install-hint" style="font-size: 12px; color: #a0aec0; line-height: 1.6;">다운로드된 파일은 ~/.davis-code/downloads 폴더에 있습니다.<br>수동으로 압축을 해제하고 Runtime을 교체해주세요.</div>' +
         '</div>' +
@@ -5984,6 +5943,139 @@ function retryReconnect() {
     }
     pollServerAndReconnect();
 }
+
+// ========== "Davising..." Typing Animation ==========
+// Streams text character by character: D > Da > Dav > ... > Davising... then repeats
+
+var _davisingTimer = null;
+var _davisingFullText = 'Davising...';
+
+function showDavisingIndicator(messageElement) {
+    // Remove existing
+    removeDavisingIndicator(messageElement);
+
+    var el = document.createElement('div');
+    el.className = 'taz-thinking';
+    el.innerHTML = '<span class="response-loading-star">' + SVG.sparkle + '</span>' +
+        '<span class="taz-thinking-text" id="davising-text"></span>';
+
+    // Always append at the very bottom of the message
+    messageElement.appendChild(el);
+
+    // Start typing animation
+    startDavisingAnimation();
+}
+
+function removeDavisingIndicator(messageElement) {
+    var existing = messageElement.querySelector('.taz-thinking');
+    if (existing) existing.remove();
+    stopDavisingAnimation();
+}
+
+function startDavisingAnimation() {
+    stopDavisingAnimation();
+    var charIndex = 0;
+
+    _davisingTimer = setInterval(function() {
+        var textEl = document.getElementById('davising-text');
+        if (!textEl) {
+            stopDavisingAnimation();
+            return;
+        }
+
+        charIndex++;
+        if (charIndex > _davisingFullText.length) {
+            charIndex = 1; // restart from 'D'
+        }
+        textEl.textContent = _davisingFullText.substring(0, charIndex);
+    }, 120);
+}
+
+function stopDavisingAnimation() {
+    if (_davisingTimer) {
+        clearInterval(_davisingTimer);
+        _davisingTimer = null;
+    }
+}
+
+// ========== Unified Modes Popup (Quick / Edit / Agent × Ask / Auto) ==========
+
+var UNIFIED_MODES = {
+    'quick':      { base: 'quick', edit: 'ask',  label: 'Quick',  editLabel: '' },
+    'edit-ask':   { base: 'edit',  edit: 'ask',  label: 'Edit',   editLabel: 'Ask before edits' },
+    'edit-auto':  { base: 'edit',  edit: 'auto', label: 'Edit',   editLabel: 'Auto edit' },
+    'agent-ask':  { base: 'agent', edit: 'ask',  label: 'Agent',  editLabel: 'Ask before edits' },
+    'agent-auto': { base: 'agent', edit: 'auto', label: 'Agent',  editLabel: 'Auto edit' }
+};
+var currentUnifiedMode = 'quick';
+
+function toggleModesPopup() {
+    var popup = document.getElementById('modesPopup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+function selectUnifiedMode(modeKey) {
+    currentUnifiedMode = modeKey;
+    var mode = UNIFIED_MODES[modeKey];
+    if (!mode) return;
+
+    // Update mode selector button (left side)
+    setMode(mode.base);
+
+    // Update edit mode label (right side)
+    var label = document.getElementById('edit-mode-label');
+    var editBtn = document.getElementById('edit-mode-btn');
+    if (label && editBtn) {
+        if (mode.editLabel) {
+            label.textContent = mode.editLabel;
+            editBtn.style.display = '';
+        } else {
+            // Quick mode: hide edit mode button
+            editBtn.style.display = 'none';
+        }
+    }
+
+    // Update checkmarks in popup
+    var options = document.querySelectorAll('#modesPopup .edit-mode-option');
+    Array.prototype.slice.call(options).forEach(function(opt) {
+        var check = opt.querySelector('.edit-mode-check');
+        if (opt.getAttribute('data-mode') === modeKey) {
+            opt.classList.add('edit-mode-selected');
+            if (check) check.style.visibility = 'visible';
+        } else {
+            opt.classList.remove('edit-mode-selected');
+            if (check) check.style.visibility = 'hidden';
+        }
+    });
+
+    // Close popup
+    var popup = document.getElementById('modesPopup');
+    if (popup) popup.style.display = 'none';
+
+    // Notify Java side of edit mode
+    if (typeof davisSetEditMode === 'function') {
+        davisSetEditMode(mode.edit);
+    }
+}
+
+function getEditMode() {
+    var mode = UNIFIED_MODES[currentUnifiedMode];
+    return mode ? mode.edit : 'ask';
+}
+
+// Close modes popup on outside click
+document.addEventListener('click', function(e) {
+    var popup = document.getElementById('modesPopup');
+    if (!popup || popup.style.display === 'none') return;
+    var modeBtn = document.getElementById('mode-selector');
+    var editBtn = document.getElementById('edit-mode-btn');
+    if (!popup.contains(e.target) &&
+        !(modeBtn && modeBtn.contains(e.target)) &&
+        !(editBtn && editBtn.contains(e.target))) {
+        popup.style.display = 'none';
+    }
+});
 
 // ========== Shortcut Help Popup ==========
 

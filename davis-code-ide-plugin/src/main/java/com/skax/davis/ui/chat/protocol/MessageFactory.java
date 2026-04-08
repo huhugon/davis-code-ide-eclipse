@@ -98,6 +98,8 @@ public class MessageFactory {
             case "chat/ack":
             case "chat_history/ack":
             case "system/update_available":
+            case "diff/diff_parse":
+            case "diff/diff_parse_result":
             	// do-nothing - these are handled elsewhere or not displayed in chat
             	break;
             default:
