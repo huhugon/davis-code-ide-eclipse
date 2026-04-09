@@ -29,18 +29,22 @@ public class SyncInputTextFunction extends BrowserFunction {
 		if (arguments.length > 0 && arguments[0] instanceof String) {
 			String text = (String) arguments[0];
 			Display.getDefault().asyncExec(() -> {
+				// Trigger autocomplete first (independent of SWT Text state)
 				try {
-					// Sync to hidden SWT Text for compatibility
-					Text inputArea = view.getInputArea();
-					if (inputArea != null && !inputArea.isDisposed()) {
-						inputArea.setText(text);
-						inputArea.setSelection(text.length());
-					}
-
-					// Trigger autocomplete
 					AutocompleteManager acm = view.getAutocompleteManager();
 					if (acm != null) {
 						acm.handleTextModifiedFromHtml(text);
+					}
+				} catch (Exception e) {
+					logger.error("Error triggering autocomplete", e);
+				}
+
+				// Sync to hidden SWT Text for compatibility (may fail if disabled)
+				try {
+					Text inputArea = view.getInputArea();
+					if (inputArea != null && !inputArea.isDisposed() && inputArea.isEnabled()) {
+						inputArea.setText(text);
+						inputArea.setSelection(text.length());
 					}
 				} catch (Exception e) {
 					logger.error("Error syncing input text", e);

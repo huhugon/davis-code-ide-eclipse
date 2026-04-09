@@ -2212,6 +2212,12 @@ table tbody tr:hover {
     font-size: 10px;
 }
 
+.taz-counter-time {
+    color: #8c959f;
+    font-size: 11px;
+    margin-left: 4px;
+}
+
 .taz-expanded {
     border-left: 2px solid rgba(175, 184, 193, 0.2);
     margin-left: 3px;
@@ -2467,6 +2473,121 @@ table tbody tr:hover {
     background-color: rgba(87, 96, 106, 0.12);
     color: #57606a;
 }
+
+/* ===== Bug Report Popup ===== */
+.bug-report-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: rgba(0, 0, 0, 0.3);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+}
+
+.bug-report-popup {
+    background-color: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 10px;
+    width: 400px;
+    max-width: 90%;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+}
+
+.bug-report-body { padding: 16px; }
+.bug-report-field { margin-bottom: 12px; }
+.bug-report-field label { display: block; font-size: 12px; color: #57606a; margin-bottom: 4px; font-weight: 600; }
+.bug-report-field input,
+.bug-report-field textarea,
+.bug-report-field select {
+    width: 100%; background-color: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px;
+    color: #24292f; padding: 8px 10px; font-size: 13px; font-family: inherit; box-sizing: border-box;
+}
+.bug-report-field input:focus, .bug-report-field textarea:focus, .bug-report-field select:focus {
+    outline: none; border-color: #0969da;
+}
+.bug-report-field textarea { resize: vertical; }
+.bug-report-meta { margin-bottom: 12px; }
+.bug-report-meta label { font-size: 11px; color: #8c959f; margin-bottom: 4px; display: block; }
+.bug-report-meta-list { background-color: #f6f8fa; border: 1px solid #d0d7de; border-radius: 4px; padding: 6px 8px; font-size: 11px; max-height: 80px; overflow-y: auto; }
+.bug-meta-key { color: #8c959f; }
+.bug-meta-value { color: #57606a; }
+.bug-report-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.bug-report-cancel { background: none; border: 1px solid #d0d7de; border-radius: 6px; color: #57606a; padding: 6px 16px; font-size: 13px; cursor: pointer; }
+.bug-report-cancel:hover { border-color: #57606a; color: #24292f; }
+.bug-report-submit { background-color: #0969da; border: none; border-radius: 6px; color: #fff; padding: 6px 20px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.bug-report-submit:hover { background-color: #0860ca; }
+
+/* ===== Announcement Modal (urgent/critical) ===== */
+.ann-modal-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: rgba(0, 0, 0, 0.3);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+}
+
+.ann-modal-card {
+    background-color: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 12px;
+    padding: 28px 24px;
+    max-width: 400px;
+    width: 90%;
+    text-align: center;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+}
+
+.ann-modal-icon { margin-bottom: 12px; color: #d1242f; }
+.ann-modal-icon svg { width: 32px; height: 32px; }
+.ann-modal-title { font-size: 16px; font-weight: 700; color: #24292f; margin-bottom: 8px; }
+.ann-modal-message { font-size: 14px; color: #57606a; line-height: 1.5; margin-bottom: 16px; }
+.ann-modal-link { color: #0969da; text-decoration: none; font-size: 13px; }
+.ann-modal-link:hover { text-decoration: underline; }
+.ann-modal-action { margin-bottom: 16px; }
+.ann-modal-btn {
+    background-color: #0969da;
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 32px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.ann-modal-btn:hover { background-color: #0860ca; }
+
+/* ===== Announcement Toast (normal/low) ===== */
+.ann-toast-container {
+    position: fixed;
+    bottom: 70px;
+    right: 12px;
+    z-index: 1500;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 8px;
+    max-width: 320px;
+}
+
+.ann-toast {
+    background-color: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    padding: 10px 14px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+    transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.ann-toast-fadeout { opacity: 0; transform: translateX(20px); }
+.ann-toast-header { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.ann-toast-icon { color: #0969da; flex-shrink: 0; }
+.ann-toast-icon svg { vertical-align: middle; }
+.ann-toast-title { font-size: 13px; font-weight: 600; color: #24292f; flex: 1; }
+.ann-toast-close { background: none; border: none; color: #8c959f; cursor: pointer; font-size: 14px; padding: 0; }
+.ann-toast-close:hover { color: #57606a; }
+.ann-toast-body { font-size: 12px; color: #57606a; line-height: 1.4; }
 
 /* Edit Mode Button & Popup (Claude Code style) */
 .edit-mode-btn {

@@ -5,6 +5,9 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -36,7 +39,11 @@ public class AnnouncementManager {
 	private final Set<String> dismissedIds = ConcurrentHashMap.newKeySet();
 	private final List<AnnouncementListener> listeners = new CopyOnWriteArrayList<>();
 
-	private AnnouncementManager() {}
+	private static final String DISMISSED_FILE = ".davis-code/dismissed-announcements.json";
+
+	private AnnouncementManager() {
+		loadDismissedIds();
+	}
 
 	public static synchronized AnnouncementManager getInstance() {
 		if (instance == null) {
@@ -85,7 +92,12 @@ public class AnnouncementManager {
 				conn.setRequestProperty("X-License-Key", licenseKey);
 			}
 
+			// Add project ID (required by require_project dependency)
+			conn.setRequestProperty("X-Project-Id", "1");
+
+			logger.info("Fetching announcements from: {}", url.toString());
 			int responseCode = conn.getResponseCode();
+			logger.info("Announcement API response code: {}", responseCode);
 			if (responseCode == 200) {
 				BufferedReader reader = new BufferedReader(
 					new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
@@ -95,9 +107,12 @@ public class AnnouncementManager {
 					sb.append(line);
 				}
 				reader.close();
-				parseAndUpdate(sb.toString());
+				String responseBody = sb.toString();
+				logger.info("Announcement API response: {}", responseBody.length() > 200 ? responseBody.substring(0, 200) + "..." : responseBody);
+				parseAndUpdate(responseBody);
+				logger.info("Active announcements after parse: {}", activeAnnouncements.size());
 			} else {
-				logger.debug("Announcement API returned {}", responseCode);
+				logger.warn("Announcement API returned {}", responseCode);
 			}
 			conn.disconnect();
 		} catch (Exception e) {
@@ -130,6 +145,7 @@ public class AnnouncementManager {
 	public void dismiss(String announcementId) {
 		dismissedIds.add(announcementId);
 		activeAnnouncements.removeIf(a -> a.getId().equals(announcementId));
+		saveDismissedIds();
 		notifyListeners();
 	}
 
@@ -154,7 +170,22 @@ public class AnnouncementManager {
 	private void parseAndUpdate(String json) {
 		try {
 			JsonNode root = mapper.readTree(json);
-			JsonNode annArray = root.isArray() ? root : root.get("announcements");
+
+			// Support multiple response formats:
+			// 1. Array: [...]
+			// 2. {data: {items: [...]}}
+			// 3. {items: [...]}
+			// 4. {announcements: [...]}
+			JsonNode annArray = null;
+			if (root.isArray()) {
+				annArray = root;
+			} else if (root.has("data") && root.get("data").has("items")) {
+				annArray = root.get("data").get("items");
+			} else if (root.has("items")) {
+				annArray = root.get("items");
+			} else if (root.has("announcements")) {
+				annArray = root.get("announcements");
+			}
 			if (annArray == null || !annArray.isArray()) return;
 
 			List<Announcement> newList = new ArrayList<>();
@@ -218,6 +249,40 @@ public class AnnouncementManager {
 		for (AnnouncementListener l : listeners) {
 			try { l.onAnnouncementsUpdated(snapshot); }
 			catch (Exception e) { logger.error("Listener error", e); }
+		}
+	}
+
+	private Path getDismissedFilePath() {
+		String home = System.getProperty("user.home");
+		return Paths.get(home, DISMISSED_FILE);
+	}
+
+	private void loadDismissedIds() {
+		try {
+			Path path = getDismissedFilePath();
+			if (Files.exists(path)) {
+				String content = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+				JsonNode arr = mapper.readTree(content);
+				if (arr.isArray()) {
+					for (JsonNode node : arr) {
+						dismissedIds.add(node.asText());
+					}
+				}
+				logger.debug("Loaded {} dismissed announcement IDs", dismissedIds.size());
+			}
+		} catch (Exception e) {
+			logger.debug("Could not load dismissed announcements: {}", e.getMessage());
+		}
+	}
+
+	private void saveDismissedIds() {
+		try {
+			Path path = getDismissedFilePath();
+			Files.createDirectories(path.getParent());
+			String json = mapper.writeValueAsString(new ArrayList<>(dismissedIds));
+			Files.write(path, json.getBytes(StandardCharsets.UTF_8));
+		} catch (Exception e) {
+			logger.error("Failed to save dismissed announcements", e);
 		}
 	}
 }

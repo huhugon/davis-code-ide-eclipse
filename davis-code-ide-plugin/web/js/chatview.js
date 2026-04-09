@@ -1840,12 +1840,11 @@ function applyMode() {
     console.debug('Mode changed to:', mode.id);
 }
 
-// ========== Announcement Banner Functions ==========
+// ========== Announcement System (Modal + Toast) ==========
+
+var _announcementModalQueue = [];
 
 function showAnnouncements(announcementsJson) {
-    var area = document.getElementById('announcement-area');
-    if (!area) return;
-
     var announcements;
     try {
         announcements = JSON.parse(announcementsJson);
@@ -1854,52 +1853,171 @@ function showAnnouncements(announcementsJson) {
         return;
     }
 
-    area.innerHTML = '';
-
     if (!announcements || announcements.length === 0) return;
+
+    // Also show in banner area (backward compat)
+    var area = document.getElementById('announcement-area');
+    if (area) area.innerHTML = '';
 
     for (var i = 0; i < announcements.length; i++) {
         var ann = announcements[i];
-        var typeClass = ann.type || 'info';
+        // priority can be string ("urgent","normal","low") or number
+        var priority = String(ann.priorityStr || ann.priority || 'normal').toLowerCase();
 
-        var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
-        var icon = icons[typeClass] || SVG.info;
-
-        var div = document.createElement('div');
-        div.className = 'announcement-banner ' + typeClass;
-        div.setAttribute('data-id', ann.id);
-
-        var html = '<span class="announcement-icon">' + icon + '</span>' +
-            '<div class="announcement-body">' +
-                '<div class="announcement-title">' + escapeHtml(ann.title || '') + '</div>' +
-                '<div class="announcement-message">' + escapeHtml(ann.message || '') + '</div>';
-
-        if (ann.actionUrl && ann.actionLabel) {
-            html += '<a class="announcement-action" href="' + escapeHtml(ann.actionUrl) + '" target="_blank">' +
-                escapeHtml(ann.actionLabel) + '</a>';
+        // Infer type from priority if type is missing
+        if (!ann.type) {
+            if (priority === 'urgent' || priority === 'critical') ann.type = 'critical';
+            else ann.type = 'info';
         }
 
-        html += '</div>';
-
-        if (ann.dismissible !== false) {
-            html += '<button class="announcement-dismiss" onclick="dismissAnnouncement(\'' +
-                escapeHtml(ann.id) + '\')">&times;</button>';
+        if (priority === 'urgent' || priority === 'critical') {
+            // Modal popup for urgent/critical
+            _announcementModalQueue.push(ann);
+        } else {
+            // Toast for normal/low
+            showAnnouncementToast(ann);
         }
 
-        div.innerHTML = html;
-        area.appendChild(div);
+        // Also add to banner area
+        showAnnouncementBanner(ann, area);
+    }
+
+    // Show first modal in queue
+    if (_announcementModalQueue.length > 0) {
+        showNextAnnouncementModal();
     }
 }
 
+function showAnnouncementBanner(ann, area) {
+    if (!area) return;
+    var typeClass = ann.type || 'info';
+    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
+    var icon = icons[typeClass] || SVG.info;
+
+    var div = document.createElement('div');
+    div.className = 'announcement-banner ' + typeClass;
+    div.setAttribute('data-id', ann.id);
+
+    var html = '<span class="announcement-icon">' + icon + '</span>' +
+        '<div class="announcement-body">' +
+            '<div class="announcement-title">' + escapeHtml(ann.title || '') + '</div>' +
+            '<div class="announcement-message">' + escapeHtml(ann.message || '') + '</div>' +
+        '</div>';
+
+    if (ann.dismissible !== false) {
+        html += '<button class="announcement-dismiss" onclick="dismissAnnouncement(\'' +
+            escapeHtml(ann.id) + '\')">&times;</button>';
+    }
+
+    div.innerHTML = html;
+    area.appendChild(div);
+}
+
+// ===== Modal Popup (urgent/critical) =====
+
+function showNextAnnouncementModal() {
+    if (_announcementModalQueue.length === 0) return;
+
+    var ann = _announcementModalQueue[0];
+    var modal = document.getElementById('announcementModal');
+    if (!modal) return;
+
+    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
+    var icon = icons[ann.type || 'critical'] || SVG.alert;
+
+    document.getElementById('annModalIcon').innerHTML = icon;
+    document.getElementById('annModalTitle').textContent = ann.title || '';
+    document.getElementById('annModalMessage').textContent = ann.message || '';
+
+    var actionEl = document.getElementById('annModalAction');
+    if (ann.actionUrl && ann.actionLabel) {
+        actionEl.innerHTML = '<a href="' + escapeHtml(ann.actionUrl) + '" target="_blank" class="ann-modal-link">' +
+            escapeHtml(ann.actionLabel) + '</a>';
+        actionEl.style.display = '';
+    } else {
+        actionEl.style.display = 'none';
+    }
+
+    modal.style.display = 'flex';
+    modal.setAttribute('data-ann-id', ann.id || '');
+}
+
+function closeAnnouncementModal(event) {
+    if (event && event.target !== document.getElementById('announcementModal')) return;
+
+    var modal = document.getElementById('announcementModal');
+    if (!modal) return;
+
+    var annId = modal.getAttribute('data-ann-id');
+    modal.style.display = 'none';
+
+    // Dismiss this announcement
+    if (annId) {
+        dismissAnnouncement(annId);
+    }
+
+    // Remove from queue and show next
+    _announcementModalQueue.shift();
+    if (_announcementModalQueue.length > 0) {
+        setTimeout(showNextAnnouncementModal, 300);
+    }
+}
+
+// ===== Toast (normal/low) =====
+
+function showAnnouncementToast(ann) {
+    var container = document.getElementById('announcementToasts');
+    if (!container) return;
+
+    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
+    var icon = icons[ann.type || 'info'] || SVG.info;
+
+    var toast = document.createElement('div');
+    toast.className = 'ann-toast';
+    toast.setAttribute('data-id', ann.id || '');
+
+    toast.innerHTML =
+        '<div class="ann-toast-header">' +
+            '<span class="ann-toast-icon">' + icon + '</span>' +
+            '<span class="ann-toast-title">' + escapeHtml(ann.title || '') + '</span>' +
+            '<button class="ann-toast-close" onclick="dismissAnnouncementToast(this)">&times;</button>' +
+        '</div>' +
+        '<div class="ann-toast-body">' + escapeHtml(ann.message || '') + '</div>';
+
+    container.appendChild(toast);
+
+    // Auto-dismiss after 5 seconds
+    setTimeout(function() {
+        toast.classList.add('ann-toast-fadeout');
+        setTimeout(function() {
+            if (toast.parentNode) {
+                var id = toast.getAttribute('data-id');
+                toast.remove();
+                if (id) dismissAnnouncement(id);
+            }
+        }, 300);
+    }, 5000);
+}
+
+function dismissAnnouncementToast(btn) {
+    var toast = btn.closest('.ann-toast');
+    if (!toast) return;
+    var id = toast.getAttribute('data-id');
+    toast.remove();
+    if (id) dismissAnnouncement(id);
+}
+
+// ===== Common =====
+
 function dismissAnnouncement(announcementId) {
-    // Remove from UI
+    // Remove from banner area
     var area = document.getElementById('announcement-area');
     if (area) {
         var banner = area.querySelector('[data-id="' + announcementId + '"]');
         if (banner) banner.remove();
     }
 
-    // Notify Java to persist dismissal
+    // Notify Java to persist dismissal (local file)
     if (typeof davisDismissAnnouncement === 'function') {
         davisDismissAnnouncement(announcementId);
     }
@@ -1908,6 +2026,8 @@ function dismissAnnouncement(announcementId) {
 function clearAnnouncements() {
     var area = document.getElementById('announcement-area');
     if (area) area.innerHTML = '';
+    var toasts = document.getElementById('announcementToasts');
+    if (toasts) toasts.innerHTML = '';
 }
 
 // ========== Resource Chips Functions ==========
@@ -2129,14 +2249,7 @@ function formatTokenCount(count) {
 }
 
 function updateModelBadge(modelName) {
-    var el = document.getElementById('model-badge');
-    if (!el) return;
-    if (modelName && modelName.trim()) {
-        el.textContent = modelName;
-        el.style.display = '';
-    } else {
-        el.style.display = 'none';
-    }
+    // Model badge removed — single model, no need to display
 }
 
 // ========== Thinking Block Functions ==========
@@ -3285,6 +3398,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     if (!toolArea) {
         toolArea = document.createElement('div');
         toolArea.className = 'taz-area';
+        toolArea.setAttribute('data-start-time', Date.now());
         toolArea.innerHTML = '<div class="taz-counter" style="display:none;" onclick="toggleTazExpand(this)"></div>' +
             '<div class="taz-expanded" style="display:none;"></div>' +
             '<div class="taz-current"></div>';
@@ -3358,8 +3472,21 @@ function updateTazCounter(toolArea) {
     var count = expandedDiv.querySelectorAll('.taz-item').length;
     if (count > 0) {
         var isOpen = expandedDiv.style.display !== 'none';
+        var elapsed = '';
+        var startTime = toolArea.getAttribute('data-start-time');
+        if (startTime) {
+            var secs = Math.round((Date.now() - parseInt(startTime)) / 1000);
+            if (secs < 60) {
+                elapsed = secs + 's';
+            } else {
+                var mins = Math.floor(secs / 60);
+                var remainSecs = secs % 60;
+                elapsed = mins + 'm ' + remainSecs + 's';
+            }
+        }
         counterDiv.innerHTML = '<span class="taz-counter-icon">' + (isOpen ? '▼' : '▶') + '</span> ' +
-            count + '개 작업 완료';
+            count + '개 작업 완료' +
+            (elapsed ? ' <span class="taz-counter-time">' + elapsed + '</span>' : '');
         counterDiv.style.display = '';
     } else {
         counterDiv.style.display = 'none';
@@ -6076,6 +6203,85 @@ document.addEventListener('click', function(e) {
         popup.style.display = 'none';
     }
 });
+
+// ========== Bug Report ==========
+
+function openBugReport() {
+    var overlay = document.getElementById('bugReportOverlay');
+    if (!overlay) return;
+
+    // Reset form
+    document.getElementById('bugReportType').value = 'bug';
+    document.getElementById('bugReportTitle').value = '';
+    document.getElementById('bugReportDesc').value = '';
+    document.getElementById('bugReportPriority').value = 'medium';
+
+    // Collect auto metadata
+    var meta = collectBugReportMeta();
+    var metaList = document.getElementById('bugReportMetaList');
+    if (metaList) {
+        var html = '';
+        for (var key in meta) {
+            html += '<div class="bug-meta-item"><span class="bug-meta-key">' + escapeHtml(key) + ':</span> ' +
+                '<span class="bug-meta-value">' + escapeHtml(String(meta[key])) + '</span></div>';
+        }
+        metaList.innerHTML = html;
+    }
+
+    overlay.style.display = 'flex';
+}
+
+function closeBugReport(event) {
+    if (event && event.target !== document.getElementById('bugReportOverlay')) return;
+    var overlay = document.getElementById('bugReportOverlay');
+    if (overlay) overlay.style.display = 'none';
+}
+
+function collectBugReportMeta() {
+    var meta = {};
+    // Runtime status
+    var statusEl = document.getElementById('runtime-status');
+    meta['Runtime'] = statusEl ? statusEl.textContent.trim() : 'unknown';
+    // Current mode
+    meta['Mode'] = getCurrentMode().id;
+    // Session
+    meta['Session'] = _currentStreamingMessageId || 'none';
+    // Browser info
+    meta['UserAgent'] = navigator.userAgent;
+    return meta;
+}
+
+function submitBugReport() {
+    var type = document.getElementById('bugReportType').value;
+    var title = document.getElementById('bugReportTitle').value.trim();
+    var desc = document.getElementById('bugReportDesc').value.trim();
+    var priority = document.getElementById('bugReportPriority').value;
+
+    if (!title) {
+        showToast('제목을 입력해주세요.');
+        return;
+    }
+    if (!desc) {
+        showToast('설명을 입력해주세요.');
+        return;
+    }
+
+    var meta = collectBugReportMeta();
+    var metaJson = JSON.stringify(meta);
+
+    // Call Java BrowserFunction
+    if (typeof davisSubmitBugReport === 'function') {
+        var result = davisSubmitBugReport(type, title, desc, priority, metaJson);
+        if (result === 'ok') {
+            showToast('전송 완료!');
+            closeBugReport();
+        } else {
+            showToast('전송 실패: ' + (result || 'unknown error'));
+        }
+    } else {
+        showToast('Admin 연결이 필요합니다.');
+    }
+}
 
 // ========== Shortcut Help Popup ==========
 

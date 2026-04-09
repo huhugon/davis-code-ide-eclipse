@@ -81,6 +81,7 @@ public class AutocompleteManager {
 	 */
 	public void handleTextModifiedFromHtml(String text) {
 		if (text == null) { hidePopup(); return; }
+		logger.debug("[AC] handleTextModifiedFromHtml: text='{}', len={}", text, text.length());
 		// For HTML textarea, caret is always at end of text
 		handleTextWithCaret(text, text.length());
 	}
@@ -107,6 +108,8 @@ public class AutocompleteManager {
 		}
 
 		TriggerInfo trigger = detectTrigger(text, caretPos);
+		logger.debug("[AC] detectTrigger result: trigger={}, text='{}', caretPos={}",
+			trigger != null ? trigger.triggerChar : "null", text, caretPos);
 
 		if (trigger == null) {
 			hidePopup();
@@ -117,6 +120,7 @@ public class AutocompleteManager {
 		triggerStartIndex = trigger.startIndex;
 
 		String query = text.substring(trigger.startIndex + 1, caretPos);
+		logger.debug("[AC] scheduling search: trigger='{}', query='{}'", activeTrigger, query);
 		scheduleSearch(query);
 	}
 
@@ -126,22 +130,47 @@ public class AutocompleteManager {
 	public void handleSelection(String itemJson) {
 		try {
 			AutocompleteItem item = mapper.readValue(itemJson, AutocompleteItem.class);
-			if (item == null || triggerStartIndex < 0 || inputArea.isDisposed()) return;
+			if (item == null || triggerStartIndex < 0) return;
 
-			String text = inputArea.getText();
-			int caretPos = inputArea.getCaretPosition();
-			if (caretPos > text.length()) caretPos = text.length();
-
-			String before = text.substring(0, triggerStartIndex);
-			String after = (caretPos < text.length()) ? text.substring(caretPos) : "";
 			String insertText = item.getInsertText() + " ";
+			int triggerIdx = triggerStartIndex;
 
-			inputArea.setText(before + insertText + after);
-			inputArea.setSelection(before.length() + insertText.length());
-			inputArea.setFocus();
+			// Update HTML textarea via Browser JS (source of truth)
+			if (browser != null && !browser.isDisposed()) {
+				String safeInsert = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(insertText);
+				String js = "(function(){" +
+					"var el=document.getElementById('chat-input');" +
+					"if(!el)return;" +
+					"var text=el.value;" +
+					"var before=text.substring(0," + triggerIdx + ");" +
+					"var after=text.substring(el.selectionEnd||text.length);" +
+					"var insert='" + safeInsert + "';" +
+					"el.value=before+insert+after;" +
+					"var pos=before.length+insert.length;" +
+					"el.setSelectionRange(pos,pos);" +
+					"el.focus();" +
+					"el.dispatchEvent(new Event('input'));" +
+					"})();";
+				browser.execute(js);
+			}
+
+			// Sync to SWT inputArea if enabled
+			if (!inputArea.isDisposed() && inputArea.isEnabled()) {
+				try {
+					String text = inputArea.getText();
+					int caretPos = inputArea.getCaretPosition();
+					if (caretPos > text.length()) caretPos = text.length();
+					String before = text.substring(0, Math.min(triggerIdx, text.length()));
+					String after = (caretPos < text.length()) ? text.substring(caretPos) : "";
+					inputArea.setText(before + insertText + after);
+					inputArea.setSelection(before.length() + insertText.length());
+				} catch (Exception e) {
+					logger.debug("SWT inputArea sync skipped: {}", e.getMessage());
+				}
+			}
 
 			if (onItemSelected != null) {
-				onItemSelected.accept(item, triggerStartIndex);
+				onItemSelected.accept(item, triggerIdx);
 			}
 
 			popupVisible = false;
@@ -201,6 +230,7 @@ public class AutocompleteManager {
 	private void showPopup(List<AutocompleteItem> items) {
 		if (browser == null || browser.isDisposed()) return;
 
+		logger.debug("[AC] showPopup: items={}", items.size());
 		try {
 			// Use Jackson ObjectMapper for safe JSON serialization (no manual escaping)
 			String jsonArray = mapper.writeValueAsString(items.stream().map(item -> {

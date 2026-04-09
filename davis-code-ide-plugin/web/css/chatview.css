@@ -1639,6 +1639,286 @@ table tbody tr:hover {
 
 .announcement-dismiss:hover { opacity: 1; }
 
+/* ===== Bug Report Popup ===== */
+.bug-report-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+}
+
+.bug-report-popup {
+    background-color: #1c2128;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    width: 400px;
+    max-width: 90%;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    animation: slideUp 0.15s ease-out;
+}
+
+.bug-report-body {
+    padding: 16px;
+}
+
+.bug-report-field {
+    margin-bottom: 12px;
+}
+
+.bug-report-field label {
+    display: block;
+    font-size: 12px;
+    color: #8b949e;
+    margin-bottom: 4px;
+    font-weight: 600;
+}
+
+.bug-report-field input,
+.bug-report-field textarea,
+.bug-report-field select {
+    width: 100%;
+    background-color: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    color: #e6edf3;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-family: inherit;
+    box-sizing: border-box;
+}
+
+.bug-report-field input:focus,
+.bug-report-field textarea:focus,
+.bug-report-field select:focus {
+    outline: none;
+    border-color: #58a6ff;
+}
+
+.bug-report-field textarea {
+    resize: vertical;
+}
+
+.bug-report-meta {
+    margin-bottom: 12px;
+}
+
+.bug-report-meta label {
+    font-size: 11px;
+    color: #6e7681;
+    margin-bottom: 4px;
+    display: block;
+}
+
+.bug-report-meta-list {
+    background-color: #0d1117;
+    border: 1px solid #21262d;
+    border-radius: 4px;
+    padding: 6px 8px;
+    font-size: 11px;
+    max-height: 80px;
+    overflow-y: auto;
+}
+
+.bug-meta-item {
+    line-height: 1.5;
+}
+
+.bug-meta-key {
+    color: #6e7681;
+}
+
+.bug-meta-value {
+    color: #8b949e;
+}
+
+.bug-report-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.bug-report-cancel {
+    background: none;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    color: #8b949e;
+    padding: 6px 16px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.bug-report-cancel:hover {
+    border-color: #8b949e;
+    color: #e6edf3;
+}
+
+.bug-report-submit {
+    background-color: #58a6ff;
+    border: none;
+    border-radius: 6px;
+    color: #fff;
+    padding: 6px 20px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.bug-report-submit:hover {
+    background-color: #4a95e8;
+}
+
+/* ===== Announcement Modal (urgent/critical) ===== */
+.ann-modal-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-color: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+    animation: fadeIn 0.2s ease;
+}
+
+.ann-modal-card {
+    background-color: #1c2128;
+    border: 1px solid #30363d;
+    border-radius: 12px;
+    padding: 28px 24px;
+    max-width: 400px;
+    width: 90%;
+    text-align: center;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    animation: slideUp 0.2s ease-out;
+}
+
+.ann-modal-icon {
+    margin-bottom: 12px;
+    color: #f85149;
+}
+
+.ann-modal-icon svg {
+    width: 32px;
+    height: 32px;
+}
+
+.ann-modal-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #e6edf3;
+    margin-bottom: 8px;
+}
+
+.ann-modal-message {
+    font-size: 14px;
+    color: #8b949e;
+    line-height: 1.5;
+    margin-bottom: 16px;
+}
+
+.ann-modal-link {
+    color: #58a6ff;
+    text-decoration: none;
+    font-size: 13px;
+}
+
+.ann-modal-link:hover {
+    text-decoration: underline;
+}
+
+.ann-modal-action {
+    margin-bottom: 16px;
+}
+
+.ann-modal-btn {
+    background-color: #58a6ff;
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 32px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.ann-modal-btn:hover {
+    background-color: #4a95e8;
+}
+
+/* ===== Announcement Toast (normal/low) ===== */
+.ann-toast-container {
+    position: fixed;
+    bottom: 70px;
+    right: 12px;
+    z-index: 1500;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 8px;
+    max-width: 320px;
+}
+
+.ann-toast {
+    background-color: #1c2128;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    padding: 10px 14px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    animation: slideUp 0.2s ease-out;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.ann-toast-fadeout {
+    opacity: 0;
+    transform: translateX(20px);
+}
+
+.ann-toast-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.ann-toast-icon {
+    color: #58a6ff;
+    flex-shrink: 0;
+}
+
+.ann-toast-icon svg {
+    vertical-align: middle;
+}
+
+.ann-toast-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #e6edf3;
+    flex: 1;
+}
+
+.ann-toast-close {
+    background: none;
+    border: none;
+    color: #6e7681;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 0;
+    line-height: 1;
+}
+
+.ann-toast-close:hover {
+    color: #8b949e;
+}
+
+.ann-toast-body {
+    font-size: 12px;
+    color: #8b949e;
+    line-height: 1.4;
+}
+
 /* Autocomplete Popup (inside input-container, positioned above it) */
 .autocomplete-popup {
     position: absolute;
@@ -2530,6 +2810,12 @@ table tbody tr:hover {
 
 .taz-counter-icon {
     font-size: 10px;
+}
+
+.taz-counter-time {
+    color: #6e7681;
+    font-size: 11px;
+    margin-left: 4px;
 }
 
 /* Expanded completed list */

@@ -1998,6 +1998,15 @@ public class ChatContentView implements
 			}
 		});
 
+		// Fetch announcements from Admin API on startup
+		new Thread(() -> {
+			try {
+				com.skax.davis.ui.announcement.AnnouncementManager.getInstance().fetchAnnouncements();
+			} catch (Exception e) {
+				logger.debug("Announcement fetch on startup failed: {}", e.getMessage());
+			}
+		}, "AnnouncementFetch").start();
+
 		/***************************************************
 		 * 메시지 테스트
 		 ***************************************************/
