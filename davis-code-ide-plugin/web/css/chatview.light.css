@@ -658,17 +658,10 @@ pre code {
     transition: color 0.2s;
 }
 
-/* Runtime Status Colors - Light Theme (muted tones) */
-#runtime-status.running { color: #2da44e; }       /* Soft green */
-#runtime-status.degraded { color: #bf8700; }      /* Muted amber */
-#runtime-status.incompatible { color: #8250df; }   /* Soft purple */
-#runtime-status.stopped { color: #8b949e; }        /* Light gray */
-#runtime-status.starting,
-#runtime-status.stopping,
-#runtime-status.restarting { color: #218bff; }    /* Soft blue */
-#runtime-status.error { color: #e5534b; }          /* Soft red */
-#runtime-status.unknown { color: #8b949e; }        /* Light gray */
-#runtime-status.not-installed { color: #8b949e; }  /* Light gray */
+/* Runtime Status Colors - Light Theme - 3 color system */
+#runtime-status.status-green { color: #2da44e; }   /* Connected */
+#runtime-status.status-yellow { color: #bf8700; }  /* Connecting */
+#runtime-status.status-red { color: #cf222e; }     /* Disconnected */
 
 #runtime-status-info {
     font-size: 11px;

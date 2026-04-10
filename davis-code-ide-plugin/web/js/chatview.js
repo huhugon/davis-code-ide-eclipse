@@ -246,15 +246,27 @@ function updateRuntimeStatus(status, action, provider, model, error) {
     var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
     var isInProgress = inProgressStates.indexOf(status) !== -1;
 
-    // Update status text and class
+    // Update status dot only (no text) with color category
     var statusText = statusTexts[status] || status;
-    if (isInProgress) {
-        // Show spinner for in-progress states
-        statusEl.innerHTML = '<span class="status-spinner"></span>' + statusText;
+    // Color categories: green(connected), yellow(connecting), red(disconnected)
+    var connectedStates = ['RUNNING'];
+    var connectingStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
+    var colorCategory;
+    if (connectedStates.indexOf(status) !== -1) {
+        colorCategory = 'status-green';
+    } else if (connectingStates.indexOf(status) !== -1) {
+        colorCategory = 'status-yellow';
     } else {
-        statusEl.textContent = '● ' + statusText;
+        colorCategory = 'status-red';
     }
-    statusEl.className = status.toLowerCase().replace('_', '-');
+
+    if (isInProgress) {
+        statusEl.innerHTML = '<span class="status-spinner"></span>';
+    } else {
+        statusEl.textContent = '●';
+    }
+    statusEl.className = colorCategory;
+    statusEl.title = statusText;
 
     // Update info (error message only)
     if (infoEl) {
@@ -1805,22 +1817,8 @@ function setMode(modeId) {
 
 function applyMode() {
     var mode = MODES[currentModeIndex];
-    var btn = document.getElementById('mode-selector');
     var input = document.getElementById('chat-input');
     var container = document.getElementById('input-container');
-
-    if (btn) {
-        // Slide transition: briefly shrink, update, expand
-        btn.style.transform = 'scale(0.9)';
-        btn.style.opacity = '0.6';
-        setTimeout(function() {
-            btn.innerHTML = mode.svgIcon + ' ' + mode.label;
-            btn.className = 'mode-selector ' + mode.cssClass;
-            btn.style.transform = 'scale(1)';
-            btn.style.opacity = '1';
-        }, 100);
-        btn.title = mode.desc + ' | ' + mode.budget + ' | Tab으로 전환';
-    }
 
     if (input) {
         input.placeholder = mode.placeholder;
@@ -6125,16 +6123,14 @@ function stopDavisingAnimation() {
     }
 }
 
-// ========== Unified Modes Popup (Quick / Edit / Agent × Ask / Auto) ==========
+// ========== Unified Modes Popup (Edit / Quick / Agent) ==========
 
 var UNIFIED_MODES = {
-    'quick':      { base: 'quick', edit: 'ask',  label: 'Quick',  editLabel: '' },
-    'edit-ask':   { base: 'edit',  edit: 'ask',  label: 'Edit',   editLabel: 'Ask before edits' },
-    'edit-auto':  { base: 'edit',  edit: 'auto', label: 'Edit',   editLabel: 'Auto edit' },
-    'agent-ask':  { base: 'agent', edit: 'ask',  label: 'Agent',  editLabel: 'Ask before edits' },
-    'agent-auto': { base: 'agent', edit: 'auto', label: 'Agent',  editLabel: 'Auto edit' }
+    'edit':   { base: 'edit',  edit: 'ask',  label: 'Edit' },
+    'quick':  { base: 'quick', edit: 'ask',  label: 'Quick' },
+    'agent':  { base: 'agent', edit: 'ask',  label: 'Agent' }
 };
-var currentUnifiedMode = 'quick';
+var currentUnifiedMode = 'edit';
 
 function toggleModesPopup() {
     var popup = document.getElementById('modesPopup');
@@ -6147,20 +6143,13 @@ function selectUnifiedMode(modeKey) {
     var mode = UNIFIED_MODES[modeKey];
     if (!mode) return;
 
-    // Update mode selector button (left side)
+    // Update base mode (Quick/Edit/Agent)
     setMode(mode.base);
 
-    // Update edit mode label (right side)
+    // Update the mode button label
     var label = document.getElementById('edit-mode-label');
-    var editBtn = document.getElementById('edit-mode-btn');
-    if (label && editBtn) {
-        if (mode.editLabel) {
-            label.textContent = mode.editLabel;
-            editBtn.style.display = '';
-        } else {
-            // Quick mode: hide edit mode button
-            editBtn.style.display = 'none';
-        }
+    if (label) {
+        label.textContent = mode.label;
     }
 
     // Update checkmarks in popup
@@ -6195,10 +6184,8 @@ function getEditMode() {
 document.addEventListener('click', function(e) {
     var popup = document.getElementById('modesPopup');
     if (!popup || popup.style.display === 'none') return;
-    var modeBtn = document.getElementById('mode-selector');
     var editBtn = document.getElementById('edit-mode-btn');
     if (!popup.contains(e.target) &&
-        !(modeBtn && modeBtn.contains(e.target)) &&
         !(editBtn && editBtn.contains(e.target))) {
         popup.style.display = 'none';
     }
