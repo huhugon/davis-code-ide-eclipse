@@ -2,7 +2,7 @@ name: Eclipse Plugin CI/CD
 
 on:
   push:
-    branches: [main, dev, develop, staging, 'feature/**', 'release/**']
+    branches: [main, dev, develop, staging, 'feature/**', 'fix/**', 'hotfix/**', 'release/**']
     tags: ['v*.*.*']
     paths-ignore:
       - '**.md'
@@ -10,7 +10,7 @@ on:
       - '.gitignore'
       - 'LICENSE'
   pull_request:
-    branches: [main, develop]
+    branches: [main, dev, develop]
     paths-ignore:
       - '**.md'
       - 'docs/**'
