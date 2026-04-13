@@ -1199,6 +1199,9 @@ public class RuntimeManager {
             pb.environment().put("DAVIS_CONTROLLER", "eclipse");
             pb.environment().put("DAVIS_INSTANCE_DIR", instanceDir.toString());
 
+            // DC-436: Runtime의 ParentWatchdog가 Eclipse 생존을 감시할 수 있도록 IDE PID 전달
+            pb.environment().put("DAVIS_PARENT_PID", String.valueOf(ProcessHandle.current().pid()));
+
             // Runtime 설정을 환경 변수로 전달 (Eclipse Preferences가 단일 소스)
             pb.environment().put("PORT", String.valueOf(runtimePort));
             pb.environment().put("HOST", "127.0.0.1");
@@ -1659,6 +1662,8 @@ public class RuntimeManager {
      * @return 재사용할 포트 번호, 없으면 -1
      */
     public int cleanupStaleRuntimes() {
+        // DC-436: Runtime DEFAULT_STALE_THRESHOLD_SECONDS와 일치 (120초)
+        final long STALE_THRESHOLD_MS = 120L * 1000L;
         Path instancesDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances");
         if (!Files.exists(instancesDir)) { return -1; }
         try {
@@ -1673,17 +1678,43 @@ public class RuntimeManager {
                     String controller = String.valueOf(json.getOrDefault("controller", ""));
                     if (!"eclipse".equals(controller)) { continue; }
                     int pid = json.containsKey("pid") ? ((Number) json.get("pid")).intValue() : -1;
-                    if (pid > 0 && isProcessRunning((long) pid)) {
-                        // Process alive — reuse
+                    boolean pidAlive = pid > 0 && isProcessRunning((long) pid);
+
+                    // DC-436: heartbeat_at 기반 stale 판정 (없으면 legacy config)
+                    // 파싱 로직은 TimestampUtil로 분리 — 단위 테스트 가능한 독립 유틸
+                    Long heartbeatAgeMs = null;
+                    Object heartbeatObj = json.get("heartbeat_at");
+                    if (heartbeatObj instanceof String) {
+                        Long heartbeatEpoch = com.skax.davis.runtime.protocol.TimestampUtil
+                                .parseIsoToEpochMillis((String) heartbeatObj);
+                        if (heartbeatEpoch != null) {
+                            heartbeatAgeMs = System.currentTimeMillis() - heartbeatEpoch;
+                        }
+                    }
+                    boolean heartbeatFresh = heartbeatAgeMs != null && heartbeatAgeMs <= STALE_THRESHOLD_MS;
+
+                    if (pidAlive && (heartbeatAgeMs == null || heartbeatFresh)) {
+                        // Process alive + heartbeat fresh (or legacy) — reuse
                         try {
                             int port = Integer.parseInt(dir.getFileName().toString());
-                            logger.info("Found alive eclipse runtime on port " + port + " (pid=" + pid + "), reusing.");
+                            String hbInfo = heartbeatAgeMs != null
+                                    ? "hb=" + (heartbeatAgeMs / 1000) + "s" : "legacy";
+                            logger.info("Found alive eclipse runtime on port " + port
+                                    + " (pid=" + pid + ", " + hbInfo + "), reusing.");
                             return port;
                         } catch (NumberFormatException ignored) {}
-                    } else {
+                    } else if (!pidAlive) {
                         // Process dead — cleanup
-                        logger.info("Cleaning up stale runtime.json for port " + dir.getFileName());
+                        String hbInfo = heartbeatAgeMs != null
+                                ? "hb age=" + (heartbeatAgeMs / 1000) + "s" : "no heartbeat";
+                        logger.info("Cleaning up stale runtime.json for port " + dir.getFileName()
+                                + " (pid dead, " + hbInfo + ")");
                         Files.deleteIfExists(rjPath);
+                    } else {
+                        // Process alive but heartbeat stale — skip reuse, leave for davis-cli cleanup
+                        logger.warn("Skipping port " + dir.getFileName() + ": pid " + pid
+                                + " alive but heartbeat stale (age="
+                                + (heartbeatAgeMs / 1000) + "s). Leaving config for davis-cli cleanup.");
                     }
                 } catch (Exception e) {
                     logger.debug("Failed to parse runtime.json in " + dir + ": " + e.getMessage());

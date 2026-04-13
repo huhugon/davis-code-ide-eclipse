@@ -35,6 +35,9 @@ import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.protocol.ProtocolCompatibility;
+import com.skax.davis.runtime.protocol.ProtocolCompatibility.CompatResult;
+import com.skax.davis.runtime.protocol.SystemData;
 import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
@@ -623,6 +626,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             	}
             }
 
+            // DC-435/DC-436: system/connected 메시지의 SystemData 추출 + 호환성 검증
+            if ("system".equals(wsMessage.getKind()) && "connected".equals(wsMessage.getAction())) {
+                handleSystemConnected(wsMessage);
+                // 계속 진행하여 하위 이벤트 처리 (NO return)
+            }
+
             // Diff Engine 메시지 직접 라우팅
             if (MessageKind.DIFF.equals(wsMessage.getKind())) {
                 if (diffController != null) {
@@ -660,6 +669,49 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         for (ChatEventListener listener : listeners) {
         	if(connected) listener.onInitAfterConnected();
             listener.onConnectionStatusChanged(connected);
+        }
+    }
+
+    /**
+     * DC-435/DC-436: Runtime의 system/connected 메시지에서 SystemData를 추출하여
+     * 프로토콜 호환성 검증 및 capability 정보를 로그로 남긴다.
+     *
+     * - COMPATIBLE: info 로그
+     * - DEGRADED:   warn 로그
+     * - INCOMPATIBLE: error 로그
+     */
+    private void handleSystemConnected(WebSocketMessage wsMessage) {
+        try {
+            Map<String, Object> dataMap = wsMessage.getData();
+            if (dataMap == null) {
+                return;
+            }
+            // WebSocketMessage.data는 Map<String, Object>로 파싱되어 있으므로 ObjectMapper로 재변환
+            ObjectMapper mapper = new ObjectMapper();
+            SystemData data = mapper.convertValue(dataMap, SystemData.class);
+
+            CompatResult result = ProtocolCompatibility.checkCompatibility(
+                    ProtocolCompatibility.IDE_PROTOCOL_VERSION,
+                    data.getProtocolVersion(),
+                    data.getMinProtocolVersion());
+            String msg = ProtocolCompatibility.resultMessage(
+                    result, data.getProtocolVersion(), data.getRuntimeVersion());
+            String instanceShort = data.getInstanceId() != null && data.getInstanceId().length() >= 8
+                    ? data.getInstanceId().substring(0, 8) : "?";
+
+            switch (result) {
+                case COMPATIBLE:
+                    logger.info("ChatWebSocketManager: " + msg + " (instance=" + instanceShort + ")");
+                    break;
+                case DEGRADED:
+                    logger.warn("ChatWebSocketManager: " + msg);
+                    break;
+                case INCOMPATIBLE:
+                    logger.error("ChatWebSocketManager: " + msg);
+                    break;
+            }
+        } catch (Exception e) {
+            logger.debug("Failed to parse system/connected SystemData: " + e.getMessage());
         }
     }
 
