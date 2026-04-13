@@ -793,6 +793,7 @@ pre code {
 #runtime-status {
     font-size: 12px;
     transition: color 0.2s;
+    cursor: help;
 }
 
 /* Runtime Status Colors - 3 color system */
