@@ -47,6 +47,10 @@ public class BrowserFunctionRegistry {
 		new OpenFileInEditorFunction(browser, "openFileInEditor");
 		new ShowNewFileWizardFunction(browser, "showNewFileWizard", view);
 
+		// Image attachment functions
+		new AttachImageFunction(browser, "davisAttachImage", view);
+		new RemoveAttachedImageFunction(browser, "davisRemoveImage", view);
+
 		// Chat history functions
 		new GetChatHistoryFunction(browser, "getChatHistory", view);
 
@@ -78,5 +82,12 @@ public class BrowserFunctionRegistry {
 		new CheckUpdateFunction(browser, "davisCheckUpdate");
 		new GetUpdateInfoFunction(browser, "davisGetUpdateInfo");
 		new StartUpdateFunction(browser, "davisStartUpdate", view);
+
+		// Diff Engine functions
+		new DiffAcceptHunkFunction(browser, "davisDiffAcceptHunk", view);
+		new DiffRejectHunkFunction(browser, "davisDiffRejectHunk", view);
+		new DiffApplyAllFunction(browser, "davisDiffApplyAll", view);
+		new DiffCancelFunction(browser, "davisDiffCancel", view);
+		new DiffOpenFileFunction(browser, "davisDiffOpenFile", view);
 	}
 }

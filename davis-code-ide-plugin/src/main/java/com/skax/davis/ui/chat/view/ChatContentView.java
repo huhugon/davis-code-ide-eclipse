@@ -1,16 +1,16 @@
 package com.skax.davis.ui.chat.view;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.eclipse.core.filesystem.EFS;
-import org.eclipse.core.filesystem.IFileStore;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
@@ -44,6 +44,7 @@ import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.DropTarget;
 import org.eclipse.swt.dnd.DropTargetAdapter;
 import org.eclipse.swt.dnd.DropTargetEvent;
+import org.eclipse.swt.dnd.ImageTransfer;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.events.ControlAdapter;
@@ -55,7 +56,7 @@ import org.eclipse.swt.events.MenuListener;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.graphics.Color;
-import org.eclipse.swt.graphics.Font;
+import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.layout.GridData;
@@ -91,20 +92,20 @@ import com.skax.davis.ui.chat.markdown.FlexmarkParser;
 import com.skax.davis.ui.chat.message.NotifyMessage;
 import com.skax.davis.ui.chat.message.ToolMessage;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.service.DiffController;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
-import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
-import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
@@ -172,6 +173,9 @@ public class ChatContentView implements
 	// Service components (keep existing)
 	private ChatWebSocketManager websocketManager = null;
 
+	// Diff Engine controller
+	private DiffController diffController;
+
 	// Facade components (v2.0.0 refactoring)
 	private ChatStateManager stateManager = null;
 	private WebSocketFacade webSocketFacade = null;
@@ -187,7 +191,7 @@ public class ChatContentView implements
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
 
-	private static final long CANCEL_BUTTON_DELAY = 3000; // 20초 후 취소 버튼 표시
+	private static final long CANCEL_BUTTON_DELAY = 3000; // 3초 후 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
 	// (removed local messageHistory field)
@@ -217,6 +221,9 @@ public class ChatContentView implements
 
 	// Chat target resource repository (per-tab instance)
 	private ChatTargetResourceRepository resourceRepository;
+
+	// Pending image attachments for next chat message
+	private final List<ImageAttachmentItem> pendingImages = new ArrayList<>();
 
 	private String csid = PluginUniqueId.getInstance().getId();
 	private String chatSessionId = "";
@@ -1334,6 +1341,16 @@ public class ChatContentView implements
 					return;
 				}
 
+				// Ctrl+V: check clipboard for image before text paste
+				if (e.keyCode == 'v' && (e.stateMask & SWT.CTRL) != 0) {
+					if (handleClipboardImagePaste()) {
+						e.doit = false; // Image was pasted, suppress default text paste
+						return;
+					}
+					// No image in clipboard, let default text paste proceed
+					return;
+				}
+
 				// Check if Enter key is pressed
 				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF || e.keyCode == SWT.KEYPAD_CR) {
 					// Allow newline if any modifier key is pressed
@@ -1645,9 +1662,14 @@ public class ChatContentView implements
 	// These methods are now handled by ChatViewHtmlLoader
 
 	public void handleSendMessage(String message) {
-		
+
 		if(message.trim().isEmpty()) return;
-		
+
+		// diff 세션 초기화 (어떤 경로로 전송하든 공통 처리)
+		if (getDiffController() != null) {
+			getDiffController().discardPendingDiffs();
+		}
+
 		if (this.websocketManager != null) {
 			// Add message to recent area
 			addToRecentRequestMessage(message);
@@ -1684,13 +1706,167 @@ public class ChatContentView implements
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
 
+			// Capture and clear pending images before sending
+			List<ImageAttachmentItem> imagesToSend = null;
+			if (!pendingImages.isEmpty()) {
+				imagesToSend = new ArrayList<>(pendingImages);
+				pendingImages.clear();
+				// Clear image preview in browser UI
+				SwtUtils.invokeOnDisplayThread(() -> {
+					executeJavaScript("clearImagePreviews();");
+				}, this.browser);
+				logger.debug("Sending message with {} attached images", imagesToSend.size());
+			}
+
 			// Set mode on WebSocket manager before sending
 			this.websocketManager.setChatMode(this.currentMode);
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
-			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository);
+			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository, imagesToSend);
 			this.stateManager.setCurrentReqId(reqId);
+		}
+	}
+
+	// ===== Image Attachment Management =====
+
+	/**
+	 * Handles clipboard image paste (Ctrl+V).
+	 * Checks if clipboard contains an image; if so, adds it to pending images.
+	 *
+	 * @return true if an image was found and added, false otherwise
+	 */
+	private boolean handleClipboardImagePaste() {
+		Display display = Display.getCurrent();
+		if (display == null) return false;
+
+		Clipboard clipboard = new Clipboard(display);
+		try {
+			ImageData imageData = (ImageData) clipboard.getContents(ImageTransfer.getInstance());
+			if (imageData != null) {
+				try {
+					ImageAttachmentItem item = ImageAttachmentItem.fromImageData(imageData);
+					addPendingImage(item);
+					logger.debug("Image pasted from clipboard: {}x{}", imageData.width, imageData.height);
+					return true;
+				} catch (Exception e) {
+					logger.error("Failed to process clipboard image", e);
+				}
+			}
+		} finally {
+			clipboard.dispose();
+		}
+		return false;
+	}
+
+	/**
+	 * Adds an image to the pending images list and updates the browser preview.
+	 */
+	public void addPendingImage(ImageAttachmentItem image) {
+		pendingImages.add(image);
+		updateImagePreviewInBrowser();
+	}
+
+	/**
+	 * Removes a pending image by index and updates the browser preview.
+	 */
+	public void removePendingImage(int index) {
+		if (index >= 0 && index < pendingImages.size()) {
+			pendingImages.remove(index);
+			updateImagePreviewInBrowser();
+		}
+	}
+
+	/**
+	 * Returns the current list of pending images.
+	 */
+	public List<ImageAttachmentItem> getPendingImages() {
+		return pendingImages;
+	}
+
+	/**
+	 * Updates the image preview area in the browser.
+	 */
+	private void updateImagePreviewInBrowser() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (pendingImages.isEmpty()) {
+				executeJavaScript("clearImagePreviews();");
+			} else {
+				StringBuilder jsArray = new StringBuilder("[");
+				for (int i = 0; i < pendingImages.size(); i++) {
+					if (i > 0) jsArray.append(",");
+					ImageAttachmentItem img = pendingImages.get(i);
+					jsArray.append("{")
+						.append("'name':'").append(StringEscapeUtil.escapeJavaScript(img.getDisplayName())).append("',")
+						.append("'dataUri':'").append(img.toDataUri()).append("'")
+						.append("}");
+				}
+				jsArray.append("]");
+				executeJavaScript("updateImagePreviews(" + jsArray.toString() + ");");
+			}
+		}, this.browser);
+	}
+
+	/**
+	 * Opens a file dialog to select an image file and adds it to pending images.
+	 */
+	public void openImageFileDialog() {
+		Display.getDefault().asyncExec(() -> {
+			org.eclipse.swt.widgets.FileDialog dialog = new org.eclipse.swt.widgets.FileDialog(
+				PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(), SWT.OPEN);
+			dialog.setText("이미지 선택");
+			dialog.setFilterExtensions(new String[] { "*.png;*.jpg;*.jpeg;*.gif;*.webp", "*.*" });
+			dialog.setFilterNames(new String[] { "이미지 파일 (PNG, JPEG, GIF, WebP)", "모든 파일" });
+			String filePath = dialog.open();
+			if (filePath != null) {
+				try {
+					File file = new File(filePath);
+					ImageAttachmentItem item = ImageAttachmentItem.fromFile(file);
+					addPendingImage(item);
+					logger.debug("Image file attached: {}", filePath);
+				} catch (Exception e) {
+					logger.error("Failed to attach image file: {}", filePath, e);
+				}
+			}
+		});
+	}
+
+	/**
+	 * Get the DiffController for this chat content view.
+	 */
+	public DiffController getDiffController() {
+		return this.diffController;
+	}
+
+	public void onDiffHunkDecide(String changeSetId, String fileId, String hunkId, String action) {
+		if (diffController != null) {
+			if ("ALL".equals(hunkId)) {
+				if ("accept".equals(action)) {
+					diffController.handleFileAccept(fileId);
+				} else {
+					diffController.handleFileReject(fileId);
+				}
+			} else {
+				diffController.handleHunkDecide(changeSetId, fileId, hunkId, action);
+			}
+		}
+	}
+
+	public void onDiffOpenFile(String changeSetId, String fileId) {
+		if (diffController != null) {
+			diffController.openFileInEditor(fileId);
+		}
+	}
+
+	public void onDiffApplyAll(String changeSetId) {
+		if (diffController != null) {
+			diffController.handleApplyAll(changeSetId);
+		}
+	}
+
+	public void onDiffCancel(String changeSetId) {
+		if (diffController != null) {
+			diffController.handleCancel(changeSetId);
 		}
 	}
 
@@ -1776,6 +1952,12 @@ public class ChatContentView implements
 	 */
 	public void dispose() {
 		logger.debug("ChatContentView dispose for session: {}", this.csid);
+
+		// Dispose Diff Engine controller
+		if (this.diffController != null) {
+			this.diffController.dispose();
+			this.diffController = null;
+		}
 
 		// Dispose autocomplete manager
 		if (this.autocompleteManager != null) {
@@ -1944,6 +2126,9 @@ public class ChatContentView implements
 	
 	private void initCommAfterConnected() {
 
+		// Diff Engine controller 초기화
+		initDiffController();
+
 		/***************************************************
 		 * 초기 전송 정보 (NEW SPEC)
 		 ***************************************************/
@@ -1971,6 +2156,14 @@ public class ChatContentView implements
 		} else {
 			String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
+		}
+	}
+
+	private void initDiffController() {
+		if (this.websocketManager != null && this.browser != null) {
+			this.diffController = new DiffController(this.websocketManager, this.browser);
+			this.websocketManager.setDiffController(this.diffController);
+			logger.debug("DiffController initialized for session: {}", this.csid);
 		}
 	}
 
@@ -2296,9 +2489,20 @@ public class ChatContentView implements
 						}, this.browser);
 					}
 				}
-				
+
 				// Reset update time tracking
 				lastUpdateTime = 0;
+
+				// autoApply: 스트리밍 완료 후 pending diff 일괄 적용 (UI 스레드 필수)
+				if (diffController != null) {
+					Display.getDefault().asyncExec(new Runnable() {
+						@Override
+						public void run() {
+							diffController.applyAllIfAutoApply();
+						}
+					});
+				}
+
 				break;
 
 			case ChatResponse.Type.ERROR:
@@ -2684,6 +2888,22 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.CODE_DIFF:
 
+				// Diff Engine 우선 시도
+				if (diffController != null) {
+					try {
+						String workspacePath = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString();
+						String rawDiff = chatResponse.getDiff() != null
+							? chatResponse.getDiff() : chatResponse.getModifiedCode();
+						if (rawDiff != null && workspacePath != null) {
+							diffController.handleLLMResponse(rawDiff, workspacePath);
+							break; // Diff Engine이 처리 완료
+						}
+					} catch (Exception e) {
+						logger.warn("Diff Engine fallback to legacy CODE_DIFF handler: {}", e.getMessage());
+					}
+				}
+
+				// 기존 code_diff 처리 (폴백)
 				// Get code diff data (new field names)
 				String filePath = chatResponse.getFilePath();
 				String modifiedCode = chatResponse.getModifiedCode();
@@ -3436,7 +3656,7 @@ public class ChatContentView implements
 		// Mark timer as active
 		this.cancelButtonTimerActive = true;
 
-		// Schedule to show cancel button after CANCEL_BUTTON_DELAY (20 seconds)
+		// Schedule to show cancel button after CANCEL_BUTTON_DELAY (3 seconds)
 		SwtUtils.invokeOnDisplayThread(() -> {
 			// Double-check timer is still active before scheduling
 			if (this.cancelButtonTimerActive && this.cancelButtonTimer != null) {

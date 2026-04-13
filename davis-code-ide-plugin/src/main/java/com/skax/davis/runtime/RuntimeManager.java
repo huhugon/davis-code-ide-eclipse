@@ -1098,6 +1098,12 @@ public class RuntimeManager {
      * Runtime 시작 (Thread-safe with synchronized)
      */
     public synchronized void start() throws Exception {
+        // External Runtime 모드: IDE가 프로세스를 시작하지 않음
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            logger.info("External Runtime mode — skipping start");
+            return;
+        }
+
         String startContext = buildContextId("START", startSequence.incrementAndGet());
         logLifecycle(startContext, "Start requested (installed=" + isInstalled() + ", runtimeHome=" + runtimeHome + ", port=" + runtimePort + ")");
         logLifecycle(startContext, "State before start: " + buildStateSnapshot());
@@ -1378,6 +1384,12 @@ public class RuntimeManager {
      * @param force true이면 외부 Runtime도 강제 종료
      */
     public synchronized void stop(boolean force) {
+        // External Runtime 모드: IDE가 프로세스를 종료하지 않음
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            logger.info("External Runtime mode — skipping stop");
+            return;
+        }
+
         String stopContext = buildContextId("STOP", stopSequence.incrementAndGet());
         logLifecycle(stopContext, "Stop requested (force=" + force + "). Current state: " + buildStateSnapshot());
 
@@ -2136,6 +2148,14 @@ public class RuntimeManager {
      * @return EnsureOwnResult with portChanged and newPort (preferences are updated by start() when port changes)
      */
     public synchronized EnsureOwnResult ensureOwnRuntimeBeforeConnect() throws Exception {
+        // External Runtime 모드: 포트 변경/프로세스 시작 없이 설정 포트를 그대로 사용
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            int configuredPort = DavisPreferenceUtil.getRuntimePort();
+            this.runtimePort = configuredPort;
+            logger.info("External Runtime mode — using configured port {} without ownership check", configuredPort);
+            return new EnsureOwnResult(false, configuredPort);
+        }
+
         // 우리 Runtime이 살아 있으면 현재 포트 유지 (임시 포트 보호: 설정 8000인데 8001에서 돌고 있을 때 리셋 방지)
         if (runtimeProcess != null && runtimeProcess.isAlive()) {
             return new EnsureOwnResult(false, runtimePort);

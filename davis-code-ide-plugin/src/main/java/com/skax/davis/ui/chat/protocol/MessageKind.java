@@ -23,6 +23,9 @@ public class MessageKind {
 	/** Auth domain - for authentication */
 	public static final String AUTH = "auth";
 
+	/** Diff domain - for diff and changeset operations */
+	public static final String DIFF = "diff";
+
     private MessageKind() {
         // Utility class - prevent instantiation
     }

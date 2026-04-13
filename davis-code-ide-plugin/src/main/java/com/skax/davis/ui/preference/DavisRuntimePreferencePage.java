@@ -93,6 +93,16 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 		addSpacing(parent);
 
+		// Diff Engine 설정
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.DIFF_AUTO_APPLY,
+				"코드 변경 자동 적용 (Ctrl+Z로 되돌리기 가능)",
+				parent));
+
+		addDescription(parent, "체크하면 AI 코드 변경이 파일에 즉시 반영됩니다. 해제하면 비교 화면에서 Hunk별로 결정합니다.");
+
+		addSpacing(parent);
+
 		// Stable 버전만 체크박스
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.RUNTIME_STABLE_ONLY,
@@ -122,6 +132,24 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 			addDescription(parent, "디버깅용으로 Runtime 콘솔 창을 표시합니다.");
 		}
+
+		addSpacing(parent);
+
+		// External Runtime 구분선
+		Label separator = new Label(parent, SWT.SEPARATOR | SWT.HORIZONTAL);
+		GridData sepGd = new GridData(GridData.FILL_HORIZONTAL);
+		sepGd.horizontalSpan = 2;
+		separator.setLayoutData(sepGd);
+
+		addSpacing(parent);
+
+		// External Runtime 설정
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.RUNTIME_EXTERNAL,
+				"외부 Runtime 사용",
+				parent));
+
+		addDescription(parent, "외부에서 실행 중인 Runtime에 직접 접속합니다. (위 포트 번호 사용)");
 	}
 
 	@Override

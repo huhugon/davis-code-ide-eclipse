@@ -612,7 +612,7 @@ function appendMessageChunk(messageId, chunk) {
 function setFeatureFlag(flagName, enabled) {
     if (FEATURE_FLAGS.hasOwnProperty(flagName)) {
         FEATURE_FLAGS[flagName] = enabled;
-        console.log('Feature flag set: ' + flagName + ' = ' + enabled);
+        console.debug('Feature flag set: ' + flagName + ' = ' + enabled);
     }
 }
 
@@ -723,10 +723,6 @@ function completeParagraph(messageId) {
         incompleteBlock.classList.add('complete');
         console.debug('✅ Paragraph completed, total blocks:', messageElement.querySelectorAll('.text-block').length);
 
-        // Log confirmed DOM content
-        
-		debugDom(incompleteBlock);
-
         // Process code blocks in the completed block immediately
         renderCodeForElement(incompleteBlock);
     }
@@ -772,9 +768,6 @@ function appendNewParagraph(messageId, paragraphHtml) {
     }
 
     console.debug('✅ New paragraph appended, total blocks:', messageElement.querySelectorAll('.text-block').length);
-
-    // Log confirmed DOM content
-	debugDom(newParagraphBlock);
 
     // Process code blocks in the new paragraph immediately
     renderCodeForElement(newParagraphBlock);
@@ -1353,12 +1346,12 @@ function appendNotifyMessage(notifyData) {
         // Try to parse as JSON first, fallback to simple string
         try {
             data = JSON.parse(notifyData);
-            console.log('DEBUG: Parsed JSON data:', data);
+
             if (!data.id) {
                 data.id = generateMessageId('notify');
             }
         } catch (e) {
-            console.log('DEBUG: JSON parse error, treating as simple string:', e);
+
             // Not JSON, treat as simple string
             data = {
                 id: generateMessageId('notify'),
@@ -1373,8 +1366,6 @@ function appendNotifyMessage(notifyData) {
             data.id = generateMessageId('notify');
         }
     }
-
-    console.log('DEBUG: Final data object:', data);
 
     // Store in message store
     mapSet(messageStore.notify, data.id, data);
@@ -2555,12 +2546,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
-        // Trigger autocomplete on input change (debounced in Java side)
-        chatInput.addEventListener('input', function() {
-            if (typeof davisSyncInputText === 'function') {
-                davisSyncInputText(this.value);
-            }
-        });
+
     }
 
     // Close autocomplete on outside click
@@ -2640,6 +2626,18 @@ document.addEventListener('DOMContentLoaded', function() {
                 davisOpenPreferences();
             } else {
                 console.warn('davisOpenPreferences not available');
+            }
+        };
+    }
+
+    // Add event listener for image attach button
+    var imageBtn = document.getElementById('image-btn');
+    if (imageBtn) {
+        imageBtn.onclick = function() {
+            if (typeof davisAttachImage === 'function') {
+                davisAttachImage();
+            } else {
+                console.warn('davisAttachImage not available');
             }
         };
     }
@@ -4738,22 +4736,6 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-function debugDom(block) {
-
-	// 4 debug
-	if(true) return;
-
-	var html = block.innerHTML;//.substring(0, 200);
-
-	if (block.innerHTML.length > 200) {
-	            html += '...';
-    }
-    console.debug('📌 [Confirmed] Paragraph DOM:', {
-        length: block.innerHTML.length,
-        textLength: block.textContent.length,
-        preview: html
-    });
-}
 
 /**
  * Debug function to print entire DOM HTML structure
@@ -6658,4 +6640,451 @@ if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', startPlaceholderRotation);
 } else {
     startPlaceholderRotation();
+}
+
+// ===== Image Attachment Preview Functions =====
+
+/**
+ * Updates the image preview area with attached images.
+ * Called from Java (ChatContentView) when images are added/removed.
+ *
+ * @param {Array} images - Array of {name: string, dataUri: string}
+ */
+function updateImagePreviews(images) {
+    var area = document.getElementById('image-preview-area');
+    if (!area) return;
+
+    if (!images || images.length === 0) {
+        clearImagePreviews();
+        return;
+    }
+
+    area.style.display = 'flex';
+    var html = '';
+    for (var i = 0; i < images.length; i++) {
+        var img = images[i];
+        html += '<div class="image-preview-item" style="' +
+            'position: relative; display: inline-block; margin: 4px; ' +
+            'border: 1px solid #4a5568; border-radius: 6px; overflow: hidden; ' +
+            'background: #2d3748;">' +
+            '<img src="' + img.dataUri + '" alt="' + escapeHtml(img.name) + '" style="' +
+            'width: 60px; height: 60px; object-fit: cover; display: block; cursor: pointer;" ' +
+            'onclick="showImageLightbox(\'' + img.dataUri.replace(/'/g, "\\'") + '\')">' +
+            '<div style="' +
+            'position: absolute; top: 0; right: 0; width: 18px; height: 18px; ' +
+            'background: rgba(0,0,0,0.7); color: #fff; font-size: 12px; ' +
+            'cursor: pointer; display: flex; align-items: center; justify-content: center; ' +
+            'border-bottom-left-radius: 4px;" ' +
+            'onclick="removeAttachedImage(' + i + ')" title="제거">&times;</div>' +
+            '<div style="' +
+            'font-size: 9px; color: #a0aec0; padding: 2px 4px; ' +
+            'white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60px;" ' +
+            'title="' + escapeHtml(img.name) + '">' + escapeHtml(img.name) + '</div>' +
+            '</div>';
+    }
+    area.innerHTML = html;
+}
+
+/**
+ * Clears the image preview area.
+ */
+function clearImagePreviews() {
+    var area = document.getElementById('image-preview-area');
+    if (area) {
+        area.innerHTML = '';
+        area.style.display = 'none';
+    }
+}
+
+/**
+ * Removes an attached image by index. Calls Java BrowserFunction.
+ */
+function removeAttachedImage(index) {
+    if (typeof davisRemoveImage === 'function') {
+        davisRemoveImage(index);
+    } else {
+        console.warn('davisRemoveImage not available');
+    }
+}
+
+/**
+ * Shows a lightbox overlay with the full-size image.
+ */
+function showImageLightbox(dataUri) {
+    var overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;' +
+        'background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;' +
+        'z-index:9999;cursor:pointer;';
+    var img = document.createElement('img');
+    img.src = dataUri;
+    img.style.cssText = 'max-width:90%;max-height:90%;object-fit:contain;border-radius:4px;cursor:default;';
+    img.onclick = function(e) { e.stopPropagation(); };
+    overlay.onclick = function() { document.body.removeChild(overlay); };
+    overlay.appendChild(img);
+    document.body.appendChild(overlay);
+}
+
+// ========== External Runtime Mode ==========
+var _externalMode = false;
+
+/**
+ * Set external Runtime mode (called from Java).
+ * When enabled, status texts show (외부) suffix and
+ * the action button for STOPPED shows '연결' instead of '시작'.
+ */
+function setExternalMode(enabled) {
+    _externalMode = (enabled === true || enabled === 'true');
+    console.debug('External mode set to: ' + _externalMode);
+    updateExternalModeTexts();
+}
+
+/**
+ * Get external mode suffix for display texts.
+ */
+function getExternalSuffix() {
+    return _externalMode ? '(외부)' : '';
+}
+
+/**
+ * Update UI elements to reflect external mode.
+ */
+function updateExternalModeTexts() {
+    var statusEl = document.getElementById('runtime-status');
+    if (statusEl && typeof currentRuntimeInfo !== 'undefined' && currentRuntimeInfo.status) {
+        updateRuntimeStatus(
+            currentRuntimeInfo.status,
+            null,
+            currentRuntimeInfo.provider,
+            currentRuntimeInfo.model,
+            currentRuntimeInfo.error
+        );
+    }
+}
+
+// ========== Diff Engine Panel ==========
+
+/**
+ * Render Diff Engine Panel into the chat area.
+ * Called from Java: browser.execute("renderDiffPanel('...')")
+ */
+function renderDiffPanel(changeSetJson) {
+    try {
+        var changeSet = JSON.parse(changeSetJson);
+        var panelHtml = buildDiffPanelHtml(changeSet);
+        var newChangeSetId = changeSet.id || '';
+
+        var existing = document.getElementById('diff-engine-panel');
+        if (existing) {
+            var existingChangeSetId = existing.getAttribute('data-changeset-id') || '';
+            if (existingChangeSetId === newChangeSetId) {
+                existing.parentNode.removeChild(existing);
+            } else {
+                completeDiffPanel('disabled');
+                existing.removeAttribute('id');
+            }
+        }
+
+        var chatMessages = document.getElementById('content');
+        if (!chatMessages) {
+            console.error('content element not found');
+            return;
+        }
+
+        var container = document.createElement('div');
+        container.id = 'diff-engine-panel';
+        container.className = 'diff-engine-panel';
+        container.setAttribute('data-changeset-id', newChangeSetId);
+        container.innerHTML = panelHtml;
+        chatMessages.appendChild(container);
+
+        debouncedScroll();
+    } catch (e) {
+        console.error('renderDiffPanel error:', e);
+    }
+}
+
+/**
+ * Build the full Diff Panel HTML from a changeSet object.
+ */
+function buildDiffPanelHtml(changeSet) {
+    var files = changeSet.files || [];
+    var totalHunks = changeSet.totalHunks || 0;
+
+    var html = '<div class="diff-panel-header">';
+    html += '<span class="diff-panel-title">변경 사항</span>';
+    html += '<span class="diff-panel-info">' + files.length + '개 파일, ' + totalHunks + '개 변경</span>';
+    html += '</div>';
+
+    for (var i = 0; i < files.length; i++) {
+        var file = files[i];
+        html += buildFileSection(file, false, changeSet.id);
+    }
+
+    html += '<div class="diff-panel-footer">';
+    html += '<button class="diff-btn diff-btn-apply" onclick="davisDiffApplyAll(\'' + changeSet.id + '\')">전체적용</button>';
+    html += '<button class="diff-btn diff-btn-cancel" onclick="davisDiffCancel(\'' + changeSet.id + '\')">전체취소</button>';
+    html += '</div>';
+
+    return html;
+}
+
+/**
+ * Build a file accordion section within the Diff Panel.
+ */
+function buildFileSection(fileDiff, expanded, changeSetId) {
+    var fileId = fileDiff.id;
+    var path = fileDiff.path || '';
+    var operation = fileDiff.operation || 'modify';
+    var hunks = fileDiff.hunks || [];
+
+    var icon = '[M]';
+    if (operation === 'create') icon = '[C]';
+    else if (operation === 'delete') icon = '[D]';
+
+    var insertCount = 0;
+    var deleteCount = 0;
+    for (var j = 0; j < hunks.length; j++) {
+        var changes = hunks[j].changes || [];
+        for (var k = 0; k < changes.length; k++) {
+            if (changes[k].type === 'insert') insertCount++;
+            else if (changes[k].type === 'delete') deleteCount++;
+        }
+    }
+    var statsText = '+' + insertCount + ' -' + deleteCount;
+    if (operation === 'create') statsText = '+' + insertCount;
+    if (operation === 'delete') statsText = '-' + deleteCount;
+
+    var hunkLabel = '[' + hunks.length + ' hunks]';
+    var arrowIcon = expanded ? '\u25BC' : '\u25B6';
+    var contentClass = expanded ? 'diff-file-content' : 'diff-file-content collapsed';
+
+    var html = '<div class="diff-file-section" id="diff-file-' + fileId + '">';
+    html += '<div class="diff-file-header">';
+    html += '<span class="diff-file-actions">';
+    html += '<button class="diff-btn diff-btn-file-accept" onclick="event.stopPropagation(); davisDiffAcceptHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10003;</button>';
+    html += '<button class="diff-btn diff-btn-file-reject" onclick="event.stopPropagation(); davisDiffRejectHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10007;</button>';
+    html += '</span>';
+    html += '<span class="diff-file-arrow" id="diff-file-arrow-' + fileId + '" onclick="toggleDiffFile(\'' + fileId + '\')" style="cursor:pointer;">' + arrowIcon + '</span> ';
+    html += '<span class="diff-file-icon">' + icon + '</span> ';
+    html += '<span class="diff-file-path diff-file-clickable" onclick="event.stopPropagation(); davisDiffOpenFile(\'' + changeSetId + '\',\'' + fileId + '\')">' + escapeHtml(path) + '</span> ';
+    html += '<span class="diff-file-stats">' + statsText + '</span> ';
+    html += '<span class="diff-file-dot">\u25CF</span> ';
+    html += '<span class="diff-file-hunk-count" id="diff-file-hunk-count-' + fileId + '">' + hunkLabel + '</span>';
+    html += '</div>';
+
+    html += '<div class="' + contentClass + '" id="diff-file-body-' + fileId + '">';
+    for (var h = 0; h < hunks.length; h++) {
+        html += buildHunkSection(fileDiff, hunks[h], changeSetId);
+    }
+    html += '</div>';
+
+    html += '</div>';
+    return html;
+}
+
+/**
+ * Build a single hunk section with code lines (read-only preview).
+ */
+function buildHunkSection(fileDiff, hunk, changeSetId) {
+    var hunkId = hunk.id;
+    var fileId = fileDiff.id;
+    var changes = hunk.changes || [];
+    var status = hunk.status || 'pending';
+
+    var statusClass = 'diff-hunk';
+    if (status === 'accepted') statusClass += ' diff-hunk-accepted';
+    else if (status === 'rejected') statusClass += ' diff-hunk-rejected';
+
+    var html = '<div class="' + statusClass + '" id="diff-hunk-' + hunkId + '">';
+    html += '<div class="diff-hunk-separator"></div>';
+    html += '<div class="diff-hunk-code">';
+    for (var k = 0; k < changes.length; k++) {
+        html += buildChangeLine(changes[k]);
+    }
+    html += '</div>';
+    html += '</div>';
+    return html;
+}
+
+/**
+ * Build a single change line (context, insert, or delete).
+ */
+function buildChangeLine(change) {
+    var type = change.type || 'context';
+    var content = change.content || '';
+    var lineClass = 'diff-line diff-line-' + type;
+    var prefix = ' ';
+    if (type === 'insert') prefix = '+';
+    else if (type === 'delete') prefix = '-';
+
+    return '<div class="' + lineClass + '"><span class="diff-line-prefix">' + prefix + '</span><span class="diff-line-content">' + escapeHtml(content) + '</span></div>';
+}
+
+/**
+ * Toggle file accordion in the Diff Panel.
+ */
+function toggleDiffFile(fileId) {
+    var body = document.getElementById('diff-file-body-' + fileId);
+    var arrow = document.getElementById('diff-file-arrow-' + fileId);
+    var header = document.getElementById('diff-file-' + fileId);
+    if (!body || !arrow) return;
+
+    if (body.classList.contains('collapsed')) {
+        body.classList.remove('collapsed');
+        arrow.textContent = '\u25BC';
+    } else {
+        body.classList.add('collapsed');
+        arrow.textContent = '\u25B6';
+    }
+
+    if (header) {
+        setTimeout(function() {
+            header.scrollIntoView({ block: 'nearest' });
+        }, 50);
+    }
+}
+
+/**
+ * Update a hunk's status (called from Java).
+ */
+function updateHunkStatus(fileId, hunkId, status) {
+    var hunkEl = document.getElementById('diff-hunk-' + hunkId);
+    if (!hunkEl) return;
+
+    hunkEl.className = 'diff-hunk';
+    if (status === 'accepted') hunkEl.className += ' diff-hunk-accepted';
+    else if (status === 'rejected') hunkEl.className += ' diff-hunk-rejected';
+
+    var actionsEl = document.getElementById('diff-hunk-actions-' + hunkId);
+    if (actionsEl) {
+        if (status === 'accepted') {
+            actionsEl.innerHTML = '<span class="diff-status-accepted">&#10003; Accepted</span>';
+        } else if (status === 'rejected') {
+            actionsEl.innerHTML = '<span class="diff-status-rejected">&#10007; Rejected</span>';
+        }
+    }
+
+    updateFileHunkCount(fileId);
+}
+
+/**
+ * Update the hunk count label in the file header.
+ */
+function updateFileHunkCount(fileId) {
+    var fileSection = document.getElementById('diff-file-' + fileId);
+    if (!fileSection) return;
+
+    var hunks = fileSection.querySelectorAll('.diff-hunk');
+    var accepted = fileSection.querySelectorAll('.diff-hunk-accepted').length;
+    var rejected = fileSection.querySelectorAll('.diff-hunk-rejected').length;
+    var total = hunks.length;
+
+    var countEl = document.getElementById('diff-file-hunk-count-' + fileId);
+    if (countEl) {
+        if (accepted + rejected === total) {
+            countEl.textContent = '[' + accepted + '/' + total + ' accepted]';
+        } else {
+            countEl.textContent = '[' + (accepted + rejected) + '/' + total + ' decided]';
+        }
+    }
+}
+
+/**
+ * Remove the Diff Engine Panel from the DOM.
+ */
+function closeDiffPanel() {
+    var panel = document.getElementById('diff-engine-panel');
+    if (panel) {
+        panel.parentNode.removeChild(panel);
+    }
+}
+
+/**
+ * Mark all hunks in a file as accepted/rejected (called from Java).
+ */
+function updateFileStatus(fileId, status) {
+    var fileSection = document.getElementById('diff-file-' + fileId);
+    if (!fileSection) return;
+
+    var hunks = fileSection.querySelectorAll('.diff-hunk');
+    for (var i = 0; i < hunks.length; i++) {
+        var hunk = hunks[i];
+        if (hunk.classList.contains('diff-hunk-accepted') || hunk.classList.contains('diff-hunk-rejected')) continue;
+        hunk.className = 'diff-hunk diff-hunk-' + status;
+    }
+
+    var fileActions = fileSection.querySelector('.diff-file-actions');
+    if (fileActions) {
+        if (status === 'accepted') {
+            fileActions.innerHTML = '<span class="diff-file-status-accept">&#10003;</span> <span class="diff-file-status-inactive">&#10007;</span>';
+        } else if (status === 'rejected') {
+            fileActions.innerHTML = '<span class="diff-file-status-inactive">&#10003;</span> <span class="diff-file-status-reject">&#10007;</span>';
+        } else if (status === 'disabled') {
+            fileActions.innerHTML = '<span class="diff-file-status-inactive">&#10003;</span> <span class="diff-file-status-inactive">&#10007;</span>';
+        }
+    }
+
+    updateFileHunkCount(fileId);
+}
+
+/**
+ * Complete the entire Diff Panel with visual feedback (called from Java).
+ */
+function completeDiffPanel(mode) {
+    var panel = document.getElementById('diff-engine-panel');
+    if (!panel) return;
+
+    var status;
+    if (mode === 'accepted') {
+        status = 'accepted';
+    } else if (mode === 'disabled') {
+        status = 'disabled';
+    } else {
+        status = 'rejected';
+    }
+
+    var hunks = panel.querySelectorAll('.diff-hunk');
+    for (var i = 0; i < hunks.length; i++) {
+        if (!hunks[i].classList.contains('diff-hunk-accepted') && !hunks[i].classList.contains('diff-hunk-rejected')) {
+            hunks[i].className = 'diff-hunk diff-hunk-' + status;
+        }
+    }
+
+    var fileActions = panel.querySelectorAll('.diff-file-actions');
+    for (var i = 0; i < fileActions.length; i++) {
+        if (status === 'accepted') {
+            fileActions[i].innerHTML = '<span class="diff-file-status-inactive">&#10007;</span> <span class="diff-file-status-accept">&#10003;</span>';
+        } else if (status === 'disabled') {
+            fileActions[i].innerHTML = '<span class="diff-file-status-inactive">&#10007;</span> <span class="diff-file-status-inactive">&#10003;</span>';
+        } else {
+            fileActions[i].innerHTML = '<span class="diff-file-status-reject">&#10007;</span> <span class="diff-file-status-inactive">&#10003;</span>';
+        }
+    }
+
+    var fileSections = panel.querySelectorAll('.diff-file-section');
+    for (var i = 0; i < fileSections.length; i++) {
+        var fId = fileSections[i].id.replace('diff-file-', '');
+        updateFileHunkCount(fId);
+    }
+
+    var footer = panel.querySelector('.diff-panel-footer');
+    if (footer) {
+        if (status === 'accepted') {
+            footer.innerHTML = '<span class="diff-file-status-accept">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
+        } else {
+            footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
+        }
+    }
+}
+
+/**
+ * Disable the diff panel footer only (without touching file status).
+ */
+function disableDiffPanelFooter() {
+    var panel = document.getElementById('diff-engine-panel');
+    if (!panel) return;
+    var footer = panel.querySelector('.diff-panel-footer');
+    if (footer) {
+        footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
+    }
 }

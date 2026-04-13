@@ -32,5 +32,9 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 
 		// 자동 컨텍스트 수집 (기본 활성화)
 		store.setDefault(DavisPreferenceConstants.AUTO_CONTEXT_ENABLED, true);
+
+		// Diff Engine & External Runtime
+		store.setDefault(DavisPreferenceConstants.DIFF_AUTO_APPLY, false);
+		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, false);
 	}
 }

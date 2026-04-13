@@ -229,10 +229,6 @@ body {
 }
 
 .welcome-card-icon {
-    transition: transform 0.2s ease, background 0.15s ease, color 0.15s ease;
-}
-
-.welcome-card-icon {
     width: 28px;
     height: 28px;
     display: flex;
@@ -244,6 +240,7 @@ body {
     font-size: 13px;
     font-weight: 700;
     flex-shrink: 0;
+    transition: transform 0.2s ease, background 0.15s ease, color 0.15s ease;
 }
 
 .welcome-tip {
@@ -4582,5 +4579,317 @@ kbd {
 .toast-visible {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
+}
+
+/* ===== Image Attachment Preview Area ===== */
+#image-preview-area {
+    display: none;
+    flex-wrap: wrap;
+    padding: 4px 8px;
+    background: #1a202c;
+    border-top: 1px solid #2d3748;
+    gap: 4px;
+    align-items: flex-start;
+}
+
+#image-btn {
+    background: transparent;
+    border: none;
+    color: #a0aec0;
+    padding: 2px 4px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#image-btn:hover {
+    background: #4a5568;
+    color: #e2e8f0;
+}
+
+/* ========== Diff Engine Panel ========== */
+.diff-engine-panel {
+    margin: 10px 0;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    background: #1e1e1e;
+    overflow: hidden;
+}
+
+.diff-panel-header {
+    padding: 8px 12px;
+    background: #2d2d2d;
+    border-bottom: 1px solid #3a3a3a;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.diff-panel-title {
+    font-weight: bold;
+    color: #e0e0e0;
+}
+
+.diff-panel-info {
+    color: #888;
+    font-size: 12px;
+}
+
+.diff-file-section {
+    border-bottom: 1px solid #2a2a2a;
+}
+
+.diff-file-section:last-child {
+    border-bottom: none;
+}
+
+.diff-file-header {
+    padding: 6px 12px;
+    cursor: default;
+    background: #252525;
+    color: #ccc;
+    font-size: 13px;
+}
+
+.diff-file-header:hover {
+    background: #2a2a2a;
+}
+
+.diff-file-arrow {
+    display: inline-block;
+    width: 14px;
+    cursor: pointer;
+}
+
+.diff-file-path {
+    color: #4fc1ff;
+}
+
+.diff-file-clickable {
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.diff-file-clickable:hover {
+    color: #58a6ff;
+}
+
+.diff-file-stats {
+    color: #8b949e;
+    font-size: 12px;
+    margin-left: 6px;
+}
+
+.diff-file-dot {
+    color: #d29922;
+    font-size: 10px;
+    margin: 0 4px;
+}
+
+.diff-file-actions {
+    float: right;
+    margin-right: 8px;
+}
+
+.diff-btn-file-reject {
+    color: #f85149;
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 2px 6px;
+}
+
+.diff-btn-file-accept {
+    color: #3fb950;
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 2px 6px;
+}
+
+.diff-btn-file-reject:hover {
+    background: #3c2020;
+    border-radius: 3px;
+}
+
+.diff-btn-file-accept:hover {
+    background: #1a3a1a;
+    border-radius: 3px;
+}
+
+.diff-file-hunk-count {
+    color: #888;
+    font-size: 11px;
+    margin-left: 8px;
+}
+
+.diff-file-content {
+    padding: 0;
+    max-height: 270px;
+    overflow-y: auto;
+}
+
+.diff-file-content.collapsed {
+    display: none;
+}
+
+.diff-hunk {
+    margin: 4px 8px;
+    border: 1px solid #333;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.diff-hunk-code {
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.diff-hunk-accepted {
+    border-color: rgba(46, 160, 67, 0.44);
+    background: rgba(46, 160, 67, 0.05);
+}
+.diff-hunk-accepted .diff-line-insert,
+.diff-hunk-accepted .diff-line-delete {
+    background: none;
+}
+.diff-hunk-accepted .diff-line-prefix {
+    visibility: hidden;
+}
+
+.diff-hunk-rejected {
+    border-color: rgba(248, 81, 73, 0.44);
+    opacity: 0.5;
+}
+.diff-hunk-rejected .diff-line-insert,
+.diff-hunk-rejected .diff-line-delete {
+    background: none;
+}
+.diff-hunk-rejected .diff-line-prefix {
+    visibility: hidden;
+}
+
+.diff-hunk-header {
+    display: none;
+}
+.diff-hunk-separator {
+    height: 1px;
+    background: #373e47;
+    margin: 2px 0;
+}
+
+.diff-line {
+    padding: 0 8px;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.diff-line-context {
+    color: #adbac7;
+}
+
+.diff-line-insert {
+    background: #283828;
+    color: #adbac7;
+}
+
+.diff-line-delete {
+    background: #3c2828;
+    color: #adbac7;
+}
+
+.diff-line-prefix {
+    display: inline-block;
+    width: 16px;
+    color: #768390;
+    user-select: none;
+}
+
+.diff-hunk-actions {
+    padding: 4px 8px;
+    text-align: right;
+    background: #1a1a1a;
+}
+
+.diff-btn {
+    padding: 3px 10px;
+    border: 1px solid #444;
+    border-radius: 3px;
+    cursor: pointer;
+    font-size: 12px;
+    margin-left: 4px;
+    color: #ccc;
+    background: #2d2d2d;
+}
+
+.diff-btn:hover {
+    background: #3a3a3a;
+}
+
+.diff-btn-accept {
+    color: #3fb950;
+    border-color: #3fb950;
+}
+
+.diff-btn-reject {
+    color: #f85149;
+    border-color: #f85149;
+}
+
+.diff-btn-apply {
+    background: #238636;
+    color: #fff;
+    border-color: #238636;
+}
+
+.diff-btn-apply:hover {
+    background: #2ea043;
+}
+
+.diff-btn-cancel {
+    color: #f85149;
+    border-color: #f85149;
+}
+
+.diff-status-accepted {
+    color: #3fb950;
+    font-size: 12px;
+}
+
+.diff-status-rejected {
+    color: #f85149;
+    font-size: 12px;
+    text-decoration: line-through;
+}
+
+.diff-file-status-accept {
+    color: #3fb950;
+    cursor: default;
+    font-size: 12px;
+    font-weight: 600;
+}
+.diff-file-status-reject {
+    color: #f85149;
+    cursor: default;
+    font-size: 12px;
+    font-weight: 600;
+}
+.diff-file-status-inactive {
+    color: #555;
+    cursor: default;
+    font-size: 12px;
+}
+
+.diff-panel-footer {
+    padding: 8px 12px;
+    text-align: right;
+    background: #2d2d2d;
+    border-top: 1px solid #3a3a3a;
 }
 

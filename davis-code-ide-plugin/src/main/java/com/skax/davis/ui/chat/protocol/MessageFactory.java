@@ -1,9 +1,12 @@
 package com.skax.davis.ui.chat.protocol;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.ui.chat.protocol.DiffAction;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
@@ -51,6 +54,11 @@ public class MessageFactory {
      * @return ChatResponse or null if message should be filtered (e.g., thinking mode chunks)
      */
     public static ChatResponse toLegacyChatResponse(ChatWebSocketManager websocketManager, WebSocketMessage message) {
+        // Diff Engine messages are handled directly by DiffController
+        if (MessageKind.DIFF.equals(message.getKind())) {
+            return null;
+        }
+
         String messageType = message.getMessageType();
         ChatResponse response = null;
 
@@ -98,8 +106,6 @@ public class MessageFactory {
             case "chat/ack":
             case "chat_history/ack":
             case "system/update_available":
-            case "diff/diff_parse":
-            case "diff/diff_parse_result":
             	// do-nothing - these are handled elsewhere or not displayed in chat
             	break;
             default:
@@ -316,6 +322,13 @@ public class MessageFactory {
     }
 
     /**
+     * Create chat request message with editor info and images
+     */
+    public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo, List<ImageAttachmentItem> images) {
+        return WebSocketMessage.createChatRequestWithEditorInfo(query, chatId, editorInfo, images);
+    }
+
+    /**
      * Create workspace sync message
      */
     public static WebSocketMessage createWorkspaceSync(Map<String, Object> workspaceData) {
@@ -431,6 +444,46 @@ public class MessageFactory {
                 .build();
     }
 
+
+    /**
+     * Create diff parse request message
+     */
+    public static WebSocketMessage createDiffParse(String rawResponse, String workspacePath) {
+        return WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.DIFF_PARSE)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("rawResponse", rawResponse)
+            .addData("workspacePath", workspacePath)
+            .build();
+    }
+
+    /**
+     * Create hunk decide request message
+     */
+    public static WebSocketMessage createHunkDecide(String fileId, String hunkId, String action) {
+        return WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.HUNK_DECIDE)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("fileId", fileId)
+            .addData("hunkId", hunkId)
+            .addData("action", action)
+            .build();
+    }
+
+    /**
+     * Create changeset apply request message
+     */
+    public static WebSocketMessage createChangesetApply(String changeSetId, String workspacePath) {
+        return WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.CHANGESET_APPLY)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("changeSetId", changeSetId)
+            .addData("workspacePath", workspacePath)
+            .build();
+    }
 
     // Exception classes
     public static class MessageParseException extends RuntimeException {
