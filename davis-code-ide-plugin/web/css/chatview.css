@@ -3055,3 +3055,29 @@ table tbody tr:hover {
     border-top: 1px solid #3a3a3a;
 }
 
+/* Image attachment preview area */
+#image-preview-area {
+    display: none;
+    flex-wrap: wrap;
+    padding: 4px 8px;
+    background: #1a202c;
+    border-top: 1px solid #2d3748;
+    gap: 4px;
+    align-items: flex-start;
+}
+
+#image-btn {
+    background: transparent;
+    border: 1px solid #4a5568;
+    color: #a0aec0;
+    padding: 4px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+}
+
+#image-btn:hover {
+    background: #4a5568;
+    color: #e2e8f0;
+}
+

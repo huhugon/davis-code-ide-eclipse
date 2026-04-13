@@ -1784,6 +1784,18 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
+    // Add event listener for image attach button
+    var imageBtn = document.getElementById('image-btn');
+    if (imageBtn) {
+        imageBtn.onclick = function() {
+            if (typeof davisAttachImage === 'function') {
+                davisAttachImage();
+            } else {
+                console.warn('davisAttachImage not available');
+            }
+        };
+    }
+
     // Add event listener for file button
     var fileBtn = document.getElementById('file-btn');
     if (fileBtn) {
@@ -5156,6 +5168,88 @@ function retryReconnect() {
             '</div>';
     }
     pollServerAndReconnect();
+}
+
+// ===== Image Attachment Preview Functions =====
+
+/**
+ * Updates the image preview area with attached images.
+ * Called from Java (ChatContentView) when images are added/removed.
+ *
+ * @param {Array} images - Array of {name: string, dataUri: string}
+ */
+function updateImagePreviews(images) {
+    var area = document.getElementById('image-preview-area');
+    if (!area) return;
+
+    if (!images || images.length === 0) {
+        clearImagePreviews();
+        return;
+    }
+
+    area.style.display = 'flex';
+    var html = '';
+    for (var i = 0; i < images.length; i++) {
+        var img = images[i];
+        html += '<div class="image-preview-item" style="' +
+            'position: relative; display: inline-block; margin: 4px; ' +
+            'border: 1px solid #4a5568; border-radius: 6px; overflow: hidden; ' +
+            'background: #2d3748;">' +
+            '<img src="' + img.dataUri + '" alt="' + escapeHtml(img.name) + '" style="' +
+            'width: 60px; height: 60px; object-fit: cover; display: block; cursor: pointer;" ' +
+            'onclick="showImageLightbox(\'' + img.dataUri.replace(/'/g, "\\'") + '\')">' +
+            '<div style="' +
+            'position: absolute; top: 0; right: 0; width: 18px; height: 18px; ' +
+            'background: rgba(0,0,0,0.7); color: #fff; font-size: 12px; ' +
+            'cursor: pointer; display: flex; align-items: center; justify-content: center; ' +
+            'border-bottom-left-radius: 4px;" ' +
+            'onclick="removeAttachedImage(' + i + ')" title="제거">&times;</div>' +
+            '<div style="' +
+            'font-size: 9px; color: #a0aec0; padding: 2px 4px; ' +
+            'white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60px;" ' +
+            'title="' + escapeHtml(img.name) + '">' + escapeHtml(img.name) + '</div>' +
+            '</div>';
+    }
+    area.innerHTML = html;
+}
+
+/**
+ * Clears the image preview area.
+ */
+function clearImagePreviews() {
+    var area = document.getElementById('image-preview-area');
+    if (area) {
+        area.innerHTML = '';
+        area.style.display = 'none';
+    }
+}
+
+/**
+ * Removes an attached image by index. Calls Java BrowserFunction.
+ */
+function removeAttachedImage(index) {
+    if (typeof davisRemoveImage === 'function') {
+        davisRemoveImage(index);
+    } else {
+        console.warn('davisRemoveImage not available');
+    }
+}
+
+/**
+ * Shows a lightbox overlay with the full-size image.
+ */
+function showImageLightbox(dataUri) {
+    var overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;' +
+        'background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;' +
+        'z-index:9999;cursor:pointer;';
+    var img = document.createElement('img');
+    img.src = dataUri;
+    img.style.cssText = 'max-width:90%;max-height:90%;object-fit:contain;border-radius:4px;cursor:default;';
+    img.onclick = function(e) { e.stopPropagation(); };
+    overlay.onclick = function() { document.body.removeChild(overlay); };
+    overlay.appendChild(img);
+    document.body.appendChild(overlay);
 }
 
 // ========== Diff Engine Panel ==========

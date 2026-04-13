@@ -1,9 +1,11 @@
 package com.skax.davis.ui.chat.protocol;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
@@ -317,6 +319,13 @@ public class MessageFactory {
      */
     public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo) {
         return WebSocketMessage.createChatRequestWithEditorInfo(query, chatId, editorInfo);
+    }
+
+    /**
+     * Create chat request message with editor info and images
+     */
+    public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo, List<ImageAttachmentItem> images) {
+        return WebSocketMessage.createChatRequestWithEditorInfo(query, chatId, editorInfo, images);
     }
 
     /**

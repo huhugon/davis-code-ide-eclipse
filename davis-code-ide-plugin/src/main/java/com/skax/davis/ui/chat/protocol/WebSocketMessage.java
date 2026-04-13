@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
 
@@ -207,6 +208,24 @@ public class WebSocketMessage {
         }
 
         return builder.build();
+    }
+
+    public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo, List<ImageAttachmentItem> images) {
+        WebSocketMessage msg = createChatRequestWithEditorInfo(query, chatId, editorInfo);
+
+        // images 배열 추가 (비어 있지 않은 경우만)
+        if (images != null && !images.isEmpty()) {
+            List<Map<String, Object>> imagesData = new ArrayList<>();
+            for (ImageAttachmentItem image : images) {
+                Map<String, Object> imageMap = new HashMap<>();
+                imageMap.put("data", image.getBase64Data());
+                imageMap.put("mediaType", image.getMediaType());
+                imagesData.add(imageMap);
+            }
+            msg.putData("images", imagesData);
+        }
+
+        return msg;
     }
 
     public static WebSocketMessage createWorkspaceSync(Map<String, Object> workspaceData) {

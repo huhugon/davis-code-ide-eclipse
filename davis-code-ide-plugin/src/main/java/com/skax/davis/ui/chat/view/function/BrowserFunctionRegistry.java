@@ -47,6 +47,10 @@ public class BrowserFunctionRegistry {
 		new OpenFileInEditorFunction(browser, "openFileInEditor");
 		new ShowNewFileWizardFunction(browser, "showNewFileWizard", view);
 
+		// Image attachment functions
+		new AttachImageFunction(browser, "davisAttachImage", view);
+		new RemoveAttachedImageFunction(browser, "davisRemoveImage", view);
+
 		// Chat history functions
 		new GetChatHistoryFunction(browser, "getChatHistory", view);
 

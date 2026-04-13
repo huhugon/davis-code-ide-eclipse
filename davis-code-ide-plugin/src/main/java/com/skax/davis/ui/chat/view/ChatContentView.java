@@ -1,10 +1,12 @@
 package com.skax.davis.ui.chat.view;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -44,6 +46,7 @@ import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.DropTarget;
 import org.eclipse.swt.dnd.DropTargetAdapter;
 import org.eclipse.swt.dnd.DropTargetEvent;
+import org.eclipse.swt.dnd.ImageTransfer;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.events.ControlAdapter;
@@ -55,6 +58,7 @@ import org.eclipse.swt.events.MenuListener;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.layout.GridData;
@@ -90,6 +94,7 @@ import com.skax.davis.ui.chat.markdown.FlexmarkParser;
 import com.skax.davis.ui.chat.message.NotifyMessage;
 import com.skax.davis.ui.chat.message.ToolMessage;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
@@ -211,6 +216,9 @@ public class ChatContentView implements
 
 	// Chat target resource repository (per-tab instance)
 	private ChatTargetResourceRepository resourceRepository;
+
+	// Pending image attachments for next chat message
+	private final List<ImageAttachmentItem> pendingImages = new ArrayList<>();
 
 	private String csid = PluginUniqueId.getInstance().getId();
 	private String chatSessionId = "";
@@ -1287,6 +1295,16 @@ public class ChatContentView implements
 		this.inputArea.addKeyListener(new KeyListener() {
 			@Override
 			public void keyPressed(KeyEvent e) {
+				// Ctrl+V: check clipboard for image before text paste
+				if (e.keyCode == 'v' && (e.stateMask & SWT.CTRL) != 0) {
+					if (handleClipboardImagePaste()) {
+						e.doit = false; // Image was pasted, suppress default text paste
+						return;
+					}
+					// No image in clipboard, let default text paste proceed
+					return;
+				}
+
 				// Check if Enter key is pressed
 				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF || e.keyCode == SWT.KEYPAD_CR) {
 					// Allow newline if any modifier key is pressed
@@ -1628,12 +1646,126 @@ public class ChatContentView implements
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
 
+			// Capture and clear pending images before sending
+			List<ImageAttachmentItem> imagesToSend = null;
+			if (!pendingImages.isEmpty()) {
+				imagesToSend = new ArrayList<>(pendingImages);
+				pendingImages.clear();
+				// Clear image preview in browser UI
+				SwtUtils.invokeOnDisplayThread(() -> {
+					executeJavaScript("clearImagePreviews();");
+				}, this.browser);
+				logger.debug("Sending message with {} attached images", imagesToSend.size());
+			}
+
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
-			System.out.println("[임시..이관국] ★ Runtime으로 채팅 전송! message=" + message.substring(0, Math.min(message.length(), 30)));
-			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository);
+			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository, imagesToSend);
 			this.stateManager.setCurrentReqId(reqId);
 		}
+	}
+
+	// ===== Image Attachment Management =====
+
+	/**
+	 * Handles clipboard image paste (Ctrl+V).
+	 * Checks if clipboard contains an image; if so, adds it to pending images.
+	 *
+	 * @return true if an image was found and added, false otherwise
+	 */
+	private boolean handleClipboardImagePaste() {
+		Display display = Display.getCurrent();
+		if (display == null) return false;
+
+		Clipboard clipboard = new Clipboard(display);
+		try {
+			ImageData imageData = (ImageData) clipboard.getContents(ImageTransfer.getInstance());
+			if (imageData != null) {
+				try {
+					ImageAttachmentItem item = ImageAttachmentItem.fromImageData(imageData);
+					addPendingImage(item);
+					logger.debug("Image pasted from clipboard: {}x{}", imageData.width, imageData.height);
+					return true;
+				} catch (Exception e) {
+					logger.error("Failed to process clipboard image", e);
+				}
+			}
+		} finally {
+			clipboard.dispose();
+		}
+		return false;
+	}
+
+	/**
+	 * Adds an image to the pending images list and updates the browser preview.
+	 */
+	public void addPendingImage(ImageAttachmentItem image) {
+		pendingImages.add(image);
+		updateImagePreviewInBrowser();
+	}
+
+	/**
+	 * Removes a pending image by index and updates the browser preview.
+	 */
+	public void removePendingImage(int index) {
+		if (index >= 0 && index < pendingImages.size()) {
+			pendingImages.remove(index);
+			updateImagePreviewInBrowser();
+		}
+	}
+
+	/**
+	 * Returns the current list of pending images.
+	 */
+	public List<ImageAttachmentItem> getPendingImages() {
+		return pendingImages;
+	}
+
+	/**
+	 * Updates the image preview area in the browser.
+	 */
+	private void updateImagePreviewInBrowser() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (pendingImages.isEmpty()) {
+				executeJavaScript("clearImagePreviews();");
+			} else {
+				StringBuilder jsArray = new StringBuilder("[");
+				for (int i = 0; i < pendingImages.size(); i++) {
+					if (i > 0) jsArray.append(",");
+					ImageAttachmentItem img = pendingImages.get(i);
+					jsArray.append("{")
+						.append("'name':'").append(StringEscapeUtil.escapeJavaScript(img.getDisplayName())).append("',")
+						.append("'dataUri':'").append(img.toDataUri()).append("'")
+						.append("}");
+				}
+				jsArray.append("]");
+				executeJavaScript("updateImagePreviews(" + jsArray.toString() + ");");
+			}
+		}, this.browser);
+	}
+
+	/**
+	 * Opens a file dialog to select an image file and adds it to pending images.
+	 */
+	public void openImageFileDialog() {
+		Display.getDefault().asyncExec(() -> {
+			org.eclipse.swt.widgets.FileDialog dialog = new org.eclipse.swt.widgets.FileDialog(
+				PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(), SWT.OPEN);
+			dialog.setText("이미지 선택");
+			dialog.setFilterExtensions(new String[] { "*.png;*.jpg;*.jpeg;*.gif;*.webp", "*.*" });
+			dialog.setFilterNames(new String[] { "이미지 파일 (PNG, JPEG, GIF, WebP)", "모든 파일" });
+			String filePath = dialog.open();
+			if (filePath != null) {
+				try {
+					File file = new File(filePath);
+					ImageAttachmentItem item = ImageAttachmentItem.fromFile(file);
+					addPendingImage(item);
+					logger.debug("Image file attached: {}", filePath);
+				} catch (Exception e) {
+					logger.error("Failed to attach image file: {}", filePath, e);
+				}
+			}
+		});
 	}
 
 	/**

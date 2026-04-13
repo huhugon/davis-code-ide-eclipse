@@ -27,6 +27,7 @@ import org.java_websocket.handshake.ServerHandshake;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
@@ -524,6 +525,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, null);
+    }
+
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
         // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
 
@@ -534,8 +539,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             editorInfo.contextFiles.add(new EditorInfoExtractor.ContextFile(resource.getAbsolutePath(), type));
         }
 
-        // 에디터 정보를 포함한 chat request 생성
-        WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+        // 에디터 정보를 포함한 chat request 생성 (이미지 포함)
+        WebSocketMessage chatRequest;
+        if (images != null && !images.isEmpty()) {
+            chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo, images);
+            logger.debug("Chat request created with {} images", images.size());
+        } else {
+            chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+        }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)

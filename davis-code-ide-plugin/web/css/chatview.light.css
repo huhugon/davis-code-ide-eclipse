@@ -2482,3 +2482,19 @@ table tbody tr:hover {
     background: #f6f8fa;
     border-top: 1px solid #d0d7de;
 }
+
+/* Image attachment preview area (light theme) */
+#image-preview-area {
+    background: #f6f8fa !important;
+    border-top: 1px solid #d0d7de !important;
+}
+
+#image-btn {
+    border-color: #d0d7de !important;
+    color: #57606a !important;
+}
+
+#image-btn:hover {
+    background: #eaeef2 !important;
+    color: #24292f !important;
+}
