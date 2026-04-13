@@ -434,20 +434,19 @@ body {
 }
 
 .chat-bubble.me {
-    background-color: var(--surface-2, #2d333b);
-    margin-left: 8%;
-    max-width: 92%;
-    border-radius: 10px 10px 2px 10px;
+    background: rgba(128, 128, 128, 0.08);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 8px 0;
+    max-width: 100%;
+    margin-left: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
 }
 
 .chat-bubble.me::before {
-    content: 'You';
-    display: block;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-tertiary, #6e7681);
-    margin-bottom: 4px;
-    letter-spacing: 0.3px;
+    display: none;
 }
 
 .chat-bubble.you {
@@ -1466,11 +1465,16 @@ table tbody tr:hover {
 }
 
 /* Message Action Buttons (edit/regenerate) */
+.chat-bubble.me {
+    position: relative;
+}
+
 .message-actions {
+    position: absolute;
+    top: 8px;
+    right: 8px;
     display: flex;
     gap: 4px;
-    justify-content: flex-end;
-    margin-top: 6px;
     opacity: 0;
     transition: opacity 0.15s ease;
 }
@@ -1531,6 +1535,56 @@ table tbody tr:hover {
     height: 100%;
     border-radius: 2px;
     transition: width 0.4s ease, background 0.3s ease;
+}
+
+/* Per-Message Token Usage */
+.msg-token-usage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(110, 118, 129, 0.15);
+    font-size: 11px;
+    color: #6e7681;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+.msg-token-summary {
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.msg-token-summary:hover {
+    color: #8b949e;
+}
+
+.msg-token-toggle-icon {
+    font-size: 9px;
+    color: #6e7681;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    margin-left: 2px;
+}
+
+.msg-token-details {
+    width: 100%;
+    text-align: right;
+    margin-top: 4px;
+    padding: 6px 8px;
+    background: rgba(110, 118, 129, 0.08);
+    border-radius: 4px;
+    font-size: 10px;
+    color: #6e7681;
+    line-height: 1.6;
+}
+
+.msg-token-detail-item {
+    white-space: nowrap;
 }
 
 /* Model Badge */
@@ -2494,6 +2548,191 @@ table tbody tr:hover {
     flex: 1;
     color: #f0f0f0;
     word-break: break-all;
+}
+
+/* Multi-File Diff Panel Styles */
+.multi-file-diff-panel {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-left: 4px solid #58a6ff;
+    border-radius: 6px;
+    margin: 8px 0;
+    overflow: hidden;
+}
+
+.mfd-header {
+    background-color: rgba(88, 166, 255, 0.1);
+    padding: 8px 12px;
+    border-bottom: 1px solid #30363d;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mfd-icon {
+    color: #58a6ff;
+    display: flex;
+    align-items: center;
+}
+
+.mfd-title {
+    font-weight: 600;
+    font-size: 12px;
+    color: #58a6ff;
+    flex: 1;
+}
+
+.mfd-header-actions {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.mfd-apply-btn {
+    background-color: #21262d;
+    color: #f0f0f0;
+    border: 1px solid #30363d;
+    border-radius: 4px;
+    padding: 3px 10px;
+    font-size: 11px;
+    cursor: pointer;
+    font-weight: 500;
+    transition: all 0.2s ease;
+}
+
+.mfd-apply-btn:hover {
+    background-color: #30363d;
+    border-color: #58a6ff;
+}
+
+.mfd-apply-btn.mfd-apply-all {
+    background-color: rgba(88, 166, 255, 0.15);
+    color: #58a6ff;
+    border-color: #58a6ff;
+}
+
+.mfd-apply-btn.mfd-apply-all:hover {
+    background-color: #58a6ff;
+    color: #1e1e1e;
+}
+
+.mfd-file-list {
+    padding: 4px 0;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.mfd-file-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    transition: background-color 0.15s ease;
+    font-size: 12px;
+}
+
+.mfd-file-item:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+.mfd-file-checkbox-label {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+}
+
+.mfd-file-checkbox {
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+    accent-color: #58a6ff;
+}
+
+.mfd-badge {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-family: 'Consolas', 'Monaco', monospace;
+    min-width: 18px;
+    text-align: center;
+}
+
+.mfd-badge-modify {
+    background-color: rgba(251, 191, 36, 0.2);
+    color: #fbbf24;
+}
+
+.mfd-badge-add {
+    background-color: rgba(63, 185, 80, 0.2);
+    color: #3fb950;
+}
+
+.mfd-badge-delete {
+    background-color: rgba(248, 81, 73, 0.2);
+    color: #f85149;
+}
+
+.mfd-file-name {
+    flex: 1;
+    color: #f0f0f0;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12px;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mfd-file-name:hover {
+    color: #58a6ff;
+    text-decoration: underline;
+}
+
+.mfd-line-count {
+    font-size: 11px;
+    color: #3fb950;
+    font-family: 'Consolas', 'Monaco', monospace;
+    min-width: 36px;
+    text-align: right;
+}
+
+.mfd-file-actions {
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+.mfd-file-item:hover .mfd-file-actions {
+    opacity: 1;
+}
+
+.mfd-action-btn {
+    background-color: #21262d;
+    color: #8b949e;
+    border: 1px solid #30363d;
+    border-radius: 3px;
+    padding: 1px 6px;
+    font-size: 10px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.mfd-action-btn:hover {
+    background-color: #30363d;
+    color: #f0f0f0;
+    border-color: #58a6ff;
+}
+
+/* Flash highlight animation for scrolling to a diff */
+.mfd-highlight-flash {
+    animation: mfdHighlight 1.5s ease;
+}
+
+@keyframes mfdHighlight {
+    0% { box-shadow: 0 0 0 2px #58a6ff; }
+    100% { box-shadow: 0 0 0 0px transparent; }
 }
 
 /* Inline Code Diff Styles (msg 버블 내부) */

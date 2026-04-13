@@ -400,21 +400,20 @@ body {
 }
 
 .chat-bubble.me {
-    background-color: #f6f8fa;
-    margin-left: 8%;
-    max-width: 92%;
-    border: 1px solid #d0d7de;
-    border-radius: 10px 10px 2px 10px;
+    background: rgba(128, 128, 128, 0.06);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 8px 0;
+    max-width: 100%;
+    margin-left: 0;
+    border: none;
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
 }
 
 .chat-bubble.me::before {
-    content: 'You';
-    display: block;
-    font-size: 11px;
-    font-weight: 600;
-    color: #8b949e;
-    margin-bottom: 4px;
-    letter-spacing: 0.3px;
+    display: none;
 }
 
 .chat-bubble.you {
@@ -1319,11 +1318,16 @@ table tbody tr:hover {
 }
 
 /* Message Action Buttons (edit/regenerate) */
+.chat-bubble.me {
+    position: relative;
+}
+
 .message-actions {
+    position: absolute;
+    top: 8px;
+    right: 8px;
     display: flex;
     gap: 4px;
-    justify-content: flex-end;
-    margin-top: 6px;
     opacity: 0;
     transition: opacity 0.15s ease;
 }
@@ -1367,6 +1371,56 @@ table tbody tr:hover {
 .token-text { overflow: hidden; text-overflow: ellipsis; }
 .token-bar { width: 36px; height: 4px; background: rgba(0,0,0,0.08); border-radius: 2px; overflow: hidden; flex-shrink: 0; }
 .token-bar-fill { display: block; height: 100%; border-radius: 2px; transition: width 0.4s ease, background 0.3s ease; }
+
+/* Per-Message Token Usage */
+.msg-token-usage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(0, 0, 0, 0.08);
+    font-size: 11px;
+    color: #57606a;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+.msg-token-summary {
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.msg-token-summary:hover {
+    color: #24292f;
+}
+
+.msg-token-toggle-icon {
+    font-size: 9px;
+    color: #57606a;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    margin-left: 2px;
+}
+
+.msg-token-details {
+    width: 100%;
+    text-align: right;
+    margin-top: 4px;
+    padding: 6px 8px;
+    background: rgba(0, 0, 0, 0.03);
+    border-radius: 4px;
+    font-size: 10px;
+    color: #57606a;
+    line-height: 1.6;
+}
+
+.msg-token-detail-item {
+    white-space: nowrap;
+}
 
 /* Model Badge */
 .model-badge {

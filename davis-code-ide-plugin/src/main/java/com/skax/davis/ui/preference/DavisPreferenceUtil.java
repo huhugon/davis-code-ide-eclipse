@@ -160,4 +160,13 @@ public class DavisPreferenceUtil {
 		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK);
 	}
 
+	/**
+	 * Check if auto context collection is enabled
+	 * When enabled, recently modified files are automatically included in chat context
+	 * @return true if auto context is enabled (default: true)
+	 */
+	public static boolean isAutoContextEnabled() {
+		return getStore().getBoolean(DavisPreferenceConstants.AUTO_CONTEXT_ENABLED);
+	}
+
 }

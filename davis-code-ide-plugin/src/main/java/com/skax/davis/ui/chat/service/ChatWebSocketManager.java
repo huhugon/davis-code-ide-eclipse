@@ -41,6 +41,7 @@ import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.ProjectChangeMonitor;
+import com.skax.davis.util.RecentFileTracker;
 
 public class ChatWebSocketManager implements IPropertyChangeListener, AutoCloseable {
 
@@ -498,6 +499,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보 추출 (기본 메서드 사용)
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfo();
 
+        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
+        if (DavisPreferenceUtil.isAutoContextEnabled()) {
+            collectAutoContext(editorInfo);
+        }
+
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
@@ -531,6 +537,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             editorInfo.contextFiles.add(new EditorInfoExtractor.ContextFile(resource.getAbsolutePath(), type));
         }
 
+        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
+        if (DavisPreferenceUtil.isAutoContextEnabled()) {
+            collectAutoContext(editorInfo);
+        }
+
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
@@ -554,6 +565,45 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("Context files sent and cleared: {} files", resources.size());
 
         return chatRequest.getReqId();
+    }
+
+    /**
+     * 자동 컨텍스트 수집: 최근 수정된 파일을 editorInfo.autoContext에 추가.
+     * 이미 contextFiles에 포함된 파일은 제외하고, 활성 프로젝트 범위로 제한.
+     */
+    private void collectAutoContext(EditorInfoExtractor.EditorInfo editorInfo) {
+        try {
+            RecentFileTracker tracker = RecentFileTracker.getInstance();
+
+            // 이미 포함된 파일 경로 수집 (contextFiles + openEditors의 파일)
+            java.util.List<String> excludePaths = new java.util.ArrayList<>();
+            if (editorInfo.contextFiles != null) {
+                for (EditorInfoExtractor.ContextFile cf : editorInfo.contextFiles) {
+                    excludePaths.add(cf.filePath);
+                }
+            }
+            if (editorInfo.activeEditor != null && editorInfo.activeEditor.filePath != null) {
+                excludePaths.add(editorInfo.activeEditor.filePath);
+            }
+
+            // activeEditor의 프로젝트 정보를 사용하여 범위 제한
+            IProject activeProject = null;
+            if (editorInfo.activeEditor != null && editorInfo.activeEditor.project != null) {
+                activeProject = editorInfo.activeEditor.project;
+            }
+
+            java.util.List<String> recentFiles = tracker.getRecentFiles(activeProject, excludePaths);
+
+            for (String filePath : recentFiles) {
+                editorInfo.autoContext.add(new EditorInfoExtractor.ContextFile(filePath, "file"));
+            }
+
+            if (!recentFiles.isEmpty()) {
+                logger.debug("Auto context collected: {} recently modified files", recentFiles.size());
+            }
+        } catch (Exception e) {
+            logger.debug("Failed to collect auto context: {}", e.getMessage());
+        }
     }
 
     public void sendWebSocketMessage(WebSocketMessage message) {

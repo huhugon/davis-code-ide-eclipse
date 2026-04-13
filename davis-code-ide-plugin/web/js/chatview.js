@@ -454,6 +454,25 @@ function insertWelcomePrompt(text) {
     }
 }
 
+function onWelcomeCardClick(el) {
+    var prompt = el.getAttribute('data-prompt');
+    if (!prompt) return;
+    var chatInput = document.getElementById('chat-input');
+    if (chatInput) {
+        chatInput.value = prompt;
+        chatInput.focus();
+        // Trigger input event so send button enables
+        var evt;
+        try {
+            evt = new Event('input', { bubbles: true });
+        } catch (e) {
+            evt = document.createEvent('Event');
+            evt.initEvent('input', true, true);
+        }
+        chatInput.dispatchEvent(evt);
+    }
+}
+
 function showChatInterface() {
     var welcomeDiv = document.getElementById('welcome');
     if (welcomeDiv) {
@@ -1250,6 +1269,7 @@ function smoothScrollAfterRender() {
 function clearChat() {
     var content = document.getElementById('content');
     content.innerHTML = '';
+    _codeDiffsByMessage = {};
 }
 
 /** Clear transcript, message stores, subtitle; show welcome — used when license key changes (VS Code parity). */
@@ -2197,11 +2217,6 @@ function isAutocompleteVisible() {
     return popup && popup.style.display !== 'none';
 }
 
-function escapeHtml(text) {
-    if (!text) return '';
-    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 // ========== Token Usage & Model Badge Functions ==========
 
 var sessionTokens = { prompt: 0, completion: 0, total: 0 };
@@ -2248,6 +2263,98 @@ function formatTokenCount(count) {
 
 function updateModelBadge(modelName) {
     // Model badge removed — single model, no need to display
+}
+
+/**
+ * Per-message token usage display.
+ * Called from Java at STREAM_END to show token usage at the bottom of each assistant message.
+ *
+ * @param {string} messageId - The message element ID (e.g. "reqId_ai")
+ * @param {number} promptTokens - Input token count
+ * @param {number} completionTokens - Output token count
+ * @param {number} totalTokens - Total token count
+ * @param {number} cost - Cost in USD (optional, 0 if unavailable)
+ * @param {string} modelName - Model name (optional, null if unavailable)
+ * @param {number} durationSec - Processing duration in seconds (optional, 0 if unavailable)
+ */
+function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec) {
+    if (!totalTokens || totalTokens <= 0) return;
+
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    if (!messageElement) return;
+
+    // Remove existing token usage row if any
+    var existing = messageElement.querySelector('.msg-token-usage');
+    if (existing) existing.remove();
+
+    // Build summary line: "입력: 1,234 토큰 | 출력: 567 토큰"
+    var summaryParts = [];
+    if (promptTokens && promptTokens > 0) {
+        summaryParts.push('입력: ' + Number(promptTokens).toLocaleString() + ' 토큰');
+    }
+    if (completionTokens && completionTokens > 0) {
+        summaryParts.push('출력: ' + Number(completionTokens).toLocaleString() + ' 토큰');
+    }
+    if (summaryParts.length === 0) {
+        summaryParts.push(Number(totalTokens).toLocaleString() + ' 토큰');
+    }
+    var summaryText = summaryParts.join(' | ');
+
+    // Build detail items for toggle
+    var detailItems = [];
+    detailItems.push('총 토큰: ' + Number(totalTokens).toLocaleString());
+    if (promptTokens && promptTokens > 0) {
+        detailItems.push('입력 토큰: ' + Number(promptTokens).toLocaleString());
+    }
+    if (completionTokens && completionTokens > 0) {
+        detailItems.push('출력 토큰: ' + Number(completionTokens).toLocaleString());
+    }
+    if (cost && cost > 0) {
+        detailItems.push('비용: $' + Number(cost).toFixed(4));
+    }
+    if (modelName && modelName !== 'null' && modelName !== '') {
+        detailItems.push('모델: ' + modelName);
+    }
+    if (durationSec && durationSec > 0) {
+        detailItems.push('처리 시간: ' + Number(durationSec).toFixed(1) + '초');
+    }
+
+    // Create token usage row
+    var row = document.createElement('div');
+    row.className = 'msg-token-usage';
+
+    var summarySpan = document.createElement('span');
+    summarySpan.className = 'msg-token-summary';
+    summarySpan.textContent = summaryText;
+
+    var toggleIcon = document.createElement('span');
+    toggleIcon.className = 'msg-token-toggle-icon';
+    toggleIcon.innerHTML = '&#9662;'; // ▾
+
+    var detailDiv = document.createElement('div');
+    detailDiv.className = 'msg-token-details';
+    detailDiv.style.display = 'none';
+    var detailHtml = '';
+    for (var i = 0; i < detailItems.length; i++) {
+        detailHtml += '<div class="msg-token-detail-item">' + escapeHtml(detailItems[i]) + '</div>';
+    }
+    detailDiv.innerHTML = detailHtml;
+
+    // Click to toggle details
+    summarySpan.style.cursor = 'pointer';
+    toggleIcon.style.cursor = 'pointer';
+    var toggleFn = function() {
+        var isHidden = detailDiv.style.display === 'none';
+        detailDiv.style.display = isHidden ? 'block' : 'none';
+        toggleIcon.innerHTML = isHidden ? '&#9652;' : '&#9662;'; // ▴ or ▾
+    };
+    summarySpan.onclick = toggleFn;
+    toggleIcon.onclick = toggleFn;
+
+    row.appendChild(summarySpan);
+    row.appendChild(toggleIcon);
+    row.appendChild(detailDiv);
+    messageElement.appendChild(row);
 }
 
 // ========== Thinking Block Functions ==========
@@ -2862,14 +2969,6 @@ function clearAllResources() {
     }
 }
 
-// HTML 이스케이핑 함수
-function escapeHtml(text) {
-    if (!text) return '';
-    var div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
-}
-
 // 오버레이 클릭시 팝업 닫기 이벤트 추가
 document.addEventListener('DOMContentLoaded', function() {
     // 리소스 오버레이 클릭 이벤트 (bubble 팝업이므로 아무 곳이나 클릭하면 닫기)
@@ -3108,6 +3207,10 @@ function detectLanguageFromPath(path) {
 }
 
 // Inline code diff functions
+
+// Track code diffs per messageId for multi-file grouping
+var _codeDiffsByMessage = {};
+
 function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
     console.debug('🔍 addInlineCodeDiff called:', {
         messageId: messageId,
@@ -3139,6 +3242,9 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDi
     // Detect language from resourcePath extension
     var language = detectLanguageFromPath(resourcePath);
     var languageClass = language ? ' language-' + language : '';
+
+    // Determine file name from resource path
+    var fileName = resourcePath ? resourcePath.split('/').pop() || resourcePath.split('\\').pop() || resourcePath : 'file';
 
     // Create inline code diff structure
     // Hide diff actions if resource is not diffable
@@ -3177,6 +3283,27 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDi
         messageId: messageId
     });
 
+    // Track diffs per message for multi-file grouping
+    if (!_codeDiffsByMessage[messageId]) {
+        _codeDiffsByMessage[messageId] = [];
+    }
+    // Avoid duplicates
+    var alreadyTracked = false;
+    for (var ti = 0; ti < _codeDiffsByMessage[messageId].length; ti++) {
+        if (_codeDiffsByMessage[messageId][ti].codeDiffId === codeDiffId) {
+            alreadyTracked = true;
+            break;
+        }
+    }
+    if (!alreadyTracked) {
+        _codeDiffsByMessage[messageId].push({
+            codeDiffId: codeDiffId,
+            resourcePath: resourcePath,
+            fileName: fileName,
+            isDiffable: isDiffable
+        });
+    }
+
     // Find marker and replace, or append
     var marker = findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container);
     if (!marker) {
@@ -3189,7 +3316,185 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDi
     // Apply syntax highlighting to code-diff-highlight elements
     applyCodeDiffHighlighting(codeDiffId);
 
+    // Update multi-file summary panel if 2+ files in this message
+    updateMultiFileDiffPanel(messageId, messageElement);
+
     console.debug('✅ Code diff element added successfully');
+}
+
+// ========== Multi-File Diff Panel ==========
+
+/**
+ * Get change type badge for a file (M=modify, A=add, D=delete)
+ * For now we mark all as M (modify) since the Eclipse side doesn't
+ * distinguish create/delete at the chatview level.
+ */
+function getFileChangeType(resourcePath) {
+    // Default to M (modify) - could be enhanced if operation info is available
+    return 'M';
+}
+
+/**
+ * Count approximate line changes from code content
+ */
+function countCodeLines(newContent) {
+    if (!newContent) return 0;
+    return newContent.split('\n').length;
+}
+
+/**
+ * Build or update the multi-file diff summary panel above individual diffs.
+ * Only appears when 2+ code diffs exist in the same message.
+ */
+function updateMultiFileDiffPanel(messageId, messageElement) {
+    var diffs = _codeDiffsByMessage[messageId];
+    if (!diffs || diffs.length < 2) {
+        // Remove panel if it exists (e.g. after undo back to 1 file)
+        var existingPanel = messageElement.querySelector('.multi-file-diff-panel');
+        if (existingPanel) {
+            existingPanel.parentNode.removeChild(existingPanel);
+        }
+        return;
+    }
+
+    var panelId = 'multi-file-panel-' + messageId;
+    var panel = document.getElementById(panelId);
+
+    // Build file list HTML
+    var fileListHtml = '';
+    for (var i = 0; i < diffs.length; i++) {
+        var diff = diffs[i];
+        var changeType = getFileChangeType(diff.resourcePath);
+        var badgeClass = 'mfd-badge-modify';
+        if (changeType === 'A') badgeClass = 'mfd-badge-add';
+        else if (changeType === 'D') badgeClass = 'mfd-badge-delete';
+
+        var codeDiffData = mapGet(messageStore.codeDiff, diff.codeDiffId);
+        var lineCount = codeDiffData ? countCodeLines(codeDiffData.newContent) : 0;
+        var isDiffable = (diff.isDiffable !== false && diff.isDiffable !== 'false');
+
+        fileListHtml += '<div class="mfd-file-item" data-codediff-id="' + diff.codeDiffId + '">' +
+            '<label class="mfd-file-checkbox-label">' +
+                '<input type="checkbox" class="mfd-file-checkbox" data-codediff-id="' + diff.codeDiffId + '" checked />' +
+            '</label>' +
+            '<span class="mfd-badge ' + badgeClass + '">' + changeType + '</span>' +
+            '<span class="mfd-file-name" onclick="scrollToCodeDiff(\'' + diff.codeDiffId + '\')" title="' + escapeHtml(diff.resourcePath) + '">' +
+                escapeHtml(diff.fileName) +
+            '</span>' +
+            '<span class="mfd-line-count">+' + lineCount + '</span>' +
+            (isDiffable ? '<div class="mfd-file-actions">' +
+                '<button class="mfd-action-btn" onclick="openInlineCodeDiff(\'' + diff.codeDiffId + '\')" title="Diff-Pop">Diff</button>' +
+                '<button class="mfd-action-btn" onclick="openInlineCodeDiffExt(\'' + diff.codeDiffId + '\')" title="Diff-Edit">Edit</button>' +
+            '</div>' : '') +
+        '</div>';
+    }
+
+    var panelHtml = '<div class="mfd-header">' +
+            '<span class="mfd-icon">' + SVG.code + '</span>' +
+            '<span class="mfd-title">' + diffs.length + ' Files Changed</span>' +
+            '<div class="mfd-header-actions">' +
+                '<button class="mfd-apply-btn mfd-apply-selected" onclick="multiFileDiffApplySelected(\'' + messageId + '\')">Apply Selected</button>' +
+                '<button class="mfd-apply-btn mfd-apply-all" onclick="multiFileDiffApplyAll(\'' + messageId + '\')">Apply All</button>' +
+            '</div>' +
+        '</div>' +
+        '<div class="mfd-file-list">' + fileListHtml + '</div>';
+
+    if (panel) {
+        // Update existing panel
+        panel.innerHTML = panelHtml;
+    } else {
+        // Create new panel and insert before the first code-diff-container
+        panel = document.createElement('div');
+        panel.className = 'multi-file-diff-panel';
+        panel.id = panelId;
+        panel.innerHTML = panelHtml;
+
+        // Insert before the first code-diff-container in this message
+        var firstDiffContainer = messageElement.querySelector('.code-diff-container');
+        if (firstDiffContainer) {
+            firstDiffContainer.parentNode.insertBefore(panel, firstDiffContainer);
+        } else {
+            messageElement.appendChild(panel);
+        }
+    }
+}
+
+/**
+ * Scroll to and highlight a specific code diff
+ */
+function scrollToCodeDiff(codeDiffId) {
+    var diffEl = document.getElementById('inline-code-diff-' + codeDiffId);
+    if (!diffEl) return;
+
+    // Expand if collapsed
+    var content = document.getElementById('code-diff-content-' + codeDiffId);
+    var icon = document.getElementById('code-diff-icon-' + codeDiffId);
+    if (content && content.classList.contains('collapsed')) {
+        content.classList.remove('collapsed');
+        if (icon) icon.textContent = '▼';
+    }
+
+    // Scroll into view
+    diffEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    // Flash highlight
+    diffEl.classList.add('mfd-highlight-flash');
+    setTimeout(function() {
+        diffEl.classList.remove('mfd-highlight-flash');
+    }, 1500);
+}
+
+/**
+ * Apply selected (checked) files via Diff-Edit
+ */
+function multiFileDiffApplySelected(messageId) {
+    var diffs = _codeDiffsByMessage[messageId];
+    if (!diffs) return;
+
+    var panelId = 'multi-file-panel-' + messageId;
+    var panel = document.getElementById(panelId);
+    if (!panel) return;
+
+    var checkboxes = panel.querySelectorAll('.mfd-file-checkbox');
+    var appliedCount = 0;
+
+    for (var i = 0; i < checkboxes.length; i++) {
+        if (checkboxes[i].checked) {
+            var cid = checkboxes[i].getAttribute('data-codediff-id');
+            var data = mapGet(messageStore.codeDiff, cid);
+            if (data && typeof davisDiffCode === 'function') {
+                try {
+                    davisDiffCode("editor", data.newContent, data.resourcePath);
+                    appliedCount++;
+                } catch (e) {
+                    console.error('Error applying diff for:', cid, e);
+                }
+            }
+        }
+    }
+
+    console.info('Multi-file diff: applied ' + appliedCount + ' files');
+}
+
+/**
+ * Apply all files via Diff-Edit
+ */
+function multiFileDiffApplyAll(messageId) {
+    var diffs = _codeDiffsByMessage[messageId];
+    if (!diffs) return;
+
+    for (var i = 0; i < diffs.length; i++) {
+        var data = mapGet(messageStore.codeDiff, diffs[i].codeDiffId);
+        if (data && typeof davisDiffCode === 'function') {
+            try {
+                davisDiffCode("editor", data.newContent, data.resourcePath);
+            } catch (e) {
+                console.error('Error applying diff for:', diffs[i].codeDiffId, e);
+            }
+        }
+    }
+
+    console.info('Multi-file diff: applied all ' + diffs.length + ' files');
 }
 
 // Apply syntax highlighting to code diff content
@@ -4165,42 +4470,31 @@ function loadChatHistory() {
 
 function loadChatHistoryReturn(historyListJson) {
     try {
-        console.debug('★★★ Chat history JSON:', historyListJson);
-        console.debug('★★★ Type of historyListJson:', typeof historyListJson);
-
         var sessions = [];
         if (historyListJson && historyListJson !== 'undefined' && historyListJson !== '[]') {
             sessions = JSON.parse(historyListJson) || [];
-            console.debug('★★★ Parsed sessions:', sessions);
-            console.debug('★★★ Sessions length:', sessions.length);
-        } else {
-            console.debug('★★★ No history data or empty array');
         }
 
         renderChatHistoryList(sessions);
     } catch (error) {
-        console.error('★★★ Failed to load chat history:', error);
+        console.error('Failed to load chat history:', error);
         renderChatHistoryList([]);
     }
 }
 
 function renderChatHistoryList(sessions) {
     var listContainer = document.getElementById('historyList');
-    console.info('★★★ renderChatHistoryList called with sessions:', sessions);
-    console.info('★★★ listContainer:', listContainer);
 
     if (!listContainer) {
-        console.error('★★★ historyList element not found!');
+        console.error('historyList element not found');
         return;
     }
 
     if (sessions.length === 0) {
-        console.info('★★★ No sessions, showing empty state');
         listContainer.innerHTML = '<div class="empty-state">저장된 채팅 세션이 없습니다.</div>';
         return;
     }
 
-    console.info('★★★ Rendering', sessions.length, 'sessions');
     var html = sessions.map(function(session) {
         // Support both field naming conventions: chat_id/id, updated_at/created_at
         var sessionId = session.chat_id || session.id;
@@ -4209,7 +4503,6 @@ function renderChatHistoryList(sessions) {
         var date = new Date(timestamp);
         var dateStr = formatDate(date);
         var fullDateTime = formatFullDateTime(date);
-        console.info('★★★ Rendering session:', sessionId, sessionTitle, dateStr);
 
         return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
             '<div class="history-icon">' + SVG.chat + '</div>' +
@@ -4221,9 +4514,7 @@ function renderChatHistoryList(sessions) {
         '</div>';
     }).join('');
 
-    console.info('★★★ Generated HTML length:', html.length);
     listContainer.innerHTML = html;
-    console.info('★★★ Render complete');
 }
 
 function formatDate(date) {
@@ -4809,7 +5100,7 @@ function renderUpdateSection(data) {
     html += '<div class="update-section-version" style="font-size: 12px; color: #e2e8f0; margin-bottom: 8px;">';
     html += '<strong>' + escapeHtml(latest.version || 'Unknown') + '</strong>';
     if (latest.release_date) {
-        html += ' <span style="color: #718096;">(' + formatDate(latest.release_date) + ')</span>';
+        html += ' <span style="color: #718096;">(' + formatDateStr(latest.release_date) + ')</span>';
     }
     html += '</div>';
 
@@ -5099,15 +5390,7 @@ function handleUpdateNotification(data) {
     }
 }
 
-// Helper functions
-function escapeHtml(text) {
-    if (!text) return '';
-    var div = document.createElement('div');
-    div.appendChild(document.createTextNode(text));
-    return div.innerHTML;
-}
-
-function formatDate(dateStr) {
+function formatDateStr(dateStr) {
     if (!dateStr) return '';
     try {
         var date = new Date(dateStr);
@@ -5630,15 +5913,6 @@ function formatEta(seconds) {
         var mins = Math.floor((seconds % 3600) / 60);
         return hours + '시간 ' + mins + '분';
     }
-}
-
-/**
- * Escape HTML characters
- */
-function escapeHtml(text) {
-    var div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
 }
 
 // =============================================================================

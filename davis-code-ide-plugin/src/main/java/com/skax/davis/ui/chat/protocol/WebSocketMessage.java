@@ -121,7 +121,7 @@ public class WebSocketMessage {
     
     
     // Static factory methods for common message types
-    public static WebSocketMessage createCHatHistoryAdd(String kind, String action) {
+    public static WebSocketMessage createChatHistoryAdd(String kind, String action) {
         return builder()
             .kind(kind)
             .action(action)
@@ -131,7 +131,7 @@ public class WebSocketMessage {
     
     
     // Static factory methods for common message types
-    public static WebSocketMessage createCHatHistoryAdd(String kind, String action, String chatId) {
+    public static WebSocketMessage createChatHistoryAdd(String kind, String action, String chatId) {
         return builder()
             .kind(kind)
             .action(action)
@@ -204,6 +204,18 @@ public class WebSocketMessage {
                 contextFilesData.add(fileData);
             }
             builder.addData("contextFiles", contextFilesData);
+        }
+
+        // autoContext 추가 (optional) - 자동 수집된 최근 수정 파일
+        if (editorInfo.autoContext != null && !editorInfo.autoContext.isEmpty()) {
+            List<Map<String, Object>> autoContextData = new ArrayList<>();
+            for (EditorInfoExtractor.ContextFile contextFile : editorInfo.autoContext) {
+                Map<String, Object> fileData = new HashMap<>();
+                fileData.put("filePath", contextFile.filePath);
+                fileData.put("type", contextFile.type);
+                autoContextData.add(fileData);
+            }
+            builder.addData("autoContext", autoContextData);
         }
 
         return builder.build();

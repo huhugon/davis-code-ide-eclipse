@@ -24,8 +24,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 	private static DavisCodeUI DAVISCODE_UI_PLUGIN;
 
-	//private ChatServiceManager chatServiceManager;
-
 	// New registry for managing multiple WebSocket managers (one per tab)
 	private ChatWebSocketManagerRegistry websocketManagerRegistry;
 
@@ -64,6 +62,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		// ChatView HTML 템플릿 캐시 초기화 (운영 모드에서만 실행됨)
 		ChatViewHtmlLoader.initializeCache();
 
+		// 최근 수정 파일 트래커 시작
+		com.skax.davis.util.RecentFileTracker.getInstance().start();
+
 		// Runtime 자동 시작 (백그라운드)
 		startRuntimeInBackground();
 	}
@@ -71,6 +72,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	@Override
 	public void stop(BundleContext context) throws Exception {
 		logger.debug("Shutting down DavisCode UI plugin...");
+
+		// 최근 수정 파일 트래커 중지
+		com.skax.davis.util.RecentFileTracker.getInstance().stop();
 
 		// Runtime 종료 (서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨)
 		try {

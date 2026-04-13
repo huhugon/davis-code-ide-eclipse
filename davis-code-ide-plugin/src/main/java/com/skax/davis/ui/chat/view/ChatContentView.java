@@ -2193,22 +2193,33 @@ public class ChatContentView implements
 					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
 
-				// Update token usage if data available
+				// Extract token usage data from STREAM_END response
+				Object promptTokens = null;
+				Object completionTokens = null;
+				Object totalTokens = null;
+				Object cost = null;
+				Object tokenModel = null;
+				Object tokenDuration = null;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
-					Object promptTokens = data.get("prompt_tokens");
-					Object completionTokens = data.get("completion_tokens");
-					Object totalTokens = data.get("total_tokens");
-					Object cost = data.get("cost");
-					if (totalTokens != null) {
-						SwtUtils.invokeOnDisplayThread(() -> {
-							this.browser.execute("updateTokenUsage(" +
-								(promptTokens != null ? promptTokens : 0) + "," +
-								(completionTokens != null ? completionTokens : 0) + "," +
-								totalTokens + "," +
-								(cost != null ? cost : 0) + ");");
-						}, this.browser);
-					}
+					promptTokens = data.get("prompt_tokens");
+					completionTokens = data.get("completion_tokens");
+					totalTokens = data.get("total_tokens");
+					cost = data.get("cost");
+					tokenModel = data.get("model");
+					tokenDuration = data.get("duration");
+				}
+
+				// Update session-level token usage (toolbar)
+				if (totalTokens != null) {
+					final Object pt = promptTokens, ct = completionTokens, tt = totalTokens, co = cost;
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("updateTokenUsage(" +
+							(pt != null ? pt : 0) + "," +
+							(ct != null ? ct : 0) + "," +
+							tt + "," +
+							(co != null ? co : 0) + ");");
+					}, this.browser);
 				}
 
 				// Cancel timer, clear streamId and hide cancel button
@@ -2226,29 +2237,64 @@ public class ChatContentView implements
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
 				// Final render to ensure code blocks are properly formatted
-				if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String finalMessage = this.stateManager.getCurrentAiMessage().toString();
+				// Per-message token usage is appended AFTER final render to avoid being overwritten
+				{
+					final Object fPromptTokens = promptTokens;
+					final Object fCompletionTokens = completionTokens;
+					final Object fTotalTokens = totalTokens;
+					final Object fCost = cost;
+					final Object fModel = tokenModel;
+					final Object fDuration = tokenDuration;
 
-						if (USE_INCREMENTAL_RENDERING) {
-							// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
-							String newText = finalMessage.substring(lastConfirmedPosition);
-							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-							this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-							this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
-							this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
-							this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
-						} else {
-							// Legacy 모드: 전체 최종 렌더링
-							String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
-							this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-							this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
-						}
-					}, this.browser);
-				} else {
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("debouncedScroll();");
-					}, this.browser);
+					if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String finalMessage = this.stateManager.getCurrentAiMessage().toString();
+
+							if (USE_INCREMENTAL_RENDERING) {
+								// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
+								String newText = finalMessage.substring(lastConfirmedPosition);
+								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
+								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+								this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
+								this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
+								this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
+							} else {
+								// Legacy 모드: 전체 최종 렌더링
+								String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
+								this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+								this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
+							}
+
+							// Per-message token usage (after final render so DOM is stable)
+							if (fTotalTokens != null) {
+								String msgId = this.stateManager.getCurrentReqId() + "_ai";
+								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
+								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
+									(fPromptTokens != null ? fPromptTokens : 0) + "," +
+									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
+									fTotalTokens + "," +
+									(fCost != null ? fCost : 0) + "," +
+									modelStr + "," +
+									(fDuration != null ? fDuration : 0) + ");");
+							}
+						}, this.browser);
+					} else {
+						SwtUtils.invokeOnDisplayThread(() -> {
+							// Per-message token usage (even when no AI message content, e.g. tool-only responses)
+							if (fTotalTokens != null && this.stateManager.getCurrentReqId() != null) {
+								String msgId = this.stateManager.getCurrentReqId() + "_ai";
+								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
+								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
+									(fPromptTokens != null ? fPromptTokens : 0) + "," +
+									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
+									fTotalTokens + "," +
+									(fCost != null ? fCost : 0) + "," +
+									modelStr + "," +
+									(fDuration != null ? fDuration : 0) + ");");
+							}
+							this.browser.execute("debouncedScroll();");
+						}, this.browser);
+					}
 				}
 				
 				// Reset update time tracking
