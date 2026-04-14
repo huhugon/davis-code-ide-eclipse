@@ -2332,6 +2332,11 @@ public class ChatContentView implements
 					}
 				}
 
+				// DCI-667: 스트리밍 종료 → Diff 결정 UI 활성화
+				if (diffController != null) {
+					diffController.enableDecisionButtons();
+				}
+
 				// autoApply: 스트리밍 완료 후 pending diff 일괄 적용 (UI 스레드 필수)
 				if (diffController != null) {
 					Display.getDefault().asyncExec(new Runnable() {

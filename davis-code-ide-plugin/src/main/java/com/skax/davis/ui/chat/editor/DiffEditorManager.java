@@ -72,6 +72,9 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
     private int currentFileIndex = 0;
     private int currentHunkIndex = 0;
 
+    /** DCI-667: 스트리밍 중 인라인 버튼 클릭을 무시하기 위한 플래그 */
+    private volatile boolean decisionEnabled = true;
+
     // ──────────────────────────────────────────────
     //  콜백
     // ──────────────────────────────────────────────
@@ -1528,12 +1531,14 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
 
     @Override
     public void onAccept(String fileId, String hunkId) {
+        if (!decisionEnabled) return;  // DCI-667: 스트리밍 중 무시
         // PaintListener의 MouseListener에서 호출됨 (이미 UI 스레드)
         handleHunkAccept(fileId, hunkId);
     }
 
     @Override
     public void onReject(String fileId, String hunkId) {
+        if (!decisionEnabled) return;  // DCI-667: 스트리밍 중 무시
         handleHunkReject(fileId, hunkId);
     }
 
@@ -1555,6 +1560,7 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
 
     @Override
     public void onAcceptFile() {
+        if (!decisionEnabled) return;  // DCI-667: 스트리밍 중 무시
         syncCurrentFileIndex();
         FileDiffInfo currentFile = getCurrentFile();
         if (currentFile != null && managerCallback != null) {
@@ -1564,6 +1570,7 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
 
     @Override
     public void onRejectFile() {
+        if (!decisionEnabled) return;  // DCI-667: 스트리밍 중 무시
         syncCurrentFileIndex();
         FileDiffInfo currentFile = getCurrentFile();
         if (currentFile != null && managerCallback != null) {
@@ -1761,5 +1768,14 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
      */
     public List<String> getAttachedFileIds() {
         return new ArrayList<>(editorStates.keySet());
+    }
+
+    /** DCI-667: 스트리밍 중 false, STREAM_END 후 true */
+    public void setDecisionEnabled(boolean enabled) {
+        this.decisionEnabled = enabled;
+    }
+
+    public boolean isDecisionEnabled() {
+        return decisionEnabled;
     }
 }

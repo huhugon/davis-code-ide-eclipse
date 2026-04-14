@@ -24,6 +24,9 @@ import org.eclipse.ui.texteditor.ITextEditor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.editor.DiffEditorManager;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
+import com.skax.davis.ui.chat.service.merge.DiffMergeEngine;
+import com.skax.davis.ui.chat.service.merge.MergeResult;
+import com.skax.davis.ui.chat.service.merge.MergeStatus;
 import com.skax.davis.ui.diff.model.ApplyFileContentNotification;
 import com.skax.davis.ui.diff.model.ChangeInfo;
 import com.skax.davis.ui.diff.model.ChangeSetInfo;
@@ -56,6 +59,10 @@ public class DiffController implements DiffEngineListener {
     private String activeWorkspacePath;
     private DiffEditorManager editorManager;
     private ChangeSetInfo mergedChangeSet;  // 여러 ChangeSet 알림을 누적 병합
+
+    // DCI-667: 누적 병합 엔진 및 스트리밍 상태
+    private final DiffMergeEngine mergeEngine = new DiffMergeEngine();
+    private volatile boolean isStreaming = false;
 
     // ──────────────────────────────────────────────
     //  내부 클래스
@@ -728,6 +735,62 @@ public class DiffController implements DiffEngineListener {
     }
 
     // ──────────────────────────────────────────────
+    //  DCI-667: Diff 결정 UI 활성/비활성 제어
+    // ──────────────────────────────────────────────
+
+    /**
+     * 스트리밍 중 Diff 결정 UI(에디터 인라인 + 채팅 패널 버튼)를 비활성화한다.
+     * 파일 열기 링크는 활성 유지. 첫 CS 도착 시 호출.
+     */
+    void disableDecisionButtons() {
+        Display.getDefault().asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                if (browser != null && !browser.isDisposed()) {
+                    browser.execute("setDiffDecisionEnabled(false)");
+                }
+            }
+        });
+        if (editorManager != null) {
+            editorManager.setDecisionEnabled(false);
+        }
+    }
+
+    /**
+     * STREAM_END 수신 시 모든 결정 UI를 활성화한다.
+     * ChatContentView.STREAM_END 핸들러에서 호출.
+     */
+    public void enableDecisionButtons() {
+        isStreaming = false;
+        Display.getDefault().asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                if (browser != null && !browser.isDisposed()) {
+                    browser.execute("setDiffDecisionEnabled(true)");
+                }
+            }
+        });
+        if (editorManager != null) {
+            editorManager.setDecisionEnabled(true);
+        }
+    }
+
+    /**
+     * 파일별 "hunk 병합 실패" 배지 상태를 갱신한다.
+     * Task 17(else 분기 재구성)에서 FALLBACK 파일 감지 시 호출.
+     */
+    void setFileFallbackBadge(String fileId, boolean show) {
+        Display.getDefault().asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                if (browser != null && !browser.isDisposed()) {
+                    browser.execute("setFileFallbackBadge('" + fileId + "'," + (show ? "true" : "false") + ")");
+                }
+            }
+        });
+    }
+
+    // ──────────────────────────────────────────────
     //  Diff 세션 초기화 (에디터 시각화 전체 제거)
     // ──────────────────────────────────────────────
 
@@ -747,6 +810,10 @@ public class DiffController implements DiffEngineListener {
         activeChangeSetId = null;
         mergedChangeSet = null;
         client.clearCache();
+
+        // DCI-667: 누적 병합 엔진 상태 해제
+        mergeEngine.clear();
+        isStreaming = false;
 
         // 채팅 패널은 건드리지 않음 (이전 답변 기록으로 유지)
         // DOM 정리는 clearChat()이 담당
@@ -990,6 +1057,14 @@ public class DiffController implements DiffEngineListener {
 
         if (isFirstArrival) {
             // ── 첫 번째 ChangeSet 도착: 초기화 ──
+            // DCI-667: 누적 병합 엔진 초기화 + 스트리밍 상태 전환
+            isStreaming = true;
+            try {
+                mergeEngine.initialize(changeSet.getId(), changeSet);
+            } catch (Exception initEx) {
+                logger.warn("[DiffMerge] initialize failed, falling back to raw changeSet: {}", initEx.getMessage());
+            }
+
             mergedChangeSet = changeSet;
             activeChangeSetId = changeSet.getId();
 
@@ -1040,160 +1115,156 @@ public class DiffController implements DiffEngineListener {
                 openFileInEditor(f.getId());
             }
 
+            // DCI-667: 스트리밍 중 결정 UI 비활성화
+            disableDecisionButtons();
+
             // autoApply: STREAM_END에서 일괄 적용하므로 여기서는 스킵
         } else {
-            // ── 추가 ChangeSet 도착: 파일 병합 (같은 파일이면 hunk 추가) ──
-            for (FileDiffInfo newFile : changeSet.getFiles()) {
-                FileDiffInfo existingFile = null;
-                for (FileDiffInfo existing : mergedChangeSet.getFiles()) {
-                    if (existing.getPath() != null && existing.getPath().equals(newFile.getPath())) {
-                        existingFile = existing;
-                        break;
-                    }
-                }
-                if (existingFile != null) {
-                    // 같은 파일 → hunk 교체 (누적 아닌 덮어쓰기)
-                    int oldHunkCount = existingFile.getHunks().size();
+            // ── 추가 ChangeSet 도착: DiffMergeEngine으로 누적 병합 (DCI-667) ──
+            MergeResult mergeResult = null;
+            ChangeSetInfo regenerated = null;
+            try {
+                mergeResult = mergeEngine.applyIncremental(activeChangeSetId, changeSet);
+                regenerated = mergeEngine.regenerateMerged(activeChangeSetId);
+            } catch (Exception mergeEx) {
+                logger.warn("[DiffMerge] applyIncremental/regenerate 실패, 전체 legacy 교체 모드로 폴백: {}", mergeEx.getMessage());
+                mergeResult = null;
+                regenerated = null;
+            }
 
-                    // decided hunk 확인 → 문서 복원 필요 여부
-                    boolean hasDecided = false;
-                    for (HunkInfo h : existingFile.getHunks()) {
-                        if (!"pending".equals(h.getStatus())) {
-                            hasDecided = true;
-                            break;
+            if (mergeResult == null) {
+                // 엔진 전체 폴백 → 기존 교체 로직
+                legacyReplaceHunks(changeSet);
+            } else {
+                // [DCI-667 진단] FALLBACK 발생 시 사유 로그
+                for (Map.Entry<String, String> wEntry : mergeResult.getWarnings().entrySet()) {
+                    System.out.println("[DiffMerge] FALLBACK reason — file=" + wEntry.getKey()
+                        + ", reason=" + wEntry.getValue());
+                }
+
+                // 파일별 SUCCESS/FALLBACK 처리
+                for (FileDiffInfo newFile : changeSet.getFiles()) {
+                    String path = newFile.getPath();
+                    MergeStatus status = mergeResult.getStatus(path);
+                    FileDiffInfo existingFile = findFileByPathInMergedChangeSet(path);
+                    FileDiffInfo regenFile = findFileByPath(regenerated, path);
+
+                    if (status == MergeStatus.SUCCESS && regenFile != null) {
+                        // merged hunks로 교체 (decided status 보존)
+                        if (existingFile != null) {
+                            int oldCount = existingFile.getHunks().size();
+                            preserveDecidedStatus(existingFile, regenFile);
+                            existingFile.setModifiedCode(regenFile.getModifiedCode());
+                            if (regenFile.getOriginalCode() != null) {
+                                existingFile.setOriginalCode(regenFile.getOriginalCode());
+                            }
+                            mergedChangeSet.setTotalHunks(
+                                mergedChangeSet.getTotalHunks() - oldCount + regenFile.getHunks().size());
+                            setFileFallbackBadge(existingFile.getId(), false);
+                        } else {
+                            // 신규 파일
+                            mergedChangeSet.getFiles().add(regenFile);
+                            mergedChangeSet.setTotalHunks(
+                                mergedChangeSet.getTotalHunks() + regenFile.getHunks().size());
+                            setFileFallbackBadge(regenFile.getId(), false);
+                        }
+                    } else {
+                        // FALLBACK: workingBuffer는 snapshot 롤백되어 변하지 않았음 →
+                        // regenFile.hunks가 곧 "마지막 SUCCESS 누적 상태"를 반영함.
+                        // newFile.hunks(LLM이 보낸 raw incremental view)로 덮어쓰면
+                        // 잘 누적된 화면이 1개 hunk로 망가지므로, regenFile을 그대로 사용하고 배지만 표시.
+                        // ⚠ DCI-667: 사용자가 같은 작업을 LLM이 반복 전송하는 케이스에서 화면 유지 핵심
+                        if (regenFile != null && existingFile != null) {
+                            int oldCount = existingFile.getHunks().size();
+                            preserveDecidedStatus(existingFile, regenFile);
+                            existingFile.setModifiedCode(regenFile.getModifiedCode());
+                            if (regenFile.getOriginalCode() != null) {
+                                existingFile.setOriginalCode(regenFile.getOriginalCode());
+                            }
+                            mergedChangeSet.setTotalHunks(
+                                mergedChangeSet.getTotalHunks() - oldCount + regenFile.getHunks().size());
+                            setFileFallbackBadge(existingFile.getId(), true);
+                        } else if (regenFile != null) {
+                            // 신규 파일 (CS에서 처음 도착했는데 FALLBACK) — regenFile은 빈 origMap 진입 시 null이므로 드물게만 도달
+                            mergedChangeSet.getFiles().add(regenFile);
+                            mergedChangeSet.setTotalHunks(
+                                mergedChangeSet.getTotalHunks() + regenFile.getHunks().size());
+                            setFileFallbackBadge(regenFile.getId(), true);
+                        } else if (existingFile != null) {
+                            // regenFile이 null인 비정상 케이스: 기존 hunks 유지 (덮어쓰지 않음)
+                            setFileFallbackBadge(existingFile.getId(), true);
+                        } else {
+                            // 마지막 안전망: newFile 사용 (workingBuffer 미존재)
+                            String workBuf = mergeEngine.getWorkingBuffer(activeChangeSetId, path);
+                            if (workBuf != null) {
+                                newFile.setModifiedCode(workBuf);
+                            }
+                            mergedChangeSet.getFiles().add(newFile);
+                            mergedChangeSet.setTotalHunks(
+                                mergedChangeSet.getTotalHunks() + newFile.getHunks().size());
+                            setFileFallbackBadge(newFile.getId(), true);
                         }
                     }
+                }
 
-                    // decided hunk가 있으면 원본 문서로 복원 (UI 스레드 필수)
-                    boolean restored = false;
-                    if (hasDecided && existingFile.getOriginalCode() != null) {
-                        final IDocument doc = (editorManager != null)
-                            ? editorManager.getDocumentForFile(existingFile.getId())
-                            : null;
-                        if (doc != null) {
-                            final String origCode = existingFile.getOriginalCode();
-                            suppressDocumentListener = true;
-                            try {
-                                Display.getDefault().syncExec(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        doc.set(origCode);
-                                    }
-                                });
-                                restored = true;
-                            } finally {
-                                suppressDocumentListener = false;
+                // [DiffMerge] 병합 후 현황 로그
+                System.out.println("[DiffMerge] ========== 누적 병합 후 mergedChangeSet 전체 현황 ==========");
+                for (FileDiffInfo mf : mergedChangeSet.getFiles()) {
+                    MergeStatus st = mergeResult.getStatus(mf.getPath());
+                    System.out.println("[DiffMerge] MERGED FILE: " + mf.getPath()
+                        + " (totalHunks=" + mf.getHunks().size() + ", status=" + st + ")");
+                }
+
+                client.updateChangeSet(mergedChangeSet);
+                if (editorManager != null) {
+                    editorManager.updateChangeSet(mergedChangeSet);
+                }
+                showDiffPanel(mergedChangeSet);
+
+                // 에디터 재부착 + 문서를 workingBuffer 기준으로 갱신
+                final List<String> reattachFileIds = new ArrayList<>();
+                final List<String> newFileIds = new ArrayList<>();
+                for (FileDiffInfo newFile : changeSet.getFiles()) {
+                    FileDiffInfo mergedFile = findFileByPathInMergedChangeSet(newFile.getPath());
+                    if (mergedFile == null) continue;
+                    if (editorManager != null && editorManager.isAttached(mergedFile.getId())) {
+                        reattachFileIds.add(mergedFile.getId());
+                    } else {
+                        newFileIds.add(mergedFile.getId());
+                    }
+                }
+
+                // 기존 파일 detach (UI 스레드)
+                if (!reattachFileIds.isEmpty()) {
+                    Display.getDefault().syncExec(new Runnable() {
+                        @Override
+                        public void run() {
+                            for (String fId : reattachFileIds) {
+                                if (editorManager != null) {
+                                    editorManager.detachByFileId(fId);
+                                    logger.debug("[DiffCtrl] Detached editor for re-attach: {}", fId);
+                                }
                             }
                         }
-                    }
+                    });
+                }
 
-                    // hunk 교체
-                    mergedChangeSet.setTotalHunks(
-                        mergedChangeSet.getTotalHunks() - oldHunkCount + newFile.getHunks().size());
-                    existingFile.setHunks(newFile.getHunks());
+                // 문서 내용을 workingBuffer로 갱신 (SUCCESS는 regen modifiedCode와 동일,
+                // FALLBACK은 마지막 성공 상태 = newFile.hunks의 baseline)
+                updateEditorDocumentsFromMergeEngine(reattachFileIds);
 
-                    // modifiedCode / originalCode 갱신
-                    if (newFile.getModifiedCode() != null) {
-                        existingFile.setModifiedCode(newFile.getModifiedCode());
-                    }
-                    if (newFile.getOriginalCode() != null) {
-                        existingFile.setOriginalCode(newFile.getOriginalCode());
-                    }
-
-                    // [임시..이관국] hunk 교체 로그
-                    System.out.println("[임시..이관국] hunk 교체: " + existingFile.getPath()
-                        + " 기존=" + oldHunkCount + " → 새=" + newFile.getHunks().size()
-                        + " decided=" + hasDecided + " 문서복원=" + restored);
-
-                    logger.debug("[DiffCtrl] Replaced hunks for file: {}, old={}, new={}, decided={}, restored={}",
-                        existingFile.getPath(), oldHunkCount, newFile.getHunks().size(), hasDecided, restored);
-                } else {
-                    // 새 파일 추가
-                    mergedChangeSet.getFiles().add(newFile);
-                    mergedChangeSet.setTotalHunks(
-                        mergedChangeSet.getTotalHunks() + (newFile.getHunks() != null ? newFile.getHunks().size() : 0));
+                // 재부착 + 새 파일 열기
+                for (String fId : reattachFileIds) {
+                    openFileInEditor(fId);
+                    logger.debug("[DiffCtrl] Re-attached editor for merged file: {}", fId);
+                }
+                for (String fId : newFileIds) {
+                    openFileInEditor(fId);
+                    logger.debug("[DiffCtrl] Opened new file in editor: {}", fId);
                 }
             }
 
-            // [임시..이관국] 병합 후 전체 hunk 현황
-            System.out.println("[임시..이관국] ========== 병합 후 mergedChangeSet 전체 현황 ==========");
-            for (FileDiffInfo mf : mergedChangeSet.getFiles()) {
-                System.out.println("[임시..이관국] MERGED FILE: " + mf.getPath() + " (totalHunks=" + mf.getHunks().size() + ")");
-                for (int hi = 0; hi < mf.getHunks().size(); hi++) {
-                    HunkInfo mh = mf.getHunks().get(hi);
-                    int delCount = 0, insCount = 0;
-                    for (ChangeInfo mc : mh.getChanges()) {
-                        if ("delete".equals(mc.getType())) delCount++;
-                        else if ("insert".equals(mc.getType())) insCount++;
-                    }
-                    System.out.println("[임시..이관국]   HUNK[" + hi + "] id=" + mh.getId()
-                        + " status=" + mh.getStatus()
-                        + " del=" + delCount + " ins=" + insCount
-                        + " changes=" + mh.getChanges().size());
-                }
-            }
-
-            // 병합된 ChangeSet을 DiffEngineClient 캐시에도 갱신
-            client.updateChangeSet(mergedChangeSet);
-
-            // 에디터 매니저에 새 파일 정보 갱신
-            if (editorManager != null) {
-                editorManager.updateChangeSet(mergedChangeSet);
-            }
-
-            // Diff 패널 다시 렌더링 (병합된 전체)
-            showDiffPanel(mergedChangeSet);
-
-            // 파일별 처리: 기존 파일은 detach→재부착, 새 파일은 신규 열기
-            final List<String> reattachFileIds = new ArrayList<>();
-            final List<String> newFileIds = new ArrayList<>();
-
-            for (FileDiffInfo newFile : changeSet.getFiles()) {
-                FileDiffInfo mergedFile = findFileByPathInMergedChangeSet(newFile.getPath());
-                if (mergedFile == null) continue;
-                if (editorManager != null && editorManager.isAttached(mergedFile.getId())) {
-                    reattachFileIds.add(mergedFile.getId());
-                } else {
-                    newFileIds.add(mergedFile.getId());
-                }
-            }
-
-            // 기존 파일 detach (UI 스레드)
-            if (!reattachFileIds.isEmpty()) {
-                Display.getDefault().syncExec(new Runnable() {
-                    @Override
-                    public void run() {
-                        for (String fId : reattachFileIds) {
-                            if (editorManager != null) {
-                                editorManager.detachByFileId(fId);
-                                logger.debug("[DiffCtrl] Detached editor for re-attach: {}", fId);
-                            }
-                        }
-                    }
-                });
-            }
-
-            // 기존 파일 재부착 + 새 파일 열기
-            for (String fId : reattachFileIds) {
-                openFileInEditor(fId);
-                logger.debug("[DiffCtrl] Re-attached editor for merged file: {}", fId);
-            }
-            for (String fId : newFileIds) {
-                openFileInEditor(fId);
-                logger.debug("[DiffCtrl] Opened new file in editor: {}", fId);
-            }
-
-            // autoApply: 추가 ChangeSet에서는 handleApplyAll 스킵
-            // 매 ChangeSet마다 즉시 Accept하면 중간 결과가 깜빡이며 마지막 incremental hunk만 남음
-            // LLM이 누적 diff(create_file)를 보내면 그때 isFirst 분기에서 자동 적용됨
-            if (1 == 0 && autoApply) {
-                Display.getDefault().asyncExec(new Runnable() {
-                    @Override
-                    public void run() {
-                        handleApplyAll(mergedChangeSet.getId());
-                    }
-                });
-            }
+            // 스트리밍 중 결정 버튼 계속 비활성 — STREAM_END에서만 enable
         }
     }
 
@@ -1339,6 +1410,90 @@ public class DiffController implements DiffEngineListener {
             if (path != null && path.equals(f.getPath())) return f;
         }
         return null;
+    }
+
+    // ──────────────────────────────────────────────
+    //  DCI-667: Task 17 helpers
+    // ──────────────────────────────────────────────
+
+    /**
+     * DiffMergeEngine이 전체 폴백되는 드문 경우에 사용되는 기존 "hunk 교체" 로직.
+     * isFirstArrival != true 일 때만 호출된다.
+     */
+    private void legacyReplaceHunks(ChangeSetInfo changeSet) {
+        for (FileDiffInfo newFile : changeSet.getFiles()) {
+            FileDiffInfo existingFile = findFileByPathInMergedChangeSet(newFile.getPath());
+            if (existingFile != null) {
+                int oldCount = existingFile.getHunks().size();
+                existingFile.setHunks(newFile.getHunks());
+                if (newFile.getModifiedCode() != null) {
+                    existingFile.setModifiedCode(newFile.getModifiedCode());
+                }
+                if (newFile.getOriginalCode() != null) {
+                    existingFile.setOriginalCode(newFile.getOriginalCode());
+                }
+                mergedChangeSet.setTotalHunks(
+                    mergedChangeSet.getTotalHunks() - oldCount + newFile.getHunks().size());
+                setFileFallbackBadge(existingFile.getId(), true);
+            } else {
+                mergedChangeSet.getFiles().add(newFile);
+                mergedChangeSet.setTotalHunks(
+                    mergedChangeSet.getTotalHunks() + newFile.getHunks().size());
+                setFileFallbackBadge(newFile.getId(), true);
+            }
+        }
+        client.updateChangeSet(mergedChangeSet);
+        if (editorManager != null) {
+            editorManager.updateChangeSet(mergedChangeSet);
+        }
+        showDiffPanel(mergedChangeSet);
+    }
+
+    /**
+     * 임의의 ChangeSetInfo에서 path로 FileDiffInfo를 찾는다. (regenerated ChangeSet 조회용)
+     */
+    private static FileDiffInfo findFileByPath(ChangeSetInfo cs, String path) {
+        if (cs == null || path == null) return null;
+        for (FileDiffInfo f : cs.getFiles()) {
+            if (path.equals(f.getPath())) return f;
+        }
+        return null;
+    }
+
+    /**
+     * 에디터 문서를 DiffMergeEngine의 workingBuffer 내용으로 갱신한다.
+     * SUCCESS 파일: workingBuffer == regenerated modifiedCode (누적 후 상태)
+     * FALLBACK 파일: workingBuffer == 마지막 성공 상태 (newFile.hunks의 baseline)
+     *
+     * detach는 호출자가 수행했다고 가정한다.
+     */
+    private void updateEditorDocumentsFromMergeEngine(List<String> fileIds) {
+        if (editorManager == null || fileIds == null || fileIds.isEmpty()) return;
+        for (String fId : fileIds) {
+            FileDiffInfo f = null;
+            for (FileDiffInfo mf : mergedChangeSet.getFiles()) {
+                if (fId.equals(mf.getId())) { f = mf; break; }
+            }
+            if (f == null) continue;
+
+            final String bufferText = mergeEngine.getWorkingBuffer(activeChangeSetId, f.getPath());
+            if (bufferText == null) continue;
+
+            final IDocument doc = editorManager.getDocumentForFile(fId);
+            if (doc == null) continue;
+
+            suppressDocumentListener = true;
+            try {
+                Display.getDefault().syncExec(new Runnable() {
+                    @Override
+                    public void run() {
+                        doc.set(bufferText);
+                    }
+                });
+            } finally {
+                suppressDocumentListener = false;
+            }
+        }
     }
 
     @Override
@@ -1553,5 +1708,51 @@ public class DiffController implements DiffEngineListener {
         client.dispose();
         activeChangeSetId = null;
         mergedChangeSet = null;
+
+        // DCI-667: 누적 병합 엔진 상태 해제
+        mergeEngine.clear();
+        isStreaming = false;
+    }
+
+    // ──────────────────────────────────────────────
+    //  DCI-667: decided hunk status 보존
+    // ──────────────────────────────────────────────
+
+    /**
+     * setHunks() 전에 기존 decided(accepted/rejected) status를 백업하고,
+     * 새 hunks에 content hash 기준으로 복원한다.
+     * 내용이 달라진 hunk는 매칭되지 않아 pending으로 유지된다.
+     */
+    private void preserveDecidedStatus(FileDiffInfo existingFile, FileDiffInfo regenFile) {
+        Map<String, String> decidedStatus = new HashMap<>();
+        for (HunkInfo old : existingFile.getHunks()) {
+            if (!"pending".equals(old.getStatus())) {
+                decidedStatus.put(hunkContentHash(old), old.getStatus());
+            }
+        }
+
+        existingFile.setHunks(regenFile.getHunks());
+
+        if (!decidedStatus.isEmpty()) {
+            for (HunkInfo newH : existingFile.getHunks()) {
+                String key = hunkContentHash(newH);
+                String prevStatus = decidedStatus.get(key);
+                if (prevStatus != null) {
+                    newH.setStatus(prevStatus);
+                }
+            }
+        }
+    }
+
+    private String hunkContentHash(HunkInfo hunk) {
+        StringBuilder sb = new StringBuilder();
+        if (hunk.getHeader() != null) {
+            sb.append(hunk.getHeader().getOldStart()).append(",");
+            sb.append(hunk.getHeader().getNewStart()).append(";");
+        }
+        for (ChangeInfo c : hunk.getChanges()) {
+            sb.append(c.getType()).append(":").append(c.getContent()).append("|");
+        }
+        return sb.toString();
     }
 }

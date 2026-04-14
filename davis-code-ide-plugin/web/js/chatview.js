@@ -5616,3 +5616,62 @@ function disableDiffPanelFooter() {
         footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
     }
 }
+
+// ==========================================================================
+// DCI-667: Diff 결정 UI 활성/비활성 + 병합 실패 배지
+// ==========================================================================
+
+/**
+ * 스트리밍 중 Diff 결정 버튼 전체 활성 상태를 전환한다.
+ * 파일 열기 링크(.diff-file-clickable)는 CSS에서 활성 유지.
+ *
+ * Called from Java: browser.execute("setDiffDecisionEnabled(false)")
+ *                   browser.execute("setDiffDecisionEnabled(true)")
+ *
+ * @param {boolean} enabled true면 활성(기본), false면 스트리밍 중 비활성
+ */
+function setDiffDecisionEnabled(enabled) {
+    var panel = document.getElementById('diff-engine-panel');
+    if (!panel) return;
+    // IE11/ES5 호환: classList.toggle의 두 번째 인자는 지원 안 됨, add/remove로 분리
+    if (enabled) {
+        // diff-streaming 클래스 제거
+        var cls = panel.className.replace(/\s*diff-streaming\s*/g, ' ').replace(/\s+$/, '');
+        panel.className = cls;
+    } else {
+        if (panel.className.indexOf('diff-streaming') === -1) {
+            panel.className = panel.className + ' diff-streaming';
+        }
+    }
+}
+
+/**
+ * 파일별 "hunk 병합 실패, 최신 변경만 표시" 배지를 표시/숨김한다.
+ *
+ * Called from Java: browser.execute("setFileFallbackBadge('fileId', true)")
+ *                   browser.execute("setFileFallbackBadge('fileId', false)")
+ *
+ * @param {string} fileId 파일 ID
+ * @param {boolean} show true면 표시, false면 숨김
+ */
+function setFileFallbackBadge(fileId, show) {
+    var fileSection = document.getElementById('diff-file-' + fileId);
+    if (!fileSection) return;
+    var header = fileSection.querySelector('.diff-file-header');
+    if (!header) return;
+
+    var existingBadge = header.querySelector('.merge-fallback-badge');
+    if (show) {
+        if (!existingBadge) {
+            var badge = document.createElement('span');
+            badge.className = 'merge-fallback-badge';
+            badge.title = '증분 병합 실패 — 최신 ChangeSet만 표시됩니다';
+            badge.appendChild(document.createTextNode('병합 실패'));
+            header.appendChild(badge);
+        }
+    } else {
+        if (existingBadge && existingBadge.parentNode) {
+            existingBadge.parentNode.removeChild(existingBadge);
+        }
+    }
+}

@@ -2483,6 +2483,44 @@ table tbody tr:hover {
     border-top: 1px solid #d0d7de;
 }
 
+/* ==========================================================================
+   DCI-667: 스트리밍 중 Diff 결정 UI 비활성화 (light)
+   ========================================================================== */
+
+.diff-engine-panel.diff-streaming .diff-btn-apply,
+.diff-engine-panel.diff-streaming .diff-btn-cancel,
+.diff-engine-panel.diff-streaming .diff-btn-file-accept,
+.diff-engine-panel.diff-streaming .diff-btn-file-reject {
+    pointer-events: none;
+    opacity: 0.35;
+    cursor: not-allowed;
+    filter: grayscale(50%);
+}
+
+/* 파일 열기 링크는 스트리밍 중에도 활성 유지 */
+.diff-engine-panel.diff-streaming .diff-file-clickable {
+    pointer-events: auto;
+    opacity: 1;
+    cursor: pointer;
+}
+
+/* ==========================================================================
+   DCI-667: 병합 실패 배지 (light)
+   ========================================================================== */
+
+.merge-fallback-badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: bold;
+    color: #ffffff;
+    background-color: #c62828;
+    border-radius: 3px;
+    vertical-align: middle;
+    line-height: 1.4;
+}
+
 /* Image attachment preview area (light theme) */
 #image-preview-area {
     background: #f6f8fa !important;
