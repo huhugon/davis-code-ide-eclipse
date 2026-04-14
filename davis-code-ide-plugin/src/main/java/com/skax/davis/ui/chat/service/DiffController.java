@@ -1018,6 +1018,7 @@ public class DiffController implements DiffEngineListener {
                     }
 
                     // decided hunk가 있으면 원본 문서로 복원 (UI 스레드 필수)
+                    // asyncExec 사용: syncExec은 UI 스레드가 바쁠 때 데드락 유발
                     boolean restored = false;
                     if (hasDecided && existingFile.getOriginalCode() != null) {
                         final IDocument doc = (editorManager != null)
@@ -1026,17 +1027,17 @@ public class DiffController implements DiffEngineListener {
                         if (doc != null) {
                             final String origCode = existingFile.getOriginalCode();
                             suppressDocumentListener = true;
-                            try {
-                                Display.getDefault().syncExec(new Runnable() {
-                                    @Override
-                                    public void run() {
+                            Display.getDefault().asyncExec(new Runnable() {
+                                @Override
+                                public void run() {
+                                    try {
                                         doc.set(origCode);
+                                    } finally {
+                                        suppressDocumentListener = false;
                                     }
-                                });
-                                restored = true;
-                            } finally {
-                                suppressDocumentListener = false;
-                            }
+                                }
+                            });
+                            restored = true;
                         }
                     }
 
@@ -1089,8 +1090,9 @@ public class DiffController implements DiffEngineListener {
             }
 
             // 기존 파일 detach (UI 스레드)
+            // asyncExec 사용: syncExec은 UI 스레드가 바쁠 때 데드락 유발
             if (!reattachFileIds.isEmpty()) {
-                Display.getDefault().syncExec(new Runnable() {
+                Display.getDefault().asyncExec(new Runnable() {
                     @Override
                     public void run() {
                         for (String fId : reattachFileIds) {

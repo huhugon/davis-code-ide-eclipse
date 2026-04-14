@@ -276,11 +276,23 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         colorCategory = 'status-red';
     }
 
-    if (isInProgress) {
-        statusEl.innerHTML = '<span class="status-spinner"></span>';
+    // VS Code parity: render proper CSS dot with animations
+    var dotClass = 'status-dot';
+    if (status === 'RUNNING') {
+        dotClass += ' status-connected';
+        // Add pulse on transition to connected
+        if (statusEl.getAttribute('data-prev-status') && statusEl.getAttribute('data-prev-status') !== 'RUNNING') {
+            dotClass += ' status-connected-pulse';
+        }
+    } else if (isInProgress) {
+        dotClass += ' status-connecting-blink';
+    } else if (status === 'STOPPED') {
+        dotClass += ' status-stopped';
     } else {
-        statusEl.textContent = '●';
+        dotClass += ' status-error';
     }
+    statusEl.innerHTML = '<span class="' + dotClass + '"></span>';
+    statusEl.setAttribute('data-prev-status', status);
     statusEl.className = colorCategory;
     var tooltip = statusTooltips[status] || statusText;
     if (error) {
@@ -516,11 +528,12 @@ function appendMessage(messageId, role) {
         _currentStreamingMessageId = messageId;
     }
 
-    // Add action buttons for user messages
+    // Add action buttons for user messages (edit + regenerate)
     if (role === 'user') {
         var actions = document.createElement('div');
         actions.className = 'message-actions';
-        actions.innerHTML = '<button class="msg-action-btn edit-btn" onclick="editMessage(\'' + messageId + '\')" title="편집">&#9998;</button>';
+        actions.innerHTML = '<button class="msg-action-btn edit-btn" onclick="editMessage(\'' + messageId + '\')" title="편집">&#9998; 편집</button>'
+            + '<button class="msg-action-btn regenerate-btn" onclick="regenerateMessage(\'' + messageId + '\')" title="재전송">&#8635; 재전송</button>';
         messageDiv.appendChild(actions);
     }
 
@@ -528,16 +541,25 @@ function appendMessage(messageId, role) {
     smoothScrollToBottom();
 }
 
-function editMessage(messageId) {
-    var msgEl = document.getElementById('message-' + messageId);
-    if (!msgEl) return;
+/**
+ * Extract pure user text from a message element (strips action button text)
+ */
+function getMessageText(msgEl) {
+    // Clone element to avoid modifying the original
+    var clone = msgEl.cloneNode(true);
+    // Remove action buttons container before extracting text
+    var actionsEl = clone.querySelector('.message-actions');
+    if (actionsEl) {
+        actionsEl.parentNode.removeChild(actionsEl);
+    }
+    var text = clone.textContent || clone.innerText || '';
+    return text.trim();
+}
 
-    // Get the text content of the message (strip HTML)
-    var textContent = msgEl.textContent || msgEl.innerText || '';
-    // Remove the edit button text from the end
-    textContent = textContent.replace(/\u270E$/, '').trim();
-
-    // Remove this message and all subsequent messages
+/**
+ * Remove a message and all subsequent messages from the chat
+ */
+function removeMessageAndSubsequent(messageId) {
     var content = document.getElementById('content');
     var messages = content.querySelectorAll('.chat-bubble');
     var found = false;
@@ -554,6 +576,22 @@ function editMessage(messageId) {
         toRemove[j].remove();
     }
 
+    // Show welcome if no messages left
+    var remaining = content.querySelectorAll('.chat-bubble');
+    if (remaining.length === 0) {
+        showWelcomeMessage();
+    }
+}
+
+function editMessage(messageId) {
+    var msgEl = document.getElementById('message-' + messageId);
+    if (!msgEl) return;
+
+    var textContent = getMessageText(msgEl);
+
+    // Remove this message and all subsequent messages
+    removeMessageAndSubsequent(messageId);
+
     // Insert text into input area
     if (typeof davisInsertPrompt === 'function') {
         try {
@@ -562,11 +600,34 @@ function editMessage(messageId) {
             console.warn('davisInsertPrompt not available:', e);
         }
     }
+}
 
-    // Show welcome if no messages left
-    var remaining = content.querySelectorAll('.chat-bubble');
-    if (remaining.length === 0) {
-        showWelcomeMessage();
+/**
+ * Regenerate: re-send the same user message (removes it + subsequent, then sends)
+ */
+function regenerateMessage(messageId) {
+    var msgEl = document.getElementById('message-' + messageId);
+    if (!msgEl) return;
+
+    var textContent = getMessageText(msgEl);
+    if (!textContent) return;
+
+    // Remove this message and all subsequent messages
+    removeMessageAndSubsequent(messageId);
+
+    // Re-send the message
+    if (typeof davisHtmlSendMessage === 'function') {
+        var mode = (typeof getCurrentMode === 'function') ? getCurrentMode() : { id: 'chat' };
+        davisHtmlSendMessage(textContent, mode.id);
+    } else {
+        // Fallback: populate input so user can send manually
+        if (typeof davisInsertPrompt === 'function') {
+            try {
+                davisInsertPrompt(textContent);
+            } catch (e) {
+                console.warn('davisInsertPrompt not available:', e);
+            }
+        }
     }
 }
 
@@ -637,6 +698,24 @@ function updateMessageContentLegacy(messageId, htmlContent) {
             activityZone.parentNode.removeChild(activityZone);
         }
 
+        // Extract taz-area (tool display) to re-attach at bottom after content update
+        var tazArea = messageElement.querySelector('.taz-area');
+        if (tazArea) {
+            tazArea.parentNode.removeChild(tazArea);
+        }
+
+        // Extract Davising indicator to re-attach at very bottom
+        var davisingEl = messageElement.querySelector('.taz-thinking');
+        if (davisingEl) {
+            davisingEl.parentNode.removeChild(davisingEl);
+        }
+
+        // Extract diff engine panel to re-attach at bottom
+        var diffPanel = messageElement.querySelector('.diff-engine-panel');
+        if (diffPanel) {
+            diffPanel.parentNode.removeChild(diffPanel);
+        }
+
         // Extract tool containers with their marker positions (legacy)
         var toolContainers = {};
         var existingToolContainers = Array.prototype.slice.call(messageElement.querySelectorAll('.tool-container'));
@@ -692,6 +771,17 @@ function updateMessageContentLegacy(messageId, htmlContent) {
         // Re-attach activity zone if it existed
         if (activityZone) {
             messageElement.appendChild(activityZone);
+        }
+
+        // Re-attach bottom elements in order: taz-area → diff panel → Davising indicator
+        if (tazArea) {
+            messageElement.appendChild(tazArea);
+        }
+        if (diffPanel) {
+            messageElement.appendChild(diffPanel);
+        }
+        if (davisingEl) {
+            messageElement.appendChild(davisingEl);
         }
 
         console.debug('✅ [Legacy] Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
@@ -825,7 +915,13 @@ function updateLastParagraph(messageId, paragraphHtml) {
         var newBlock = document.createElement('div');
         newBlock.className = 'text-block incomplete';
         newBlock.innerHTML = paragraphHtml;
-        messageElement.appendChild(newBlock);
+        // taz-area(tool 영역) 앞에 삽입하여 tool이 항상 하단에 위치하도록 함
+        var bottomAnchor = messageElement.querySelector('.taz-area') || messageElement.querySelector('.taz-thinking') || messageElement.querySelector('.diff-engine-panel');
+        if (bottomAnchor) {
+            messageElement.insertBefore(newBlock, bottomAnchor);
+        } else {
+            messageElement.appendChild(newBlock);
+        }
         incompleteBlock = newBlock;
 
         // Immediately apply code highlighting
@@ -1640,6 +1736,15 @@ function openCodeDiffExt(messageId) {
 }
 */
 
+// Get human-readable label for tool status
+function getToolStatusLabel(status) {
+    if (status === 'success') return 'Success';
+    if (status === 'error') return 'Error';
+    if (status === 'running') return 'Running';
+    if (status === 'cancelled') return 'Cancelled';
+    return status;
+}
+
 // Append tool message
 function appendToolMessage(toolData) {
     // Ensure ID exists
@@ -1674,7 +1779,7 @@ function renderToolMessage(data) {
     var html = '<div class="tool-header" onclick="toggleTool(\'' + data.id + '\')">' +
             '<span class="tool-icon ' + (data.expanded ? 'expanded' : '') + '">▶</span>' +
             '<span class="tool-name">[' + data.toolName + ']</span>' +
-            '<span class="tool-status status-' + data.status + '">' + data.status + '</span>' +
+            '<span class="tool-status status-' + data.status + '">' + getToolStatusLabel(data.status) + '</span>' +
         '</div>' +
         '<div class="tool-body ' + (data.expanded ? 'expanded' : '') + '" id="tool-body-' + data.id + '">';
 
@@ -1739,7 +1844,7 @@ function updateToolStatus(toolId, status) {
         var statusElement = document.querySelector('#message-' + toolId + ' .tool-status');
         if (statusElement) {
             statusElement.className = 'tool-status status-' + status;
-            statusElement.textContent = status;
+            statusElement.textContent = getToolStatusLabel(status);
         }
     }
 }
@@ -1819,7 +1924,8 @@ function hideThinkingStatus() {
 
 var MODES = [
     { id: 'quick',  svgIcon: SVG.chat,  label: 'Quick',  cssClass: 'mode-quick',  placeholder: '간단한 질문을 입력하세요...', budget: '~1.7K tokens', desc: '간단한 질문, 개념 설명 (토큰 최소)' },
-    { id: 'edit',   svgIcon: SVG.edit,  label: 'Edit',   cssClass: 'mode-edit',   placeholder: '편집할 내용을 입력하세요...', budget: '~9.5K tokens', desc: '파일 편집, 리팩토링 (토큰 중간)' },
+    { id: 'edit',   svgIcon: SVG.edit,  label: 'Edit',   cssClass: 'mode-edit',   placeholder: '변경할 내용을 설명하세요...', budget: '~9.5K tokens', desc: '파일 편집, 리팩토링 (토큰 중간)' },
+    { id: 'auto',   svgIcon: SVG.edit,  label: 'Auto',   cssClass: 'mode-auto',   placeholder: '코드 변경을 리뷰 후 적용합니다...', budget: '~9.5K tokens', desc: '코드 변경 즉시 적용 (Ctrl+Z 되돌리기)' },
     { id: 'agent',  svgIcon: SVG.agent, label: 'Agent',  cssClass: 'mode-agent',  placeholder: '작업을 지시하세요...', budget: '~21K tokens', desc: '멀티스텝 자율 작업 (토큰 최대)' }
 ];
 var currentModeIndex = 0;
@@ -1862,7 +1968,7 @@ function applyMode() {
 
     // Apply mode-specific border tint to container
     if (container) {
-        container.classList.remove('container-mode-quick', 'container-mode-edit', 'container-mode-agent');
+        container.classList.remove('container-mode-quick', 'container-mode-edit', 'container-mode-agent', 'container-mode-auto');
         container.classList.add('container-mode-' + mode.id);
     }
 
@@ -2272,6 +2378,45 @@ function formatTokenCount(count) {
     return String(count);
 }
 
+function updateContextUsage(inputTokens, contextLength, outputTokens, llmCallCount) {
+    var el = document.getElementById('context-usage');
+    if (!el) return;
+
+    if (contextLength <= 0) {
+        el.style.display = 'none';
+        return;
+    }
+
+    var percent = Math.round(inputTokens / contextLength * 100);
+    var inputK = formatTokenCount(inputTokens);
+    var contextK = formatTokenCount(contextLength);
+
+    var color, barColor;
+    if (percent >= 85) {
+        color = '#f85149';
+        barColor = '#f85149';
+    } else if (percent >= 70) {
+        color = '#d29922';
+        barColor = '#d29922';
+    } else {
+        color = '#6e7681';
+        barColor = '#3fb950';
+    }
+
+    el.style.display = 'flex';
+    el.style.color = color;
+    el.innerHTML = '<span>Context: ' + inputK + ' / ' + contextK + '</span>' +
+        '<div class="context-bar">' +
+        '<span class="context-bar-fill" style="width:' + Math.min(percent, 100) +
+        '%;background:' + barColor + '"></span></div>' +
+        '<span>(' + percent + '%)</span>';
+
+    el.title = '\uC785\uB825: ' + inputTokens.toLocaleString() + ' tokens\n' +
+        '\uCD9C\uB825: ' + outputTokens.toLocaleString() + ' tokens\n' +
+        '\uCEE8\uD14D\uC2A4\uD2B8: ' + contextLength.toLocaleString() + ' tokens\n' +
+        'LLM \uD638\uCD9C: ' + llmCallCount + '\uD68C';
+}
+
 function updateModelBadge(modelName) {
     // Model badge removed — single model, no need to display
 }
@@ -2464,14 +2609,15 @@ document.addEventListener('DOMContentLoaded', function() {
             if (container && this.value.trim().length > 0) {
                 var mode = getCurrentMode();
                 container.classList.add('typing-active');
-                container.classList.remove('mode-edit-glow', 'mode-agent-glow');
+                container.classList.remove('mode-edit-glow', 'mode-agent-glow', 'mode-auto-glow');
                 if (mode.id === 'edit') container.classList.add('mode-edit-glow');
                 else if (mode.id === 'agent') container.classList.add('mode-agent-glow');
+                else if (mode.id === 'auto') container.classList.add('mode-auto-glow');
             }
             clearTimeout(typingGlowTimer);
             typingGlowTimer = setTimeout(function() {
                 var c = document.getElementById('input-container');
-                if (c) c.classList.remove('typing-active', 'mode-edit-glow', 'mode-agent-glow');
+                if (c) c.classList.remove('typing-active', 'mode-edit-glow', 'mode-agent-glow', 'mode-auto-glow');
             }, 1500);
 
             // Sync to SWT inputArea via BrowserFunction
@@ -3411,6 +3557,8 @@ function updateMultiFileDiffPanel(messageId, messageElement) {
             '<span class="mfd-icon">' + SVG.code + '</span>' +
             '<span class="mfd-title">' + diffs.length + ' Files Changed</span>' +
             '<div class="mfd-header-actions">' +
+                '<button class="mfd-apply-btn" onclick="expandAllDiffs(\'' + messageId + '\')" title="Expand all diffs">\u25BC All</button>' +
+                '<button class="mfd-apply-btn" onclick="collapseAllDiffs(\'' + messageId + '\')" title="Collapse all diffs">\u25B6 All</button>' +
                 '<button class="mfd-apply-btn mfd-apply-selected" onclick="multiFileDiffApplySelected(\'' + messageId + '\')">Apply Selected</button>' +
                 '<button class="mfd-apply-btn mfd-apply-all" onclick="multiFileDiffApplyAll(\'' + messageId + '\')">Apply All</button>' +
             '</div>' +
@@ -3438,7 +3586,9 @@ function updateMultiFileDiffPanel(messageId, messageElement) {
 }
 
 /**
- * Scroll to and highlight a specific code diff
+ * Scroll to and highlight a specific code diff.
+ * Uses both mfd-highlight-flash and code-diff-flash-highlight for
+ * a yellow-themed flash animation that matches the VS Code style.
  */
 function scrollToCodeDiff(codeDiffId) {
     var diffEl = document.getElementById('inline-code-diff-' + codeDiffId);
@@ -3449,16 +3599,18 @@ function scrollToCodeDiff(codeDiffId) {
     var icon = document.getElementById('code-diff-icon-' + codeDiffId);
     if (content && content.classList.contains('collapsed')) {
         content.classList.remove('collapsed');
-        if (icon) icon.textContent = '▼';
+        if (icon) icon.textContent = '\u25BC'; // down arrow
     }
 
     // Scroll into view
     diffEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-    // Flash highlight
+    // Flash highlight - use both classes for compatibility
     diffEl.classList.add('mfd-highlight-flash');
+    diffEl.classList.add('code-diff-flash-highlight');
     setTimeout(function() {
         diffEl.classList.remove('mfd-highlight-flash');
+        diffEl.classList.remove('code-diff-flash-highlight');
     }, 1500);
 }
 
@@ -3548,29 +3700,126 @@ function findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container) {
     return false;
 }
 
-// Toggle code diff accordion
+// Toggle code diff accordion with smooth CSS transition
 function toggleCodeDiff(codeDiffId) {
     var content = document.getElementById('code-diff-content-' + codeDiffId);
     var icon = document.getElementById('code-diff-icon-' + codeDiffId);
 
     if (!content || !icon) {
-        console.error('❌ Code diff content or icon not found for:', codeDiffId);
+        console.error('Code diff content or icon not found for:', codeDiffId);
         return;
     }
 
     var isCollapsed = content.classList.contains('collapsed');
 
     if (isCollapsed) {
-        // Expand
+        // Expand with transition
         content.classList.remove('collapsed');
-        icon.textContent = '▼';
-        console.debug('🔽 Code diff expanded:', codeDiffId);
+        icon.textContent = '\u25BC'; // down arrow
+        icon.classList.remove('collapsed');
+        console.debug('Code diff expanded:', codeDiffId);
     } else {
-        // Collapse
+        // Collapse with transition
         content.classList.add('collapsed');
-        icon.textContent = '▶';
-        console.debug('🔼 Code diff collapsed:', codeDiffId);
+        icon.textContent = '\u25B6'; // right arrow
+        icon.classList.add('collapsed');
+        console.debug('Code diff collapsed:', codeDiffId);
     }
+}
+
+/**
+ * Toggle an expand-header/expand-body section (VS Code style expandable pattern).
+ * Used for message-codediff expand sections.
+ */
+function toggleExpandSection(headerElement) {
+    if (!headerElement) return;
+
+    var body = headerElement.nextElementSibling;
+    while (body && !body.classList.contains('expand-body')) {
+        body = body.nextElementSibling;
+    }
+
+    if (!body) {
+        // Try finding expand-body within the same parent
+        var parent = headerElement.parentNode;
+        if (parent) {
+            body = parent.querySelector('.expand-body');
+        }
+    }
+
+    var isExpanded = headerElement.classList.contains('expanded');
+
+    if (isExpanded) {
+        // Collapse
+        headerElement.classList.remove('expanded');
+        if (body) {
+            body.style.display = 'none';
+        }
+    } else {
+        // Expand
+        headerElement.classList.add('expanded');
+        if (body) {
+            body.style.display = '';
+        }
+    }
+}
+
+/**
+ * Collapse all code diff sections in a message.
+ * Useful for multi-file diff panel "collapse all" action.
+ */
+function collapseAllDiffs(messageId) {
+    var diffs = _codeDiffsByMessage[messageId];
+    if (!diffs) return;
+
+    for (var i = 0; i < diffs.length; i++) {
+        var content = document.getElementById('code-diff-content-' + diffs[i].codeDiffId);
+        var icon = document.getElementById('code-diff-icon-' + diffs[i].codeDiffId);
+        if (content && !content.classList.contains('collapsed')) {
+            content.classList.add('collapsed');
+            if (icon) {
+                icon.textContent = '\u25B6';
+                icon.classList.add('collapsed');
+            }
+        }
+    }
+    console.debug('All diffs collapsed for message:', messageId);
+}
+
+/**
+ * Expand all code diff sections in a message.
+ */
+function expandAllDiffs(messageId) {
+    var diffs = _codeDiffsByMessage[messageId];
+    if (!diffs) return;
+
+    for (var i = 0; i < diffs.length; i++) {
+        var content = document.getElementById('code-diff-content-' + diffs[i].codeDiffId);
+        var icon = document.getElementById('code-diff-icon-' + diffs[i].codeDiffId);
+        if (content && content.classList.contains('collapsed')) {
+            content.classList.remove('collapsed');
+            if (icon) {
+                icon.textContent = '\u25BC';
+                icon.classList.remove('collapsed');
+            }
+        }
+    }
+    console.debug('All diffs expanded for message:', messageId);
+}
+
+/**
+ * Flash highlight a specific element (generic utility).
+ * Uses the code-diff-flash-highlight CSS animation.
+ */
+function flashHighlightElement(element) {
+    if (!element) return;
+    element.classList.remove('code-diff-flash-highlight');
+    // Force reflow to restart animation
+    void element.offsetWidth;
+    element.classList.add('code-diff-flash-highlight');
+    setTimeout(function() {
+        element.classList.remove('code-diff-flash-highlight');
+    }, 1500);
 }
 
 // Open code diff in dialog
@@ -3714,7 +3963,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     // Remove "Davising..." (will re-add at bottom after tool is placed)
     removeDavisingIndicator(messageElement);
 
-    // Find or create the tool display area
+    // Find or create the tool display area (항상 메시지 하단, Davising indicator 앞에 위치)
     var toolArea = messageElement.querySelector('.taz-area');
     if (!toolArea) {
         toolArea = document.createElement('div');
@@ -3724,6 +3973,14 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
             '<div class="taz-expanded" style="display:none;"></div>' +
             '<div class="taz-current"></div>';
         messageElement.appendChild(toolArea);
+    } else {
+        // taz-area가 이미 존재하면 맨 아래로 이동 (텍스트가 위에 오도록)
+        var thinkingEl = messageElement.querySelector('.taz-thinking');
+        if (thinkingEl) {
+            messageElement.insertBefore(toolArea, thinkingEl);
+        } else {
+            messageElement.appendChild(toolArea);
+        }
     }
 
     var currentDiv = toolArea.querySelector('.taz-current');
@@ -3736,6 +3993,12 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
         prevItem.classList.add('taz-done');
         var prevDot = prevItem.querySelector('.taz-dot');
         if (prevDot) prevDot.className = 'taz-dot taz-dot-success';
+        // Update status badge on previous tool
+        var prevBadge = prevItem.querySelector('.taz-status-badge');
+        if (prevBadge) {
+            prevBadge.className = 'taz-status-badge status-success';
+            prevBadge.textContent = 'Success';
+        }
         // Collapse details
         var prevDetails = prevItem.querySelector('.taz-details');
         if (prevDetails) prevDetails.style.display = 'none';
@@ -3752,13 +4015,14 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     var desc = buildToolDesc(toolName, query);
     var inContent = buildToolInBlock(toolName, query);
 
-    // Header (always visible)
+    // Header (always visible) — with status badge
     var html = '<div class="taz-header" onclick="toggleTazDetails(\'' + toolCallId + '\')">' +
         '<span class="taz-dot taz-dot-running"></span>' +
         '<span class="taz-tool-name">' + escapeHtml(toolName) + '</span>';
     if (desc) {
         html += ' <span class="taz-desc">' + escapeHtml(desc) + '</span>';
     }
+    html += '<span class="taz-status-badge status-inprogress">Running</span>';
     html += '</div>';
 
     // Collapsible details (default: hidden)
@@ -3850,6 +4114,13 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     item.classList.add(success ? 'taz-done' : 'taz-error');
     var dot = item.querySelector('.taz-dot');
     if (dot) dot.className = success ? 'taz-dot taz-dot-success' : 'taz-dot taz-dot-error';
+
+    // Update status badge
+    var badge = item.querySelector('.taz-status-badge');
+    if (badge) {
+        badge.className = 'taz-status-badge ' + (success ? 'status-success' : 'status-error');
+        badge.textContent = success ? 'Success' : 'Error';
+    }
 
     // Show elapsed time
     var reg = _toolRegistry[toolCallId];
@@ -6357,7 +6628,7 @@ function showDavisingIndicator(messageElement) {
 
     var el = document.createElement('div');
     el.className = 'taz-thinking';
-    el.innerHTML = '<span class="response-loading-star">' + SVG.sparkle + '</span>' +
+    el.innerHTML = '<span class="taz-thinking-star">' + SVG.sparkle + '</span>' +
         '<span class="taz-thinking-text" id="davising-text"></span>';
 
     // Always append at the very bottom of the message
@@ -6402,9 +6673,10 @@ function stopDavisingAnimation() {
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
 
 var UNIFIED_MODES = {
-    'edit':   { base: 'edit',  edit: 'ask',  label: 'Edit' },
-    'quick':  { base: 'quick', edit: 'ask',  label: 'Quick' },
-    'agent':  { base: 'agent', edit: 'ask',  label: 'Agent' }
+    'edit':   { base: 'edit',  edit: 'plan',  label: 'Edit' },
+    'quick':  { base: 'quick', edit: 'plan',  label: 'Quick' },
+    'auto':   { base: 'auto',  edit: 'ask',   label: 'Auto' },
+    'agent':  { base: 'agent', edit: 'auto',  label: 'Agent' }
 };
 var currentUnifiedMode = 'edit';
 
@@ -6449,11 +6721,68 @@ function selectUnifiedMode(modeKey) {
     if (typeof davisSetEditMode === 'function') {
         davisSetEditMode(mode.edit);
     }
+
+    // Mode switch toast
+    var modeDescs = {
+        'quick': 'Quick 모드: 간단한 질문/답변',
+        'edit':  'Edit 모드: 변경 계획만 설명합니다',
+        'auto':  'Auto 모드: 코드 변경을 Diff로 리뷰합니다',
+        'agent': 'Agent 모드: 코드 변경이 자동 적용됩니다'
+    };
+    if (modeDescs[modeKey]) {
+        showToast(modeDescs[modeKey], 2000);
+    }
 }
 
 function getEditMode() {
     var mode = UNIFIED_MODES[currentUnifiedMode];
     return mode ? mode.edit : 'ask';
+}
+
+function showModeSwitchPrompt() {
+    // Don't show duplicate prompts
+    if (document.querySelector('.mode-switch-prompt')) return;
+
+    // Remove "Davising..." indicator from current streaming message
+    if (_currentStreamingMessageId) {
+        var msgEl = document.getElementById('message-' + _currentStreamingMessageId) || document.getElementById(_currentStreamingMessageId);
+        if (msgEl) {
+            removeDavisingIndicator(msgEl);
+        }
+    }
+
+    var promptDiv = document.createElement('div');
+    promptDiv.className = 'mode-switch-prompt';
+    promptDiv.innerHTML =
+        '<div class="mode-switch-prompt-content">' +
+        '<span class="mode-switch-prompt-icon">&#x1F4A1;</span>' +
+        '<div class="mode-switch-prompt-text">' +
+        '<strong>코드 변경이 제안되었습니다.</strong><br>' +
+        '<span class="mode-switch-prompt-sub">Auto 모드로 전환하면 Diff를 확인할 수 있습니다.</span>' +
+        '</div>' +
+        '</div>' +
+        '<div class="mode-switch-prompt-actions">' +
+        '<button class="mode-switch-btn-primary" onclick="acceptModeSwitchToAuto()">Auto 모드로 전환</button>' +
+        '<button class="mode-switch-btn-secondary" onclick="dismissModeSwitchPrompt()">무시</button>' +
+        '</div>';
+
+    var content = document.getElementById('content');
+    if (content) {
+        content.appendChild(promptDiv);
+        debouncedScroll();
+    }
+}
+
+function acceptModeSwitchToAuto() {
+    dismissModeSwitchPrompt();
+    selectUnifiedMode('auto');
+}
+
+function dismissModeSwitchPrompt() {
+    var prompts = document.querySelectorAll('.mode-switch-prompt');
+    for (var i = 0; i < prompts.length; i++) {
+        prompts[i].remove();
+    }
 }
 
 // Close modes popup on outside click
@@ -6784,18 +7113,37 @@ function renderDiffPanel(changeSetJson) {
             }
         }
 
-        var chatMessages = document.getElementById('content');
-        if (!chatMessages) {
-            console.error('content element not found');
-            return;
-        }
-
         var container = document.createElement('div');
         container.id = 'diff-engine-panel';
         container.className = 'diff-engine-panel';
         container.setAttribute('data-changeset-id', newChangeSetId);
         container.innerHTML = panelHtml;
-        chatMessages.appendChild(container);
+
+        // 현재 스트리밍 중인 AI 메시지 내부에 추가 (Davising indicator 바로 앞)
+        var targetMsg = null;
+        if (_currentStreamingMessageId) {
+            targetMsg = document.getElementById('message-' + _currentStreamingMessageId) || document.getElementById(_currentStreamingMessageId);
+        }
+
+        if (targetMsg) {
+            var thinkingEl = targetMsg.querySelector('.taz-thinking');
+            if (thinkingEl) {
+                // Davising indicator 앞에 삽입 → indicator가 항상 맨 아래 유지
+                targetMsg.insertBefore(container, thinkingEl);
+            } else {
+                targetMsg.appendChild(container);
+                // diff 패널 추가 후 Davising indicator 다시 표시
+                showDavisingIndicator(targetMsg);
+            }
+        } else {
+            // 스트리밍 중이 아니면 #content에 직접 추가 (기존 동작)
+            var chatMessages = document.getElementById('content');
+            if (!chatMessages) {
+                console.error('content element not found');
+                return;
+            }
+            chatMessages.appendChild(container);
+        }
 
         debouncedScroll();
     } catch (e) {
@@ -7074,6 +7422,11 @@ function completeDiffPanel(mode) {
         } else {
             footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
         }
+    }
+
+    // Undo toast for accepted changes
+    if (status === 'accepted') {
+        showToast('Ctrl+Z로 되돌릴 수 있습니다', 3000);
     }
 }
 
