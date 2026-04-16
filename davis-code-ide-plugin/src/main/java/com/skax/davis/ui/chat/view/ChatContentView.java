@@ -2556,44 +2556,42 @@ public class ChatContentView implements
 
 				// Extract error information
 				String errorCode = chatResponse.getErrorCode();
-				String errorMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "메시지 처리 중 오류가 발생했습니다";
+				String errorMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "오류가 발생했습니다";
 				String additionalErrorMessage = chatResponse.getAdditionalErrorMessage();
 
-				// Build error title with code if available
-				String errorTitle = "Error";
-				if (errorCode != null && !errorCode.isEmpty()) {
-					errorTitle = "Error: " + errorCode;
-				}
+				// 사용자 친화적 에러 메시지 (error-messages.json)
+				String friendlyTitle = getUserFriendlyErrorTitle(errorCode);
+				String friendlyMessage = getUserFriendlyErrorMessage(errorCode);
+				NotifyMessage.Type notifyType = getErrorSeverity(errorCode);
 
-				// Build display message with code and message
-				String displayMessage = errorMessage;
+				// 기술 상세를 상세 보기에 표시
+				StringBuilder technicalDetails = new StringBuilder();
 				if (errorCode != null && !errorCode.isEmpty()) {
-					displayMessage = "[" + errorCode + "] " + errorMessage;
+					technicalDetails.append("에러 코드: ").append(errorCode);
 				}
-
+				if (errorMessage != null && !errorMessage.isEmpty()) {
+					if (technicalDetails.length() > 0) technicalDetails.append("\n");
+					technicalDetails.append("원본 메시지: ").append(errorMessage);
+				}
 				if (additionalErrorMessage != null && !additionalErrorMessage.trim().isEmpty()) {
-					// Create error notification with additional details as accordion
-					NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
-						.type(NotifyMessage.Type.ERROR)
-						.title(errorTitle)
-						.message(displayMessage)
-						.addAction("상세 보기", "toggle_details");
-
-					NotifyMessage notifyMessage = notifyBuilder.build();
-
-					// Add additional error message as a hidden section
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String notifyJson = notifyMessage.toJson();
-						String additionalJson = StringEscapeUtil.escapeJavaScript(additionalErrorMessage);
-						String escapedNotifyJson = StringEscapeUtil.escapeJavaScript(notifyJson);
-						String jsCall = "appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + additionalJson + "');";
-
-						this.browser.execute(jsCall);
-					}, this.browser);
-				} else {
-					// Simple error notification without additional details
-					appendNotifyMessage(NotifyMessage.Type.ERROR, errorTitle, displayMessage);
+					technicalDetails.append("\n").append(additionalErrorMessage);
 				}
+
+				String detailsStr = technicalDetails.toString();
+				NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
+					.type(notifyType)
+					.title(friendlyTitle)
+					.message(friendlyMessage)
+					.addAction("상세 보기", "toggle_details");
+
+				NotifyMessage notifyMessage = notifyBuilder.build();
+
+				SwtUtils.invokeOnDisplayThread(() -> {
+					String notifyJson = notifyMessage.toJson();
+					String escapedNotifyJson = StringEscapeUtil.escapeJavaScript(notifyJson);
+					String escapedDetails = StringEscapeUtil.escapeJavaScript(detailsStr);
+					this.browser.execute("appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + escapedDetails + "');");
+				}, this.browser);
 
 				// auth error
 				if("UNAUTHORIZED".equals(errorCode)) {
@@ -4699,6 +4697,65 @@ public class ChatContentView implements
 	public void forceRuntimeStatusUpdate() {
 		if (runtimeStatusPoller != null) {
 			runtimeStatusPoller.forceUpdate();
+		}
+	}
+
+	// ── 에러 메시지 매핑: web/config/error-messages.json에서 로드 (DC-425) ──
+
+	private static java.util.Map<String, java.util.Map<String, String>> errorMessages;
+	private static java.util.Map<String, String> defaultErrorMessage;
+
+	static {
+		loadErrorMessages();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void loadErrorMessages() {
+		try {
+			java.io.InputStream is = com.skax.davis.ui.DavisCodeUI.getDefault()
+				.getClass().getClassLoader().getResourceAsStream("web/config/error-messages.json");
+			if (is != null) {
+				com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
+				java.util.Map<String, Object> root = om.readValue(is, java.util.Map.class);
+				errorMessages = (java.util.Map<String, java.util.Map<String, String>>) root.get("errors");
+				defaultErrorMessage = (java.util.Map<String, String>) root.get("default");
+				is.close();
+			}
+		} catch (Exception e) {
+			// 로드 실패 시 빈 맵
+		}
+		if (errorMessages == null) errorMessages = new java.util.HashMap<>();
+		if (defaultErrorMessage == null) {
+			defaultErrorMessage = new java.util.HashMap<>();
+			defaultErrorMessage.put("title", "오류가 발생했습니다");
+			defaultErrorMessage.put("message", "알 수 없는 오류가 발생했습니다.\n다시 시도해주세요.");
+			defaultErrorMessage.put("severity", "error");
+		}
+	}
+
+	private String getUserFriendlyErrorTitle(String errorCode) {
+		if (errorCode != null && errorMessages.containsKey(errorCode)) {
+			return errorMessages.get(errorCode).getOrDefault("title", defaultErrorMessage.get("title"));
+		}
+		return defaultErrorMessage.get("title");
+	}
+
+	private String getUserFriendlyErrorMessage(String errorCode) {
+		if (errorCode != null && errorMessages.containsKey(errorCode)) {
+			return errorMessages.get(errorCode).getOrDefault("message", defaultErrorMessage.get("message"));
+		}
+		return defaultErrorMessage.get("message");
+	}
+
+	private NotifyMessage.Type getErrorSeverity(String errorCode) {
+		String severity = defaultErrorMessage.get("severity");
+		if (errorCode != null && errorMessages.containsKey(errorCode)) {
+			severity = errorMessages.get(errorCode).getOrDefault("severity", severity);
+		}
+		switch (severity) {
+			case "warning": return NotifyMessage.Type.WARNING;
+			case "info": return NotifyMessage.Type.INFO;
+			default: return NotifyMessage.Type.ERROR;
 		}
 	}
 

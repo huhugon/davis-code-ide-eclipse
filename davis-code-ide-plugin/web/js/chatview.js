@@ -521,10 +521,9 @@ function appendMessage(messageId, role) {
     messageDiv.className = cssClass;
     messageDiv.setAttribute('data-role', role);
     if (role === 'assistant') {
+        removePendingDavisingIndicator();
         messageDiv.classList.add('ai-message-empty');
-        // Show typing "Davising..." at the bottom
         showDavisingIndicator(messageDiv);
-        // Track as current streaming message
         _currentStreamingMessageId = messageId;
     }
 
@@ -1738,10 +1737,10 @@ function openCodeDiffExt(messageId) {
 
 // Get human-readable label for tool status
 function getToolStatusLabel(status) {
-    if (status === 'success') return 'Success';
-    if (status === 'error') return 'Error';
-    if (status === 'running') return 'Running';
-    if (status === 'cancelled') return 'Cancelled';
+    if (status === 'success') return '완료';
+    if (status === 'error') return '실패';
+    if (status === 'running') return '진행중';
+    if (status === 'cancelled') return '취소됨';
     return status;
 }
 
@@ -2654,11 +2653,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 var text = chatInput.value.trim();
                 if (text) {
                     var mode = getCurrentMode();
+                    chatInput.value = '';
+                    chatInput.style.height = 'auto';
+                    showPendingDavisingIndicator();
                     if (typeof davisHtmlSendMessage === 'function') {
                         davisHtmlSendMessage(text, mode.id);
                     }
-                    chatInput.value = '';
-                    chatInput.style.height = 'auto';
                 }
             }
 
@@ -2722,9 +2722,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 var text = chatInput.value.trim();
                 if (text && typeof davisHtmlSendMessage === 'function') {
                     var mode = getCurrentMode();
-                    davisHtmlSendMessage(text, mode.id);
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
+                    showPendingDavisingIndicator();
+                    davisHtmlSendMessage(text, mode.id);
                 }
             }
         };
@@ -3989,7 +3990,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
         var prevBadge = prevItem.querySelector('.taz-status-badge');
         if (prevBadge) {
             prevBadge.className = 'taz-status-badge status-success';
-            prevBadge.textContent = 'Success';
+            prevBadge.textContent = '완료';
         }
         // Collapse details
         var prevDetails = prevItem.querySelector('.taz-details');
@@ -4008,13 +4009,13 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     var inContent = buildToolInBlock(toolName, query);
 
     // Header (always visible) — with status badge
-    var html = '<div class="taz-header" onclick="toggleTazDetails(\'' + toolCallId + '\')">' +
+    var html = '<div class="taz-header" title="클릭하여 상세 보기" onclick="toggleTazDetails(\'' + toolCallId + '\')">' +
         '<span class="taz-dot taz-dot-running"></span>' +
         '<span class="taz-tool-name">' + escapeHtml(toolName) + '</span>';
     if (desc) {
         html += ' <span class="taz-desc">' + escapeHtml(desc) + '</span>';
     }
-    html += '<span class="taz-status-badge status-inprogress">Running</span>';
+    html += '<span class="taz-status-badge status-inprogress" title="작업 진행 중">진행중</span>';
     html += '</div>';
 
     // Collapsible details (default: hidden)
@@ -4111,14 +4112,15 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     var badge = item.querySelector('.taz-status-badge');
     if (badge) {
         badge.className = 'taz-status-badge ' + (success ? 'status-success' : 'status-error');
-        badge.textContent = success ? 'Success' : 'Error';
+        badge.textContent = success ? '완료' : '실패';
+        badge.title = success ? '작업이 성공적으로 완료되었습니다' : '작업 실행 중 오류가 발생했습니다';
     }
 
     // Show elapsed time
     var reg = _toolRegistry[toolCallId];
     if (reg && reg.startTime) {
         var elapsed = ((Date.now() - reg.startTime) / 1000);
-        var timeText = elapsed < 1 ? '<1s' : elapsed.toFixed(1) + 's';
+        var timeText = elapsed < 1 ? '<1s' : Math.round(elapsed) + 's';
         var header = item.querySelector('.taz-header');
         if (header && !header.querySelector('.taz-time')) {
             var timeSpan = document.createElement('span');
@@ -4535,7 +4537,7 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
         var prevBadge = prevItem.querySelector('.taz-status-badge');
         if (prevBadge) {
             prevBadge.className = 'taz-status-badge status-success';
-            prevBadge.textContent = 'Success';
+            prevBadge.textContent = '완료';
         }
         var prevDetails = prevItem.querySelector('.taz-details');
         if (prevDetails) prevDetails.style.display = 'none';
@@ -4550,11 +4552,11 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
     item.id = 'inline-agent-task-' + taskId;
     item.setAttribute('data-task-id', taskId);
 
-    var html = '<div class="taz-header" onclick="toggleAgentTask(\'' + taskId + '\')">' +
+    var html = '<div class="taz-header" title="클릭하여 상세 보기" onclick="toggleAgentTask(\'' + taskId + '\')">' +
         '<span class="taz-dot taz-dot-running"></span>' +
         '<span class="taz-tool-name">' + escapeHtml(agentName) + '</span>' +
         ' <span class="taz-desc">' + escapeHtml(taskDescription || message) + '</span>' +
-        '<span class="taz-status-badge status-inprogress">Running</span>' +
+        '<span class="taz-status-badge status-inprogress" title="작업 진행 중">진행중</span>' +
         '</div>';
 
     // Collapsible details
@@ -4620,6 +4622,7 @@ function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson
     if (badge) {
         badge.className = success ? 'taz-status-badge status-success' : 'taz-status-badge status-error';
         badge.textContent = success ? '완료' : '실패';
+        badge.title = success ? '작업이 성공적으로 완료되었습니다' : '작업 실행 중 오류가 발생했습니다';
     }
 
     // Update description
@@ -6655,6 +6658,31 @@ function showDavisingIndicator(messageElement) {
     startDavisingAnimation();
 }
 
+function showPendingDavisingIndicator() {
+    if (document.getElementById('pending-davising')) return;
+    var content = document.getElementById('content');
+    if (!content) return;
+    var placeholder = document.createElement('div');
+    placeholder.id = 'pending-davising';
+    placeholder.className = 'chat-bubble you ai-message-empty';
+    var el = document.createElement('div');
+    el.className = 'taz-thinking';
+    el.innerHTML = '<span class="taz-thinking-star">' + SVG.sparkle + '</span>' +
+        '<span class="taz-thinking-text" id="davising-text"></span>';
+    placeholder.appendChild(el);
+    content.appendChild(placeholder);
+    startDavisingAnimation();
+    smoothScrollToBottom();
+}
+
+function removePendingDavisingIndicator() {
+    var pending = document.getElementById('pending-davising');
+    if (pending) {
+        pending.remove();
+        stopDavisingAnimation();
+    }
+}
+
 function removeDavisingIndicator(messageElement) {
     var existing = messageElement.querySelector('.taz-thinking');
     if (existing) existing.remove();
@@ -7186,8 +7214,8 @@ function buildDiffPanelHtml(changeSet) {
     }
 
     html += '<div class="diff-panel-footer">';
-    html += '<button class="diff-btn diff-btn-apply" onclick="davisDiffApplyAll(\'' + changeSet.id + '\')">전체적용</button>';
-    html += '<button class="diff-btn diff-btn-cancel" onclick="davisDiffCancel(\'' + changeSet.id + '\')">전체취소</button>';
+    html += '<button class="diff-btn diff-btn-apply" title="모든 파일의 변경사항을 적용합니다" onclick="davisDiffApplyAll(\'' + changeSet.id + '\')">전체적용</button>';
+    html += '<button class="diff-btn diff-btn-cancel" title="모든 파일의 변경사항을 취소합니다" onclick="davisDiffCancel(\'' + changeSet.id + '\')">전체취소</button>';
     html += '</div>';
 
     return html;
@@ -7202,9 +7230,10 @@ function buildFileSection(fileDiff, expanded, changeSetId) {
     var operation = fileDiff.operation || 'modify';
     var hunks = fileDiff.hunks || [];
 
-    var icon = '[M]';
-    if (operation === 'create') icon = '[C]';
-    else if (operation === 'delete') icon = '[D]';
+    var iconText = 'M';
+    var iconClass = 'diff-file-icon diff-file-icon-modify';
+    if (operation === 'create') { iconText = 'C'; iconClass = 'diff-file-icon diff-file-icon-create'; }
+    else if (operation === 'delete') { iconText = 'D'; iconClass = 'diff-file-icon diff-file-icon-delete'; }
 
     var insertCount = 0;
     var deleteCount = 0;
@@ -7219,22 +7248,20 @@ function buildFileSection(fileDiff, expanded, changeSetId) {
     if (operation === 'create') statsText = '+' + insertCount;
     if (operation === 'delete') statsText = '-' + deleteCount;
 
-    var hunkLabel = '[' + hunks.length + ' hunks]';
     var arrowIcon = expanded ? '\u25BC' : '\u25B6';
     var contentClass = expanded ? 'diff-file-content' : 'diff-file-content collapsed';
 
     var html = '<div class="diff-file-section" id="diff-file-' + fileId + '">';
     html += '<div class="diff-file-header">';
     html += '<span class="diff-file-actions">';
-    html += '<button class="diff-btn diff-btn-file-accept" onclick="event.stopPropagation(); davisDiffAcceptHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10003;</button>';
-    html += '<button class="diff-btn diff-btn-file-reject" onclick="event.stopPropagation(); davisDiffRejectHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10007;</button>';
+    html += '<button class="diff-btn diff-btn-file-accept" title="이 파일 변경 적용" onclick="event.stopPropagation(); davisDiffAcceptHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10003;</button>';
+    html += '<button class="diff-btn diff-btn-file-reject" title="이 파일 변경 취소" onclick="event.stopPropagation(); davisDiffRejectHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10007;</button>';
     html += '</span>';
-    html += '<span class="diff-file-arrow" id="diff-file-arrow-' + fileId + '" onclick="toggleDiffFile(\'' + fileId + '\')" style="cursor:pointer;">' + arrowIcon + '</span> ';
-    html += '<span class="diff-file-icon">' + icon + '</span> ';
-    html += '<span class="diff-file-path diff-file-clickable" onclick="event.stopPropagation(); davisDiffOpenFile(\'' + changeSetId + '\',\'' + fileId + '\')">' + escapeHtml(path) + '</span> ';
-    html += '<span class="diff-file-stats">' + statsText + '</span> ';
-    html += '<span class="diff-file-dot">\u25CF</span> ';
-    html += '<span class="diff-file-hunk-count" id="diff-file-hunk-count-' + fileId + '">' + hunkLabel + '</span>';
+    html += '<span class="diff-file-arrow" id="diff-file-arrow-' + fileId + '" onclick="toggleDiffFile(\'' + fileId + '\')" style="cursor:pointer;" title="펼치기/접기">' + arrowIcon + '</span> ';
+    var opLabel = operation === 'create' ? '새 파일' : operation === 'delete' ? '삭제' : '수정';
+    html += '<span class="' + iconClass + '" title="' + opLabel + '">' + iconText + '</span> ';
+    html += '<span class="diff-file-path diff-file-clickable" title="파일 열기: ' + escapeHtml(path) + '" onclick="event.stopPropagation(); davisDiffOpenFile(\'' + changeSetId + '\',\'' + fileId + '\')">' + escapeHtml(path) + '</span> ';
+    html += '<span class="diff-file-stats" title="추가: ' + insertCount + '줄, 삭제: ' + deleteCount + '줄">' + statsText + '</span>';
     html += '</div>';
 
     html += '<div class="' + contentClass + '" id="diff-file-body-' + fileId + '">';

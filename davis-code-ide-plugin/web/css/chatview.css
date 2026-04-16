@@ -865,7 +865,7 @@ pre code {
 
 /* VS Code parity: blinking animation for connecting state */
 .status-dot.status-connecting-blink {
-    background-color: #3fb950;
+    background-color: #e3b341;
     animation: connectingBlink 1s ease-in-out infinite;
 }
 
@@ -1744,12 +1744,12 @@ table tbody tr:hover {
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
-    gap: 4px;
+    gap: 6px;
     margin-top: 10px;
     padding-top: 8px;
     border-top: 1px solid rgba(110, 118, 129, 0.15);
-    font-size: 11px;
-    color: #6e7681;
+    font-size: 12px;
+    color: #8b949e;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
 }
 
@@ -1776,12 +1776,12 @@ table tbody tr:hover {
     width: 100%;
     text-align: right;
     margin-top: 4px;
-    padding: 6px 8px;
+    padding: 8px 10px;
     background: rgba(110, 118, 129, 0.08);
-    border-radius: 4px;
-    font-size: 10px;
-    color: #6e7681;
-    line-height: 1.6;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #8b949e;
+    line-height: 1.7;
 }
 
 .msg-token-detail-item {
@@ -4822,24 +4822,25 @@ kbd {
 /* ========== Diff Engine Panel ========== */
 .diff-engine-panel {
     margin: 10px 0;
-    border: 1px solid #3a3a3a;
-    border-radius: 6px;
-    background: #1e1e1e;
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 8px;
+    background: rgba(255,255,255,0.02);
     overflow: hidden;
 }
 
 .diff-panel-header {
-    padding: 8px 12px;
-    background: #2d2d2d;
-    border-bottom: 1px solid #3a3a3a;
+    padding: 10px 14px;
+    background: rgba(255,255,255,0.03);
+    border-bottom: 1px solid rgba(255,255,255,0.06);
     display: flex;
     justify-content: space-between;
     align-items: center;
 }
 
 .diff-panel-title {
-    font-weight: bold;
-    color: #e0e0e0;
+    font-weight: 600;
+    color: #e6edf3;
+    font-size: 13px;
 }
 
 .diff-panel-info {
@@ -4848,7 +4849,7 @@ kbd {
 }
 
 .diff-file-section {
-    border-bottom: 1px solid #2a2a2a;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
 }
 
 .diff-file-section:last-child {
@@ -4856,15 +4857,18 @@ kbd {
 }
 
 .diff-file-header {
-    padding: 6px 12px;
+    padding: 7px 14px;
     cursor: default;
-    background: #252525;
+    background: transparent;
     color: #ccc;
     font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
 }
 
 .diff-file-header:hover {
-    background: #2a2a2a;
+    background: rgba(255,255,255,0.03);
 }
 
 .diff-file-arrow {
@@ -4874,22 +4878,39 @@ kbd {
 }
 
 .diff-file-path {
-    color: #4fc1ff;
+    color: #e6edf3;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12px;
 }
 
 .diff-file-clickable {
     cursor: pointer;
-    text-decoration: underline;
+    text-decoration: none;
 }
 
 .diff-file-clickable:hover {
     color: #58a6ff;
+    text-decoration: underline;
 }
+
+.diff-file-icon {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-family: 'Consolas', monospace;
+    line-height: 1.3;
+}
+.diff-file-icon-modify { background: rgba(210, 153, 34, 0.15); color: #d29922; }
+.diff-file-icon-create { background: rgba(63, 185, 80, 0.15); color: #3fb950; }
+.diff-file-icon-delete { background: rgba(248, 81, 73, 0.15); color: #f85149; }
 
 .diff-file-stats {
     color: #8b949e;
-    font-size: 12px;
-    margin-left: 6px;
+    font-size: 11px;
+    margin-left: auto;
+    font-family: 'Consolas', monospace;
 }
 
 .diff-file-dot {
@@ -5027,43 +5048,48 @@ kbd {
 }
 
 .diff-btn {
-    padding: 3px 10px;
-    border: 1px solid #444;
-    border-radius: 3px;
+    padding: 4px 12px;
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 6px;
     cursor: pointer;
     font-size: 12px;
-    margin-left: 4px;
+    margin-left: 6px;
     color: #ccc;
-    background: #2d2d2d;
+    background: transparent;
+    transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .diff-btn:hover {
-    background: #3a3a3a;
+    background: rgba(255,255,255,0.06);
 }
 
 .diff-btn-accept {
     color: #3fb950;
-    border-color: #3fb950;
+    border-color: rgba(63, 185, 80, 0.3);
 }
 
 .diff-btn-reject {
     color: #f85149;
-    border-color: #f85149;
+    border-color: rgba(248, 81, 73, 0.3);
 }
 
 .diff-btn-apply {
-    background: #238636;
-    color: #fff;
-    border-color: #238636;
+    background: rgba(63, 185, 80, 0.12);
+    color: #3fb950;
+    border-color: rgba(63, 185, 80, 0.3);
 }
 
 .diff-btn-apply:hover {
-    background: #2ea043;
+    background: rgba(63, 185, 80, 0.25);
 }
 
 .diff-btn-cancel {
     color: #f85149;
-    border-color: #f85149;
+    border-color: rgba(248, 81, 73, 0.3);
+}
+
+.diff-btn-cancel:hover {
+    background: rgba(248, 81, 73, 0.12);
 }
 
 .diff-status-accepted {
@@ -5096,10 +5122,13 @@ kbd {
 }
 
 .diff-panel-footer {
-    padding: 8px 12px;
+    padding: 10px 14px;
     text-align: right;
-    background: #2d2d2d;
-    border-top: 1px solid #3a3a3a;
+    background: rgba(255,255,255,0.02);
+    border-top: 1px solid rgba(255,255,255,0.06);
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
 }
 
 /* ========== VS Code Parity: Enhanced Thinking Animation ========== */
@@ -5404,7 +5433,7 @@ body.theme-light .status-dot.status-stopped { background-color: #8b949e; }
 body.theme-light .status-dot.status-in-progress { background-color: #0969da; }
 body.theme-light .status-dot.status-error { background-color: #cf222e; }
 body.theme-light .status-dot.status-disconnected { background-color: #cf222e; }
-body.theme-light .status-dot.status-connecting-blink { background-color: #1a7f37; }
+body.theme-light .status-dot.status-connecting-blink { background-color: #9a6700; }
 
 body.theme-light .status-text.status-connected-text { color: #1a7f37; }
 body.theme-light .status-text.status-stopped-text { color: #57606a; }

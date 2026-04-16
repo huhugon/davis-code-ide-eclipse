@@ -1403,11 +1403,11 @@ table tbody tr:hover {
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
-    gap: 4px;
+    gap: 6px;
     margin-top: 10px;
     padding-top: 8px;
     border-top: 1px solid rgba(0, 0, 0, 0.08);
-    font-size: 11px;
+    font-size: 12px;
     color: #57606a;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
 }
@@ -1435,12 +1435,12 @@ table tbody tr:hover {
     width: 100%;
     text-align: right;
     margin-top: 4px;
-    padding: 6px 8px;
+    padding: 8px 10px;
     background: rgba(0, 0, 0, 0.03);
-    border-radius: 4px;
-    font-size: 10px;
+    border-radius: 6px;
+    font-size: 12px;
     color: #57606a;
-    line-height: 1.6;
+    line-height: 1.7;
 }
 
 .msg-token-detail-item {
@@ -3874,7 +3874,7 @@ kbd {
 .status-dot.status-disconnected { background-color: #cf222e; }
 
 .status-dot.status-connecting-blink {
-    background-color: #1a7f37;
+    background-color: #9a6700;
     animation: connectingBlink 1s ease-in-out infinite;
 }
 
