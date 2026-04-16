@@ -1,0 +1,34 @@
+name: Measure Review Accuracy
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [dev, main, staging]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Collect Accuracy
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch accuracy script
+        env:
+          GH_TOKEN: ${{ secrets.INFRA_DISPATCH_TOKEN }}
+        run: |
+          gh api repos/${{ github.repository_owner }}/davis-code/contents/tools/review_accuracy.py \
+            --jq '.content' -H 'Accept: application/vnd.github.v3+json' \
+            | base64 -d > /tmp/review_accuracy.py
+
+      - name: Measure and push
+        env:
+          GH_TOKEN: ${{ secrets.INFRA_DISPATCH_TOKEN }}
+          QWEN_ENDPOINT: ${{ secrets.QWEN_ENDPOINT }}
+          QWEN_API_KEY: ${{ secrets.QWEN_API_KEY }}
+        run: |
+          python3 /tmp/review_accuracy.py \
+            --repo ${{ github.repository }} \
+            --pr ${{ github.event.pull_request.number }} \
+            --push
