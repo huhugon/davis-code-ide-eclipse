@@ -2382,13 +2382,21 @@ function updateContextUsage(inputTokens, contextLength, outputTokens, llmCallCou
     var el = document.getElementById('context-usage');
     if (!el) return;
 
+    var inputK = formatTokenCount(inputTokens);
+
+    // contextLength가 0이면 토큰 수만 표시 (퍼센트/프로그레스바 없이)
     if (contextLength <= 0) {
-        el.style.display = 'none';
+        var outputK = formatTokenCount(outputTokens);
+        el.style.display = 'flex';
+        el.style.color = '#6e7681';
+        el.innerHTML = '<span>In: ' + inputK + ' · Out: ' + outputK + '</span>';
+        el.title = '\uC785\uB825: ' + inputTokens.toLocaleString() + ' tokens\n' +
+            '\uCD9C\uB825: ' + outputTokens.toLocaleString() + ' tokens\n' +
+            'LLM \uD638\uCD9C: ' + llmCallCount + '\uD68C';
         return;
     }
 
     var percent = Math.round(inputTokens / contextLength * 100);
-    var inputK = formatTokenCount(inputTokens);
     var contextK = formatTokenCount(contextLength);
 
     var color, barColor;

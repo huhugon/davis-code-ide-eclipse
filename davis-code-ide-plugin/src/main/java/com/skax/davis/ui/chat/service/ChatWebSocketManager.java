@@ -531,9 +531,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     // Chat mode (quick/edit/agent) - set by plugin before sending
     private volatile String chatMode = "quick";
+    private volatile String editMode = "ask";
 
     public void setChatMode(String mode) {
         this.chatMode = mode;
+    }
+
+    public void setEditMode(String mode) {
+        this.editMode = mode;
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
@@ -568,6 +573,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // Add mode to request data (quick/edit/agent)
         if (chatRequest.getData() != null && this.chatMode != null) {
             chatRequest.getData().put("mode", this.chatMode);
+        }
+
+        // Add editMode to request data (plan/ask/auto) - DC-426
+        // Runtime uses this to control code generation behavior
+        if (chatRequest.getData() != null && this.editMode != null) {
+            chatRequest.getData().put("editMode", this.editMode);
         }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {

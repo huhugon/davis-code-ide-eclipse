@@ -73,6 +73,7 @@ public class MessageFactory {
                 break;
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
+                response.setData(message.getData());
                 break;
             case "chat/stream_chunk":
                 response = convertStreamChunk(message);
@@ -106,6 +107,7 @@ public class MessageFactory {
             case "chat/ack":
             case "chat_history/ack":
             case "system/update_available":
+            case "system/ping":
             	// do-nothing - these are handled elsewhere or not displayed in chat
             	break;
             default:

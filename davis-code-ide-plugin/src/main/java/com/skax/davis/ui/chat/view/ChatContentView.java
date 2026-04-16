@@ -1720,6 +1720,7 @@ public class ChatContentView implements
 
 			// Set mode on WebSocket manager before sending
 			this.websocketManager.setChatMode(this.currentMode);
+			this.websocketManager.setEditMode(this.editMode);
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
@@ -2401,6 +2402,44 @@ public class ChatContentView implements
 					cost = data.get("cost");
 					tokenModel = data.get("model");
 					tokenDuration = data.get("duration");
+
+					// DC-426: tokenUsage 필드 추가 파싱
+					Object tokenUsageObj = data.get("tokenUsage");
+					if (tokenUsageObj instanceof Map) {
+						@SuppressWarnings("unchecked")
+						Map<String, Object> tokenUsage = (Map<String, Object>) tokenUsageObj;
+						Object inputTokensVal = tokenUsage.get("inputTokens");
+						Object contextLengthVal = tokenUsage.get("contextLength");
+						Object outputTokensVal = tokenUsage.get("outputTokens");
+						Object totalTokensVal = tokenUsage.get("totalTokens");
+						Object llmCallCountVal = tokenUsage.get("llmCallCount");
+
+						// tokenUsage에서 세션 토큰 값 보충 (top-level 필드가 없을 때)
+						if (promptTokens == null && inputTokensVal != null) {
+							promptTokens = inputTokensVal;
+						}
+						if (completionTokens == null && outputTokensVal != null) {
+							completionTokens = outputTokensVal;
+						}
+						if (totalTokens == null && totalTokensVal != null) {
+							totalTokens = totalTokensVal;
+						}
+
+						// context-usage 표시
+						if (inputTokensVal != null) {
+							long inputTk = ((Number) inputTokensVal).longValue();
+							long contextLen = contextLengthVal != null ? ((Number) contextLengthVal).longValue() : 0;
+							long outputTk = outputTokensVal != null ? ((Number) outputTokensVal).longValue() : 0;
+							int callCount = llmCallCountVal != null ? ((Number) llmCallCountVal).intValue() : 0;
+
+							SwtUtils.invokeOnDisplayThread(() -> {
+								this.browser.execute(String.format(
+									"updateContextUsage(%d, %d, %d, %d)",
+									inputTk, contextLen, outputTk, callCount
+								));
+							}, this.browser);
+						}
+					}
 				}
 
 				// Update session-level token usage (toolbar)
@@ -2918,6 +2957,11 @@ public class ChatContentView implements
 				// Plan mode: skip code edits entirely
 				if ("plan".equals(this.editMode)) {
 					logger.debug("Plan mode: skipping CODE_DIFF display for {}", filePath);
+					Display.getDefault().asyncExec(() -> {
+						if (browser != null && !browser.isDisposed()) {
+							browser.execute("showModeSwitchPrompt()");
+						}
+					});
 					break;
 				}
 
