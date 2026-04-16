@@ -2346,23 +2346,14 @@ function updateTokenUsage(promptTokens, completionTokens, totalTokens, cost) {
     var el = document.getElementById('token-usage');
     if (!el) return;
 
-    // Get mode budget for progress bar
-    var mode = getCurrentMode();
-    var budgets = { quick: 1700, edit: 9500, agent: 21000 };
-    var budget = budgets[mode.id] || 9500;
-    var pct = Math.min((sessionTokens.total / budget) * 100, 100);
-    var barColor = pct > 80 ? '#ffa198' : pct > 50 ? '#e3b341' : '#7ee787';
-
     var display = formatTokenCount(sessionTokens.total);
     if (cost && cost > 0) {
         display += ' · $' + cost.toFixed(4);
     }
-    el.innerHTML = '<span class="token-text">' + display + '</span>' +
-        '<span class="token-bar"><span class="token-bar-fill" style="width:' + pct + '%;background:' + barColor + '"></span></span>';
+    el.innerHTML = '<span class="token-text">' + display + '</span>';
     el.title = 'Prompt: ' + sessionTokens.prompt.toLocaleString() +
                ' | Completion: ' + sessionTokens.completion.toLocaleString() +
-               ' | Total: ' + sessionTokens.total.toLocaleString() +
-               ' | Budget: ~' + formatTokenCount(budget);
+               ' | Total: ' + sessionTokens.total.toLocaleString();
     el.style.display = '';
 }
 
@@ -2382,21 +2373,14 @@ function updateContextUsage(inputTokens, contextLength, outputTokens, llmCallCou
     var el = document.getElementById('context-usage');
     if (!el) return;
 
-    var inputK = formatTokenCount(inputTokens);
-
-    // contextLength가 0이면 토큰 수만 표시 (퍼센트/프로그레스바 없이)
+    // contextLength가 0이면 사용률 표시 불가 → 숨김 처리 (DC-425 요구사항)
     if (contextLength <= 0) {
-        var outputK = formatTokenCount(outputTokens);
-        el.style.display = 'flex';
-        el.style.color = '#6e7681';
-        el.innerHTML = '<span>In: ' + inputK + ' · Out: ' + outputK + '</span>';
-        el.title = '\uC785\uB825: ' + inputTokens.toLocaleString() + ' tokens\n' +
-            '\uCD9C\uB825: ' + outputTokens.toLocaleString() + ' tokens\n' +
-            'LLM \uD638\uCD9C: ' + llmCallCount + '\uD68C';
+        el.style.display = 'none';
         return;
     }
 
     var percent = Math.round(inputTokens / contextLength * 100);
+    var inputK = formatTokenCount(inputTokens);
     var contextK = formatTokenCount(contextLength);
 
     var color, barColor;
@@ -2413,7 +2397,7 @@ function updateContextUsage(inputTokens, contextLength, outputTokens, llmCallCou
 
     el.style.display = 'flex';
     el.style.color = color;
-    el.innerHTML = '<span>Context: ' + inputK + ' / ' + contextK + '</span>' +
+    el.innerHTML = '<span>Context: ' + inputK + ' / ' + contextK + ' tokens</span>' +
         '<div class="context-bar">' +
         '<span class="context-bar-fill" style="width:' + Math.min(percent, 100) +
         '%;background:' + barColor + '"></span></div>' +
@@ -4495,7 +4479,7 @@ function disableBrowserRestrictions() {
  * @param {string} taskParamsJson - Task parameters as JSON string (optional)
  */
 function addInlineAgentTask(messageId, taskId, agentName, message, taskDescription, taskParamsJson) {
-    console.debug('🤖 Adding inline agent task:', {
+    console.debug('🤖 Adding inline agent task to taz-area:', {
         messageId: messageId,
         taskId: taskId,
         agentName: agentName,
@@ -4516,61 +4500,80 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
 
     messageElement.classList.remove('ai-message-empty');
 
-    // Create agent task container
-    var taskContainer = document.createElement('div');
-    taskContainer.className = 'agent-task-container';
-    taskContainer.setAttribute('data-task-id', taskId);
+    // Remove "Davising..." indicator
+    removeDavisingIndicator(messageElement);
 
-    // Create inline agent task element
-    var taskElement = document.createElement('div');
-    taskElement.className = 'inline-agent-task';
-    taskElement.id = 'inline-agent-task-' + taskId;
-
-    // Build display message: agentName + message
-    var displayMessage = '[' + escapeHtml(agentName) + '] ' + escapeHtml(message);
-
-    var taskHtml = '<div class="agent-task-header" onclick="toggleAgentTask(\'' + taskId + '\')">' +
-            '<span class="task-accordion-icon" id="task-icon-' + taskId + '">▶</span>' +
-            '<span class="task-icon">' + SVG.gear + '</span>' +
-            '<span class="task-message-start">' + displayMessage + '</span>' +
-            '<span class="task-message-end" style="display:none"></span>' +
-            '<span class="task-status running">실행 중...</span>' +
-        '</div>' +
-        '<div class="agent-task-content collapsed" id="task-content-' + taskId + '">';
-
-    // Add task description if provided
-    if (taskDescription && taskDescription.trim() !== '') {
-        taskHtml += '<div class="task-description">' +
-                //'<div class="task-section-label">설명:</div>' +
-                '<div class="task-section-value">' + escapeHtml(taskDescription) + '</div>' +
-            '</div>';
+    // Find or create the taz-area (same area as tool_call)
+    var toolArea = messageElement.querySelector('.taz-area');
+    if (!toolArea) {
+        toolArea = document.createElement('div');
+        toolArea.className = 'taz-area';
+        toolArea.setAttribute('data-start-time', Date.now());
+        toolArea.innerHTML = '<div class="taz-counter" style="display:none;" onclick="toggleTazExpand(this)"></div>' +
+            '<div class="taz-expanded" style="display:none;"></div>' +
+            '<div class="taz-current"></div>';
+        messageElement.appendChild(toolArea);
+    } else {
+        var thinkingEl = messageElement.querySelector('.taz-thinking');
+        if (thinkingEl) {
+            messageElement.insertBefore(toolArea, thinkingEl);
+        } else {
+            messageElement.appendChild(toolArea);
+        }
     }
 
-    // Add task params if provided
-    if (taskParamsJson && taskParamsJson !== 'null') {
-        taskHtml += '<div class="task-params">' +
-                '<div class="task-section-label">Parameters:</div>' +
-                '<div class="task-section-value">' + escapeHtml(taskParamsJson) + '</div>' +
-            '</div>';
+    var currentDiv = toolArea.querySelector('.taz-current');
+    var expandedDiv = toolArea.querySelector('.taz-expanded');
+
+    // Move previous item to completed list
+    var prevItem = currentDiv.querySelector('.taz-item');
+    if (prevItem) {
+        prevItem.classList.remove('taz-running');
+        prevItem.classList.add('taz-done');
+        var prevDot = prevItem.querySelector('.taz-dot');
+        if (prevDot) prevDot.className = 'taz-dot taz-dot-success';
+        var prevBadge = prevItem.querySelector('.taz-status-badge');
+        if (prevBadge) {
+            prevBadge.className = 'taz-status-badge status-success';
+            prevBadge.textContent = 'Success';
+        }
+        var prevDetails = prevItem.querySelector('.taz-details');
+        if (prevDetails) prevDetails.style.display = 'none';
+        expandedDiv.appendChild(prevItem);
+        updateTazCounter(toolArea);
     }
 
-    // Result area (will be filled on task_end)
-    taskHtml += '<div class="task-result" style="display:none;"></div>' +
+    // Build agent task as taz-item (same style as tool_call)
+    var displayName = '[' + agentName + '] ' + (taskDescription || message);
+    var item = document.createElement('div');
+    item.className = 'taz-item taz-running';
+    item.id = 'inline-agent-task-' + taskId;
+    item.setAttribute('data-task-id', taskId);
+
+    var html = '<div class="taz-header" onclick="toggleAgentTask(\'' + taskId + '\')">' +
+        '<span class="taz-dot taz-dot-running"></span>' +
+        '<span class="taz-tool-name">' + escapeHtml(agentName) + '</span>' +
+        ' <span class="taz-desc">' + escapeHtml(taskDescription || message) + '</span>' +
+        '<span class="taz-status-badge status-inprogress">Running</span>' +
         '</div>';
 
-    taskElement.innerHTML = taskHtml;
-    taskContainer.appendChild(taskElement);
-
-    // Look for the marker in the message and replace it, or append at the end
-    var marker = findAndReplaceAgentTaskMarker(messageElement, taskId, taskContainer);
-    if (!marker) {
-        console.debug('📍 No agent task marker found, appending task at end of message');
-        messageElement.appendChild(taskContainer);
-    } else {
-        console.debug('📍 Agent task positioned at marker location');
+    // Collapsible details
+    html += '<div class="taz-details agent-task-content collapsed" id="task-content-' + taskId + '" style="display:none;">';
+    if (taskDescription && taskDescription.trim() !== '') {
+        html += '<div class="task-description"><div class="task-section-value">' + escapeHtml(taskDescription) + '</div></div>';
     }
-	
-	debouncedScroll();
+    if (taskParamsJson && taskParamsJson !== 'null') {
+        html += '<div class="task-params"><div class="task-section-label">Parameters:</div>' +
+            '<div class="task-section-value">' + escapeHtml(taskParamsJson) + '</div></div>';
+    }
+    html += '<div class="task-result" style="display:none;"></div>';
+    html += '</div>';
+
+    item.innerHTML = html;
+    currentDiv.innerHTML = '';
+    currentDiv.appendChild(item);
+
+    debouncedScroll();
 }
 
 /**
@@ -4602,30 +4605,43 @@ function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson
         return;
     }
 
-    var startMsg = taskElement.querySelector('.task-message-start');
-    var endMsg = taskElement.querySelector('.task-message-end');
-    var statusElement = taskElement.querySelector('.task-status');
+    // Update taz-item style (running → done)
+    taskElement.classList.remove('taz-running');
+    taskElement.classList.add('taz-done');
+
+    // Update dot
+    var dot = taskElement.querySelector('.taz-dot');
+    if (dot) {
+        dot.className = success ? 'taz-dot taz-dot-success' : 'taz-dot taz-dot-error';
+    }
+
+    // Update status badge
+    var badge = taskElement.querySelector('.taz-status-badge');
+    if (badge) {
+        badge.className = success ? 'taz-status-badge status-success' : 'taz-status-badge status-error';
+        badge.textContent = success ? '완료' : '실패';
+    }
+
+    // Update description
+    var desc = taskElement.querySelector('.taz-desc');
+    if (desc) {
+        desc.textContent = message;
+    }
+
+    // Add duration (taz-time: tool_call과 동일 스타일)
+    if (duration !== null && duration !== 'null') {
+        var durationStr = Number(duration) < 1 ? '<1s' : Math.round(Number(duration)) + 's';
+        var header = taskElement.querySelector('.taz-header');
+        if (header && !header.querySelector('.taz-time')) {
+            var timeSpan = document.createElement('span');
+            timeSpan.className = 'taz-time';
+            timeSpan.textContent = durationStr;
+            header.appendChild(timeSpan);
+        }
+    }
+
+    // Update result area in details
     var resultElement = taskElement.querySelector('.task-result');
-
-    // Build display message: agentName + message
-    var displayMessage = '[' + escapeHtml(agentName) + '] ' + escapeHtml(message);
-
-    // Hide start message and show end message
-    if (startMsg) {
-        startMsg.style.display = 'none';
-    }
-    if (endMsg) {
-        endMsg.textContent = displayMessage;
-        endMsg.style.display = 'inline';
-    }
-
-    // Update status
-    if (statusElement) {
-        statusElement.textContent = success ? '완료' : '실패';
-        statusElement.className = success ? 'task-status success' : 'task-status error';
-    }
-
-    // Update result area
     if (resultElement) {
         var resultHtml = '';
 
@@ -4640,13 +4656,6 @@ function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson
             resultHtml += '<div class="task-result-data">' +
                     '<div class="task-section-label">Result:</div>' +
                     '<div class="task-section-value">' + escapeHtml(resultJson) + '</div>' +
-                '</div>';
-        }
-
-        if (duration !== null && duration !== 'null') {
-            resultHtml += '<div class="task-duration">' +
-                    '<div class="task-section-label">Duration:</div>' +
-                    '<div class="task-section-value">' + duration + 's</div>' +
                 '</div>';
         }
 
