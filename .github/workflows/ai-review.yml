@@ -26,7 +26,7 @@ permissions:
 jobs:
   dispatch:
     name: Dispatch to davis-code-infra
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64]
     steps:
       - name: Dispatch pr-review event
         uses: peter-evans/repository-dispatch@v3
