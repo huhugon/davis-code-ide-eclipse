@@ -2938,6 +2938,30 @@ public class ChatContentView implements
 				//sendChatHistoryList();
 				break;
 
+			case ChatResponse.Type.CHAT_HISTORY_TITLE:
+				String titleChatId = chatResponse.getChatId();
+				String newTitle = chatResponse.getMessage();
+				logger.debug("chat_history_title: chatId={}, title={}", titleChatId, newTitle);
+
+				if (titleChatId != null && newTitle != null && !newTitle.isEmpty()) {
+					final String finalTitleChatId = titleChatId;
+					final String finalNewTitle = newTitle;
+
+					SwtUtils.invokeOnDisplayThread(() -> {
+						if (this.browser != null && !this.browser.isDisposed()) {
+							
+							// 채팅 창의 subtitle 변경
+							if (finalTitleChatId.equals(this.chatSessionId)) {
+								String esc = StringEscapeUtil.escapeJavaScript(finalNewTitle);
+								this.browser.execute("var subtitleElement = document.getElementById('subtitle'); if (subtitleElement) { subtitleElement.textContent = '" + esc + "'; }");
+								logger.debug("Subtitle reset to '{}' for new chat session", finalNewTitle);
+							}
+						}
+					}, this.browser);
+				}
+				
+				break;
+
 			case ChatResponse.Type.CHAT_HISTORY_REMOVE:
 				String chatRemoveId = chatResponse.getChatId();
 				String chatRemoveState = chatResponse.getState();

@@ -345,6 +345,8 @@ public class ChatResponse {
         public static final String CHAT_HISTORY_LIST = "chat_history_list";
         public static final String CHAT_HISTORY_ADD = "chat_history_add";
         public static final String CHAT_HISTORY_REMOVE = "chat_history_remove";
+        /** Runtime → client: 대화 제목 갱신 (replyTo 없음) */
+        public static final String CHAT_HISTORY_TITLE = "chat_history_title";
 
         // authentication
         public static final String AUTH_STATE = "auth_state";
