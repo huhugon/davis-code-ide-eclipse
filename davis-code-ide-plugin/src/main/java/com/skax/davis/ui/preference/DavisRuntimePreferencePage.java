@@ -132,24 +132,6 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 			addDescription(parent, "디버깅용으로 Runtime 콘솔 창을 표시합니다.");
 		}
-
-		addSpacing(parent);
-
-		// External Runtime 구분선
-		Label separator = new Label(parent, SWT.SEPARATOR | SWT.HORIZONTAL);
-		GridData sepGd = new GridData(GridData.FILL_HORIZONTAL);
-		sepGd.horizontalSpan = 2;
-		separator.setLayoutData(sepGd);
-
-		addSpacing(parent);
-
-		// External Runtime 설정
-		addField(new BooleanFieldEditor(
-				DavisPreferenceConstants.RUNTIME_EXTERNAL,
-				"외부 Runtime 사용",
-				parent));
-
-		addDescription(parent, "외부에서 실행 중인 Runtime에 직접 접속합니다. (위 포트 번호 사용)");
 	}
 
 	@Override
