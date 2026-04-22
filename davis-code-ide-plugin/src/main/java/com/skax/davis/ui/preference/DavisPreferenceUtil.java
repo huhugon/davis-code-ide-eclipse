@@ -161,6 +161,15 @@ public class DavisPreferenceUtil {
 	}
 
 	/**
+	 * Check if auto context collection is enabled
+	 * When enabled, recently modified files are automatically included in chat context
+	 * @return true if auto context is enabled (default: true)
+	 */
+	public static boolean isAutoContextEnabled() {
+		return getStore().getBoolean(DavisPreferenceConstants.AUTO_CONTEXT_ENABLED);
+	}
+
+	/**
 	 * Check if auto-apply mode is enabled for Diff Engine
 	 * @return true if changes should be auto-applied, false for Compare view (default: false)
 	 */

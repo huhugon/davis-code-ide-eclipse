@@ -83,12 +83,14 @@ public class EditorInfoExtractor {
         public ActiveEditor activeEditor;
         public List<OpenEditor> openEditors;
         public List<ContextFile> contextFiles;
+        public List<ContextFile> autoContext;
         public String activeProject;
         public List<String> openProjects;
 
         public EditorInfo() {
             this.openEditors = new ArrayList<>();
             this.contextFiles = new ArrayList<>();
+            this.autoContext = new ArrayList<>();
             this.openProjects = new ArrayList<>();
         }
 
@@ -97,6 +99,7 @@ public class EditorInfoExtractor {
             return "EditorInfo{" +
                 "activeEditor=" + activeEditor +
                 ", openEditors=" + openEditors +
+                ", autoContext=" + autoContext +
                 ", activeProject='" + activeProject + '\'' +
                 ", openProjects=" + openProjects +
                 '}';

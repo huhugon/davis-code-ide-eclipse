@@ -72,9 +72,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
     private int currentFileIndex = 0;
     private int currentHunkIndex = 0;
 
-    /** DCI-667: 스트리밍 중 인라인 버튼 클릭을 무시하기 위한 플래그 */
-    private volatile boolean decisionEnabled = true;
-
     // ──────────────────────────────────────────────
     //  콜백
     // ──────────────────────────────────────────────
@@ -139,11 +136,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
      * @param fileDiff 파일별 Diff 정보
      */
     public void attachToEditor(ITextEditor editor, FileDiffInfo fileDiff) {
-        // [TIMING] T3: attachToEditor 시작
-        long t3 = System.currentTimeMillis();
-        long t0ref = com.skax.davis.ui.chat.service.DiffController.getTimingSendMs();
-        System.out.println("[TIMING] T3 attachToEditor START +" + (t3 - t0ref) + "ms (" + fileDiff.getPath() + ")");
-
         String fileId = fileDiff.getId();
 
         // 이미 부착된 경우 스킵
@@ -249,12 +241,7 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
             widget.redraw();
         }
 
-        // [TIMING] T4: attachToEditor 완료
-        long t4 = System.currentTimeMillis();
-        System.out.println("[TIMING] T4 attachToEditor END +" + (t4 - t0ref) + "ms (" + fileDiff.getPath() + ", 시각화 " + (t4 - t3) + "ms)");
-
         logger.debug("Attached diff visuals to editor for file: {} (fileId: {})", fileDiff.getPath(), fileId);
-        printVisualsState("attachToEditor", fileId, state);
     }
 
     // ──────────────────────────────────────────────
@@ -350,9 +337,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
                     state.paintListener.addDeleteEntry(entry);
                 }
             }
-            System.out.println("[임시..이관국] setupHunkVisuals: hunkId=" + hunk.getId()
-                + " deleteCount=" + deleteLines.size()
-                + " firstInsertLine=" + firstInsertLine);
         }
 
         // PaintListener에 insert 라인 참조 전달 ("+" 기호 그리기용)
@@ -383,38 +367,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
     }
 
     // ──────────────────────────────────────────────
-    //  Insert 라인 Annotation (초록 배경)
-    // ──────────────────────────────────────────────
-
-    private void setupInsertAnnotations(EditorState state, ITextEditor editor, FileDiffInfo fileDiff) {
-        try {
-            IAnnotationModel model = editor.getDocumentProvider()
-                .getAnnotationModel(editor.getEditorInput());
-            IDocument document = editor.getDocumentProvider()
-                .getDocument(editor.getEditorInput());
-            if (model == null || document == null) return;
-
-            for (HunkInfo hunk : fileDiff.getHunks()) {
-                for (ChangeInfo change : hunk.getChanges()) {
-                    if ("insert".equals(change.getType()) && change.getNewLineNumber() != null) {
-                        int lineNumber = change.getNewLineNumber() - 1; // 0-based
-                        if (lineNumber >= 0 && lineNumber < document.getNumberOfLines()) {
-                            int offset = document.getLineOffset(lineNumber);
-                            int length = document.getLineLength(lineNumber);
-                            Annotation annotation = new Annotation(
-                                DIFF_INSERT_ANNOTATION_TYPE, false, "Diff: 추가됨 (hunk=" + hunk.getId() + ")");
-                            model.addAnnotation(annotation, new Position(offset, length));
-                            state.annotations.add(annotation);
-                        }
-                    }
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to setup insert annotations: {}", e.getMessage());
-        }
-    }
-
-    // ──────────────────────────────────────────────
     //  CodeMining 설정
     // ──────────────────────────────────────────────
 
@@ -436,8 +388,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
                 state.spacingProvider.setSpacing(lastInsertLine, 1, lineHeight);
                 state.paintListener.addButtonEntry(
                     new DiffPaintListener.ButtonLineEntry(lastInsertLine, fileId, hunk.getId()));
-                System.out.println("[임시..이관국] setupButtonLines: hunkId=" + hunk.getId()
-                    + " buttonAnchor=" + lastInsertLine + " aboveAnchor=false");
             } else {
                 // delete-only hunk: delete spacing에 포함 (별도 spacing 불필요)
                 // 버튼은 anchor 위(delete 직후)에 표시
@@ -447,8 +397,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
                         new DiffPaintListener.ButtonLineEntry(postDeleteAnchor, fileId, hunk.getId());
                     btnEntry.aboveAnchor = true;
                     state.paintListener.addButtonEntry(btnEntry);
-                    System.out.println("[임시..이관국] setupButtonLines: hunkId=" + hunk.getId()
-                        + " buttonAnchor=" + postDeleteAnchor + " aboveAnchor=true");
                 }
             }
         }
@@ -534,7 +482,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
         }
         editorStates.clear();
 
-        System.out.println("[임시..이관국] detachAll: editorStates 수=" + editorStates.size());
         logger.debug("Detached all diff visuals");
     }
 
@@ -674,7 +621,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
         if (managerCallback != null) {
             managerCallback.onHunkDecided(fileId, hunkId, "accept");
         }
-        System.out.println("[임시..이관국] Hunk accepted: fileId=" + fileId + ", hunkId=" + hunkId);
         logger.debug("Hunk accepted: fileId={}, hunkId={}", fileId, hunkId);
     }
 
@@ -709,7 +655,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
         if (managerCallback != null) {
             managerCallback.onHunkDecided(fileId, hunkId, "reject");
         }
-        System.out.println("[임시..이관국] Hunk rejected (reattach): fileId=" + fileId + ", hunkId=" + hunkId);
         logger.debug("Hunk rejected (reattach): fileId={}, hunkId={}", fileId, hunkId);
     }
 
@@ -1127,48 +1072,9 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
             // 7) navBar 갱신
             updateNavigationBarForState(state);
 
-            printVisualsState("reattachFileVisuals", fileId, state);
         } finally {
             w.setRedraw(true);
             w.redraw();
-        }
-    }
-
-    // [임시..이관국] 에디터 시각화 상태 전체 출력
-    private void printVisualsState(String caller, String fileId, EditorState state) {
-        System.out.println("[임시..이관국] ========== " + caller + " 시각화 상태 (fileId=" + fileId + ") ==========");
-        System.out.println("[임시..이관국] hunks=" + state.fileDiff.getHunks().size()
-            + ", insertLines=" + state.insertLines.size());
-        // hunk별 상태
-        for (int i = 0; i < state.fileDiff.getHunks().size(); i++) {
-            HunkInfo h = state.fileDiff.getHunks().get(i);
-            int del = 0, ins = 0, ctx = 0;
-            for (ChangeInfo c : h.getChanges()) {
-                if ("delete".equals(c.getType())) del++;
-                else if ("insert".equals(c.getType())) ins++;
-                else ctx++;
-            }
-            System.out.println("[임시..이관국]   HUNK[" + i + "] id=" + h.getId()
-                + " status=" + h.getStatus() + " del=" + del + " ins=" + ins + " ctx=" + ctx);
-        }
-        // PaintListener 엔트리
-        if (state.paintListener != null) {
-            System.out.println("[임시..이관국]   deleteEntries=" + state.paintListener.getDeleteEntries().size());
-            for (DiffPaintListener.DeleteLineEntry de : state.paintListener.getDeleteEntries()) {
-                System.out.println("[임시..이관국]     DEL anchor=" + de.anchorWidgetLine
-                    + " lines=" + de.lines.size() + " hunkId=" + de.hunkId
-                    + " bottomPadding=" + de.bottomPadding);
-            }
-            System.out.println("[임시..이관국]   buttonEntries=" + state.paintListener.getButtonEntries().size());
-            for (DiffPaintListener.ButtonLineEntry be : state.paintListener.getButtonEntries()) {
-                System.out.println("[임시..이관국]     BTN anchor=" + be.anchorWidgetLine
-                    + " status=" + be.status + " hunkId=" + be.hunkId
-                    + " aboveAnchor=" + be.aboveAnchor);
-            }
-        }
-        // spacing 상태
-        if (state.spacingProvider != null) {
-            System.out.println("[임시..이관국]   spacings=" + state.spacingProvider.toString());
         }
     }
 
@@ -1234,8 +1140,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
      * Hunk에 해당하는 spacing을 제거합니다.
      */
     private void removeSpacingForHunk(EditorState state, HunkInfo hunk) {
-        System.out.println("[임시..이관국] removeSpacingForHunk: hunkId=" + hunk.getId()
-            + " spacings=" + state.spacingProvider.toString());
         int firstInsertLine = -1;
         for (ChangeInfo change : hunk.getChanges()) {
             if ("insert".equals(change.getType()) && firstInsertLine == -1) {
@@ -1368,16 +1272,13 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
     private void navigateToCurrentHunk() {
         FileDiffInfo currentFile = getCurrentFile();
         if (currentFile == null) {
-            System.out.println("[임시..이관국] navigateToCurrentHunk: currentFile=null, fileIndex=" + currentFileIndex);
             return;
         }
 
         EditorState state = editorStates.get(currentFile.getId());
         if (state == null) {
-            System.out.println("[임시..이관국] navigateToCurrentHunk: state=null for fileId=" + currentFile.getId());
             return;
         }
-        System.out.println("[임시..이관국] navigateToCurrentHunk: fileIndex=" + currentFileIndex + ", hunkIndex=" + currentHunkIndex);
         List<HunkInfo> hunks = currentFile.getHunks();
         if (currentHunkIndex >= 0 && currentHunkIndex < hunks.size()) {
             HunkInfo hunk = hunks.get(currentHunkIndex);
@@ -1531,14 +1432,12 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
 
     @Override
     public void onAccept(String fileId, String hunkId) {
-        if (!decisionEnabled) return;  // DCI-667: 스트리밍 중 무시
         // PaintListener의 MouseListener에서 호출됨 (이미 UI 스레드)
         handleHunkAccept(fileId, hunkId);
     }
 
     @Override
     public void onReject(String fileId, String hunkId) {
-        if (!decisionEnabled) return;  // DCI-667: 스트리밍 중 무시
         handleHunkReject(fileId, hunkId);
     }
 
@@ -1560,7 +1459,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
 
     @Override
     public void onAcceptFile() {
-        if (!decisionEnabled) return;  // DCI-667: 스트리밍 중 무시
         syncCurrentFileIndex();
         FileDiffInfo currentFile = getCurrentFile();
         if (currentFile != null && managerCallback != null) {
@@ -1570,7 +1468,6 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
 
     @Override
     public void onRejectFile() {
-        if (!decisionEnabled) return;  // DCI-667: 스트리밍 중 무시
         syncCurrentFileIndex();
         FileDiffInfo currentFile = getCurrentFile();
         if (currentFile != null && managerCallback != null) {
@@ -1768,14 +1665,5 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
      */
     public List<String> getAttachedFileIds() {
         return new ArrayList<>(editorStates.keySet());
-    }
-
-    /** DCI-667: 스트리밍 중 false, STREAM_END 후 true */
-    public void setDecisionEnabled(boolean enabled) {
-        this.decisionEnabled = enabled;
-    }
-
-    public boolean isDecisionEnabled() {
-        return decisionEnabled;
     }
 }

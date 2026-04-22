@@ -3,6 +3,8 @@ package com.skax.davis.ui.diff.model;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 public class FileDiffInfo {
     private String id;
     private String oldPath;
@@ -10,8 +12,10 @@ public class FileDiffInfo {
     private String path;
     private String operation; // "create" | "modify" | "delete" | "rename"
     private List<HunkInfo> hunks = new ArrayList<>();
-    private transient String modifiedCode;  // diff_parse_result에서 전달된 수정 후 코드
-    private transient String originalCode;  // diff_parse_result에서 전달된 원본 코드
+    @JsonIgnore
+    private transient String modifiedCode;  // diff_parse_result에서 전달된 수정 후 코드 (직렬화 제외 — browser.execute 크래시 방지)
+    @JsonIgnore
+    private transient String originalCode;  // diff_parse_result에서 전달된 원본 코드 (직렬화 제외 — browser.execute 크래시 방지)
 
     public FileDiffInfo() {}
 

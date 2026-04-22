@@ -11,8 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.eclipse.core.filesystem.EFS;
-import org.eclipse.core.filesystem.IFileStore;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
@@ -103,7 +101,6 @@ import com.skax.davis.ui.chat.service.DiffController;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
-import com.skax.davis.ui.debug.ViewDebug;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
@@ -147,6 +144,9 @@ public class ChatContentView implements
 	private ChatView parentView;
 
 	private static final boolean AUTO_DIFF_AI_ASSISTED_CODE = false;
+
+	// Edit mode: "ask" (default), "auto", "plan"
+	private volatile String editMode = "ask";
 
 	/**
 	 * Incremental rendering mode feature flag
@@ -192,13 +192,19 @@ public class ChatContentView implements
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
 
-	private static final long CANCEL_BUTTON_DELAY = 3000; // 20초 후 취소 버튼 표시
+	private static final long CANCEL_BUTTON_DELAY = 3000; // 3초 후 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
 	// (removed local messageHistory field)
 
 	// Tool message tracking
 	private java.util.Map<String, String> toolMessageIds = new java.util.HashMap<>();
+
+	// Autocomplete manager for @ mentions and / commands
+	private com.skax.davis.ui.chat.autocomplete.AutocompleteManager autocompleteManager = null;
+
+	// Current chat mode (quick/edit/agent)
+	private volatile String currentMode = "quick";
 
 	// Code diff tracking
 	private java.util.Map<String, String> codeDiffMessageIds = new java.util.HashMap<>();
@@ -375,23 +381,19 @@ public class ChatContentView implements
 		initializeBrowser();
 		initializeBrowserFunctions();
 
-		// Create controls container
+		// Hidden controls container (input moved to HTML, SWT Text kept for Java compat)
 		Composite controlsContainer = new Composite(this.sashForm, SWT.NONE);
-		if (DavisPreferenceUtil.isDarkTheme()) {
-			controlsContainer.setBackground(new Color(Display.getDefault(), 45, 51, 59));  // #2d333b (dark)
-		} else {
-			controlsContainer.setBackground(new Color(Display.getDefault(), 246, 248, 250));  // #f6f8fa (light)
-		}
+		controlsContainer.setBackground(new Color(Display.getDefault(), 0, 0, 0));
 		GridLayout controlsLayout = new GridLayout(1, false);
-		controlsLayout.marginWidth = 5;
-		controlsLayout.marginHeight = 5;
+		controlsLayout.marginWidth = 0;
+		controlsLayout.marginHeight = 0;
 		controlsContainer.setLayout(controlsLayout);
 
-		// Create input area
+		// Create hidden input area (used internally for Java keylistener/autocomplete compat)
 		createInputArea(controlsContainer);
 
-		// Set weights: 87% browser, 13% controls
-		this.sashForm.setWeights(new int[] { 87, 13 });
+		// Browser takes 100%, SWT input hidden (1px to keep alive)
+		this.sashForm.setWeights(new int[] { 100, 0 });
 
 		// Always show welcome message on initialization
 		showWelcomeMessage();
@@ -1062,6 +1064,17 @@ public class ChatContentView implements
 		// Register runtime action browser function
 		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
 
+		// Setup announcement listener
+		com.skax.davis.ui.announcement.AnnouncementManager.getInstance().addListener(announcements -> {
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					String json = com.skax.davis.ui.announcement.AnnouncementManager.getInstance().toJson();
+					String escaped = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(json);
+					this.browser.execute("showAnnouncements('" + escaped + "');");
+				}
+			}, this.browser);
+		});
+
 		// [20260319] settings.json 읽기/쓰기 비활성화 — LoadSettings/SaveSettings BrowserFunction 제거
 
 		// Register runtime preferences browser functions
@@ -1281,7 +1294,9 @@ public class ChatContentView implements
 		// Create input text area
 		this.inputArea = new Text(inputContainer, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL);
 		this.inputArea.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
-		this.inputArea.setEnabled(false);  // health=healthy(RUNNING) 전까지 입력 비활성
+		// Hidden SWT Text - used internally for Java compat only (UI is HTML textarea)
+		// Input starts enabled - HTML textarea handles visual enable/disable
+		this.inputArea.setEnabled(true);
 
 		// Setup drag and drop support for input area
 		setupInputDropTarget(this.inputArea);
@@ -1289,12 +1304,45 @@ public class ChatContentView implements
 		// Add recent req msg context menu
 		createRecentRequestMessageMenu(this.inputArea);
 
+		// Setup autocomplete manager for @ mentions and / commands
+		this.autocompleteManager = new com.skax.davis.ui.chat.autocomplete.AutocompleteManager(this.inputArea, this.browser);
+		this.autocompleteManager.setOnItemSelected((item, triggerIndex) -> {
+			// When @ file is selected, auto-register it as a resource
+			if (item.getType() == com.skax.davis.ui.chat.autocomplete.AutocompleteItem.ItemType.FILE
+				|| item.getType() == com.skax.davis.ui.chat.autocomplete.AutocompleteItem.ItemType.DIRECTORY) {
+				if (item.getAbsolutePath() != null) {
+					org.eclipse.core.resources.IResource resource = com.skax.davis.util.ResourceUtil.findResourceByAbsolutePath(item.getAbsolutePath());
+					if (resource != null) {
+						addResourceToChat(resource);
+					}
+				}
+			}
+		});
+
+		// Add ModifyListener for autocomplete trigger detection
+		// Use asyncExec to ensure caret position is updated after the modify event
+		this.inputArea.addModifyListener(e -> {
+			if (autocompleteManager != null) {
+				Display.getDefault().asyncExec(() -> {
+					if (inputArea != null && !inputArea.isDisposed() && autocompleteManager != null) {
+						autocompleteManager.handleTextModified();
+					}
+				});
+			}
+		});
+
 		// Add KeyListener to handle Enter key
 		// - Plain Enter: send message
 		// - Shift+Enter, Ctrl+Enter: allow newline for multiline input
 		this.inputArea.addKeyListener(new KeyListener() {
 			@Override
 			public void keyPressed(KeyEvent e) {
+				// Let autocomplete consume key events first (↑↓/Enter/Esc/Tab)
+				if (autocompleteManager != null && autocompleteManager.handleKeyPressed(e)) {
+					e.doit = false;
+					return;
+				}
+
 				// Ctrl+V: check clipboard for image before text paste
 				if (e.keyCode == 'v' && (e.stateMask & SWT.CTRL) != 0) {
 					if (handleClipboardImagePaste()) {
@@ -1322,6 +1370,25 @@ public class ChatContentView implements
 						inputArea.setText("");
 						handleSendMessage(text);
 					}
+				}
+
+				// Ctrl+L: Clear chat
+				if (e.keyCode == 'l' && (e.stateMask & SWT.CTRL) != 0) {
+					e.doit = false;
+					SwtUtils.invokeOnDisplayThread(() -> {
+						if (browser != null && !browser.isDisposed()) {
+							browser.execute("davisClearChatKeepSession();");
+						}
+					}, browser);
+				}
+
+				// Escape: Cancel stream
+				if (e.keyCode == SWT.ESC) {
+					SwtUtils.invokeOnDisplayThread(() -> {
+						if (browser != null && !browser.isDisposed()) {
+							browser.execute("davisCancelStream();");
+						}
+					}, browser);
 				}
 			}
 
@@ -1597,11 +1664,6 @@ public class ChatContentView implements
 	// These methods are now handled by ChatViewHtmlLoader
 
 	public void handleSendMessage(String message) {
-		// [TIMING] T0: 메시지 전송 시작
-		long t0 = System.currentTimeMillis();
-		com.skax.davis.ui.chat.service.DiffController.setTimingSendMs(t0);
-		System.out.println("[TIMING] T0 handleSendMessage " + new java.text.SimpleDateFormat("HH:mm:ss.SSS").format(new java.util.Date(t0)));
-		System.out.println("[임시..이관국] ★ " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date()) + " handleSendMessage 호출됨! message=" + (message != null ? message.substring(0, Math.min(message.length(), 30)) : "null"));
 
 		if(message.trim().isEmpty()) return;
 
@@ -1609,7 +1671,7 @@ public class ChatContentView implements
 		if (getDiffController() != null) {
 			getDiffController().discardPendingDiffs();
 		}
-		
+
 		if (this.websocketManager != null) {
 			// Add message to recent area
 			addToRecentRequestMessage(message);
@@ -1657,6 +1719,10 @@ public class ChatContentView implements
 				}, this.browser);
 				logger.debug("Sending message with {} attached images", imagesToSend.size());
 			}
+
+			// Set mode on WebSocket manager before sending
+			this.websocketManager.setChatMode(this.currentMode);
+			this.websocketManager.setEditMode(this.editMode);
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
@@ -1769,6 +1835,45 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * Get the DiffController for this chat content view.
+	 */
+	public DiffController getDiffController() {
+		return this.diffController;
+	}
+
+	public void onDiffHunkDecide(String changeSetId, String fileId, String hunkId, String action) {
+		if (diffController != null) {
+			if ("ALL".equals(hunkId)) {
+				if ("accept".equals(action)) {
+					diffController.handleFileAccept(fileId);
+				} else {
+					diffController.handleFileReject(fileId);
+				}
+			} else {
+				diffController.handleHunkDecide(changeSetId, fileId, hunkId, action);
+			}
+		}
+	}
+
+	public void onDiffOpenFile(String changeSetId, String fileId) {
+		if (diffController != null) {
+			diffController.openFileInEditor(fileId);
+		}
+	}
+
+	public void onDiffApplyAll(String changeSetId) {
+		if (diffController != null) {
+			diffController.handleApplyAll(changeSetId);
+		}
+	}
+
+	public void onDiffCancel(String changeSetId) {
+		if (diffController != null) {
+			diffController.handleCancel(changeSetId);
+		}
+	}
+
+	/**
 	 * Add message to global recent msg area (delegated to ChatView)
 	 */
 	private void addToRecentRequestMessage(String message) {
@@ -1830,14 +1935,15 @@ public class ChatContentView implements
 				this.inputArea.setEnabled(enabled);
 			}
 
-			// 2. Browser JS 버튼들 활성화 (전송, 새 채팅, 히스토리)
+			// 2. Browser JS 버튼 + HTML textarea 활성화/비활성화
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
+				this.browser.execute("setHtmlTextareaEnabled(" + enabled + ");");
 			}
 
-			// 3. 활성화 시 입력창에 포커스 설정 (마지막에 실행)
-			if (enabled && this.inputArea != null && !this.inputArea.isDisposed()) {
-				this.inputArea.setFocus();
+			// 3. 활성화 시 HTML textarea에 포커스 설정
+			if (enabled && this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("document.getElementById('chat-input') && document.getElementById('chat-input').focus();");
 			}
 
 			logger.debug("Input enabled: {}", enabled);
@@ -1850,20 +1956,16 @@ public class ChatContentView implements
 	public void dispose() {
 		logger.debug("ChatContentView dispose for session: {}", this.csid);
 
-		// Remove external mode preference listener
-		if (externalModeListener != null) {
-			try {
-				DavisCodeUI.getDefault().getPreferenceStore().removePropertyChangeListener(externalModeListener);
-			} catch (Exception e) {
-				logger.debug("Failed to remove external mode listener: {}", e.getMessage());
-			}
-			externalModeListener = null;
-		}
-
 		// Dispose Diff Engine controller
 		if (this.diffController != null) {
 			this.diffController.dispose();
 			this.diffController = null;
+		}
+
+		// Dispose autocomplete manager
+		if (this.autocompleteManager != null) {
+			this.autocompleteManager.dispose();
+			this.autocompleteManager = null;
 		}
 
 		// Stop runtime status poller
@@ -2113,6 +2215,15 @@ public class ChatContentView implements
 			}
 		});
 
+		// Fetch announcements from Admin API on startup
+		new Thread(() -> {
+			try {
+				com.skax.davis.ui.announcement.AnnouncementManager.getInstance().fetchAnnouncements();
+			} catch (Exception e) {
+				logger.debug("Announcement fetch on startup failed: {}", e.getMessage());
+			}
+		}, "AnnouncementFetch").start();
+
 		/***************************************************
 		 * 메시지 테스트
 		 ***************************************************/
@@ -2205,16 +2316,38 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.THINKING_START:
-				// Start thinking mode
+				// Start thinking mode - show status indicator and create inline thinking block
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("showThinkingStatus();");
+					String currentReqId = this.stateManager.getCurrentReqId();
+					if (currentReqId != null) {
+						this.browser.execute("startThinkingBlock('" + currentReqId + "_ai');");
+					}
 				}, this.browser);
 				break;
 
+			case ChatResponse.Type.THINKING_CHUNK:
+				// Append thinking content to inline block
+				String thinkingContent = chatResponse.getMessage();
+				if (thinkingContent != null && !thinkingContent.isEmpty()) {
+					String escapedThinking = StringEscapeUtil.escapeJavaScript(thinkingContent);
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String currentReqId = this.stateManager.getCurrentReqId();
+						if (currentReqId != null) {
+							this.browser.execute("appendThinkingChunk('" + currentReqId + "_ai', '" + escapedThinking + "');");
+						}
+					}, this.browser);
+				}
+				break;
+
 			case ChatResponse.Type.THINKING_END:
-				// End thinking mode
+				// End thinking mode - collapse thinking block
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
+					String currentReqId = this.stateManager.getCurrentReqId();
+					if (currentReqId != null) {
+						this.browser.execute("endThinkingBlock('" + currentReqId + "_ai');");
+					}
 				}, this.browser);
 				break;
 
@@ -2277,6 +2410,73 @@ public class ChatContentView implements
 					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
 
+				// Extract token usage data from STREAM_END response
+				Object promptTokens = null;
+				Object completionTokens = null;
+				Object totalTokens = null;
+				Object cost = null;
+				Object tokenModel = null;
+				Object tokenDuration = null;
+				if (chatResponse.getData() != null) {
+					Map<String, Object> data = chatResponse.getData();
+					promptTokens = data.get("prompt_tokens");
+					completionTokens = data.get("completion_tokens");
+					totalTokens = data.get("total_tokens");
+					cost = data.get("cost");
+					tokenModel = data.get("model");
+					tokenDuration = data.get("duration");
+
+					// DC-426: tokenUsage 필드 추가 파싱
+					Object tokenUsageObj = data.get("tokenUsage");
+					if (tokenUsageObj instanceof Map) {
+						@SuppressWarnings("unchecked")
+						Map<String, Object> tokenUsage = (Map<String, Object>) tokenUsageObj;
+						Object inputTokensVal = tokenUsage.get("inputTokens");
+						Object contextLengthVal = tokenUsage.get("contextLength");
+						Object outputTokensVal = tokenUsage.get("outputTokens");
+						Object totalTokensVal = tokenUsage.get("totalTokens");
+						Object llmCallCountVal = tokenUsage.get("llmCallCount");
+
+						// tokenUsage에서 세션 토큰 값 보충 (top-level 필드가 없을 때)
+						if (promptTokens == null && inputTokensVal != null) {
+							promptTokens = inputTokensVal;
+						}
+						if (completionTokens == null && outputTokensVal != null) {
+							completionTokens = outputTokensVal;
+						}
+						if (totalTokens == null && totalTokensVal != null) {
+							totalTokens = totalTokensVal;
+						}
+
+						// context-usage 표시
+						if (inputTokensVal != null) {
+							long inputTk = ((Number) inputTokensVal).longValue();
+							long contextLen = contextLengthVal != null ? ((Number) contextLengthVal).longValue() : 0;
+							long outputTk = outputTokensVal != null ? ((Number) outputTokensVal).longValue() : 0;
+							int callCount = llmCallCountVal != null ? ((Number) llmCallCountVal).intValue() : 0;
+
+							SwtUtils.invokeOnDisplayThread(() -> {
+								this.browser.execute(String.format(
+									"updateContextUsage(%d, %d, %d, %d)",
+									inputTk, contextLen, outputTk, callCount
+								));
+							}, this.browser);
+						}
+					}
+				}
+
+				// Update session-level token usage (toolbar)
+				if (totalTokens != null) {
+					final Object pt = promptTokens, ct = completionTokens, tt = totalTokens, co = cost;
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("updateTokenUsage(" +
+							(pt != null ? pt : 0) + "," +
+							(ct != null ? ct : 0) + "," +
+							tt + "," +
+							(co != null ? co : 0) + ");");
+					}, this.browser);
+				}
+
 				// Cancel timer, clear streamId and hide cancel button
 				cancelButtonTimerCancel();
 				this.stateManager.clearCurrentStreamId();
@@ -2292,50 +2492,68 @@ public class ChatContentView implements
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
 				// Final render to ensure code blocks are properly formatted
-				if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String finalMessage = this.stateManager.getCurrentAiMessage().toString();
+				// Per-message token usage is appended AFTER final render to avoid being overwritten
+				{
+					final Object fPromptTokens = promptTokens;
+					final Object fCompletionTokens = completionTokens;
+					final Object fTotalTokens = totalTokens;
+					final Object fCost = cost;
+					final Object fModel = tokenModel;
+					final Object fDuration = tokenDuration;
 
-						if (USE_INCREMENTAL_RENDERING) {
-							// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
-							String newText = finalMessage.substring(lastConfirmedPosition);
-							String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-							this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-							this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
-							this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
-						} else {
-							// Legacy 모드: 전체 최종 렌더링
-							String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
-							this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-						}
-					}, this.browser);
-				} else {
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("debouncedScroll();");
-					}, this.browser);
-				}
-				
-				// Reset update time tracking
-				lastUpdateTime = 0;
+					if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
+						SwtUtils.invokeOnDisplayThread(() -> {
+							String finalMessage = this.stateManager.getCurrentAiMessage().toString();
 
-				// [TIMING] T5: STREAM_END 수신
-				long t5 = System.currentTimeMillis();
-				long t0ref = com.skax.davis.ui.chat.service.DiffController.getTimingSendMs();
-				System.out.println("[TIMING] T5 STREAM_END +" + (t5 - t0ref) + "ms (총 소요)");
-				// [임시..이관국] STREAM_END 시각 + modifiedCode 내용 (항상 출력)
-				System.out.println("[임시..이관국] ★ " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date()) + " STREAM_END 수신");
-				if (diffController != null && diffController.getMergedChangeSet() != null) {
-					for (com.skax.davis.ui.diff.model.FileDiffInfo f : diffController.getMergedChangeSet().getFiles()) {
-						System.out.println("[임시..이관국] STREAM_END modifiedCode (" + f.getPath() + "):");
-						System.out.println(f.getModifiedCode() != null ? f.getModifiedCode() : "(null)");
-						System.out.println("[임시..이관국] --- modifiedCode 끝 ---");
+							if (USE_INCREMENTAL_RENDERING) {
+								// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
+								String newText = finalMessage.substring(lastConfirmedPosition);
+								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
+								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+								this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
+								this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
+								this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
+							} else {
+								// Legacy 모드: 전체 최종 렌더링
+								String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
+								this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+								this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
+							}
+
+							// Per-message token usage (after final render so DOM is stable)
+							if (fTotalTokens != null) {
+								String msgId = this.stateManager.getCurrentReqId() + "_ai";
+								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
+								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
+									(fPromptTokens != null ? fPromptTokens : 0) + "," +
+									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
+									fTotalTokens + "," +
+									(fCost != null ? fCost : 0) + "," +
+									modelStr + "," +
+									(fDuration != null ? fDuration : 0) + ");");
+							}
+						}, this.browser);
+					} else {
+						SwtUtils.invokeOnDisplayThread(() -> {
+							// Per-message token usage (even when no AI message content, e.g. tool-only responses)
+							if (fTotalTokens != null && this.stateManager.getCurrentReqId() != null) {
+								String msgId = this.stateManager.getCurrentReqId() + "_ai";
+								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
+								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
+									(fPromptTokens != null ? fPromptTokens : 0) + "," +
+									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
+									fTotalTokens + "," +
+									(fCost != null ? fCost : 0) + "," +
+									modelStr + "," +
+									(fDuration != null ? fDuration : 0) + ");");
+							}
+							this.browser.execute("debouncedScroll();");
+						}, this.browser);
 					}
 				}
 
-				// DCI-667: 스트리밍 종료 → Diff 결정 UI 활성화
-				if (diffController != null) {
-					diffController.enableDecisionButtons();
-				}
+				// Reset update time tracking
+				lastUpdateTime = 0;
 
 				// autoApply: 스트리밍 완료 후 pending diff 일괄 적용 (UI 스레드 필수)
 				if (diffController != null) {
@@ -2361,44 +2579,42 @@ public class ChatContentView implements
 
 				// Extract error information
 				String errorCode = chatResponse.getErrorCode();
-				String errorMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "메시지 처리 중 오류가 발생했습니다";
+				String errorMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "오류가 발생했습니다";
 				String additionalErrorMessage = chatResponse.getAdditionalErrorMessage();
 
-				// Build error title with code if available
-				String errorTitle = "Error";
-				if (errorCode != null && !errorCode.isEmpty()) {
-					errorTitle = "Error: " + errorCode;
-				}
+				// 사용자 친화적 에러 메시지 (error-messages.json)
+				String friendlyTitle = getUserFriendlyErrorTitle(errorCode);
+				String friendlyMessage = getUserFriendlyErrorMessage(errorCode);
+				NotifyMessage.Type notifyType = getErrorSeverity(errorCode);
 
-				// Build display message with code and message
-				String displayMessage = errorMessage;
+				// 기술 상세를 상세 보기에 표시
+				StringBuilder technicalDetails = new StringBuilder();
 				if (errorCode != null && !errorCode.isEmpty()) {
-					displayMessage = "[" + errorCode + "] " + errorMessage;
+					technicalDetails.append("에러 코드: ").append(errorCode);
 				}
-
+				if (errorMessage != null && !errorMessage.isEmpty()) {
+					if (technicalDetails.length() > 0) technicalDetails.append("\n");
+					technicalDetails.append("원본 메시지: ").append(errorMessage);
+				}
 				if (additionalErrorMessage != null && !additionalErrorMessage.trim().isEmpty()) {
-					// Create error notification with additional details as accordion
-					NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
-						.type(NotifyMessage.Type.ERROR)
-						.title(errorTitle)
-						.message(displayMessage)
-						.addAction("상세 보기", "toggle_details");
-
-					NotifyMessage notifyMessage = notifyBuilder.build();
-
-					// Add additional error message as a hidden section
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String notifyJson = notifyMessage.toJson();
-						String additionalJson = StringEscapeUtil.escapeJavaScript(additionalErrorMessage);
-						String escapedNotifyJson = StringEscapeUtil.escapeJavaScript(notifyJson);
-						String jsCall = "appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + additionalJson + "');";
-
-						this.browser.execute(jsCall);
-					}, this.browser);
-				} else {
-					// Simple error notification without additional details
-					appendNotifyMessage(NotifyMessage.Type.ERROR, errorTitle, displayMessage);
+					technicalDetails.append("\n").append(additionalErrorMessage);
 				}
+
+				String detailsStr = technicalDetails.toString();
+				NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
+					.type(notifyType)
+					.title(friendlyTitle)
+					.message(friendlyMessage)
+					.addAction("상세 보기", "toggle_details");
+
+				NotifyMessage notifyMessage = notifyBuilder.build();
+
+				SwtUtils.invokeOnDisplayThread(() -> {
+					String notifyJson = notifyMessage.toJson();
+					String escapedNotifyJson = StringEscapeUtil.escapeJavaScript(notifyJson);
+					String escapedDetails = StringEscapeUtil.escapeJavaScript(detailsStr);
+					this.browser.execute("appendNotifyMessageWithDetails('" + escapedNotifyJson + "', '" + escapedDetails + "');");
+				}, this.browser);
 
 				// auth error
 				if("UNAUTHORIZED".equals(errorCode)) {
@@ -2743,10 +2959,10 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.CODE_DIFF:
 
-				// ★ Diff Engine 우선 시도
+				// Diff Engine 우선 시도
 				if (diffController != null) {
 					try {
-						String workspacePath = ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString();
+						String workspacePath = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString();
 						String rawDiff = chatResponse.getDiff() != null
 							? chatResponse.getDiff() : chatResponse.getModifiedCode();
 						if (rawDiff != null && workspacePath != null) {
@@ -2770,8 +2986,20 @@ public class ChatContentView implements
 				logger.debug("🔍 Processing CODE_DIFF: filePath={}, modifiedCodeLength={}, replyTo={}",
 					filePath, modifiedCode != null ? modifiedCode.length() : 0, codeDiffReplyTo);
 
-				// 자동으로 DIFF_VIEW 실행 Flag. default:false;
-				if(AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null) {
+				// Plan mode: skip code edits entirely
+				if ("plan".equals(this.editMode)) {
+					logger.debug("Plan mode: skipping CODE_DIFF display for {}", filePath);
+					Display.getDefault().asyncExec(() -> {
+						if (browser != null && !browser.isDisposed()) {
+							browser.execute("showModeSwitchPrompt()");
+						}
+					});
+					break;
+				}
+
+				// Auto mode: automatically apply edits without user confirmation
+				boolean shouldAutoApply = "auto".equals(this.editMode) || (AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null);
+				if (shouldAutoApply && filePath != null && modifiedCode != null) {
 					FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
 					// Runtime이 이미 파일에 modifiedCode를 write했으므로,
 					// 디스크 읽기 대신 originalCode를 원본으로 사용
@@ -3087,8 +3315,8 @@ public class ChatContentView implements
 				}
 			}, this.browser);
 
-			// 입력 비활성화 + 세션 리셋
-			if (!isProcessingMessage) {
+			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
+			if (false && !isProcessingMessage) {
 				setInputEnabled(false);
 				if (DavisPreferenceUtil.isUseServerSession()) {
 					this.isChatSessionReady = false;
@@ -3253,48 +3481,6 @@ public class ChatContentView implements
 	
 
 	//////////////////////////////////////////////////////
-	// Diff Engine callback methods (called from BrowserFunctions)
-	//////////////////////////////////////////////////////
-
-	public void onDiffHunkDecide(String changeSetId, String fileId, String hunkId, String action) {
-		if (diffController != null) {
-			if ("ALL".equals(hunkId)) {
-				// 파일 전체 Accept/Reject
-				if ("accept".equals(action)) {
-					diffController.handleFileAccept(fileId);
-				} else {
-					diffController.handleFileReject(fileId);
-				}
-			} else {
-				diffController.handleHunkDecide(changeSetId, fileId, hunkId, action);
-			}
-		}
-	}
-
-	public DiffController getDiffController() {
-		return this.diffController;
-	}
-
-	public void onDiffOpenFile(String changeSetId, String fileId) {
-		if (diffController != null) {
-			diffController.openFileInEditor(fileId);
-		}
-	}
-
-	public void onDiffApplyAll(String changeSetId) {
-		System.out.println("[임시..이관국] ★★★ onDiffApplyAll 호출됨! changeSetId=" + changeSetId);
-		if (diffController != null) {
-			diffController.handleApplyAll(changeSetId);
-		}
-	}
-
-	public void onDiffCancel(String changeSetId) {
-		if (diffController != null) {
-			diffController.handleCancel(changeSetId);
-		}
-	}
-
-	//////////////////////////////////////////////////////
 	// WebSocket Management (delegated to WebSocketFacade since v2.0.0)
 	//////////////////////////////////////////////////////
 
@@ -3365,6 +3551,15 @@ public class ChatContentView implements
 
 	public void setStreamCancelled(boolean cancelled) {
 		this.streamCancelled = cancelled;
+	}
+
+	public void setEditMode(String mode) {
+		this.editMode = mode;
+		logger.info("Edit mode set to: {}", mode);
+	}
+
+	public String getEditMode() {
+		return this.editMode;
 	}
 
 	public void sendStreamCancel(String streamId) {
@@ -3446,6 +3641,18 @@ public class ChatContentView implements
 	// Input Management
 	public Text getInputArea() {
 		return inputArea;
+	}
+
+	public com.skax.davis.ui.chat.autocomplete.AutocompleteManager getAutocompleteManager() {
+		return autocompleteManager;
+	}
+
+	public void setCurrentMode(String mode) {
+		this.currentMode = mode;
+	}
+
+	public String getCurrentMode() {
+		return currentMode;
 	}
 
 	@Override
@@ -3564,7 +3771,7 @@ public class ChatContentView implements
 		// Mark timer as active
 		this.cancelButtonTimerActive = true;
 
-		// Schedule to show cancel button after CANCEL_BUTTON_DELAY (20 seconds)
+		// Schedule to show cancel button after CANCEL_BUTTON_DELAY (3 seconds)
 		SwtUtils.invokeOnDisplayThread(() -> {
 			// Double-check timer is still active before scheduling
 			if (this.cancelButtonTimerActive && this.cancelButtonTimer != null) {
@@ -4574,6 +4781,65 @@ public class ChatContentView implements
 	public void forceRuntimeStatusUpdate() {
 		if (runtimeStatusPoller != null) {
 			runtimeStatusPoller.forceUpdate();
+		}
+	}
+
+	// ── 에러 메시지 매핑: web/config/error-messages.json에서 로드 (DC-425) ──
+
+	private static java.util.Map<String, java.util.Map<String, String>> errorMessages;
+	private static java.util.Map<String, String> defaultErrorMessage;
+
+	static {
+		loadErrorMessages();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void loadErrorMessages() {
+		try {
+			java.io.InputStream is = com.skax.davis.ui.DavisCodeUI.getDefault()
+				.getClass().getClassLoader().getResourceAsStream("web/config/error-messages.json");
+			if (is != null) {
+				com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
+				java.util.Map<String, Object> root = om.readValue(is, java.util.Map.class);
+				errorMessages = (java.util.Map<String, java.util.Map<String, String>>) root.get("errors");
+				defaultErrorMessage = (java.util.Map<String, String>) root.get("default");
+				is.close();
+			}
+		} catch (Exception e) {
+			// 로드 실패 시 빈 맵
+		}
+		if (errorMessages == null) errorMessages = new java.util.HashMap<>();
+		if (defaultErrorMessage == null) {
+			defaultErrorMessage = new java.util.HashMap<>();
+			defaultErrorMessage.put("title", "오류가 발생했습니다");
+			defaultErrorMessage.put("message", "알 수 없는 오류가 발생했습니다.\n다시 시도해주세요.");
+			defaultErrorMessage.put("severity", "error");
+		}
+	}
+
+	private String getUserFriendlyErrorTitle(String errorCode) {
+		if (errorCode != null && errorMessages.containsKey(errorCode)) {
+			return errorMessages.get(errorCode).getOrDefault("title", defaultErrorMessage.get("title"));
+		}
+		return defaultErrorMessage.get("title");
+	}
+
+	private String getUserFriendlyErrorMessage(String errorCode) {
+		if (errorCode != null && errorMessages.containsKey(errorCode)) {
+			return errorMessages.get(errorCode).getOrDefault("message", defaultErrorMessage.get("message"));
+		}
+		return defaultErrorMessage.get("message");
+	}
+
+	private NotifyMessage.Type getErrorSeverity(String errorCode) {
+		String severity = defaultErrorMessage.get("severity");
+		if (errorCode != null && errorMessages.containsKey(errorCode)) {
+			severity = errorMessages.get(errorCode).getOrDefault("severity", severity);
+		}
+		switch (severity) {
+			case "warning": return NotifyMessage.Type.WARNING;
+			case "info": return NotifyMessage.Type.INFO;
+			default: return NotifyMessage.Type.ERROR;
 		}
 	}
 
