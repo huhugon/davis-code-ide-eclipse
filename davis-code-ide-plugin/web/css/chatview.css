@@ -111,9 +111,11 @@ body {
     position: sticky;
     top: 0;
     z-index: 100;
-    background-color: rgba(30, 30, 30, 0.95);
+    /* DCI-675: backdrop-filter 비활성. macOS 15 + Apple Silicon SWT Browser(WebKit)에서
+       transparency layer 합성 중 _CGHandleAssert/RGBAf16_image 어설션으로 IDE 크래시.
+       대체로 더 진한 배경색을 사용. */
+    background-color: rgba(30, 30, 30, 0.97);
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    backdrop-filter: blur(4px);
 }
 
 .temporary-status .status-message {
@@ -132,12 +134,12 @@ body {
     left: 0;
     right: 0;
     bottom: 0;
-    background-color: rgba(0, 0, 0, 0.75);
+    /* DCI-675: backdrop-filter 비활성 — 동일 macOS 크래시 회피. 배경 농도 보강. */
+    background-color: rgba(0, 0, 0, 0.85);
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 1000;
-    backdrop-filter: blur(8px);
     animation: fadeIn 0.2s ease-out;
 }
 
@@ -317,10 +319,10 @@ body {
     right: 24px;
     display: flex;
     gap: 6px;
-    background-color: rgba(45, 51, 59, 0.9);
+    /* DCI-675: backdrop-filter 비활성 — 동일 macOS 크래시 회피. 배경 농도 보강. */
+    background-color: rgba(45, 51, 59, 0.95);
     padding: 4px;
     border-radius: 6px;
-    backdrop-filter: blur(4px);
     opacity: 0;
     transition: opacity 0.2s ease;
 }
