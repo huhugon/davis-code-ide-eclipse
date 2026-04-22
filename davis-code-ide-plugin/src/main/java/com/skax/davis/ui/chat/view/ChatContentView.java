@@ -106,6 +106,7 @@ import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
@@ -3478,48 +3479,6 @@ public class ChatContentView implements
 		}, this.browser);
 	}
 	
-
-	//////////////////////////////////////////////////////
-	// Diff Engine callback methods (called from BrowserFunctions)
-	//////////////////////////////////////////////////////
-
-	public void onDiffHunkDecide(String changeSetId, String fileId, String hunkId, String action) {
-		if (diffController != null) {
-			if ("ALL".equals(hunkId)) {
-				// 파일 전체 Accept/Reject
-				if ("accept".equals(action)) {
-					diffController.handleFileAccept(fileId);
-				} else {
-					diffController.handleFileReject(fileId);
-				}
-			} else {
-				diffController.handleHunkDecide(changeSetId, fileId, hunkId, action);
-			}
-		}
-	}
-
-	public DiffController getDiffController() {
-		return this.diffController;
-	}
-
-	public void onDiffOpenFile(String changeSetId, String fileId) {
-		if (diffController != null) {
-			diffController.openFileInEditor(fileId);
-		}
-	}
-
-	public void onDiffApplyAll(String changeSetId) {
-		System.out.println("[임시..이관국] ★★★ onDiffApplyAll 호출됨! changeSetId=" + changeSetId);
-		if (diffController != null) {
-			diffController.handleApplyAll(changeSetId);
-		}
-	}
-
-	public void onDiffCancel(String changeSetId) {
-		if (diffController != null) {
-			diffController.handleCancel(changeSetId);
-		}
-	}
 
 	//////////////////////////////////////////////////////
 	// WebSocket Management (delegated to WebSocketFacade since v2.0.0)
