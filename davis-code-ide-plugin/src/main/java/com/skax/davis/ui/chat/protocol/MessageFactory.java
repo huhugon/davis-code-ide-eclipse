@@ -6,6 +6,7 @@ import java.util.Map;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.ui.chat.protocol.DiffAction;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
@@ -73,6 +74,7 @@ public class MessageFactory {
                 break;
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
+                response.setData(message.getData());
                 break;
             case "chat/stream_chunk":
                 response = convertStreamChunk(message);
@@ -107,6 +109,7 @@ public class MessageFactory {
             case "chat/ack":
             case "chat_history/ack":
             case "system/update_available":
+            case "system/ping":
             	// do-nothing - these are handled elsewhere or not displayed in chat
             	break;
             default:
@@ -207,9 +210,9 @@ public class MessageFactory {
                 }
             }
 
-            // Thinking 모드 중이면 null 반환 (중간 chunk 필터링)
+            // Thinking 모드 중이면 THINKING_CHUNK로 반환 (UI에서 thinking 블록에 표시)
             if (isThinkingMode.get()) {
-                return null;
+                return new ChatResponse(ChatResponse.Type.THINKING_CHUNK, textMessage);
             }
 
             // 구문 내에 <think>...</think>, <thinking>...</thinking>이 포함되어 있으면 제거 처리

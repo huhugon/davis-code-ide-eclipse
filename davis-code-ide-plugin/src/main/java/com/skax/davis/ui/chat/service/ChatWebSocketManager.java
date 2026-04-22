@@ -46,6 +46,7 @@ import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.ProjectChangeMonitor;
+import com.skax.davis.util.RecentFileTracker;
 
 public class ChatWebSocketManager implements IPropertyChangeListener, AutoCloseable {
 
@@ -366,7 +367,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 attempt++;
                 if (attempt >= MAX_INITIAL_RETRY_ATTEMPTS) {
                     logger.error("Failed to connect after {} attempts", MAX_INITIAL_RETRY_ATTEMPTS, e);
-                    e.printStackTrace();
                     onReconnectFailed();
                     return false;
                 }
@@ -512,6 +512,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보 추출 (기본 메서드 사용)
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfo();
 
+        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
+        if (DavisPreferenceUtil.isAutoContextEnabled()) {
+            collectAutoContext(editorInfo);
+        }
+
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
@@ -525,6 +530,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         String rawMessage = MessageFactory.serialize(chatRequest);
         sendMessageDirect(rawMessage);
         return chatRequest.getReqId();
+    }
+
+    // Chat mode (quick/edit/agent) - set by plugin before sending
+    private volatile String chatMode = "quick";
+    private volatile String editMode = "ask";
+
+    public void setChatMode(String mode) {
+        this.chatMode = mode;
+    }
+
+    public void setEditMode(String mode) {
+        this.editMode = mode;
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
@@ -542,6 +559,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             editorInfo.contextFiles.add(new EditorInfoExtractor.ContextFile(resource.getAbsolutePath(), type));
         }
 
+        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
+        if (DavisPreferenceUtil.isAutoContextEnabled()) {
+            collectAutoContext(editorInfo);
+        }
+
         // 에디터 정보를 포함한 chat request 생성 (이미지 포함)
         WebSocketMessage chatRequest;
         if (images != null && !images.isEmpty()) {
@@ -549,6 +571,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             logger.debug("Chat request created with {} images", images.size());
         } else {
             chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+        }
+
+        // Add mode to request data (quick/edit/agent)
+        if (chatRequest.getData() != null && this.chatMode != null) {
+            chatRequest.getData().put("mode", this.chatMode);
+        }
+
+        // Add editMode to request data (plan/ask/auto) - DC-426
+        // Runtime uses this to control code generation behavior
+        if (chatRequest.getData() != null && this.editMode != null) {
+            chatRequest.getData().put("editMode", this.editMode);
         }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
@@ -566,6 +599,45 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("Context files sent and cleared: {} files", resources.size());
 
         return chatRequest.getReqId();
+    }
+
+    /**
+     * 자동 컨텍스트 수집: 최근 수정된 파일을 editorInfo.autoContext에 추가.
+     * 이미 contextFiles에 포함된 파일은 제외하고, 활성 프로젝트 범위로 제한.
+     */
+    private void collectAutoContext(EditorInfoExtractor.EditorInfo editorInfo) {
+        try {
+            RecentFileTracker tracker = RecentFileTracker.getInstance();
+
+            // 이미 포함된 파일 경로 수집 (contextFiles + openEditors의 파일)
+            java.util.List<String> excludePaths = new java.util.ArrayList<>();
+            if (editorInfo.contextFiles != null) {
+                for (EditorInfoExtractor.ContextFile cf : editorInfo.contextFiles) {
+                    excludePaths.add(cf.filePath);
+                }
+            }
+            if (editorInfo.activeEditor != null && editorInfo.activeEditor.filePath != null) {
+                excludePaths.add(editorInfo.activeEditor.filePath);
+            }
+
+            // activeEditor의 프로젝트 정보를 사용하여 범위 제한
+            IProject activeProject = null;
+            if (editorInfo.activeEditor != null && editorInfo.activeEditor.project != null) {
+                activeProject = editorInfo.activeEditor.project;
+            }
+
+            java.util.List<String> recentFiles = tracker.getRecentFiles(activeProject, excludePaths);
+
+            for (String filePath : recentFiles) {
+                editorInfo.autoContext.add(new EditorInfoExtractor.ContextFile(filePath, "file"));
+            }
+
+            if (!recentFiles.isEmpty()) {
+                logger.debug("Auto context collected: {} recently modified files", recentFiles.size());
+            }
+        } catch (Exception e) {
+            logger.debug("Failed to collect auto context: {}", e.getMessage());
+        }
     }
 
     public void sendWebSocketMessage(WebSocketMessage message) {
@@ -626,10 +698,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             	}
             }
 
-            // DC-435/DC-436: system/connected 메시지의 SystemData 추출 + 호환성 검증
-            if ("system".equals(wsMessage.getKind()) && "connected".equals(wsMessage.getAction())) {
-                handleSystemConnected(wsMessage);
-                // 계속 진행하여 하위 이벤트 처리 (NO return)
+            // Handle system announcements from Runtime (push channel)
+            if ("system".equals(wsMessage.getKind()) && "announcement".equals(wsMessage.getAction())) {
+                try {
+                    Object data = wsMessage.getData();
+                    if (data != null) {
+                        String annJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(data);
+                        com.skax.davis.ui.announcement.AnnouncementManager.getInstance().handlePushAnnouncement(annJson);
+                    }
+                } catch (Exception e) {
+                    logger.debug("Failed to process announcement push: {}", e.getMessage());
+                }
+                return; // Don't process as chat message
             }
 
             // Diff Engine 메시지 직접 라우팅
@@ -922,37 +1002,29 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                                 isConnected = false;
                                 onConnectionEvent(false);
                                 logger.debug("Connection closed (code: {}), not auto-reconnecting", code);
-                                // 재시도 루프 내에서는 onReconnectFailed() 호출하지 않음
                             }
 
                             @Override
                             public void onError(Exception ex) {
                                 logger.debug("websocket error: {}", ex.getMessage());
                                 isConnected = false;
-                                // 재시도 루프 내에서는 onConnectionError/onReconnectFailed 호출하지 않음
                             }
                         };
 
                         client.setConnectionLostTimeout(30);
-                        System.out.println("[External Runtime] Connecting to: " + serverUri + currentCsid);
                         boolean connected = client.connectBlocking(5, java.util.concurrent.TimeUnit.SECONDS);
                         if (connected) {
-                            System.out.println("[External Runtime] Connected successfully (attempt " + attempt + ")");
                             logger.info("External Runtime connected on attempt {}", attempt);
                             monitor.done();
                             return Status.OK_STATUS;
                         }
-                        System.out.println("[External Runtime] Connection failed (attempt " + attempt + "/" + maxAttempts + ")");
-
                         logger.debug("External Runtime connection attempt {} failed", attempt);
-                        // 실패한 클라이언트 정리
                         try { client.close(); } catch (Exception ignored) {}
 
                     } catch (Exception e) {
                         logger.warn("External Runtime connection attempt {} error: {}", attempt, e.getMessage());
                     }
 
-                    // 마지막 시도가 아니면 대기
                     if (attempt < maxAttempts) {
                         try {
                             Thread.sleep(retryDelayMs);
@@ -965,7 +1037,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     monitor.worked(1);
                 }
 
-                // 모든 시도 실패 — 여기서만 UI 알림
                 logger.warn("External Runtime connection failed after {} attempts", maxAttempts);
                 Display.getDefault().asyncExec(() -> {
                     int port = DavisPreferenceUtil.getRuntimePort();
@@ -984,7 +1055,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         job.setUser(false);
         job.schedule();
-        return false;  // 비동기 연결
+        return false;
     }
 
     /**

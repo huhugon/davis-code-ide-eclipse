@@ -26,6 +26,9 @@ public class DavisPreferenceConstants {
 	public static final String RUNTIME_STABLE_ONLY = "davis.runtime.stable.only";
 	public static final String RUNTIME_AUTO_UPDATE_CHECK = "davis.runtime.auto.update.check";
 
+	// 자동 컨텍스트 수집 (열린 에디터 탭 + 최근 수정 파일)
+	public static final String AUTO_CONTEXT_ENABLED = "davis.auto.context.enabled";
+
 	// Diff Engine 설정
 	public static final String DIFF_AUTO_APPLY = "davis.diff.auto.apply";
 

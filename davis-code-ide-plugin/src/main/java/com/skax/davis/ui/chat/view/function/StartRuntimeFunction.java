@@ -37,14 +37,12 @@ public class StartRuntimeFunction extends BrowserFunction {
 					logger.debug("External Runtime mode — attempting connection only (no process start)");
 					String connectingMsg = "외부 Runtime에 연결하는 중입니다...<br>잠시만 기다려주세요.";
 					this.getBrowser().execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(connectingMsg) + "');");
-
 					this.getBrowser().execute("hideConnectionFailedOverlay();");
 					Display.getDefault().timerExec(500, () -> {
 						try {
 							chatView.getChatViewFacade().retryConnection();
-							logger.debug("External Runtime reconnection initiated");
 						} catch (Exception e) {
-							logger.error("Failed to reconnect to external Runtime", e);
+							logger.error("Failed to connect to external Runtime", e);
 						}
 					});
 					return;

@@ -54,6 +54,25 @@ public class BrowserFunctionRegistry {
 		// Chat history functions
 		new GetChatHistoryFunction(browser, "getChatHistory", view);
 
+		// Welcome screen functions
+		new InsertPromptFunction(browser, "davisInsertPrompt", view);
+
+		// Autocomplete functions
+		new AutocompleteSelectFunction(browser, "davisAutocompleteSelect", view);
+
+		// HTML input container functions
+		new HtmlSendMessageFunction(browser, "davisHtmlSendMessage", view);
+		new SyncInputTextFunction(browser, "davisSyncInputText", view);
+
+		// Announcement functions
+		new DismissAnnouncementFunction(browser, "davisDismissAnnouncement");
+
+		// Edit mode function
+		new SetEditModeFunction(browser, "davisSetEditMode", view);
+
+		// Bug report function
+		new BugReportFunction(browser, "davisSubmitBugReport");
+
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
 		new GetRuntimeUrlFunction(browser, "getRuntimeUrl");
