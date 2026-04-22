@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -65,6 +67,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private int reconnectAttempts = 0; // Used by onReconnectFailed (no auto-reconnect on close/error).
+
+    // DCI-676: WebSocket Heartbeat watchdog (ADR-007)
+    // Runtime이 30s마다 보내는 system/ping을 감지하여 pong 응답 + 90s timeout watchdog 동작.
+    private static final long PING_WATCHDOG_MS = 90_000L; // 3 × ping_interval(30s)
+    private ScheduledFuture<?> pingWatchdogTask = null;
+    private final Object pingWatchdogLock = new Object();
 
     // Initial connection retry settings
     private static final int MAX_INITIAL_RETRY_ATTEMPTS = 5;
@@ -320,6 +328,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     	logger.debug("websocket is opened with CSID: {}", currentCsid);
                         isConnected = true;
                         reconnectAttempts = 0;
+                        // DCI-676: capability gating — 첫 ping 수신 시 자동 시작.
+                        // (구버전 runtime 호환을 위해 onOpen에서 미리 시작하지 않음)
                         onConnectionEvent(true);
 
                         // Send pending message if exists
@@ -342,6 +352,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onClose(int code, String reason, boolean remote) {
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
+                        // DCI-676: 연결 종료 시 watchdog 정리
+                        cancelPingWatchdog();
                         onConnectionEvent(false);
                         // Do not auto-reconnect: user must click Reconnect or Start (VS Code parity).
                         logger.debug("Connection closed (code: {}), not auto-reconnecting", code);
@@ -352,6 +364,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onError(Exception ex) {
                     	logger.debug("websocket error: {}", ex.getMessage(), ex);
                         isConnected = false;
+                        // DCI-676: 에러 시에도 watchdog 정리
+                        cancelPingWatchdog();
                         onConnectionError(ex);
                         // Do not auto-reconnect: user must click Reconnect or Start (VS Code parity).
                         logger.debug("Connection error, not auto-reconnecting");
@@ -682,9 +696,93 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      **************************************************************/
 
     /**
+     * DCI-676: ADR-007 system/ping 빠른 경로 처리.
+     *
+     * Runtime이 30s마다 보내는 {kind:"system", action:"ping", ping_id:X}을 감지하여
+     * 같은 ping_id로 pong을 회신하고 watchdog timer를 reset한다. 이 메시지는
+     * RequestEnvelope 파싱·history·listener 어디로도 전파되지 않는다.
+     *
+     * @return ping이 처리되었으면 true (호출자는 즉시 return)
+     */
+    private boolean handleSystemPingFast(String rawMessage) {
+        // 가벼운 substring 검사로 일반 메시지에는 부담 X
+        if (rawMessage == null || rawMessage.length() < 30) {
+            return false;
+        }
+        if (!rawMessage.contains("\"system\"") || !rawMessage.contains("\"ping\"")) {
+            return false;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode node =
+                MessageFactory.getObjectMapper().readTree(rawMessage);
+            if (!"system".equals(node.path("kind").asText(null))
+                    || !"ping".equals(node.path("action").asText(null))) {
+                return false;
+            }
+            String pingId = node.path("ping_id").asText(null);
+            if (pingId == null || pingId.isEmpty()) {
+                return false;
+            }
+            // Pong 회신 (동일 ping_id echo). Locale-safe ASCII JSON.
+            String pong = "{\"kind\":\"system\",\"action\":\"pong\",\"ping_id\":\"" + pingId + "\"}";
+            try {
+                if (client != null && client.isOpen()) {
+                    client.send(pong);
+                }
+            } catch (Exception sendEx) {
+                logger.debug("Failed to send pong (ping_id={}): {}", pingId, sendEx.getMessage());
+            }
+            resetPingWatchdog();
+            return true;
+        } catch (Exception parseEx) {
+            // JSON 파싱 실패 → ping 아님으로 간주
+            return false;
+        }
+    }
+
+    /**
+     * DCI-676: ping 수신 시 호출. 90초 안에 다음 ping이 없으면 client를 close(4000).
+     */
+    private void resetPingWatchdog() {
+        synchronized (pingWatchdogLock) {
+            if (pingWatchdogTask != null) {
+                pingWatchdogTask.cancel(false);
+            }
+            pingWatchdogTask = scheduler.schedule(() -> {
+                logger.warn("DCI-676: No ping from server for {}ms — closing connection (code=4000)",
+                    PING_WATCHDOG_MS);
+                try {
+                    if (client != null && client.isOpen()) {
+                        client.close(4000, "Ping watchdog timeout");
+                    }
+                } catch (Exception closeEx) {
+                    logger.debug("Watchdog close failed: {}", closeEx.getMessage());
+                }
+            }, PING_WATCHDOG_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * DCI-676: 연결 종료 시 watchdog 정리.
+     */
+    private void cancelPingWatchdog() {
+        synchronized (pingWatchdogLock) {
+            if (pingWatchdogTask != null) {
+                pingWatchdogTask.cancel(false);
+                pingWatchdogTask = null;
+            }
+        }
+    }
+
+    /**
      * Message handler - processes new protocol messages only
      */
     private void receiveMessage(String message) {
+        // DCI-676: ADR-007 ping을 빠른 경로에서 swallow (UI/listener에 전파 차단)
+        if (handleSystemPingFast(message)) {
+            return;
+        }
+
         ChatResponse response = null;
         try {
             // Parse as WebSocketMessage and convert to legacy ChatResponse for compatibility
@@ -1000,6 +1098,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                             public void onClose(int code, String reason, boolean remote) {
                                 logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                                 isConnected = false;
+                                // DCI-676: 연결 종료 시 watchdog 정리
+                                cancelPingWatchdog();
                                 onConnectionEvent(false);
                                 logger.debug("Connection closed (code: {}), not auto-reconnecting", code);
                             }
@@ -1008,6 +1108,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                             public void onError(Exception ex) {
                                 logger.debug("websocket error: {}", ex.getMessage());
                                 isConnected = false;
+                                // DCI-676: watchdog 정리 (재시도 루프 내에서는 onError 후 재시도)
+                                cancelPingWatchdog();
                             }
                         };
 

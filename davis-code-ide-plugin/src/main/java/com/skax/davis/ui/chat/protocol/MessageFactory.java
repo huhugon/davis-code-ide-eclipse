@@ -20,6 +20,14 @@ public class MessageFactory {
     private static final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
+     * 빠른 경로(예: ADR-007 ping/pong) 처리용 공유 ObjectMapper getter.
+     * 별도 인스턴스 생성을 피해 메모리/초기화 비용을 절감한다.
+     */
+    public static ObjectMapper getObjectMapper() {
+        return objectMapper;
+    }
+
+    /**
      * Thread-safe thinking 상태 관리
      * 각 WebSocket 연결은 보통 별도 스레드에서 처리되므로 ThreadLocal 사용
      */
