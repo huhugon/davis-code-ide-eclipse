@@ -2540,6 +2540,9 @@ table tbody tr:hover {
 }
 
 .popup-header .close-btn {
+    position: static;
+    top: auto;
+    right: auto;
     background: none;
     border: none;
     font-size: 16px;

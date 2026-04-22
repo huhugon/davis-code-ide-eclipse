@@ -1764,6 +1764,9 @@ table tbody tr:hover {
 }
 
 .popup-header .close-btn {
+    position: static;
+    top: auto;
+    right: auto;
     background: none;
     border: none;
     font-size: 16px;
@@ -3171,6 +3174,18 @@ table tbody tr:hover {
    Version Info Popup - Light Theme Override
    !important used to override inline styles in HTML
    ================================================ */
+.version-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z-index: 1000;
+    display: none;
+    pointer-events: auto;
+}
+
 .version-popup {
     background: #ffffff !important;
     border: 1px solid #d0d7de !important;
