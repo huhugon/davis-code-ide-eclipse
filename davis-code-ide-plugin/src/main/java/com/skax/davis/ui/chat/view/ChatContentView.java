@@ -4248,6 +4248,18 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * Preference 다이얼로그가 이미 열려있는지 확인 (이중 오픈 방지용)
+	 */
+	private boolean isPreferenceDialogAlreadyOpen() {
+		for (org.eclipse.swt.widgets.Shell s : Display.getDefault().getShells()) {
+			if (s.getData() instanceof org.eclipse.jface.preference.PreferenceDialog) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기
 	 */
 	private void showAuthFailureAndOpenSettings(String message) {
@@ -4257,6 +4269,10 @@ public class ChatContentView implements
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 					"인증 실패",
 					message + "\n\n설정에서 라이선스 키를 확인해주세요.");
+
+				if (isPreferenceDialogAlreadyOpen()) {
+					return;
+				}
 
 				org.eclipse.jface.preference.PreferenceDialog prefDialog =
 					new org.eclipse.jface.preference.PreferenceDialog(
@@ -4280,6 +4296,10 @@ public class ChatContentView implements
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 					"인증 실패",
 					message + "\n\n설정에서 서버 주소를 확인해주세요.");
+
+				if (isPreferenceDialogAlreadyOpen()) {
+					return;
+				}
 
 				org.eclipse.jface.preference.PreferenceDialog prefDialog =
 					new org.eclipse.jface.preference.PreferenceDialog(
