@@ -22,6 +22,7 @@ import org.eclipse.swt.widgets.Label;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 
 /**
  * Status Line contribution that shows Runtime status at the bottom of the workbench.
@@ -131,6 +132,10 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 			if (newStatus == RuntimeStatus.DEGRADED && llmStatusMessage != null) {
 				displayText = llmStatusMessage;
 			}
+			// External Runtime 모드 접미사
+			if (DavisPreferenceUtil.isRuntimeExternal()) {
+				displayText = displayText + "(외부)";
+			}
 			statusLabel.setText("DAVIS: " + displayText);
 			statusDot.redraw();
 
@@ -146,7 +151,11 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		StringBuilder tooltip = new StringBuilder();
 		tooltip.append("DAVIS Runtime Status\n");
 		tooltip.append("─────────────────\n");
-		tooltip.append("Status: ").append(currentStatus.getDisplayText()).append("\n");
+		tooltip.append("Status: ").append(currentStatus.getDisplayText());
+		if (DavisPreferenceUtil.isRuntimeExternal()) {
+			tooltip.append("(외부)");
+		}
+		tooltip.append("\n");
 
 		// 버전 호환성 경고
 		if (compatibilityWarning != null && currentStatus == RuntimeStatus.INCOMPATIBLE) {
@@ -191,6 +200,17 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 	}
 
 	private RuntimeStatus determineStatus(RuntimeManager manager) {
+		// External Runtime 모드: 내부 상태 무시, health 체크로만 판단
+		if (DavisPreferenceUtil.isRuntimeExternal()) {
+			RuntimeStatus healthResult = checkHealthStatus(manager);
+			if (healthResult == RuntimeStatus.RUNNING ||
+			    healthResult == RuntimeStatus.DEGRADED ||
+			    healthResult == RuntimeStatus.INCOMPATIBLE) {
+				return healthResult;
+			}
+			return RuntimeStatus.STOPPED;
+		}
+
 		RuntimeManager.RuntimeStatus internalStatus = manager.getStatus();
 
 		switch (internalStatus) {
@@ -362,10 +382,14 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		RUNNING("Connected"),
 		DEGRADED("Degraded"),
 		INCOMPATIBLE("Update Required"),  // 버전 호환성 문제
+		// [이관국 임시] Graph 컴파일 중 /health 응답 불가 시 "오류" 대신 "설정 중..." 표시
+		// Runtime에서 project_context_ready 값을 /health에 제공하면 제거 예정
+		CONFIGURING("Configuring..."),
 		STOPPED("Stopped"),
 		STARTING("Starting..."),
 		STOPPING("Stopping..."),
 		RESTARTING("Reloading..."),  // 설정 리로드 중
+		AUTH_FAILED("Auth Failed"),    // 인증 실패
 		ERROR("Error"),
 		NOT_INSTALLED("Not Installed"),  // Runtime 미설치
 		UNKNOWN("Checking...");

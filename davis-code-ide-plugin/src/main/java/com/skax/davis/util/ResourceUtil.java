@@ -1,6 +1,10 @@
 package com.skax.davis.util;
 
+import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.IPath;
+import org.eclipse.core.runtime.Path;
 import org.eclipse.jface.viewers.ISelection;
 import org.eclipse.jface.viewers.IStructuredSelection;
 import org.eclipse.ui.IEditorInput;
@@ -77,6 +81,32 @@ public class ResourceUtil {
         }
     }
     
+    /**
+     * Find an IResource by its absolute filesystem path.
+     * Searches all open projects in the workspace.
+     */
+    public static IResource findResourceByAbsolutePath(String absolutePath) {
+        if (absolutePath == null || absolutePath.isEmpty()) return null;
+        try {
+            IPath path = new Path(absolutePath);
+            IProject[] projects = ResourcesPlugin.getWorkspace().getRoot().getProjects();
+            for (IProject project : projects) {
+                if (!project.isOpen()) continue;
+                IPath projectLocation = project.getLocation();
+                if (projectLocation != null && projectLocation.isPrefixOf(path)) {
+                    IPath relativePath = path.makeRelativeTo(projectLocation);
+                    IResource resource = project.findMember(relativePath);
+                    if (resource != null && resource.exists()) {
+                        return resource;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            logger.debug("Could not find resource for path: {}", absolutePath);
+        }
+        return null;
+    }
+
     public static boolean checkIsResourcePathExists(String resourcePath) {
     	if (resourcePath != null && !resourcePath.trim().isEmpty()) {
 			FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(resourcePath);

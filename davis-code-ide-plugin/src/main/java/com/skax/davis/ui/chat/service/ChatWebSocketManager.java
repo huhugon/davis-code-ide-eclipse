@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -27,12 +29,17 @@ import org.java_websocket.handshake.ServerHandshake;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
+import com.skax.davis.ui.chat.protocol.MessageKind;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.protocol.ProtocolCompatibility;
+import com.skax.davis.runtime.protocol.ProtocolCompatibility.CompatResult;
+import com.skax.davis.runtime.protocol.SystemData;
 import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.ui.logger.Logger;
@@ -41,6 +48,7 @@ import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.ProjectChangeMonitor;
+import com.skax.davis.util.RecentFileTracker;
 
 public class ChatWebSocketManager implements IPropertyChangeListener, AutoCloseable {
 
@@ -59,6 +67,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private int reconnectAttempts = 0; // Used by onReconnectFailed (no auto-reconnect on close/error).
+
+    // DCI-676: WebSocket Heartbeat watchdog (ADR-007)
+    // Runtime이 30s마다 보내는 system/ping을 감지하여 pong 응답 + 90s timeout watchdog 동작.
+    private static final long PING_WATCHDOG_MS = 90_000L; // 3 × ping_interval(30s)
+    private ScheduledFuture<?> pingWatchdogTask = null;
+    private final Object pingWatchdogLock = new Object();
 
     // Initial connection retry settings
     private static final int MAX_INITIAL_RETRY_ATTEMPTS = 5;
@@ -90,7 +104,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     // ProjectChangeMonitor listener for project events
     private ProjectChangeMonitor.ProjectEventListener projectEventListener;
-    
+
+    // Diff Engine controller
+    private DiffController diffController;
+
 	private String chatSessionId = "";
 
     /**
@@ -242,6 +259,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             return true;
         }
 
+        // External Runtime 모드: 프로세스 관리 없이 설정 포트로 WebSocket 직접 연결
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            logger.info("External Runtime mode — connecting directly to configured port (skipping runtime management)");
+            return connectExternalRuntime();
+        }
+
         // Ensure we connect to our own runtime (start on free port if configured port is in use by another process, e.g. VS Code).
         // Prevents Eclipse from reconnecting to 8001 when VS Code has already started runtime on 8001.
         try {
@@ -305,6 +328,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     	logger.debug("websocket is opened with CSID: {}", currentCsid);
                         isConnected = true;
                         reconnectAttempts = 0;
+                        // DCI-676: capability gating — 첫 ping 수신 시 자동 시작.
+                        // (구버전 runtime 호환을 위해 onOpen에서 미리 시작하지 않음)
                         onConnectionEvent(true);
 
                         // Send pending message if exists
@@ -327,6 +352,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onClose(int code, String reason, boolean remote) {
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
+                        // DCI-676: 연결 종료 시 watchdog 정리
+                        cancelPingWatchdog();
                         onConnectionEvent(false);
                         // Do not auto-reconnect: user must click Reconnect or Start (VS Code parity).
                         logger.debug("Connection closed (code: {}), not auto-reconnecting", code);
@@ -337,6 +364,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onError(Exception ex) {
                     	logger.debug("websocket error: {}", ex.getMessage(), ex);
                         isConnected = false;
+                        // DCI-676: 에러 시에도 watchdog 정리
+                        cancelPingWatchdog();
                         onConnectionError(ex);
                         // Do not auto-reconnect: user must click Reconnect or Start (VS Code parity).
                         logger.debug("Connection error, not auto-reconnecting");
@@ -352,7 +381,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 attempt++;
                 if (attempt >= MAX_INITIAL_RETRY_ATTEMPTS) {
                     logger.error("Failed to connect after {} attempts", MAX_INITIAL_RETRY_ATTEMPTS, e);
-                    e.printStackTrace();
                     onReconnectFailed();
                     return false;
                 }
@@ -498,6 +526,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보 추출 (기본 메서드 사용)
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfo();
 
+        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
+        if (DavisPreferenceUtil.isAutoContextEnabled()) {
+            collectAutoContext(editorInfo);
+        }
+
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
@@ -513,7 +546,23 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return chatRequest.getReqId();
     }
 
+    // Chat mode (quick/edit/agent) - set by plugin before sending
+    private volatile String chatMode = "quick";
+    private volatile String editMode = "ask";
+
+    public void setChatMode(String mode) {
+        this.chatMode = mode;
+    }
+
+    public void setEditMode(String mode) {
+        this.editMode = mode;
+    }
+
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, null);
+    }
+
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
         // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
 
@@ -524,8 +573,30 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             editorInfo.contextFiles.add(new EditorInfoExtractor.ContextFile(resource.getAbsolutePath(), type));
         }
 
-        // 에디터 정보를 포함한 chat request 생성
-        WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
+        if (DavisPreferenceUtil.isAutoContextEnabled()) {
+            collectAutoContext(editorInfo);
+        }
+
+        // 에디터 정보를 포함한 chat request 생성 (이미지 포함)
+        WebSocketMessage chatRequest;
+        if (images != null && !images.isEmpty()) {
+            chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo, images);
+            logger.debug("Chat request created with {} images", images.size());
+        } else {
+            chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+        }
+
+        // Add mode to request data (quick/edit/agent)
+        if (chatRequest.getData() != null && this.chatMode != null) {
+            chatRequest.getData().put("mode", this.chatMode);
+        }
+
+        // Add editMode to request data (plan/ask/auto) - DC-426
+        // Runtime uses this to control code generation behavior
+        if (chatRequest.getData() != null && this.editMode != null) {
+            chatRequest.getData().put("editMode", this.editMode);
+        }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
@@ -542,6 +613,45 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("Context files sent and cleared: {} files", resources.size());
 
         return chatRequest.getReqId();
+    }
+
+    /**
+     * 자동 컨텍스트 수집: 최근 수정된 파일을 editorInfo.autoContext에 추가.
+     * 이미 contextFiles에 포함된 파일은 제외하고, 활성 프로젝트 범위로 제한.
+     */
+    private void collectAutoContext(EditorInfoExtractor.EditorInfo editorInfo) {
+        try {
+            RecentFileTracker tracker = RecentFileTracker.getInstance();
+
+            // 이미 포함된 파일 경로 수집 (contextFiles + openEditors의 파일)
+            java.util.List<String> excludePaths = new java.util.ArrayList<>();
+            if (editorInfo.contextFiles != null) {
+                for (EditorInfoExtractor.ContextFile cf : editorInfo.contextFiles) {
+                    excludePaths.add(cf.filePath);
+                }
+            }
+            if (editorInfo.activeEditor != null && editorInfo.activeEditor.filePath != null) {
+                excludePaths.add(editorInfo.activeEditor.filePath);
+            }
+
+            // activeEditor의 프로젝트 정보를 사용하여 범위 제한
+            IProject activeProject = null;
+            if (editorInfo.activeEditor != null && editorInfo.activeEditor.project != null) {
+                activeProject = editorInfo.activeEditor.project;
+            }
+
+            java.util.List<String> recentFiles = tracker.getRecentFiles(activeProject, excludePaths);
+
+            for (String filePath : recentFiles) {
+                editorInfo.autoContext.add(new EditorInfoExtractor.ContextFile(filePath, "file"));
+            }
+
+            if (!recentFiles.isEmpty()) {
+                logger.debug("Auto context collected: {} recently modified files", recentFiles.size());
+            }
+        } catch (Exception e) {
+            logger.debug("Failed to collect auto context: {}", e.getMessage());
+        }
     }
 
     public void sendWebSocketMessage(WebSocketMessage message) {
@@ -571,6 +681,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         listeners.remove(listener);
     }
 
+    public void setDiffController(DiffController controller) {
+        this.diffController = controller;
+    }
+
+    public DiffController getDiffController() {
+        return this.diffController;
+    }
+
     /**************************************************************
      *
      * listener events
@@ -578,9 +696,93 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      **************************************************************/
 
     /**
+     * DCI-676: ADR-007 system/ping 빠른 경로 처리.
+     *
+     * Runtime이 30s마다 보내는 {kind:"system", action:"ping", ping_id:X}을 감지하여
+     * 같은 ping_id로 pong을 회신하고 watchdog timer를 reset한다. 이 메시지는
+     * RequestEnvelope 파싱·history·listener 어디로도 전파되지 않는다.
+     *
+     * @return ping이 처리되었으면 true (호출자는 즉시 return)
+     */
+    private boolean handleSystemPingFast(String rawMessage) {
+        // 가벼운 substring 검사로 일반 메시지에는 부담 X
+        if (rawMessage == null || rawMessage.length() < 30) {
+            return false;
+        }
+        if (!rawMessage.contains("\"system\"") || !rawMessage.contains("\"ping\"")) {
+            return false;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode node =
+                MessageFactory.getObjectMapper().readTree(rawMessage);
+            if (!"system".equals(node.path("kind").asText(null))
+                    || !"ping".equals(node.path("action").asText(null))) {
+                return false;
+            }
+            String pingId = node.path("ping_id").asText(null);
+            if (pingId == null || pingId.isEmpty()) {
+                return false;
+            }
+            // Pong 회신 (동일 ping_id echo). Locale-safe ASCII JSON.
+            String pong = "{\"kind\":\"system\",\"action\":\"pong\",\"ping_id\":\"" + pingId + "\"}";
+            try {
+                if (client != null && client.isOpen()) {
+                    client.send(pong);
+                }
+            } catch (Exception sendEx) {
+                logger.debug("Failed to send pong (ping_id={}): {}", pingId, sendEx.getMessage());
+            }
+            resetPingWatchdog();
+            return true;
+        } catch (Exception parseEx) {
+            // JSON 파싱 실패 → ping 아님으로 간주
+            return false;
+        }
+    }
+
+    /**
+     * DCI-676: ping 수신 시 호출. 90초 안에 다음 ping이 없으면 client를 close(4000).
+     */
+    private void resetPingWatchdog() {
+        synchronized (pingWatchdogLock) {
+            if (pingWatchdogTask != null) {
+                pingWatchdogTask.cancel(false);
+            }
+            pingWatchdogTask = scheduler.schedule(() -> {
+                logger.warn("DCI-676: No ping from server for {}ms — closing connection (code=4000)",
+                    PING_WATCHDOG_MS);
+                try {
+                    if (client != null && client.isOpen()) {
+                        client.close(4000, "Ping watchdog timeout");
+                    }
+                } catch (Exception closeEx) {
+                    logger.debug("Watchdog close failed: {}", closeEx.getMessage());
+                }
+            }, PING_WATCHDOG_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * DCI-676: 연결 종료 시 watchdog 정리.
+     */
+    private void cancelPingWatchdog() {
+        synchronized (pingWatchdogLock) {
+            if (pingWatchdogTask != null) {
+                pingWatchdogTask.cancel(false);
+                pingWatchdogTask = null;
+            }
+        }
+    }
+
+    /**
      * Message handler - processes new protocol messages only
      */
     private void receiveMessage(String message) {
+        // DCI-676: ADR-007 ping을 빠른 경로에서 swallow (UI/listener에 전파 차단)
+        if (handleSystemPingFast(message)) {
+            return;
+        }
+
         ChatResponse response = null;
         try {
             // Parse as WebSocketMessage and convert to legacy ChatResponse for compatibility
@@ -592,6 +794,28 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             	if (historyManager != null && !isRestoringHistory) {
             		historyManager.record(wsMessage);
             	}
+            }
+
+            // Handle system announcements from Runtime (push channel)
+            if ("system".equals(wsMessage.getKind()) && "announcement".equals(wsMessage.getAction())) {
+                try {
+                    Object data = wsMessage.getData();
+                    if (data != null) {
+                        String annJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(data);
+                        com.skax.davis.ui.announcement.AnnouncementManager.getInstance().handlePushAnnouncement(annJson);
+                    }
+                } catch (Exception e) {
+                    logger.debug("Failed to process announcement push: {}", e.getMessage());
+                }
+                return; // Don't process as chat message
+            }
+
+            // Diff Engine 메시지 직접 라우팅
+            if (MessageKind.DIFF.equals(wsMessage.getKind())) {
+                if (diffController != null) {
+                    diffController.handleMessage(wsMessage);
+                }
+                return;
             }
 
             response = MessageFactory.toLegacyChatResponse(this, wsMessage);
@@ -623,6 +847,49 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         for (ChatEventListener listener : listeners) {
         	if(connected) listener.onInitAfterConnected();
             listener.onConnectionStatusChanged(connected);
+        }
+    }
+
+    /**
+     * DC-435/DC-436: Runtime의 system/connected 메시지에서 SystemData를 추출하여
+     * 프로토콜 호환성 검증 및 capability 정보를 로그로 남긴다.
+     *
+     * - COMPATIBLE: info 로그
+     * - DEGRADED:   warn 로그
+     * - INCOMPATIBLE: error 로그
+     */
+    private void handleSystemConnected(WebSocketMessage wsMessage) {
+        try {
+            Map<String, Object> dataMap = wsMessage.getData();
+            if (dataMap == null) {
+                return;
+            }
+            // WebSocketMessage.data는 Map<String, Object>로 파싱되어 있으므로 ObjectMapper로 재변환
+            ObjectMapper mapper = new ObjectMapper();
+            SystemData data = mapper.convertValue(dataMap, SystemData.class);
+
+            CompatResult result = ProtocolCompatibility.checkCompatibility(
+                    ProtocolCompatibility.IDE_PROTOCOL_VERSION,
+                    data.getProtocolVersion(),
+                    data.getMinProtocolVersion());
+            String msg = ProtocolCompatibility.resultMessage(
+                    result, data.getProtocolVersion(), data.getRuntimeVersion());
+            String instanceShort = data.getInstanceId() != null && data.getInstanceId().length() >= 8
+                    ? data.getInstanceId().substring(0, 8) : "?";
+
+            switch (result) {
+                case COMPATIBLE:
+                    logger.info("ChatWebSocketManager: " + msg + " (instance=" + instanceShort + ")");
+                    break;
+                case DEGRADED:
+                    logger.warn("ChatWebSocketManager: " + msg);
+                    break;
+                case INCOMPATIBLE:
+                    logger.error("ChatWebSocketManager: " + msg);
+                    break;
+            }
+        } catch (Exception e) {
+            logger.debug("Failed to parse system/connected SystemData: " + e.getMessage());
         }
     }
 
@@ -777,6 +1044,123 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * External Runtime 모드 전용 연결.
+     * Runtime 프로세스 시작 없이 설정 포트로 WebSocket 연결만 시도한다.
+     * 최대 10회, 3초 간격, 총 30초 대기.
+     */
+    private boolean connectExternalRuntime() {
+        final int maxAttempts = 10;
+        final int retryDelayMs = 3000;
+
+        Job job = new Job("외부 Runtime 연결") {
+            @Override
+            protected IStatus run(IProgressMonitor monitor) {
+                monitor.beginTask("외부 Runtime에 연결하는 중...", maxAttempts);
+
+                for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                    if (monitor.isCanceled()) {
+                        return Status.CANCEL_STATUS;
+                    }
+
+                    monitor.subTask("연결 시도 " + attempt + "/" + maxAttempts);
+                    logger.debug("External Runtime connection attempt {}/{}", attempt, maxAttempts);
+
+                    try {
+                        String currentCsid = getOrCreateCSID();
+                        int runtimePort = RuntimeManager.getInstance().getRuntimePort();
+                        String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
+
+                        final String csidForCallback = currentCsid;
+                        final int currentAttempt = attempt;
+                        client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                            @Override
+                            public void onOpen(ServerHandshake handshake) {
+                                logger.debug("websocket is opened with CSID: {}", csidForCallback);
+                                isConnected = true;
+                                reconnectAttempts = 0;
+                                onConnectionEvent(true);
+
+                                if (pendingMessage != null) {
+                                    logger.debug("Sending pending message after reconnection: {}", pendingMessage);
+                                    sendMessageDirect(pendingMessage);
+                                    pendingMessage = null;
+                                }
+                            }
+
+                            @Override
+                            public void onMessage(String message) {
+                                if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
+                                if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
+                                receiveMessage(message);
+                            }
+
+                            @Override
+                            public void onClose(int code, String reason, boolean remote) {
+                                logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
+                                isConnected = false;
+                                // DCI-676: 연결 종료 시 watchdog 정리
+                                cancelPingWatchdog();
+                                onConnectionEvent(false);
+                                logger.debug("Connection closed (code: {}), not auto-reconnecting", code);
+                            }
+
+                            @Override
+                            public void onError(Exception ex) {
+                                logger.debug("websocket error: {}", ex.getMessage());
+                                isConnected = false;
+                                // DCI-676: watchdog 정리 (재시도 루프 내에서는 onError 후 재시도)
+                                cancelPingWatchdog();
+                            }
+                        };
+
+                        client.setConnectionLostTimeout(30);
+                        boolean connected = client.connectBlocking(5, java.util.concurrent.TimeUnit.SECONDS);
+                        if (connected) {
+                            logger.info("External Runtime connected on attempt {}", attempt);
+                            monitor.done();
+                            return Status.OK_STATUS;
+                        }
+                        logger.debug("External Runtime connection attempt {} failed", attempt);
+                        try { client.close(); } catch (Exception ignored) {}
+
+                    } catch (Exception e) {
+                        logger.warn("External Runtime connection attempt {} error: {}", attempt, e.getMessage());
+                    }
+
+                    if (attempt < maxAttempts) {
+                        try {
+                            Thread.sleep(retryDelayMs);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return Status.CANCEL_STATUS;
+                        }
+                    }
+
+                    monitor.worked(1);
+                }
+
+                logger.warn("External Runtime connection failed after {} attempts", maxAttempts);
+                Display.getDefault().asyncExec(() -> {
+                    int port = DavisPreferenceUtil.getRuntimePort();
+                    notifyConnectionError(
+                        "외부 Runtime(포트 " + port + ")에 연결할 수 없습니다.\n" +
+                        "Runtime이 실행 중인지 확인해주세요."
+                    );
+                });
+                onReconnectFailed();
+
+                monitor.done();
+                return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,
+                    "외부 Runtime 연결 실패");
+            }
+        };
+
+        job.setUser(false);
+        job.schedule();
+        return false;
+    }
+
+    /**
      * Internal method to connect WebSocket (called from Job)
      */
     private boolean connectWebSocketInternal() {
@@ -923,6 +1307,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      */
     public boolean connectManually() {
         isManualRetry = true;
+
+        // External Runtime 모드: 프로세스 관리 없이 바로 연결
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            logger.info("External Runtime mode — manual connect (skipping runtime management)");
+            return connect();
+        }
+
         // Clear manual stop flag so runtime can be started
         RuntimeManager.getInstance().clearManuallyStopped();
         try {

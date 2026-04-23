@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
 
@@ -121,7 +122,7 @@ public class WebSocketMessage {
     
     
     // Static factory methods for common message types
-    public static WebSocketMessage createCHatHistoryAdd(String kind, String action) {
+    public static WebSocketMessage createChatHistoryAdd(String kind, String action) {
         return builder()
             .kind(kind)
             .action(action)
@@ -131,7 +132,7 @@ public class WebSocketMessage {
     
     
     // Static factory methods for common message types
-    public static WebSocketMessage createCHatHistoryAdd(String kind, String action, String chatId) {
+    public static WebSocketMessage createChatHistoryAdd(String kind, String action, String chatId) {
         return builder()
             .kind(kind)
             .action(action)
@@ -206,7 +207,37 @@ public class WebSocketMessage {
             builder.addData("contextFiles", contextFilesData);
         }
 
+        // autoContext 추가 (optional) - 자동 수집된 최근 수정 파일
+        if (editorInfo.autoContext != null && !editorInfo.autoContext.isEmpty()) {
+            List<Map<String, Object>> autoContextData = new ArrayList<>();
+            for (EditorInfoExtractor.ContextFile contextFile : editorInfo.autoContext) {
+                Map<String, Object> fileData = new HashMap<>();
+                fileData.put("filePath", contextFile.filePath);
+                fileData.put("type", contextFile.type);
+                autoContextData.add(fileData);
+            }
+            builder.addData("autoContext", autoContextData);
+        }
+
         return builder.build();
+    }
+
+    public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo, List<ImageAttachmentItem> images) {
+        WebSocketMessage msg = createChatRequestWithEditorInfo(query, chatId, editorInfo);
+
+        // images 배열 추가 (비어 있지 않은 경우만)
+        if (images != null && !images.isEmpty()) {
+            List<Map<String, Object>> imagesData = new ArrayList<>();
+            for (ImageAttachmentItem image : images) {
+                Map<String, Object> imageMap = new HashMap<>();
+                imageMap.put("data", image.getBase64Data());
+                imageMap.put("mediaType", image.getMediaType());
+                imagesData.add(imageMap);
+            }
+            msg.putData("images", imagesData);
+        }
+
+        return msg;
     }
 
     public static WebSocketMessage createWorkspaceSync(Map<String, Object> workspaceData) {

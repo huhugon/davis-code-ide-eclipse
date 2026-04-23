@@ -3,21 +3,11 @@ package com.skax.davis.ui.handler;
 import org.eclipse.core.commands.AbstractHandler;
 import org.eclipse.core.commands.ExecutionEvent;
 import org.eclipse.core.commands.ExecutionException;
-import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.Status;
-import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
-import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
-import org.eclipse.ui.IViewPart;
-import org.eclipse.ui.IWorkbenchPage;
-import org.eclipse.ui.IWorkbenchWindow;
-import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.handlers.HandlerUtil;
 
 import com.skax.davis.runtime.RuntimeManager;
-import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.chat.view.ChatView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -41,73 +31,15 @@ public class ReloadRuntimeHandler extends AbstractHandler {
 
 		boolean confirm = MessageDialog.openQuestion(shell, "Runtime 재시작",
 			"Runtime을 다시 시작하시겠습니까?\n\n" +
-			"설정 파일(settings.json) 변경 사항이 적용됩니다.\n" +
+			"설정 변경 사항이 적용됩니다.\n" +
 			"진행 중인 작업이 있으면 중단됩니다.");
 
 		if (!confirm) {
 			return null;
 		}
 
-		final RuntimeManager runtimeManager = manager;
-
-		Job reloadJob = new Job("Runtime 재시작") {
-			@Override
-			protected IStatus run(IProgressMonitor monitor) {
-				try {
-					monitor.beginTask("Runtime 재시작 중...", 2);
-
-					monitor.subTask("Runtime reload 요청 중...");
-					boolean success = runtimeManager.requestRestart();
-					monitor.worked(1);
-
-					if (!success) {
-						Display.getDefault().asyncExec(() -> {
-							MessageDialog.openError(shell, "재시작 실패",
-								"Runtime reload 요청에 실패했습니다.\n\n" +
-								"Runtime이 실행 중인지 확인해주세요.");
-						});
-						return Status.CANCEL_STATUS;
-					}
-
-					monitor.subTask("Runtime 로드 대기 중...");
-					Thread.sleep(3000);
-					triggerChatViewReconnect();
-					monitor.worked(1);
-
-					Display.getDefault().asyncExec(() -> {
-						MessageDialog.openInformation(shell, "재시작 완료",
-							"Runtime이 다시 시작되었습니다.\n\n" +
-							"설정 변경 사항이 적용되었습니다.");
-					});
-
-					return Status.OK_STATUS;
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					logger.warn("Runtime reload interrupted");
-					return Status.CANCEL_STATUS;
-				} catch (Exception e) {
-					logger.error("Runtime reload failed", e);
-					Display.getDefault().asyncExec(() -> {
-						MessageDialog.openError(shell, "재시작 실패",
-							"Runtime 재시작에 실패했습니다:\n" + e.getMessage());
-					});
-					return Status.CANCEL_STATUS;
-				} finally {
-					monitor.done();
-				}
-			}
-		};
-
-		reloadJob.setUser(true);
-		reloadJob.schedule();
+		ChatView.restartRuntimeAndReconnect();
 
 		return null;
-	}
-
-	/**
-	 * No auto-reconnect after runtime restart: user must click Reconnect or Start (VS Code parity).
-	 */
-	private void triggerChatViewReconnect() {
-		logger.info("Runtime restart complete; user can click Reconnect to connect (no auto-reconnect).");
 	}
 }
