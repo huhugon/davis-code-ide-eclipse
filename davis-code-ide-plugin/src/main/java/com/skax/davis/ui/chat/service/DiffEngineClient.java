@@ -76,11 +76,6 @@ public class DiffEngineClient {
         logger.debug("[DiffEngine] messageType={}, replyTo={}", messageType, replyTo);
 
         if ("diff_parse_result".equals(messageType)) {
-            // [TIMING] T1: diff_parse_result 소켓 수신
-            long t1 = System.currentTimeMillis();
-            long t0ref = DiffController.getTimingSendMs();
-            System.out.println("[TIMING] T1 diff_parse_result +" + (t1 - t0ref) + "ms");
-
             String modifiedCode = getStringValue(data, "modifiedCode");
             String originalCode = getStringValue(data, "originalCode");
             String filePath = getStringValue(data, "filePath");

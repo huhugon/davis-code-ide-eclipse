@@ -68,38 +68,30 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
         }
 
 
-        System.out.println("[MultiFileCompareEditorInput] Constructor called with " + diffItems.size() + " items");
     }
 
     @Override
     protected Object prepareInput(IProgressMonitor monitor) throws InvocationTargetException, InterruptedException {
-        System.out.println("[MultiFileCompareEditorInput] prepareInput called, diffItems count: " + diffItems.size());
 
         if (diffItems.isEmpty()) {
-            System.out.println("[MultiFileCompareEditorInput] No diff items, returning null");
             return null;
         }
 
         // Single file - return single DiffNode
         if (diffItems.size() == 1) {
-            System.out.println("[MultiFileCompareEditorInput] Single file mode");
             DiffItem item = diffItems.get(0);
             DiffNode node = createDiffNode(null, item);
-            System.out.println("[MultiFileCompareEditorInput] Created single DiffNode for: " + item.getDisplayPath());
             return node;
         }
 
         // Multiple files - create container with children
-        System.out.println("[MultiFileCompareEditorInput] Multi-file mode, creating container");
         DiffContainer root = new DiffContainer(null, Differencer.CHANGE);
 
         for (int i = 0; i < diffItems.size(); i++) {
             DiffItem item = diffItems.get(i);
-            System.out.println("[MultiFileCompareEditorInput] Adding file " + (i+1) + ": " + item.getDisplayPath());
             createDiffNode(root, item);
         }
 
-        System.out.println("[MultiFileCompareEditorInput] Container created with " + root.getChildren().length + " children");
         return root;
     }
 
@@ -190,12 +182,10 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
 
     @Override
     public void saveChanges(IProgressMonitor pm) throws CoreException {
-        System.out.println("[MultiFileCompareEditorInput] saveChanges called - OK button (Close) pressed");
 
         // OK button is now "Close" - don't save anything
         // Just close the dialog
 
-        System.out.println("[MultiFileCompareEditorInput] Closing dialog without save");
         super.saveChanges(pm);
     }
 
@@ -204,12 +194,10 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
      */
     private void saveCurrentFile() {
         if (currentSelectedItem == null) {
-            System.out.println("[MultiFileCompareEditorInput] No file selected");
             return;
         }
 
         if (!currentSelectedItem.canSave()) {
-            System.out.println("[MultiFileCompareEditorInput] Current file cannot be saved (state: " + currentSelectedItem.getState() + ")");
             return;
         }
 
@@ -228,7 +216,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
      */
     private void saveFileItem(EditableContentAccessor accessor, FileCompareItem compareItem) {
         try {
-            System.out.println("[MultiFileCompareEditorInput] Saving file: " + compareItem.getFileName());
 
             compareItem.startSaving();
             updateTableUI(compareItem);
@@ -236,7 +223,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
             accessor.save();
 
             compareItem.markAsSaved(accessor.getContent());
-            System.out.println("[MultiFileCompareEditorInput] Saved successfully: " + compareItem.getFileName());
 
         } catch (Exception e) {
             compareItem.markAsFailed(e.getMessage());
@@ -274,19 +260,14 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
      * Update custom save button and status label
      */
     private void updateCustomButtonState() {
-        System.out.println("[MultiFileCompareEditorInput] updateCustomButtonState called");
 
         if (customSaveButton == null || customSaveButton.isDisposed()) {
-            System.out.println("[MultiFileCompareEditorInput] Custom button is null or disposed");
             return;
         }
 
         org.eclipse.swt.widgets.Display.getDefault().asyncExec(() -> {
             if (currentSelectedItem != null) {
                 boolean canSave = currentSelectedItem.canSave();
-                System.out.println("[MultiFileCompareEditorInput] Current item: " + currentSelectedItem.getFileName() +
-                                   ", canSave: " + canSave +
-                                   ", state: " + currentSelectedItem.getState());
 
                 customSaveButton.setEnabled(canSave);
 
@@ -298,7 +279,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
                     customStatusLabel.setText("");
                 }
             } else {
-                System.out.println("[MultiFileCompareEditorInput] No current item selected");
                 customSaveButton.setEnabled(false);
                 customStatusLabel.setText("");
             }
@@ -307,11 +287,9 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
 
     @Override
     public org.eclipse.swt.widgets.Control createContents(Composite parent) {
-        System.out.println("[MultiFileCompareEditorInput] createContents called, diffItems: " + diffItems.size());
 
         // For single file, use default behavior
         if (diffItems.size() == 1) {
-            System.out.println("[MultiFileCompareEditorInput] Single file - using default createContents");
             org.eclipse.swt.widgets.Control contents = super.createContents(parent);
             // Disable swap button for single file mode too
             //disableSwapButton(parent);
@@ -319,7 +297,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
         }
 
         // For multiple files, create custom layout with table viewer
-        System.out.println("[MultiFileCompareEditorInput] Multi-file - creating custom layout with table");
 
         SashForm sashForm = new SashForm(parent, SWT.VERTICAL);
 
@@ -397,7 +374,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
         // Set input for content viewer
         try {
             Object input = prepareInput(null);
-            System.out.println("[MultiFileCompareEditorInput] Prepared input: " + input);
 
             // Add selection listener (Eclipse handles dirty state automatically)
             tableViewer.addSelectionChangedListener(new ISelectionChangedListener() {
@@ -412,7 +388,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
 
                     // Update current selection
                     currentSelectedItem = newSelection;
-                    System.out.println("[MultiFileCompareEditorInput] File selected: " + newSelection.getFileName());
 
                     // Find corresponding DiffNode and update content viewer
                     int index = fileCompareItems.indexOf(newSelection);
@@ -600,7 +575,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
         @Override
         public void setContent(byte[] newContent) {
             this.content = new String(newContent, Charset.forName(charset));
-            System.out.println("[EditableContentAccessor] Content changed for: " + name + ", length: " + newContent.length + " (not saved yet)");
 
             // Mark as modified using FileCompareItem state management
             if (compareItem != null) {
@@ -616,7 +590,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
 
                 // Update table viewer on UI thread
                 updateTableUI(compareItem);
-                System.out.println("[EditableContentAccessor] Updated state - modified: " + isModified + ", state: " + compareItem.getState());
 
             }
         }
@@ -631,12 +604,10 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
         public void revertToOriginal() {
             if (compareItem != null) {
                 this.content = compareItem.getOriginalContent();
-                System.out.println("[EditableContentAccessor] Reverted to original content: " + name);
             }
         }
 
         public void save() {
-            System.out.println("[EditableContentAccessor] Saving: " + name);
 
             if (file != null) {
                 try {
@@ -651,25 +622,21 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
 
                         // Create new file
                         file.create(stream, true, null);
-                        System.out.println("[EditableContentAccessor] Created new file: " + file.getFullPath());
 
                         // Set charset
                         try {
                             file.setCharset(charset, null);
                         } catch (CoreException e) {
-                            System.out.println("[EditableContentAccessor] Could not set charset: " + e.getMessage());
                         }
                     } else {
                         // Update existing file
                         file.setContents(stream, true, true, null);
-                        System.out.println("[EditableContentAccessor] Updated existing file: " + file.getFullPath());
                     }
                 } catch (CoreException e) {
                     System.err.println("[EditableContentAccessor] Failed to save file: " + e.getMessage());
                     e.printStackTrace();
                 }
             } else {
-                System.out.println("[EditableContentAccessor] No file to save (virtual file)");
             }
         }
 
@@ -680,7 +647,6 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
                     createParentFolders((IFolder) parent);
                 }
                 folder.create(true, true, null);
-                System.out.println("[EditableContentAccessor] Created folder: " + folder.getFullPath());
             }
         }
     }

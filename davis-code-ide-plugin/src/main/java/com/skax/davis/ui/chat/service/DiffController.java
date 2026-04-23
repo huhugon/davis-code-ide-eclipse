@@ -50,7 +50,6 @@ public class DiffController implements DiffEngineListener {
     // IDocumentUndoListener(Undo만 감지)로 변경 여지 있음..20260403
     private final Map<String, IDocumentListener> documentListeners = new HashMap<>();
     private volatile boolean suppressDocumentListener = false;  // document.set() 중 listener 억제
-    private static volatile long timingSendMs = 0;  // [TIMING] T0 기준 시각
     private String activeChangeSetId;
     private String activeWorkspacePath;
     private DiffEditorManager editorManager;
@@ -83,13 +82,6 @@ public class DiffController implements DiffEngineListener {
     public boolean handleMessage(WebSocketMessage wsMessage) {
         return client.handleMessage(wsMessage);
     }
-
-    // ──────────────────────────────────────────────
-    //  [TIMING] 메시지 전송 시각 공유
-    // ──────────────────────────────────────────────
-
-    public static void setTimingSendMs(long ms) { timingSendMs = ms; }
-    public static long getTimingSendMs() { return timingSendMs; }
 
     // ──────────────────────────────────────────────
     //  LLM 응답 처리 진입점

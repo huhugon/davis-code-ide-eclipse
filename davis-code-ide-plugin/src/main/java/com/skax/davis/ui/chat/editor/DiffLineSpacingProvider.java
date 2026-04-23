@@ -46,7 +46,6 @@ public class DiffLineSpacingProvider implements StyledTextLineSpacingProvider {
         return extraSpacings.isEmpty();
     }
 
-    // [임시..이관국] 디버그용
     @Override
     public String toString() {
         return extraSpacings.toString();

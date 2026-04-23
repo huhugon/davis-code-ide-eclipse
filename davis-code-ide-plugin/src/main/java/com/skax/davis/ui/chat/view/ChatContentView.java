@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
@@ -234,7 +235,7 @@ public class ChatContentView implements
 	/** Guard: only send workspace_sync once per connection after auth (VS Code parity; avoids duplicate on repeated auth_state/auth_request valid). */
 	private boolean workspaceSyncSentAfterAuth = false;
 	/** auth_required 자동 재인증 시도 카운터 (최대 3회, 신기능 2번) */
-	private int authRequiredRetryCount = 0;
+	private AtomicInteger authRequiredRetryCount = new AtomicInteger(0);
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
@@ -4133,7 +4134,7 @@ public class ChatContentView implements
 
 		if (ChatResponse.AuthState.VALID.equals(state)) {
 			// 인증 성공: auth_required 재시도 카운터 리셋
-			authRequiredRetryCount = 0;
+			authRequiredRetryCount.set(0);
 			authFailed = false;
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -4160,15 +4161,15 @@ public class ChatContentView implements
 	 * 최대 3회 재시도, 초과 시 사용자에게 에러 표시
 	 */
 	private void handleAuthRequired(ChatResponse response) {
-		if (authRequiredRetryCount >= MAX_AUTH_REQUIRED_RETRIES) {
+		if (authRequiredRetryCount.get() >= MAX_AUTH_REQUIRED_RETRIES) {
 			logger.warn("AUTH_REQUIRED retry limit reached ({}), showing failure", MAX_AUTH_REQUIRED_RETRIES);
-			authRequiredRetryCount = 0;
+			authRequiredRetryCount.set(0);
 			showAuthFailureAndOpenSettings("인증이 반복적으로 실패했습니다. 라이선스 키를 확인해주세요.");
 			return;
 		}
-		authRequiredRetryCount++;
+		authRequiredRetryCount.incrementAndGet();
 		logger.debug("AUTH_REQUIRED received, auto re-authenticating (attempt {}/{})",
-			authRequiredRetryCount, MAX_AUTH_REQUIRED_RETRIES);
+			authRequiredRetryCount.get(), MAX_AUTH_REQUIRED_RETRIES);
 
 		// 백그라운드 재인증 (UI 표시 없음)
 		String licenseKey = DavisPreferenceUtil.getLicenseKey();
@@ -4176,7 +4177,7 @@ public class ChatContentView implements
 			this.websocketManager.sendAuthRequest(licenseKey);
 		} else {
 			logger.warn("No license key available for auto re-authentication");
-			authRequiredRetryCount = 0;
+			authRequiredRetryCount.set(0);
 			showAuthFailureAndOpenSettings("라이선스 키가 설정되지 않았습니다.");
 		}
 	}
@@ -4193,7 +4194,7 @@ public class ChatContentView implements
 
 		if (ChatResponse.AuthState.VALID.equals(state)) {
 			// 인증 성공: 플래그 리셋
-			authRequiredRetryCount = 0;
+			authRequiredRetryCount.set(0);
 			authFailed = false;
 			// Only proceed once per connection; server may send auth_request VALID multiple times
 			if (workspaceSyncSentAfterAuth) {

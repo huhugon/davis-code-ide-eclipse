@@ -40,7 +40,6 @@ public final class HunkApplier {
     public static void apply(String filePath, StringBuilder buffer, HunkInfo hunk) {
         if (!LOADED_MARKER_PRINTED) {
             LOADED_MARKER_PRINTED = true;
-            System.out.println("[HunkApplier-DCI667] CRLF-fix v2 loaded (build " + System.currentTimeMillis() + ")");
         }
 
         List<String> lines = splitLines(buffer);
@@ -49,17 +48,6 @@ public final class HunkApplier {
         try {
             validate(filePath, hunk, lines);
         } catch (HunkApplyException ex) {
-            // [DCI-667 진단] 어떤 라인이 어떻게 mismatch 났는지 raw 바이트까지 출력
-            System.out.println("[HunkApplier-DCI667] VALIDATION FAILED: " + ex.getMessage());
-            int failLine = ex.getFailedLineNumber();
-            if (failLine >= 1 && failLine <= lines.size()) {
-                String actual = lines.get(failLine - 1);
-                System.out.println("[HunkApplier-DCI667]   buffer line[" + failLine + "] (len=" + actual.length() + ") = "
-                    + escapeForLog(actual));
-                String expected = ex.getExpectedContent();
-                System.out.println("[HunkApplier-DCI667]   expected         (len=" + (expected == null ? -1 : expected.length()) + ") = "
-                    + escapeForLog(expected));
-            }
             throw ex;
         }
 
