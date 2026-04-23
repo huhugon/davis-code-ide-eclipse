@@ -4093,13 +4093,22 @@ function updateTazCounter(toolArea) {
     var counterDiv = toolArea.querySelector('.taz-counter');
     if (!expandedDiv || !counterDiv) return;
 
+    // 진행 중인 툴이 없으면 종료 시각을 한 번만 고정 (토글 시 시간 재계산 방지)
+    var currentDiv = toolArea.querySelector('.taz-current');
+    var hasRunning = currentDiv && currentDiv.querySelector('.taz-item');
+    if (!hasRunning && !toolArea.getAttribute('data-end-time')) {
+        toolArea.setAttribute('data-end-time', Date.now());
+    }
+
     var count = expandedDiv.querySelectorAll('.taz-item').length;
     if (count > 0) {
         var isOpen = expandedDiv.style.display !== 'none';
         var elapsed = '';
         var startTime = toolArea.getAttribute('data-start-time');
         if (startTime) {
-            var secs = Math.round((Date.now() - parseInt(startTime)) / 1000);
+            var endTimeAttr = toolArea.getAttribute('data-end-time');
+            var endTime = endTimeAttr ? parseInt(endTimeAttr) : Date.now();
+            var secs = Math.round((endTime - parseInt(startTime)) / 1000);
             if (secs < 60) {
                 elapsed = secs + 's';
             } else {
