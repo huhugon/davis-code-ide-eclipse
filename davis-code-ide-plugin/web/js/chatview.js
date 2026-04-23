@@ -4093,12 +4093,9 @@ function updateTazCounter(toolArea) {
     var counterDiv = toolArea.querySelector('.taz-counter');
     if (!expandedDiv || !counterDiv) return;
 
-    // 진행 중인 툴이 없으면 종료 시각을 한 번만 고정 (토글 시 시간 재계산 방지)
-    var currentDiv = toolArea.querySelector('.taz-current');
-    var hasRunning = currentDiv && currentDiv.querySelector('.taz-item');
-    if (!hasRunning && !toolArea.getAttribute('data-end-time')) {
-        toolArea.setAttribute('data-end-time', Date.now());
-    }
+    // data-end-time은 onResponseComplete(stream_end) 시점에만 세팅된다.
+    // 스트리밍 중에는 Date.now() 사용 → 실시간 경과 시간 표시
+    // 스트리밍 종료 후에는 고정값 사용 → 토글해도 값 변동 없음
 
     var count = expandedDiv.querySelectorAll('.taz-item').length;
     if (count > 0) {
@@ -4256,6 +4253,25 @@ function hideMessageStreamingIndicator(messageId) {
  */
 function onResponseComplete(messageId) {
     hideMessageStreamingIndicator(messageId);
+    // 모든 툴 영역의 경과 시간 고정 (이후 카운터 토글 시 값 변동 없음)
+    freezeTazCountersForMessage(messageId);
+}
+
+/**
+ * Freeze TAZ counter elapsed time at this moment for all tool areas in the given message.
+ * Called when response streaming is fully complete to lock the counter display.
+ */
+function freezeTazCountersForMessage(messageId) {
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    if (!messageElement) return;
+    var toolAreas = messageElement.querySelectorAll('.taz-area');
+    var now = Date.now();
+    Array.prototype.slice.call(toolAreas).forEach(function(toolArea) {
+        if (!toolArea.getAttribute('data-end-time')) {
+            toolArea.setAttribute('data-end-time', String(now));
+        }
+        updateTazCounter(toolArea);
+    });
 }
 
 // Track current streaming message ID for cancel/complete
