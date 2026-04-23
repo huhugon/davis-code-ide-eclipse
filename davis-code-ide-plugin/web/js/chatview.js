@@ -2785,6 +2785,10 @@ document.addEventListener('DOMContentLoaded', function() {
         newChatBtn.onclick = function() {
             clearChat();
             showWelcomeMessage();
+            var subtitleElement = document.getElementById('subtitle');
+            if (subtitleElement) {
+                subtitleElement.textContent = '새 채팅';
+            }
             davisClearChat(); // Call Java method to clear chat state
         };
     }
