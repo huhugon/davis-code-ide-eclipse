@@ -4123,6 +4123,9 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     currentDiv.innerHTML = '';
     currentDiv.appendChild(item);
 
+    // 새 툴이 실행 시작됐으니 data-end-time 해제 (이미 이전 툴 완료로 고정된 경우)
+    updateTazCounter(toolArea);
+
     debouncedScroll();
 }
 
@@ -4137,13 +4140,25 @@ function updateTazCounter(toolArea) {
     var counterDiv = toolArea.querySelector('.taz-counter');
     if (!expandedDiv || !counterDiv) return;
 
+    // data-end-time 관리: .taz-running 아이템이 하나도 없으면 고정, 있으면 해제
+    // → 스트리밍 중(툴 실행 중): 실시간 경과 표시
+    // → 모든 툴 완료 후: 최종 시각 고정 → 토글 반복해도 값 변동 없음
+    var hasRunning = toolArea.querySelector('.taz-item.taz-running') !== null;
+    if (hasRunning) {
+        toolArea.removeAttribute('data-end-time');
+    } else if (!toolArea.getAttribute('data-end-time')) {
+        toolArea.setAttribute('data-end-time', String(Date.now()));
+    }
+
     var count = expandedDiv.querySelectorAll('.taz-item').length;
     if (count > 0) {
         var isOpen = expandedDiv.style.display !== 'none';
         var elapsed = '';
         var startTime = toolArea.getAttribute('data-start-time');
         if (startTime) {
-            var secs = Math.round((Date.now() - parseInt(startTime)) / 1000);
+            var endTimeAttr = toolArea.getAttribute('data-end-time');
+            var endTime = endTimeAttr ? parseInt(endTimeAttr) : Date.now();
+            var secs = Math.round((endTime - parseInt(startTime)) / 1000);
             if (secs < 60) {
                 elapsed = secs + 's';
             } else {
@@ -4291,6 +4306,25 @@ function hideMessageStreamingIndicator(messageId) {
  */
 function onResponseComplete(messageId) {
     hideMessageStreamingIndicator(messageId);
+    // 모든 툴 영역의 경과 시간 고정 (이후 카운터 토글 시 값 변동 없음)
+    freezeTazCountersForMessage(messageId);
+}
+
+/**
+ * Freeze TAZ counter elapsed time at this moment for all tool areas in the given message.
+ * Called when response streaming is fully complete to lock the counter display.
+ */
+function freezeTazCountersForMessage(messageId) {
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    if (!messageElement) return;
+    var toolAreas = messageElement.querySelectorAll('.taz-area');
+    var now = Date.now();
+    Array.prototype.slice.call(toolAreas).forEach(function(toolArea) {
+        if (!toolArea.getAttribute('data-end-time')) {
+            toolArea.setAttribute('data-end-time', String(now));
+        }
+        updateTazCounter(toolArea);
+    });
 }
 
 // Track current streaming message ID for cancel/complete
@@ -4664,6 +4698,9 @@ function addInlineAgentTask(messageId, taskId, agentName, message, taskDescripti
     item.innerHTML = html;
     currentDiv.innerHTML = '';
     currentDiv.appendChild(item);
+
+    // 새 에이전트 태스크 시작 → data-end-time 해제
+    updateTazCounter(toolArea);
 
     debouncedScroll();
 }

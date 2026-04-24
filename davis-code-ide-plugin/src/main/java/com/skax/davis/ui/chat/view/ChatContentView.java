@@ -2375,12 +2375,17 @@ public class ChatContentView implements
 				String thinkingContent = chatResponse.getMessage();
 				if (thinkingContent != null && !thinkingContent.isEmpty()) {
 					String escapedThinking = StringEscapeUtil.escapeJavaScript(thinkingContent);
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String currentReqId = this.stateManager.getCurrentReqId();
-						if (currentReqId != null) {
-							this.browser.execute("appendThinkingChunk('" + currentReqId + "_ai', '" + escapedThinking + "');");
-						}
-					}, this.browser);
+					// DC-499: 고빈도 스트림 청크는 asyncExec로 전환. syncExec을 쓰면 java-websocket
+					// 리더 스레드가 UI 스레드 완료까지 대기해 뒤따라 오는 system/ping 수신이 밀려
+					// runtime의 15초 pong timeout을 넘기고 disconnect된다.
+					// async로 돌리는 대신 reqId는 reader 스레드에서 미리 캡처해 런어블 실행 중
+					// 다른 스트림이 시작되어 currentReqId가 바뀌어도 영향받지 않도록 한다.
+					final String thinkingReqId = this.stateManager.getCurrentReqId();
+					if (thinkingReqId != null) {
+						SwtUtils.invokeOnDisplayThreadAsync(() -> {
+							this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escapedThinking + "');");
+						}, this.browser);
+					}
 				}
 				break;
 
@@ -2428,20 +2433,31 @@ public class ChatContentView implements
 						newChunk.contains("```") || newChunk.contains("\n\n") || newChunk.length() > 50;
 
 					if (shouldUpdate) {
-						SwtUtils.invokeOnDisplayThread(() -> {
-							String fullMessage = this.stateManager.getCurrentAiMessage().toString();
-
-							if (USE_INCREMENTAL_RENDERING) {
-								// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱
-								String newText = fullMessage.substring(lastConfirmedPosition);
-								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-							} else {
-								// Legacy 모드: 전체 메시지 업데이트
-								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(fullMessage);
-								this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-							}
-						}, this.browser);
+						// DC-499: 고빈도 스트림 청크는 asyncExec로 전환. syncExec을 쓰면 java-websocket
+						// 리더 스레드가 UI 스레드 완료까지 대기해 뒤따라 오는 system/ping 수신이 밀려
+						// runtime의 15초 pong timeout을 넘기고 disconnect된다.
+						// async 전환 시 race 방지를 위해 런어블이 필요한 값은 reader 스레드에서
+						// 미리 캡처한다. 특히 getCurrentAiMessage()는 StringBuilder 참조를
+						// 돌려주는데 STREAM_START가 clearCurrentAiMessage()로 빌더를 교체하면
+						// 런어블이 실행될 때 비어 있는 버퍼를 읽어 잘못된 내용을 렌더한다.
+						final String capturedReqId = this.stateManager.getCurrentReqId();
+						final String msgSnapshot = this.stateManager.getCurrentAiMessage().toString();
+						final int capturedConfirmedPos = this.lastConfirmedPosition;
+						if (capturedReqId != null) {
+							SwtUtils.invokeOnDisplayThreadAsync(() -> {
+								if (USE_INCREMENTAL_RENDERING) {
+									// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱
+									String newText = msgSnapshot.substring(
+										Math.min(capturedConfirmedPos, msgSnapshot.length()));
+									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
+									this.browser.execute("updateLastParagraph('" + capturedReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+								} else {
+									// Legacy 모드: 전체 메시지 업데이트
+									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(msgSnapshot);
+									this.browser.execute("updateMessageContent('" + capturedReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+								}
+							}, this.browser);
+						}
 
 						lastUpdateTime = currentTime;
 					}
