@@ -254,8 +254,14 @@ public class ChatView extends ViewPart {
 			}
 		});
 
-		// Set focus to the new tab
-		contentView.setFocus();
+		// Defer setFocus to next UI tick to avoid racing with the native
+		// Browser layout initialization above (see onTabSelected for details).
+		final ChatContentView viewToFocus = contentView;
+		Display.getDefault().asyncExec(() -> {
+			if (viewToFocus != null) {
+				viewToFocus.setFocus();
+			}
+		});
 
 		logger.debug("Tab created successfully: {}", title);
 		return contentView;
@@ -456,8 +462,18 @@ public class ChatView extends ViewPart {
 			ChatContentView activeView = getActiveContentView();
 			if (activeView != null) {
 				activeView.refreshLayout();
-				activeView.setFocus();
 				activeView.onTabActivated(); // Update active editor display
+				// Defer setFocus to next UI tick. Running setFocus in the same
+				// dispatch as refreshLayout (which calls browser.setBounds →
+				// Cocoa layout) can trigger a Shell.becomeKeyWindow →
+				// WebKit focus handler → NSWindow.makeFirstResponder busy
+				// loop on macOS. Split the two ops across ticks.
+				final ChatContentView viewToFocus = activeView;
+				Display.getDefault().asyncExec(() -> {
+					if (viewToFocus != null) {
+						viewToFocus.setFocus();
+					}
+				});
 				logger.debug("Tab selected, index: {}", index);
 			}
 		}
