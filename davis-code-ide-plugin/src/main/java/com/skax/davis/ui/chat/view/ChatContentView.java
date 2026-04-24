@@ -172,6 +172,14 @@ public class ChatContentView implements
 	// Send button is now in HTML status area, no longer a SWT Button
 	private SashForm sashForm = null;
 
+	// Debounced timerExec tasks. Holding the Runnable reference lets us
+	// cancel a pending invocation before scheduling a new one — required
+	// because SWT timerExec(-1, r) only cancels by reference equality.
+	// Without this, each refreshLayout() call queues a NEW lambda, so N
+	// repeated layout refreshes fire N scroll-JS executions after 100ms,
+	// monotonically increasing UI-thread load and eventually hanging.
+	private Runnable refreshLayoutDeferredTask;
+
 	// Service components (keep existing)
 	private ChatWebSocketManager websocketManager = null;
 
@@ -360,15 +368,29 @@ public class ChatContentView implements
 		// Create browser with engine selection
 		this.browser = createBrowser(browserContainer);
 
-		// Add ControlListener to browserContainer for real-time resize synchronization
+		// Add ControlListener to browserContainer for real-time resize synchronization.
+		// Guards:
+		//   (a) Reentrancy flag — browser.setBounds() can trigger native resize
+		//       notifications that fire controlResized again, risking a busy
+		//       loop (observed as Widget.windowSendEvent / callWindowProc busy
+		//       loop on both macOS and Windows).
+		//   (b) No-op skip when bounds are unchanged, to avoid needless native
+		//       round-trips and spurious resize events.
 		browserContainer.addControlListener(new ControlAdapter() {
+			private boolean resizing = false;
 			@Override
 			public void controlResized(ControlEvent e) {
-				if (browser != null && !browser.isDisposed()) {
-					Rectangle bounds = browserContainer.getClientArea();
-					browser.setBounds(bounds);
+				if (resizing) return;
+				if (browser == null || browser.isDisposed()) return;
+				if (browserContainer.isDisposed()) return;
+				Rectangle newBounds = browserContainer.getClientArea();
+				if (newBounds.equals(browser.getBounds())) return;
+				try {
+					resizing = true;
+					browser.setBounds(newBounds);
 					browser.redraw();
-					//logger.debug("Browser resized via ControlListener: {}", bounds);
+				} finally {
+					resizing = false;
 				}
 			}
 		});
@@ -2012,6 +2034,13 @@ public class ChatContentView implements
 			}
 		}
 
+		// Cancel any pending refreshLayout timer so it doesn't fire after
+		// dispose and touch freed widgets.
+		if (this.refreshLayoutDeferredTask != null) {
+			Display.getDefault().timerExec(-1, this.refreshLayoutDeferredTask);
+			this.refreshLayoutDeferredTask = null;
+		}
+
 		// Dispose composite and all children
 		if (this.composite != null && !this.composite.isDisposed()) {
 			this.composite.dispose();
@@ -2058,8 +2087,12 @@ public class ChatContentView implements
 				logger.debug("Parent client area: {}, Current browser bounds: {}",
 					parentBounds, this.browser.getBounds());
 
-				// Force browser to fill parent area
-				this.browser.setBounds(parentBounds);
+				// Skip setBounds when bounds are unchanged. Repeated setBounds
+				// with identical rectangles can trigger native resize event
+				// storms (observed as windowSendEvent busy loop).
+				if (!parentBounds.equals(this.browser.getBounds())) {
+					this.browser.setBounds(parentBounds);
+				}
 			}
 
 			// Force redraw
@@ -2069,9 +2102,17 @@ public class ChatContentView implements
 			logger.debug("Browser layout refreshed, new bounds: {}", this.browser.getBounds());
 		}
 
-		// Schedule a second layout update after a short delay
-		// This ensures everything is properly sized after the first layout completes
-		Display.getDefault().timerExec(100, () -> {
+		// Schedule a second layout update after a short delay.
+		// This ensures everything is properly sized after the first layout
+		// completes. Debounced: if refreshLayout() is called repeatedly
+		// (e.g. rapid tab/history switching), only the latest pending task
+		// survives — prevents timer-backlog that used to pile up browser
+		// JS executions and back the UI thread into a hang.
+		if (this.refreshLayoutDeferredTask != null) {
+			Display.getDefault().timerExec(-1, this.refreshLayoutDeferredTask);
+		}
+		this.refreshLayoutDeferredTask = () -> {
+			this.refreshLayoutDeferredTask = null;
 			if (this.composite != null && !this.composite.isDisposed()) {
 				this.composite.layout(true, true);
 			}
@@ -2079,27 +2120,29 @@ public class ChatContentView implements
 				this.sashForm.layout(true, true);
 			}
 			if (this.browser != null && !this.browser.isDisposed()) {
-				// Second attempt to fix browser size
+				// Second attempt to fix browser size — skip if already matching
 				if (this.browser.getParent() != null && !this.browser.getParent().isDisposed()) {
 					Rectangle parentBounds = this.browser.getParent().getClientArea();
-					this.browser.setBounds(parentBounds);
+					if (!parentBounds.equals(this.browser.getBounds())) {
+						this.browser.setBounds(parentBounds);
+					}
 				}
 				this.browser.redraw();
 
-				// Scroll to bottom after layout is stable
+				// Scroll to bottom after layout is stable. Dropped the
+				// console.debug call — it forwarded to ConsoleLogFunction
+				// and amplified log churn during repeated layout refreshes.
 				this.browser.execute(
 					"try {" +
 					"  var content = document.getElementById('content');" +
-					"  if (content) {" +
-					"    content.scrollTop = content.scrollHeight;" +
-					"    console.debug('Tab activated - scrolled to bottom');" +
-					"  }" +
+					"  if (content) { content.scrollTop = content.scrollHeight; }" +
 					"} catch(e) {" +
 					"  console.error('Error in tab activation:', e);" +
 					"}"
 				);
 			}
-		});
+		};
+		Display.getDefault().timerExec(100, this.refreshLayoutDeferredTask);
 	}
 
 	/*
