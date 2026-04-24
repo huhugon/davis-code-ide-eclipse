@@ -1255,8 +1255,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public void clearSession() {
-        logger.debug("Clearing session data but keeping persistent CSID: {}", csid);
-        // Keep CSID persistent, only clear temporary data
+        logger.debug("Clearing session: chatSessionId={}, keeping persistent CSID={}", chatSessionId, csid);
+        // Keep CSID persistent, but reset chatSessionId so a new chat truly starts a new server session
+        chatSessionId = "";
         pendingMessage = null; // Clear pending message when session is cleared
         pendingRequests.clear(); // Clear pending requests
     }
