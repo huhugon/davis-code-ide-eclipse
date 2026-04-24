@@ -1190,23 +1190,38 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
     // ──────────────────────────────────────────────
 
     /**
-     * 이전 Hunk로 이동합니다.
+     * 이전 pending hunk로 이동합니다 (decided hunk는 skip).
      */
     public void navigateToPrevHunk() {
-        if (currentHunkIndex > 0) {
-            currentHunkIndex--;
-            navigateToCurrentHunk();
+        FileDiffInfo currentFile = getCurrentFile();
+        if (currentFile == null) return;
+        List<HunkInfo> hunks = currentFile.getHunks();
+        for (int i = currentHunkIndex - 1; i >= 0; i--) {
+            if ("pending".equals(hunks.get(i).getStatus())) {
+                currentHunkIndex = i;
+                navigateToCurrentHunk();
+                EditorState state = editorStates.get(currentFile.getId());
+                if (state != null) updateNavigationBarForState(state);
+                return;
+            }
         }
     }
 
     /**
-     * 다음 Hunk로 이동합니다.
+     * 다음 pending hunk로 이동합니다 (decided hunk는 skip).
      */
     public void navigateToNextHunk() {
         FileDiffInfo currentFile = getCurrentFile();
-        if (currentFile != null && currentHunkIndex < currentFile.getHunks().size() - 1) {
-            currentHunkIndex++;
-            navigateToCurrentHunk();
+        if (currentFile == null) return;
+        List<HunkInfo> hunks = currentFile.getHunks();
+        for (int i = currentHunkIndex + 1; i < hunks.size(); i++) {
+            if ("pending".equals(hunks.get(i).getStatus())) {
+                currentHunkIndex = i;
+                navigateToCurrentHunk();
+                EditorState state = editorStates.get(currentFile.getId());
+                if (state != null) updateNavigationBarForState(state);
+                return;
+            }
         }
     }
 
@@ -1389,14 +1404,16 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
     private void updateNavigationBarForState(EditorState state) {
         if (state.navBar == null || state.navBar.isDisposed()) return;
 
+        List<HunkInfo> hunks = state.fileDiff.getHunks();
+
+        // pending 개수 집계 + currentHunkIndex 기준 pending 내 위치(1-based) 계산
         int pendingCount = 0;
         int pendingIndex = 0;
-        boolean foundCurrent = false;
-        for (HunkInfo hunk : state.fileDiff.getHunks()) {
-            if ("pending".equals(hunk.getStatus())) {
+        for (int i = 0; i < hunks.size(); i++) {
+            if ("pending".equals(hunks.get(i).getStatus())) {
                 pendingCount++;
-                if (!foundCurrent) {
-                    pendingIndex++;
+                if (i <= currentHunkIndex) {
+                    pendingIndex = pendingCount;
                 }
             }
         }
@@ -1421,8 +1438,17 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
                 state.originalParent.layout(true);
             }
         } else {
-            // pending hunk만 표시 (분자: 현재 위치, 분모: pending 수)
-            state.navBar.updateHunkInfo(Math.min(pendingIndex, pendingCount), pendingCount);
+            // currentHunkIndex가 pending보다 앞이거나 모두 decided일 때 첫 pending으로 스냅
+            if (pendingIndex == 0) {
+                for (int i = 0; i < hunks.size(); i++) {
+                    if ("pending".equals(hunks.get(i).getStatus())) {
+                        currentHunkIndex = i;
+                        break;
+                    }
+                }
+                pendingIndex = 1;
+            }
+            state.navBar.updateHunkInfo(pendingIndex, pendingCount);
         }
     }
 
