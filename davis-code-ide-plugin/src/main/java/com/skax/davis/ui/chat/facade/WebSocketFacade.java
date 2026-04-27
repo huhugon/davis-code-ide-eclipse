@@ -87,6 +87,26 @@ public class WebSocketFacade {
 	}
 
 	/**
+	 * Forces a fresh reconnect by closing the live WebSocket (if any) and reconnecting.
+	 *
+	 * <p>Use this when the runtime endpoint has changed while a connection is alive
+	 * (e.g. external Runtime port changed). A plain {@link #connectManually()} would
+	 * return early because {@code isConnected()} is still true on the stale socket.</p>
+	 *
+	 * @return true if a reconnect attempt was initiated
+	 */
+	public boolean forceReconnect() {
+		if (manager != null) {
+			boolean result = manager.forceReconnect();
+			logger.debug("WebSocket force reconnect initiated: {}", result);
+			return result;
+		} else {
+			logger.warn("Cannot force reconnect: WebSocket manager is null");
+			return false;
+		}
+	}
+
+	/**
 	 * Clears the current WebSocket session.
 	 * This is typically called when starting a fresh conversation.
 	 */
