@@ -237,6 +237,23 @@ public class ChatViewFacade {
 	}
 
 	/**
+	 * Forces a fresh WebSocket reconnect — closes the current socket and reconnects.
+	 *
+	 * <p>Unlike {@link #retryConnection()}, this does <em>not</em> short-circuit when the
+	 * existing socket is still open. Required when the target endpoint has changed
+	 * (e.g. user updated the Runtime port in External Runtime mode), where the stale
+	 * socket must be torn down before connecting to the new port.</p>
+	 */
+	public void forceReconnect() {
+		logger.debug("Force WebSocket reconnect initiated");
+		webSocketFacade.resetReconnectAttempts();
+		boolean connectionAttempted = webSocketFacade.forceReconnect();
+		if (!connectionAttempted) {
+			logger.warn("Force reconnect was not initiated");
+		}
+	}
+
+	/**
 	 * Sends a message from the input area.
 	 *
 	 * <p>This operation:</p>

@@ -192,12 +192,18 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 				originalAdminUrl = newAdminUrl;
 				originalPort = newPort;
 
+				final boolean external = DavisPreferenceUtil.isRuntimeExternal();
+				final String dialogTitle = external ? "Runtime 재연결" : "Runtime 재시작";
+				final String dialogMessage = external
+					? "설정이 변경되었습니다. 외부 Runtime에 새 설정으로 다시 연결하시겠습니까?"
+					: "설정이 변경되었습니다. Runtime을 재시작하시겠습니까?";
+
 				Display.getDefault().asyncExec(() -> {
-					boolean restart = MessageDialog.openQuestion(
+					boolean confirmed = MessageDialog.openQuestion(
 						Display.getDefault().getActiveShell(),
-						"Runtime 재시작",
-						"설정이 변경되었습니다. Runtime을 재시작하시겠습니까?");
-					if (restart) {
+						dialogTitle,
+						dialogMessage);
+					if (confirmed) {
 						ChatView.restartRuntimeAndReconnect();
 					}
 				});

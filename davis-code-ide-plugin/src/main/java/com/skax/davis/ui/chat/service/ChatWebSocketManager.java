@@ -1067,7 +1067,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     try {
                         String currentCsid = getOrCreateCSID();
-                        int runtimePort = RuntimeManager.getInstance().getRuntimePort();
+                        // 외부 Runtime 모드에서는 RuntimeManager.start()/ensureOwnRuntimeBeforeConnect()가 모두 no-op이므로
+                        // RuntimeManager.runtimePort 캐시는 갱신되지 않는다. preference에서 매 시도마다 직접 읽어
+                        // Apply 후 새 포트로 즉시 재연결되도록 보장한다 (DC-530).
+                        int runtimePort = DavisPreferenceUtil.getRuntimePort();
                         String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                         final String csidForCallback = currentCsid;
@@ -1328,7 +1331,36 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
         return connect();
     }
-    
+
+    /**
+     * Force a fresh reconnect: close the current WebSocket (if open) and call {@link #connectManually()}.
+     *
+     * Used when the runtime endpoint changes while a connection is alive — for example when the user
+     * updates the Runtime port in External Runtime mode. {@link #connectManually()} alone returns early
+     * if {@code client.isOpen()} is true, so the stale endpoint would never be replaced.
+     *
+     * Note: java-websocket's {@code close()} performs an asynchronous closing handshake, so
+     * {@code isOpen()} may still return true immediately afterwards. {@link #connect()} guards on
+     * {@code client != null && client.isOpen()} (line ~257) and would skip creating a new client,
+     * leaving the stale endpoint in place. We null out the field after closing so that guard fails
+     * and a fresh client targeting the new endpoint is created.
+     *
+     * @return true if a reconnect attempt was initiated
+     */
+    public boolean forceReconnect() {
+        if (client != null && client.isOpen()) {
+            try {
+                client.close();
+            } catch (Exception ignored) {
+                // best-effort close — connectManually() will create a fresh client below
+            }
+        }
+        // Ensure connect()'s "already open" guard fails so a fresh client is built for the new endpoint.
+        client = null;
+        isConnected = false;
+        return connectManually();
+    }
+
     /**************************************************************
      *
      * Workspace domain methods
