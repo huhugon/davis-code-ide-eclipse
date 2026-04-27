@@ -2091,6 +2091,33 @@ table tbody tr:hover {
     background-color: #4a95e8;
 }
 
+/* DC-532: confirm 모달용 보조 variant */
+.ann-modal-action-row {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.ann-modal-btn-secondary {
+    background-color: transparent;
+    color: #c9d1d9;
+    border: 1px solid #30363d;
+}
+
+.ann-modal-btn-secondary:hover {
+    background-color: #21262d;
+    border-color: #6e7681;
+}
+
+.ann-modal-btn-danger {
+    background-color: #da3633;
+}
+
+.ann-modal-btn-danger:hover {
+    background-color: #b62324;
+}
+
 /* ===== Announcement Toast (normal/low) ===== */
 .ann-toast-container {
     position: fixed;

@@ -3119,31 +3119,40 @@ function deleteResource(index) {
                 // DO NOT manipulate currentResources array directly to avoid index mismatch
                 console.debug('Resource delete request sent to backend');
             } else {
-                alert('리소스 삭제에 실패했습니다.');
+                // DC-532: native alert → toast (테마 일관성)
+                showToast('리소스 삭제에 실패했습니다.', 2500);
             }
         } catch (error) {
             console.error('Failed to delete resource:', error);
-            alert('리소스 삭제에 실패했습니다.');
+            showToast('리소스 삭제에 실패했습니다.', 2500);
         }
     //}
 }
 
 // 전체 삭제
+// DC-532: native confirm/alert을 채팅뷰 테마와 일치하는 커스텀 모달/토스트로 교체.
 function clearAllResources() {
     console.debug('=== clearAllResources function called ===');
     console.debug('currentResources.length:', currentResources.length);
 
     if (currentResources.length === 0) {
         console.debug('No resources to clear');
-        alert('삭제할 리소스가 없습니다.');
+        showToast('삭제할 리소스가 없습니다.');
         return;
     }
 
-    if (confirm('모든 리소스 ' + currentResources.length + '개를 삭제하시겠습니까?')) {
+    var count = currentResources.length;
+    showConfirmModal({
+        title: '컨텍스트 리소스 전체 삭제',
+        message: '등록된 리소스 ' + count + '개를 모두 삭제하시겠습니까?',
+        confirmText: '삭제',
+        cancelText: '취소',
+        danger: true
+    }, function() {
         try {
             console.debug('User confirmed deletion, calling clearAllResourceList...');
 
-            // 먼저 UI를 즉시 업데이트해보자
+            // 먼저 UI를 즉시 업데이트
             currentResources = [];
             renderResourceList();
             console.debug('UI updated first');
@@ -3154,20 +3163,16 @@ function clearAllResources() {
 
             if (!success) {
                 console.error('clearAllResourceList returned false');
-                // 실패시 UI 복원은 일단 생략
-                alert('전체 삭제에 실패했습니다.');
+                showToast('전체 삭제에 실패했습니다.', 2500);
             } else {
                 console.debug('Resources cleared successfully');
-                // Close popup after clearing
                 closeResourcePopup();
             }
         } catch (error) {
             console.error('Failed to clear all resources:', error);
-            alert('전체 삭제에 실패했습니다: ' + error.message);
+            showToast('전체 삭제에 실패했습니다: ' + error.message, 2500);
         }
-    } else {
-        console.debug('User cancelled deletion');
-    }
+    });
 }
 
 // 오버레이 클릭시 팝업 닫기 이벤트 추가
@@ -7045,6 +7050,84 @@ function showToast(message, duration) {
     toast._timer = setTimeout(function() {
         toast.classList.remove('toast-visible');
     }, duration);
+}
+
+// ========== Confirm Modal (DC-532) ==========
+// 채팅뷰 테마와 일치하는 커스텀 confirm 다이얼로그.
+// native confirm() 대체용. ann-modal-* 스타일 재활용 + secondary/danger 버튼.
+//
+// opts: { title, message, confirmText, cancelText, danger }
+// onConfirm: 확인 시 호출되는 콜백 (취소는 그냥 닫힘)
+function showConfirmModal(opts, onConfirm) {
+    opts = opts || {};
+    var title = opts.title || '확인';
+    var message = opts.message || '';
+    var confirmText = opts.confirmText || '확인';
+    var cancelText = opts.cancelText || '취소';
+    var danger = !!opts.danger;
+
+    var overlay = document.createElement('div');
+    overlay.className = 'ann-modal-overlay';
+
+    var card = document.createElement('div');
+    card.className = 'ann-modal-card';
+
+    var titleEl = document.createElement('div');
+    titleEl.className = 'ann-modal-title';
+    titleEl.textContent = title;
+    card.appendChild(titleEl);
+
+    if (message) {
+        var msgEl = document.createElement('div');
+        msgEl.className = 'ann-modal-message';
+        msgEl.textContent = message;
+        card.appendChild(msgEl);
+    }
+
+    var actions = document.createElement('div');
+    actions.className = 'ann-modal-action-row';
+
+    var cancelBtn = document.createElement('button');
+    cancelBtn.className = 'ann-modal-btn ann-modal-btn-secondary';
+    cancelBtn.textContent = cancelText;
+
+    var confirmBtn = document.createElement('button');
+    confirmBtn.className = 'ann-modal-btn' + (danger ? ' ann-modal-btn-danger' : '');
+    confirmBtn.textContent = confirmText;
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(confirmBtn);
+    card.appendChild(actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+
+    function cleanup() {
+        if (overlay && overlay.parentNode) {
+            overlay.parentNode.removeChild(overlay);
+        }
+        document.removeEventListener('keydown', onKey);
+    }
+
+    function onKey(e) {
+        if (e.keyCode === 27) {        // ESC → 취소
+            cleanup();
+        } else if (e.keyCode === 13) { // Enter → 확인
+            cleanup();
+            if (typeof onConfirm === 'function') onConfirm();
+        }
+    }
+
+    cancelBtn.onclick = function() { cleanup(); };
+    confirmBtn.onclick = function() {
+        cleanup();
+        if (typeof onConfirm === 'function') onConfirm();
+    };
+    overlay.onclick = function(e) {
+        if (e.target === overlay) cleanup();   // 배경 클릭으로 취소
+    };
+    document.addEventListener('keydown', onKey);
+
+    setTimeout(function() { confirmBtn.focus(); }, 0);
 }
 
 // ========== Placeholder Hint Rotation ==========
