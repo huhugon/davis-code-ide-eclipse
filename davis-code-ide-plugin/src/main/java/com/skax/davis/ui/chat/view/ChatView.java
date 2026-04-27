@@ -315,6 +315,59 @@ public class ChatView extends ViewPart {
 	}
 
 	/**
+	 * 모든 탭의 Runtime 상태 폴러를 즉시 갱신한다.
+	 *
+	 * <p>RuntimeStatusPoller는 STOPPED 상태에서 SLOW(10초) 주기로 폴링하므로,
+	 * Runtime이 외부 트리거(설치/재시작)로 RUNNING이 되어도 다음 폴까지 노란 상태가 유지된다.
+	 * 이 메서드는 즉시 한 번 폴링하여 상태 표시를 갱신한다.</p>
+	 */
+	public void forceRuntimeStatusUpdateAllTabs() {
+		for (ChatContentView view : contentViews) {
+			try {
+				view.forceRuntimeStatusUpdate();
+			} catch (Exception e) {
+				logger.warn("forceRuntimeStatusUpdate failed for tab: {}", e.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * Runtime 재설치/재기동 직후 ChatView를 새 Runtime 프로세스에 리바인딩한다.
+	 *
+	 * <p>WebSocket을 강제 재연결하고 상태 폴러를 즉시 깨운다.
+	 * 챗뷰를 닫았다가 다시 여는 워크어라운드 없이 노란불→연두불 전이와
+	 * 첫 메시지 전송이 정상화된다.</p>
+	 *
+	 * <p>호출자: {@code InstallFromFileHandler}.</p>
+	 */
+	public static void reconnectAfterRuntimeRefresh() {
+		Display.getDefault().asyncExec(() -> {
+			try {
+				org.eclipse.ui.IWorkbench workbench = org.eclipse.ui.PlatformUI.getWorkbench();
+				if (workbench == null) {
+					return;
+				}
+				org.eclipse.ui.IWorkbenchWindow window = workbench.getActiveWorkbenchWindow();
+				if (window == null) {
+					return;
+				}
+				org.eclipse.ui.IWorkbenchPage page = window.getActivePage();
+				if (page == null) {
+					return;
+				}
+				ChatView chatView = (ChatView) page.findView(ID);
+				if (chatView == null) {
+					return;
+				}
+				chatView.reconnectAllTabsForced();
+				chatView.forceRuntimeStatusUpdateAllTabs();
+			} catch (Exception e) {
+				logger.warn("Reconnect after runtime refresh failed: {}", e.getMessage());
+			}
+		});
+	}
+
+	/**
 	 * Runtime 설정 변경을 반영해 WebSocket을 다시 연결한다.
 	 *
 	 * <ul>
