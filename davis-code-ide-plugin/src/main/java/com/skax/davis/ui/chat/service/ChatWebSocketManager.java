@@ -1339,6 +1339,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * updates the Runtime port in External Runtime mode. {@link #connectManually()} alone returns early
      * if {@code client.isOpen()} is true, so the stale endpoint would never be replaced.
      *
+     * Note: java-websocket's {@code close()} performs an asynchronous closing handshake, so
+     * {@code isOpen()} may still return true immediately afterwards. {@link #connect()} guards on
+     * {@code client != null && client.isOpen()} (line ~257) and would skip creating a new client,
+     * leaving the stale endpoint in place. We null out the field after closing so that guard fails
+     * and a fresh client targeting the new endpoint is created.
+     *
      * @return true if a reconnect attempt was initiated
      */
     public boolean forceReconnect() {
@@ -1349,6 +1355,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 // best-effort close — connectManually() will create a fresh client below
             }
         }
+        // Ensure connect()'s "already open" guard fails so a fresh client is built for the new endpoint.
+        client = null;
         isConnected = false;
         return connectManually();
     }
