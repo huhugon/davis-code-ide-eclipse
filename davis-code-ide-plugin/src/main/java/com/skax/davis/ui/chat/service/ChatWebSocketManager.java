@@ -1067,7 +1067,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     try {
                         String currentCsid = getOrCreateCSID();
-                        int runtimePort = RuntimeManager.getInstance().getRuntimePort();
+                        // 외부 Runtime 모드에서는 RuntimeManager.start()/ensureOwnRuntimeBeforeConnect()가 모두 no-op이므로
+                        // RuntimeManager.runtimePort 캐시는 갱신되지 않는다. preference에서 매 시도마다 직접 읽어
+                        // Apply 후 새 포트로 즉시 재연결되도록 보장한다 (DC-530).
+                        int runtimePort = DavisPreferenceUtil.getRuntimePort();
                         String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                         final String csidForCallback = currentCsid;
