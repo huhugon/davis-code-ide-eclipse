@@ -3256,7 +3256,9 @@ function updateSelectedResource(resourceName, resourcePath, selectionStart, sele
         };
 
         // Double click handler - add to resource list
-		/*
+        // DC-527: 9d0544db("feat: SoC")에서 의도치 않게 주석 처리되어 더블클릭 동작이
+        // 비활성화돼 있었음. tooltip은 "더블클릭: 리소스 목록에 추가"를 안내하므로
+        // 주석을 해제해 원래 의도된 동작을 복원.
         selectedResourceElement.ondblclick = function() {
             if (clickTimer !== null) {
                 clearTimeout(clickTimer);
@@ -3264,7 +3266,6 @@ function updateSelectedResource(resourceName, resourcePath, selectionStart, sele
             }
             addSelectedResourceToList(resourcePath);
         };
-		*/
 
         console.debug('Updated selected resource display:', displayText, 'enabled:', activeEditorEnabled);
     }
