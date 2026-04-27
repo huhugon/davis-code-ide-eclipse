@@ -19,6 +19,7 @@ import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.handlers.HandlerUtil;
 
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.ui.chat.view.ChatView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -82,14 +83,30 @@ public class InstallFromFileHandler extends AbstractHandler {
 					monitor.subTask("Runtime 시작 중...");
 					runtimeManager.start();
 
-					Display.getDefault().asyncExec(() -> {
+					// 새 Runtime 프로세스에 ChatView 리바인딩 — stale WebSocket·상태폴러를 즉시 갱신.
+					// 호출하지 않으면 챗뷰 하단 연결 표시가 노란색으로 남고 첫 메시지가 전송되지 않는다.
+					ChatView.reconnectAfterRuntimeRefresh();
+
+					// 설치 완료 팝업에 표시할 버전.
+					// 1순위: Runtime이 /info로 보고한 실제 버전 (가장 정확)
+					// 2순위: 설치 시 기록한 .version 파일 (파일명에서 추출됨, 미상이면 "local")
+					String resolvedVersion = runtimeManager.getRuntimeVersionFromInfo();
+					if (resolvedVersion == null || resolvedVersion.isBlank()) {
 						try {
-							String version = Files.readString(
+							resolvedVersion = Files.readString(
 								runtimeManager.getRuntimeHome().resolve(".version")).trim();
+						} catch (Exception readEx) {
+							resolvedVersion = null;
+						}
+					}
+					final String displayVersion = resolvedVersion;
+
+					Display.getDefault().asyncExec(() -> {
+						if (displayVersion != null && !displayVersion.isBlank()) {
 							MessageDialog.openInformation(shell, "설치 완료",
 								"Runtime이 설치되어 실행 중입니다.\n\n" +
-								"버전: " + version);
-						} catch (Exception e) {
+								"버전: " + displayVersion);
+						} else {
 							MessageDialog.openInformation(shell, "설치 완료",
 								"Runtime이 설치되어 실행 중입니다.");
 						}
