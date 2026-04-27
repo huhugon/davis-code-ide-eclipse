@@ -3196,22 +3196,20 @@ function clearAllResources() {
         try {
             console.debug('User confirmed deletion, calling clearAllResourceList...');
 
-            // 먼저 UI를 즉시 업데이트
-            currentResources = [];
-            renderResourceList();
-            console.debug('UI updated first');
-
-            // 그 다음 백엔드 호출
+            // DC-532 follow-up: 백엔드 호출을 먼저 수행. 성공 시 백엔드의
+            // onResourcesCleared 콜백이 closeResourcePopup() 및 UI 갱신을 자체
+            // 처리하므로 JS에서는 currentResources나 popup을 직접 조작하지 않는다.
+            // (deleteResource와 동일 패턴 — 라인 3162 주석 참조)
+            // 실패 시 UI를 그대로 두면 데이터-화면 불일치도 자동으로 회피된다.
             var success = clearAllResourceList();
             console.debug('clearAllResourceList result:', success);
 
             if (!success) {
                 console.error('clearAllResourceList returned false');
                 showToast('전체 삭제에 실패했습니다.', 2500);
-            } else {
-                console.debug('Resources cleared successfully');
-                closeResourcePopup();
+                return;
             }
+            console.debug('Resources cleared successfully — backend will refresh UI via onResourcesCleared');
         } catch (error) {
             console.error('Failed to clear all resources:', error);
             showToast('전체 삭제에 실패했습니다: ' + error.message, 2500);
