@@ -1328,7 +1328,28 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
         return connect();
     }
-    
+
+    /**
+     * Force a fresh reconnect: close the current WebSocket (if open) and call {@link #connectManually()}.
+     *
+     * Used when the runtime endpoint changes while a connection is alive — for example when the user
+     * updates the Runtime port in External Runtime mode. {@link #connectManually()} alone returns early
+     * if {@code client.isOpen()} is true, so the stale endpoint would never be replaced.
+     *
+     * @return true if a reconnect attempt was initiated
+     */
+    public boolean forceReconnect() {
+        if (client != null && client.isOpen()) {
+            try {
+                client.close();
+            } catch (Exception ignored) {
+                // best-effort close — connectManually() will create a fresh client below
+            }
+        }
+        isConnected = false;
+        return connectManually();
+    }
+
     /**************************************************************
      *
      * Workspace domain methods

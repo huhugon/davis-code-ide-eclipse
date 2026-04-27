@@ -289,30 +289,75 @@ public class ChatView extends ViewPart {
 	}
 
 	/**
-	 * Runtime 재시작 + WebSocket 재연결 (공통 메서드)
-	 * ReloadRuntimeHandler, DavisRuntimePreferencePage 등에서 호출
+	 * 모든 탭의 WebSocket을 강제 재연결한다.
+	 *
+	 * <p>외부 Runtime 모드에서 포트 등 엔드포인트가 바뀐 경우 사용한다.
+	 * {@link #retryConnectionAllTabs()}는 기존 소켓이 살아있으면 새 엔드포인트로
+	 * 다시 연결하지 않으므로(connectManually가 isConnected에서 조기 종료),
+	 * 이 메서드는 기존 소켓을 닫고 새로 연결한다.</p>
+	 */
+	public void reconnectAllTabsForced() {
+		for (ChatContentView view : contentViews) {
+			try {
+				if (view.getChatViewFacade() != null) {
+					view.getChatViewFacade().forceReconnect();
+				}
+			} catch (Exception e) {
+				logger.warn("forceReconnect failed for tab: {}", e.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * Runtime 설정 변경을 반영해 WebSocket을 다시 연결한다.
+	 *
+	 * <ul>
+	 *   <li>내부 Runtime 모드: Runtime 프로세스를 재시작한 뒤 모든 탭을 재연결한다.</li>
+	 *   <li>외부 Runtime 모드: IDE는 외부 Runtime 프로세스를 소유하지 않으므로
+	 *       재시작 없이 새 엔드포인트로 강제 재연결만 수행한다.</li>
+	 * </ul>
+	 *
+	 * 호출자: {@code ReloadRuntimeHandler}, {@code DavisRuntimePreferencePage}.
 	 */
 	public static void restartRuntimeAndReconnect() {
-		new org.eclipse.core.runtime.jobs.Job("Runtime 재시작") {
+		final boolean external = DavisPreferenceUtil.isRuntimeExternal();
+		String jobName = external ? "Runtime 재연결" : "Runtime 재시작";
+		new org.eclipse.core.runtime.jobs.Job(jobName) {
 			@Override
 			protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
 				try {
-					com.skax.davis.runtime.RuntimeManager.getInstance().requestRestart();
-					Thread.sleep(3000);
-					Display.getDefault().asyncExec(() -> {
-						try {
-							ChatView chatView = (ChatView) org.eclipse.ui.PlatformUI.getWorkbench()
-								.getActiveWorkbenchWindow().getActivePage()
-								.findView(ID);
-							if (chatView != null) {
-								chatView.retryConnectionAllTabs();
+					if (external) {
+						// 외부 Runtime: 프로세스 관리 없이 새 엔드포인트로 즉시 재연결
+						Display.getDefault().asyncExec(() -> {
+							try {
+								ChatView chatView = (ChatView) org.eclipse.ui.PlatformUI.getWorkbench()
+									.getActiveWorkbenchWindow().getActivePage()
+									.findView(ID);
+								if (chatView != null) {
+									chatView.reconnectAllTabsForced();
+								}
+							} catch (Exception e) {
+								logger.warn("External runtime reconnect failed: {}", e.getMessage());
 							}
-						} catch (Exception e) {
-							logger.warn("Auto-reconnect after restart failed: {}", e.getMessage());
-						}
-					});
+						});
+					} else {
+						com.skax.davis.runtime.RuntimeManager.getInstance().requestRestart();
+						Thread.sleep(3000);
+						Display.getDefault().asyncExec(() -> {
+							try {
+								ChatView chatView = (ChatView) org.eclipse.ui.PlatformUI.getWorkbench()
+									.getActiveWorkbenchWindow().getActivePage()
+									.findView(ID);
+								if (chatView != null) {
+									chatView.retryConnectionAllTabs();
+								}
+							} catch (Exception e) {
+								logger.warn("Auto-reconnect after restart failed: {}", e.getMessage());
+							}
+						});
+					}
 				} catch (Exception e) {
-					logger.error("Runtime restart failed: {}", e.getMessage());
+					logger.error("Runtime restart/reconnect failed: {}", e.getMessage());
 				}
 				return org.eclipse.core.runtime.Status.OK_STATUS;
 			}
