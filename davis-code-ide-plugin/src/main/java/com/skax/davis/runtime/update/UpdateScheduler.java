@@ -29,8 +29,8 @@ public class UpdateScheduler {
 
     // 기본 체크 주기: 1시간
     private static final long DEFAULT_CHECK_INTERVAL_MINUTES = 60;
-    // 초기 체크 지연: 30초 (Eclipse 시작 후 안정화 대기)
-    private static final long INITIAL_DELAY_SECONDS = 30;
+    // 초기 체크 지연: 5초 (Eclipse 시작 후 안정화 대기, 사용자 체감 위해 단축)
+    private static final long INITIAL_DELAY_SECONDS = 5;
 
     private final ScheduledExecutorService scheduler;
     private final VersionChecker versionChecker;
