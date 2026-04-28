@@ -4,6 +4,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.IStartup;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
@@ -11,7 +12,9 @@ import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.update.UpdateManager;
 import com.skax.davis.runtime.update.UpdateScheduler;
+import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
@@ -68,7 +71,27 @@ public class StartUp implements IStartup {
 		// preference store가 초기화된 후에 시작하도록 지연 실행
 		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
 			try {
-				UpdateScheduler.getInstance().start();
+				UpdateScheduler scheduler = UpdateScheduler.getInstance();
+				scheduler.setUpdateListener(new UpdateScheduler.UpdateListener() {
+					@Override
+					public void onUpdateAvailable(VersionInfo currentVersion, VersionInfo latestVersion) {
+						IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+						Shell shell = (window != null) ? window.getShell() : null;
+						UpdateManager.getInstance().checkAndPerformUpdate(shell);
+					}
+
+					@Override
+					public void onNoUpdateAvailable(VersionInfo currentVersion) {
+						logger.debug("Auto update check: up to date (current={})",
+							currentVersion != null ? currentVersion.version : "unknown");
+					}
+
+					@Override
+					public void onUpdateCheckFailed(String error) {
+						logger.warn("Auto update check failed: {}", error);
+					}
+				});
+				scheduler.start();
 				logger.debug("✅ UpdateScheduler started successfully");
 			} catch (Exception e) {
 				logger.error("❌ Failed to start UpdateScheduler: {}", e.getMessage(), e);
