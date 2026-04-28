@@ -1417,7 +1417,51 @@ function smoothScrollAfterRender() {
 function clearChat() {
     var content = document.getElementById('content');
     content.innerHTML = '';
+
+    // Reset all message-related global state. Prior versions only cleared
+    // the DOM and _codeDiffsByMessage, so every history switch left stale
+    // entries in messageStore / messageUpdateTimers / pendingMessageUpdates
+    // / _toolRegistry. Over repeated switches these grew without bound,
+    // loaded down WebKit, and eventually provoked SWT's windowSendEvent
+    // busy loop — surfacing as a progressive-slowdown-then-hang.
     _codeDiffsByMessage = {};
+    if (typeof messageStore !== 'undefined') {
+        messageStore = { notify: {}, tool: {}, codeDiff: {} };
+    }
+    if (typeof pendingMessageUpdates !== 'undefined') {
+        pendingMessageUpdates = {};
+    }
+    if (typeof _toolRegistry !== 'undefined') {
+        _toolRegistry = {};
+    }
+    if (typeof _currentStreamingMessageId !== 'undefined') {
+        _currentStreamingMessageId = null;
+    }
+
+    // Cancel any pending per-message update timers, then drop the map.
+    if (typeof messageUpdateTimers !== 'undefined' && messageUpdateTimers) {
+        for (var k in messageUpdateTimers) {
+            if (Object.prototype.hasOwnProperty.call(messageUpdateTimers, k) && messageUpdateTimers[k]) {
+                try { clearTimeout(messageUpdateTimers[k]); } catch (e) {}
+            }
+        }
+        messageUpdateTimers = {};
+    }
+
+    // Cancel singleton debounce timers so they don't fire against the
+    // now-empty DOM.
+    if (typeof renderCodeTimeout !== 'undefined' && renderCodeTimeout) {
+        try { clearTimeout(renderCodeTimeout); } catch (e) {}
+        renderCodeTimeout = null;
+    }
+    if (typeof scrollTimeout !== 'undefined' && scrollTimeout) {
+        try { clearTimeout(scrollTimeout); } catch (e) {}
+        scrollTimeout = null;
+    }
+    if (typeof updateParagraphCodeTimeout !== 'undefined' && updateParagraphCodeTimeout) {
+        try { clearTimeout(updateParagraphCodeTimeout); } catch (e) {}
+        updateParagraphCodeTimeout = null;
+    }
 }
 
 /** Clear transcript, message stores, subtitle; show welcome — used when license key changes (VS Code parity). */
@@ -7087,11 +7131,23 @@ function startPlaceholderRotation() {
         }, 200);
     }, 4000);
 
-    // Stop rotation on focus, restart on blur (if empty)
-    input.addEventListener('focus', function() { stopPlaceholderRotation(); });
-    input.addEventListener('blur', function() {
-        if (!this.value) startPlaceholderRotation();
-    });
+    // Attach focus/blur listeners exactly once per input element.
+    //
+    // The blur handler calls startPlaceholderRotation() again. Without a
+    // guard, each call appends a fresh anonymous listener — distinct
+    // function objects, so the duplicate-suppression in addEventListener
+    // doesn't apply. Every blur then fires N listeners, each scheduling
+    // N more, producing 2^N growth. After ~10 history switches we passed
+    // 1k listeners; subsequent blur events spent all CPU in WebCore's
+    // JSEventListener::operator== duplicate check (verified via macOS
+    // `sample`) and locked the UI thread on macOS and Windows alike.
+    if (!input.__dciPlaceholderListenersAttached) {
+        input.__dciPlaceholderListenersAttached = true;
+        input.addEventListener('focus', function() { stopPlaceholderRotation(); });
+        input.addEventListener('blur', function() {
+            if (!this.value) startPlaceholderRotation();
+        });
+    }
 }
 
 function stopPlaceholderRotation() {
