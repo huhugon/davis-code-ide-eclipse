@@ -4,6 +4,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.IStartup;
 import org.eclipse.ui.IWorkbenchPage;
@@ -75,14 +76,16 @@ public class StartUp implements IStartup {
 				scheduler.setUpdateListener(new UpdateScheduler.UpdateListener() {
 					@Override
 					public void onUpdateAvailable(VersionInfo currentVersion, VersionInfo latestVersion) {
-						IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-						Shell shell = (window != null) ? window.getShell() : null;
+						logger.info("Auto update check: update available (current={}, latest={}), opening dialog",
+							currentVersion != null ? currentVersion.version : "unknown",
+							latestVersion != null ? latestVersion.version : "unknown");
+						Shell shell = resolveActiveShell();
 						UpdateManager.getInstance().checkAndPerformUpdate(shell);
 					}
 
 					@Override
 					public void onNoUpdateAvailable(VersionInfo currentVersion) {
-						logger.debug("Auto update check: up to date (current={})",
+						logger.info("Auto update check: up to date (current={})",
 							currentVersion != null ? currentVersion.version : "unknown");
 					}
 
@@ -91,14 +94,33 @@ public class StartUp implements IStartup {
 						logger.warn("Auto update check failed: {}", error);
 					}
 				});
+				logger.info("Registering UpdateScheduler listener and starting scheduler");
 				scheduler.start();
-				logger.debug("✅ UpdateScheduler started successfully");
 			} catch (Exception e) {
 				logger.error("❌ Failed to start UpdateScheduler: {}", e.getMessage(), e);
 			}
 		});
 
 		logger.debug("✅ DAVIS Code plugin startup completed (Runtime will start on-demand)");
+	}
+
+	/**
+	 * 자동 업데이트 다이얼로그용 Shell 획득. 활성 workbench window가 일시적으로 null일 때를
+	 * 대비해 active shell, 등록된 shell 순으로 fallback.
+	 */
+	private static Shell resolveActiveShell() {
+		IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+		if (window != null) {
+			Shell s = window.getShell();
+			if (s != null && !s.isDisposed()) return s;
+		}
+		Shell active = Display.getDefault().getActiveShell();
+		if (active != null && !active.isDisposed()) return active;
+		Shell[] shells = Display.getDefault().getShells();
+		for (Shell s : shells) {
+			if (s != null && !s.isDisposed()) return s;
+		}
+		return null;
 	}
 
 	/**
