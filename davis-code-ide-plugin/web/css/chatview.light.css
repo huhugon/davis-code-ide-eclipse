@@ -1361,34 +1361,6 @@ table tbody tr:hover {
     color: #0969da;
 }
 
-/* Token Usage Display */
-.token-usage {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 10px;
-    color: #57606a;
-    padding: 2px 6px;
-    background: rgba(0, 0, 0, 0.04);
-    border-radius: 4px;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    white-space: nowrap;
-    flex-shrink: 1;
-    overflow: hidden;
-}
-.token-text { overflow: hidden; text-overflow: ellipsis; }
-.token-bar { width: 36px; height: 4px; background: rgba(0,0,0,0.08); border-radius: 2px; overflow: hidden; flex-shrink: 0; }
-.token-bar-fill { display: block; height: 100%; border-radius: 2px; transition: width 0.4s ease, background 0.3s ease; }
-
-.context-usage {
-    color: #57606a;
-    background: rgba(87, 96, 106, 0.08);
-}
-
-.context-bar {
-    background: rgba(87, 96, 106, 0.12);
-}
-
 /* Per-Message Token Usage */
 .msg-token-usage {
     display: flex;
