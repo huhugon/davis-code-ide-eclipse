@@ -2492,10 +2492,8 @@ public class ChatContentView implements
 						@SuppressWarnings("unchecked")
 						Map<String, Object> tokenUsage = (Map<String, Object>) tokenUsageObj;
 						Object inputTokensVal = tokenUsage.get("inputTokens");
-						Object contextLengthVal = tokenUsage.get("contextLength");
 						Object outputTokensVal = tokenUsage.get("outputTokens");
 						Object totalTokensVal = tokenUsage.get("totalTokens");
-						Object llmCallCountVal = tokenUsage.get("llmCallCount");
 
 						// tokenUsage에서 세션 토큰 값 보충 (top-level 필드가 없을 때)
 						if (promptTokens == null && inputTokensVal != null) {
@@ -2507,34 +2505,7 @@ public class ChatContentView implements
 						if (totalTokens == null && totalTokensVal != null) {
 							totalTokens = totalTokensVal;
 						}
-
-						// context-usage 표시
-						if (inputTokensVal != null) {
-							long inputTk = ((Number) inputTokensVal).longValue();
-							long contextLen = contextLengthVal != null ? ((Number) contextLengthVal).longValue() : 0;
-							long outputTk = outputTokensVal != null ? ((Number) outputTokensVal).longValue() : 0;
-							int callCount = llmCallCountVal != null ? ((Number) llmCallCountVal).intValue() : 0;
-
-							SwtUtils.invokeOnDisplayThread(() -> {
-								this.browser.execute(String.format(
-									"updateContextUsage(%d, %d, %d, %d)",
-									inputTk, contextLen, outputTk, callCount
-								));
-							}, this.browser);
-						}
 					}
-				}
-
-				// Update session-level token usage (toolbar)
-				if (totalTokens != null) {
-					final Object pt = promptTokens, ct = completionTokens, tt = totalTokens, co = cost;
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("updateTokenUsage(" +
-							(pt != null ? pt : 0) + "," +
-							(ct != null ? ct : 0) + "," +
-							tt + "," +
-							(co != null ? co : 0) + ");");
-					}, this.browser);
 				}
 
 				// Cancel timer, clear streamId and hide cancel button
