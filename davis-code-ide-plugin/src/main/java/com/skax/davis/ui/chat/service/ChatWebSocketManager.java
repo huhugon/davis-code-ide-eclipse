@@ -12,6 +12,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -634,10 +635,24 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 excludePaths.add(editorInfo.activeEditor.filePath);
             }
 
-            // activeEditor의 프로젝트 정보를 사용하여 범위 제한
+            // 활성 프로젝트 결정 (DC-505):
+            //   1순위: activeEditor.project (편집 중인 파일의 프로젝트)
+            //   2순위: editorInfo.activeProject (프로젝트 탐색기 등에서 선택된 프로젝트)
+            // 둘 다 null이면 unfiltered (모든 프로젝트의 최근 파일 반환).
             IProject activeProject = null;
             if (editorInfo.activeEditor != null && editorInfo.activeEditor.project != null) {
                 activeProject = editorInfo.activeEditor.project;
+            } else if (editorInfo.activeProject != null && !editorInfo.activeProject.isEmpty()) {
+                try {
+                    IProject byName = ResourcesPlugin
+                        .getWorkspace().getRoot().getProject(editorInfo.activeProject);
+                    if (byName != null && byName.exists()) {
+                        activeProject = byName;
+                    }
+                } catch (Exception e) {
+                    logger.debug("activeProject lookup failed for '{}': {}",
+                        editorInfo.activeProject, e.getMessage());
+                }
             }
 
             java.util.List<String> recentFiles = tracker.getRecentFiles(activeProject, excludePaths);
