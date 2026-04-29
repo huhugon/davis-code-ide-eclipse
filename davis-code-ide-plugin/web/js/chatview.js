@@ -2649,14 +2649,15 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             }
 
-            // Tab = cycle mode (only when input is empty or at start)
-            if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
-                if (!isAutocompleteVisible()) {
-                    e.preventDefault();
-                    cycleMode();
-                    return;
-                }
-            }
+            // DC-605: 모드 UI 미완성 — Tab 키 모드 전환 진입점 임시 비활성화.
+            // 향후 모드 기능 완성 시 아래 블록을 복원.
+            // if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+            //     if (!isAutocompleteVisible()) {
+            //         e.preventDefault();
+            //         cycleMode();
+            //         return;
+            //     }
+            // }
 
             // Plain Enter = send (with mode)
             if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
