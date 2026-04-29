@@ -7361,7 +7361,7 @@ function buildDiffPanelHtml(changeSet) {
 
     for (var i = 0; i < files.length; i++) {
         var file = files[i];
-        html += buildFileSection(file, false, changeSet.id);
+        html += buildFileSection(file, changeSet.id);
     }
 
     html += '<div class="diff-panel-footer">';
@@ -7375,7 +7375,7 @@ function buildDiffPanelHtml(changeSet) {
 /**
  * Build a file accordion section within the Diff Panel.
  */
-function buildFileSection(fileDiff, expanded, changeSetId) {
+function buildFileSection(fileDiff, changeSetId) {
     var fileId = fileDiff.id;
     var path = fileDiff.path || '';
     var operation = fileDiff.operation || 'modify';
@@ -7399,96 +7399,26 @@ function buildFileSection(fileDiff, expanded, changeSetId) {
     if (operation === 'create') statsText = '+' + insertCount;
     if (operation === 'delete') statsText = '-' + deleteCount;
 
-    var arrowIcon = expanded ? '\u25BC' : '\u25B6';
-    var contentClass = expanded ? 'diff-file-content' : 'diff-file-content collapsed';
-
     var html = '<div class="diff-file-section" id="diff-file-' + fileId + '">';
     html += '<div class="diff-file-header">';
     html += '<span class="diff-file-actions">';
     html += '<button class="diff-btn diff-btn-file-accept" title="이 파일 변경 적용" onclick="event.stopPropagation(); davisDiffAcceptHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10003;</button>';
     html += '<button class="diff-btn diff-btn-file-reject" title="이 파일 변경 취소" onclick="event.stopPropagation(); davisDiffRejectHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10007;</button>';
     html += '</span>';
-    html += '<span class="diff-file-arrow" id="diff-file-arrow-' + fileId + '" onclick="toggleDiffFile(\'' + fileId + '\')" style="cursor:pointer;" title="펼치기/접기">' + arrowIcon + '</span> ';
     var opLabel = operation === 'create' ? '새 파일' : operation === 'delete' ? '삭제' : '수정';
     html += '<span class="' + iconClass + '" title="' + opLabel + '">' + iconText + '</span> ';
     html += '<span class="diff-file-path diff-file-clickable" title="파일 열기: ' + escapeHtml(path) + '" onclick="event.stopPropagation(); davisDiffOpenFile(\'' + changeSetId + '\',\'' + fileId + '\')">' + escapeHtml(path) + '</span> ';
     html += '<span class="diff-file-stats" title="추가: ' + insertCount + '줄, 삭제: ' + deleteCount + '줄">' + statsText + '</span>';
     html += '</div>';
-
-    html += '<div class="' + contentClass + '" id="diff-file-body-' + fileId + '">';
-    for (var h = 0; h < hunks.length; h++) {
-        html += buildHunkSection(fileDiff, hunks[h], changeSetId);
-    }
-    html += '</div>';
-
     html += '</div>';
     return html;
-}
-
-/**
- * Build a single hunk section with code lines (read-only preview).
- */
-function buildHunkSection(fileDiff, hunk, changeSetId) {
-    var hunkId = hunk.id;
-    var fileId = fileDiff.id;
-    var changes = hunk.changes || [];
-    var status = hunk.status || 'pending';
-
-    var statusClass = 'diff-hunk';
-    if (status === 'accepted') statusClass += ' diff-hunk-accepted';
-    else if (status === 'rejected') statusClass += ' diff-hunk-rejected';
-
-    var html = '<div class="' + statusClass + '" id="diff-hunk-' + hunkId + '">';
-    html += '<div class="diff-hunk-separator"></div>';
-    html += '<div class="diff-hunk-code">';
-    for (var k = 0; k < changes.length; k++) {
-        html += buildChangeLine(changes[k]);
-    }
-    html += '</div>';
-    html += '</div>';
-    return html;
-}
-
-/**
- * Build a single change line (context, insert, or delete).
- */
-function buildChangeLine(change) {
-    var type = change.type || 'context';
-    var content = change.content || '';
-    var lineClass = 'diff-line diff-line-' + type;
-    var prefix = ' ';
-    if (type === 'insert') prefix = '+';
-    else if (type === 'delete') prefix = '-';
-
-    return '<div class="' + lineClass + '"><span class="diff-line-prefix">' + prefix + '</span><span class="diff-line-content">' + escapeHtml(content) + '</span></div>';
-}
-
-/**
- * Toggle file accordion in the Diff Panel.
- */
-function toggleDiffFile(fileId) {
-    var body = document.getElementById('diff-file-body-' + fileId);
-    var arrow = document.getElementById('diff-file-arrow-' + fileId);
-    var header = document.getElementById('diff-file-' + fileId);
-    if (!body || !arrow) return;
-
-    if (body.classList.contains('collapsed')) {
-        body.classList.remove('collapsed');
-        arrow.textContent = '\u25BC';
-    } else {
-        body.classList.add('collapsed');
-        arrow.textContent = '\u25B6';
-    }
-
-    if (header) {
-        setTimeout(function() {
-            header.scrollIntoView({ block: 'nearest' });
-        }, 50);
-    }
 }
 
 /**
  * Update a hunk's status (called from Java).
+ *
+ * DC-609 이후 채팅창에는 hunk DOM이 더 이상 렌더되지 않아 사실상 no-op이지만,
+ * Java 측 DiffController가 호출 경로를 유지하고 있어 함수 시그니처는 보존한다.
  */
 function updateHunkStatus(fileId, hunkId, status) {
     var hunkEl = document.getElementById('diff-hunk-' + hunkId);

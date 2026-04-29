@@ -104,7 +104,7 @@ public class DiffController implements DiffEngineListener {
             boolean autoApply = DavisPreferenceUtil.isDiffAutoApply();
 
             // DiffEditorManager 초기화
-            this.editorManager = new DiffEditorManager(changeSet, false);
+            this.editorManager = new DiffEditorManager(changeSet, autoApply);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
@@ -226,28 +226,37 @@ public class DiffController implements DiffEngineListener {
     public void openFileInEditor(String fileId) {
         logger.debug("[DiffCtrl] openFileInEditor: fileId={}, editorManager={}", fileId, editorManager != null);
         if (editorManager == null) return;
+        Display display = Display.getDefault();
+        if (display.getThread() == Thread.currentThread()) {
+            // 이미 UI 스레드 → 동기 실행 (호출 직전 상태 그대로 보고 진행: race 방지)
+            openFileInEditorOnUiThread(fileId);
+        } else {
+            display.asyncExec(() -> openFileInEditorOnUiThread(fileId));
+        }
+    }
+
+    /**
+     * UI 스레드에서만 호출되는 실제 오픈/부착 로직.
+     */
+    private void openFileInEditorOnUiThread(String fileId) {
+        if (editorManager == null) return;
 
         // 이미 부착된 파일이면 에디터 활성화만 (document.set 재실행 방지)
         if (editorManager.isAttached(fileId)) {
-            Display.getDefault().asyncExec(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        FileDiffInfo fd = findFileInMergedChangeSet(fileId);
-                        if (fd == null) return;
-                        FileInfo fi = DiffUtil.getFileInfoFromResourcePath(fd.getPath());
-                        if (fi != null && fi.file != null) {
-                            IWorkbenchPage page = PlatformUI.getWorkbench()
-                                .getActiveWorkbenchWindow().getActivePage();
-                            if (page != null) {
-                                IDE.openEditor(page, fi.file);
-                            }
-                        }
-                    } catch (Exception e) {
-                        logger.error("Failed to activate editor: {}", e.getMessage());
+            try {
+                FileDiffInfo fd = findFileInMergedChangeSet(fileId);
+                if (fd == null) return;
+                FileInfo fi = DiffUtil.getFileInfoFromResourcePath(fd.getPath());
+                if (fi != null && fi.file != null) {
+                    IWorkbenchPage page = PlatformUI.getWorkbench()
+                        .getActiveWorkbenchWindow().getActivePage();
+                    if (page != null) {
+                        IDE.openEditor(page, fi.file);
                     }
                 }
-            });
+            } catch (Exception e) {
+                logger.error("Failed to activate editor: {}", e.getMessage());
+            }
             return;
         }
 
@@ -282,60 +291,55 @@ public class DiffController implements DiffEngineListener {
             return;
         }
 
-        Display.getDefault().asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String filePath = finalFileDiff.getPath();
-                    FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
+        try {
+            String filePath = finalFileDiff.getPath();
+            FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
 
-                    // 신규 파일: 워크스페이스에 파일이 없으면 생성
-                    if (fileInfo == null || fileInfo.file == null || !fileInfo.file.exists()) {
-                        org.eclipse.core.resources.IFile newFile = DiffUtil.getVirtualFileReference(filePath);
-                        if (newFile == null) {
-                            logger.warn("Cannot create virtual file reference for: {}", filePath);
-                            return;
-                        }
-                        if (!newFile.exists()) {
-                            // 부모 폴더 생성
-                            org.eclipse.core.resources.IContainer parent = newFile.getParent();
-                            createParentFolders(parent);
-                            // 빈 파일 생성
-                            newFile.create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
-                            logger.debug("Created new file: {}", filePath);
-                        }
-                        fileInfo = new FileInfo(newFile, "", null);
-                    }
+            // 신규 파일: 워크스페이스에 파일이 없으면 생성
+            if (fileInfo == null || fileInfo.file == null || !fileInfo.file.exists()) {
+                org.eclipse.core.resources.IFile newFile = DiffUtil.getVirtualFileReference(filePath);
+                if (newFile == null) {
+                    logger.warn("Cannot create virtual file reference for: {}", filePath);
+                    return;
+                }
+                if (!newFile.exists()) {
+                    // 부모 폴더 생성
+                    org.eclipse.core.resources.IContainer parent = newFile.getParent();
+                    createParentFolders(parent);
+                    // 빈 파일 생성
+                    newFile.create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
+                    logger.debug("Created new file: {}", filePath);
+                }
+                fileInfo = new FileInfo(newFile, "", null);
+            }
 
-                    IWorkbenchPage page = PlatformUI.getWorkbench()
-                        .getActiveWorkbenchWindow().getActivePage();
-                    if (page != null && fileInfo.file != null) {
-                        IEditorPart editorPart = IDE.openEditor(page, fileInfo.file);
-                        if (editorPart instanceof ITextEditor) {
-                            // modifiedCode가 있으면 IDocument에 직접 적용 (IFile 리소스 변경 없이)
-                            String modifiedCode = finalFileDiff.getModifiedCode();
-                            if (modifiedCode != null) {
-                                ITextEditor textEditor = (ITextEditor) editorPart;
-                                IDocument document = textEditor.getDocumentProvider()
-                                    .getDocument(textEditor.getEditorInput());
-                                if (document != null) {
-                                    suppressDocumentListener = true;
-                                    try {
-                                        document.set(modifiedCode);
-                                    } finally {
-                                        suppressDocumentListener = false;
-                                    }
-                                    logger.debug("Applied modifiedCode to IDocument: {}", filePath);
-                                }
+            IWorkbenchPage page = PlatformUI.getWorkbench()
+                .getActiveWorkbenchWindow().getActivePage();
+            if (page != null && fileInfo.file != null) {
+                IEditorPart editorPart = IDE.openEditor(page, fileInfo.file);
+                if (editorPart instanceof ITextEditor) {
+                    // modifiedCode가 있으면 IDocument에 직접 적용 (IFile 리소스 변경 없이)
+                    String modifiedCode = finalFileDiff.getModifiedCode();
+                    if (modifiedCode != null) {
+                        ITextEditor textEditor = (ITextEditor) editorPart;
+                        IDocument document = textEditor.getDocumentProvider()
+                            .getDocument(textEditor.getEditorInput());
+                        if (document != null) {
+                            suppressDocumentListener = true;
+                            try {
+                                document.set(modifiedCode);
+                            } finally {
+                                suppressDocumentListener = false;
                             }
-                            editorManager.attachToEditor((ITextEditor) editorPart, finalFileDiff);
+                            logger.debug("Applied modifiedCode to IDocument: {}", filePath);
                         }
                     }
-                } catch (Exception e) {
-                    logger.error("Failed to open file in editor: {}", e.getMessage());
+                    editorManager.attachToEditor((ITextEditor) editorPart, finalFileDiff);
                 }
             }
-        });
+        } catch (Exception e) {
+            logger.error("Failed to open file in editor: {}", e.getMessage());
+        }
     }
 
     /**
@@ -938,7 +942,7 @@ public class DiffController implements DiffEngineListener {
             mergedChangeSet = changeSet;
             activeChangeSetId = changeSet.getId();
 
-            this.editorManager = new DiffEditorManager(mergedChangeSet, false);
+            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
@@ -1083,6 +1087,9 @@ public class DiffController implements DiffEngineListener {
 
             // 기존 파일 detach (UI 스레드)
             // asyncExec 사용: syncExec은 UI 스레드가 바쁠 때 데드락 유발
+            // 기존 파일: detach 후 같은 UI 사이클 안에서 즉시 재부착
+            // — openFileInEditor가 UI 스레드 감지 시 동기 실행되므로
+            //   detach가 isAttached=false로 반영된 직후 풀 어태치 경로로 진입 (race 제거)
             if (!reattachFileIds.isEmpty()) {
                 Display.getDefault().asyncExec(new Runnable() {
                     @Override
@@ -1093,15 +1100,15 @@ public class DiffController implements DiffEngineListener {
                                 logger.debug("[DiffCtrl] Detached editor for re-attach: {}", fId);
                             }
                         }
+                        for (String fId : reattachFileIds) {
+                            openFileInEditor(fId);
+                            logger.debug("[DiffCtrl] Re-attached editor for merged file: {}", fId);
+                        }
                     }
                 });
             }
 
-            // 기존 파일 재부착 + 새 파일 열기
-            for (String fId : reattachFileIds) {
-                openFileInEditor(fId);
-                logger.debug("[DiffCtrl] Re-attached editor for merged file: {}", fId);
-            }
+            // 새 파일 열기 (race 없음, 기존 비동기 경로 유지)
             for (String fId : newFileIds) {
                 openFileInEditor(fId);
                 logger.debug("[DiffCtrl] Opened new file in editor: {}", fId);

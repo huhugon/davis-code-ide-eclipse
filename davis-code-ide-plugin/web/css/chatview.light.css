@@ -3422,12 +3422,6 @@ kbd {
     background: #eef1f5;
 }
 
-.diff-file-arrow {
-    display: inline-block;
-    width: 14px;
-    cursor: pointer;
-}
-
 .diff-file-path {
     color: #0969da;
 }
@@ -3490,16 +3484,6 @@ kbd {
     color: #656d76;
     font-size: 11px;
     margin-left: 8px;
-}
-
-.diff-file-content {
-    padding: 0;
-    max-height: 270px;
-    overflow-y: auto;
-}
-
-.diff-file-content.collapsed {
-    display: none;
 }
 
 .diff-hunk {
