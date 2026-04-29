@@ -268,10 +268,17 @@ public class UpdateManager {
     }
 
     /**
-     * No auto-reconnect after update: user must click Reconnect or Start (VS Code parity).
-     * Runtime is healthy after update; ChatView remains disconnected until user reconnects manually.
+     * Runtime 자동 업데이트 직후 ChatView를 새 Runtime 프로세스에 리바인딩한다.
+     *
+     * <p>DC-608: 기존엔 의도적으로 자동 reconnect를 막고 사용자가 Reconnect 버튼을
+     * 눌러야 했다(VS Code parity). 그러나 사용자 입장에서는 업데이트 직후 상태 아이콘이
+     * 초록색이 되지 않고 새 채팅 버튼을 눌러야만 연결되는 상황으로, 결함처럼 인지되었다.
+     * {@link ChatView#reconnectAfterRuntimeRefresh()}는 이미 수동 설치 경로
+     * ({@code InstallFromFileHandler})에서 검증된 강제 재연결 + 상태 폴러 즉시 갱신
+     * 절차를 수행한다. 동일 절차를 자동 업데이트 경로에서도 호출해 일관된 UX를 제공한다.</p>
      */
     private void triggerChatViewReconnect() {
-        logger.info("Runtime update complete; user can click Reconnect to connect (no auto-reconnect).");
+        logger.info("Runtime update complete; triggering ChatView reconnect (DC-608).");
+        ChatView.reconnectAfterRuntimeRefresh();
     }
 }
