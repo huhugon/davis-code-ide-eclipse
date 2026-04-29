@@ -21,6 +21,9 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Layout;
+import org.eclipse.ui.IPartListener2;
+import org.eclipse.ui.IWorkbenchPage;
+import org.eclipse.ui.IWorkbenchPartReference;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.diff.model.ChangeInfo;
@@ -144,24 +147,81 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
             return;
         }
 
+        // Fast path: widget이 이미 layout 완료된 상태면 즉시 부착
+        if (tryAttachNow(editor, fileDiff)) {
+            return;
+        }
+
+        // Slow path: 에디터가 visible 될 때까지 대기 후 부착 (시간 cap 없음)
+        // — JDT CompilationUnitEditor 첫 open이 느린 환경(indexer/parser 워밍업)도 안전
+        deferAttachUntilVisible(editor, fileDiff);
+    }
+
+    /**
+     * 즉시 부착 시도. widget 미준비(null/disposed/size 0) 시 false 반환.
+     */
+    private boolean tryAttachNow(ITextEditor editor, FileDiffInfo fileDiff) {
+        ITextViewer textViewer = getTextViewer(editor);
+        if (textViewer == null) return false;
+        StyledText widget = textViewer.getTextWidget();
+        if (widget == null || widget.isDisposed()) return false;
+        if (widget.getSize().x <= 0 || widget.getSize().y <= 0) return false;
+        doAttach(editor, fileDiff, textViewer, widget);
+        return true;
+    }
+
+    /**
+     * 에디터 part가 visible/activated/opened 될 때 한 번만 부착.
+     * 부착 성공 또는 part close 시 self-deregister.
+     */
+    private void deferAttachUntilVisible(ITextEditor editor, FileDiffInfo fileDiff) {
+        IWorkbenchPage page;
+        try {
+            page = editor.getSite().getPage();
+        } catch (Exception e) {
+            logger.warn("deferAttachUntilVisible: cannot obtain page for {}: {}",
+                fileDiff.getPath(), e.getMessage());
+            return;
+        }
+        if (page == null) return;
+
+        final IPartListener2[] holder = new IPartListener2[1];
+        holder[0] = new IPartListener2() {
+            private void tryNow(IWorkbenchPartReference ref) {
+                if (ref.getPart(false) != editor) return;
+                if (tryAttachNow(editor, fileDiff)) {
+                    page.removePartListener(holder[0]);
+                }
+            }
+            @Override public void partVisible(IWorkbenchPartReference ref) { tryNow(ref); }
+            @Override public void partActivated(IWorkbenchPartReference ref) { tryNow(ref); }
+            @Override public void partOpened(IWorkbenchPartReference ref) { tryNow(ref); }
+            @Override public void partClosed(IWorkbenchPartReference ref) {
+                if (ref.getPart(false) == editor) {
+                    page.removePartListener(holder[0]);
+                }
+            }
+            @Override public void partBroughtToTop(IWorkbenchPartReference ref) {}
+            @Override public void partDeactivated(IWorkbenchPartReference ref) {}
+            @Override public void partHidden(IWorkbenchPartReference ref) {}
+            @Override public void partInputChanged(IWorkbenchPartReference ref) {}
+        };
+        page.addPartListener(holder[0]);
+    }
+
+    /**
+     * 실제 attach 본문. widget이 이미 ready 상태에서만 호출되어야 한다.
+     */
+    private void doAttach(ITextEditor editor, FileDiffInfo fileDiff,
+                          ITextViewer textViewer, StyledText widget) {
+        String fileId = fileDiff.getId();
+        // race: tryAttachNow가 두 번 들어올 수 있으므로 한 번 더 가드
+        if (editorStates.containsKey(fileId)) return;
+
         EditorState state = new EditorState();
         state.editor = editor;
         state.fileDiff = fileDiff;
-
-        // 1. ITextViewer 획득
-        ITextViewer textViewer = getTextViewer(editor);
-        if (textViewer == null) {
-            logger.warn("Cannot obtain ITextViewer from editor for file: {}", fileDiff.getPath());
-            return;
-        }
         state.textViewer = textViewer;
-
-        // 2. StyledText widget
-        StyledText widget = textViewer.getTextWidget();
-        if (widget == null || widget.isDisposed()) {
-            logger.warn("StyledText widget is null or disposed for file: {}", fileDiff.getPath());
-            return;
-        }
 
         // 3. leftMargin 확보 (+/- 기호 영역)
         state.originalLeftMargin = widget.getLeftMargin();
