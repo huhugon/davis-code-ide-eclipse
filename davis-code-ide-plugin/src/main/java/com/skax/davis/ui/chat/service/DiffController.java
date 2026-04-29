@@ -49,6 +49,17 @@ public class DiffController implements DiffEngineListener {
     private final Browser browser;  // chatview.js 호출용
     // IDocumentUndoListener(Undo만 감지)로 변경 여지 있음..20260403
     private final Map<String, IDocumentListener> documentListeners = new HashMap<>();
+    // AI 응답이 새로 만든 폴더 경로를 컨트롤러 전역으로 누적 추적한다.
+    // 파일이 reject/cancel되어 디스크에서 사라질 때마다 이 셋을 통째로 훑어,
+    // 비어 있는 폴더만 깊은 깊이부터 정리한다 (DC-602).
+    // 사용자가 원래 가지고 있던 폴더는 셋에 들어가지 않으므로 절대 삭제되지 않는다.
+    //
+    // 동시성: cleanup은 백그라운드 Job(scheduleAiCreatedFolderCleanup)에서 실행되고,
+    // add는 EDT의 openFileInEditorOnUiThread에서 실행되므로 두 스레드가 셋을 공유한다.
+    // synchronizedSet으로 add/remove를 원자화하고, iteration 시점에는 명시적 lock으로
+    // ConcurrentModificationException을 방지한다.
+    private final java.util.Set<org.eclipse.core.runtime.IPath> aiCreatedFolders =
+        java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
     private volatile boolean suppressDocumentListener = false;  // document.set() 중 listener 억제
     private String activeChangeSetId;
     private String activeWorkspacePath;
@@ -303,9 +314,11 @@ public class DiffController implements DiffEngineListener {
                     return;
                 }
                 if (!newFile.exists()) {
-                    // 부모 폴더 생성
+                    // 부모 폴더 생성 (이번 호출에서 새로 만든 경로만 컨트롤러 전역 셋에 누적 — DC-602)
                     org.eclipse.core.resources.IContainer parent = newFile.getParent();
-                    createParentFolders(parent);
+                    List<org.eclipse.core.runtime.IPath> createdFolders = new ArrayList<>();
+                    createParentFolders(parent, createdFolders);
+                    aiCreatedFolders.addAll(createdFolders);
                     // 빈 파일 생성
                     newFile.create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
                     logger.debug("Created new file: {}", filePath);
@@ -343,14 +356,20 @@ public class DiffController implements DiffEngineListener {
     }
 
     /**
-     * IContainer의 부모 폴더를 재귀적으로 생성한다 (신규 파일 생성 시 사용).
+     * IContainer의 부모 폴더를 재귀적으로 생성하고, 이번 호출에서 새로 만든
+     * 폴더 경로만 created 리스트에 누적한다 (얕은 깊이 → 깊은 깊이 순).
+     *
+     * <p>이미 존재하던 폴더는 created에 포함되지 않으므로, 전체취소 시 정리 단계에서
+     * 사용자의 기존 폴더가 잘못 삭제되는 일이 없다 (DC-602).
      */
-    private void createParentFolders(org.eclipse.core.resources.IContainer container)
+    private void createParentFolders(org.eclipse.core.resources.IContainer container,
+            List<org.eclipse.core.runtime.IPath> created)
             throws org.eclipse.core.runtime.CoreException {
         if (container == null || container.exists()) return;
         if (!(container instanceof org.eclipse.core.resources.IFolder)) return;
-        createParentFolders(container.getParent());
+        createParentFolders(container.getParent(), created);
         ((org.eclipse.core.resources.IFolder) container).create(true, true, null);
+        created.add(container.getFullPath());
     }
 
     /**
@@ -421,6 +440,72 @@ public class DiffController implements DiffEngineListener {
             }
         } catch (Exception e) {
             logger.error("Failed to delete file: {}", e.getMessage());
+        } finally {
+            // 파일 삭제 성공 여부와 무관하게, AI가 새로 만든 폴더 중 비어 있는 것을 정리한다 (DC-602).
+            // UI 스레드 블로킹을 피하기 위해 백그라운드 Job으로 스케줄.
+            scheduleAiCreatedFolderCleanup();
+        }
+    }
+
+    /**
+     * {@link #cleanupAiCreatedEmptyFolders()}를 워크스페이스 락을 잡는 백그라운드 Job으로 실행한다.
+     * UI 스레드(EDT)에서 호출되어도 폴더 I/O가 비동기로 빠지므로 IDE 프리즈를 방지한다 (DC-602).
+     */
+    private void scheduleAiCreatedFolderCleanup() {
+        if (aiCreatedFolders.isEmpty()) return;
+        org.eclipse.core.runtime.jobs.Job job = new org.eclipse.core.runtime.jobs.Job("DAVIS: cleanup AI-created empty folders") {
+            @Override
+            protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
+                try {
+                    cleanupAiCreatedEmptyFolders();
+                } catch (Exception e) {
+                    logger.warn("Failed during AI-created folder cleanup: {}", e.getMessage());
+                }
+                return org.eclipse.core.runtime.Status.OK_STATUS;
+            }
+        };
+        // 워크스페이스 변경을 일관되게 직렬화하기 위해 워크스페이스 루트 스케줄링 룰 부여.
+        job.setRule(ResourcesPlugin.getWorkspace().getRoot());
+        job.setSystem(true);  // UI 진행 표시기에 노출하지 않음 (정리 잡)
+        job.setPriority(org.eclipse.core.runtime.jobs.Job.SHORT);
+        job.schedule();
+    }
+
+    /**
+     * AI 응답이 이번 세션에서 새로 만든 폴더 중 디스크에서 비어 있는 것만 깊은 깊이부터
+     * 정리한다. 추적되지 않은 폴더(원래 사용자가 가지고 있던 폴더)는 건드리지 않는다 (DC-602).
+     *
+     * <p>같은 폴더 안에 여러 신규 파일이 있을 때 한 파일이 reject 되어도 폴더가 비지 않으면
+     * 그대로 두고, 이후 나머지 파일들이 모두 reject 되어 폴더가 비는 시점에 정리되도록
+     * 컨트롤러 전역 셋({@code aiCreatedFolders})을 매번 통째로 훑는다.
+     */
+    private void cleanupAiCreatedEmptyFolders() {
+        // 스냅샷 단계: synchronizedSet의 iterator는 외부 락 없이 사용 시 ConcurrentModificationException
+        // 위험이 있으므로, 명시적 lock으로 보호된 영역에서 List 복사본을 만든다.
+        List<org.eclipse.core.runtime.IPath> sorted;
+        synchronized (aiCreatedFolders) {
+            if (aiCreatedFolders.isEmpty()) return;
+            sorted = new ArrayList<>(aiCreatedFolders);
+        }
+        // 깊은 깊이부터 정리해야 자식 폴더가 정리된 뒤 부모 폴더가 비게 되어 연쇄 삭제가 가능하다.
+        sorted.sort((a, b) -> Integer.compare(b.segmentCount(), a.segmentCount()));
+
+        org.eclipse.core.resources.IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
+        for (org.eclipse.core.runtime.IPath path : sorted) {
+            try {
+                org.eclipse.core.resources.IFolder folder = root.getFolder(path);
+                if (!folder.exists()) {
+                    aiCreatedFolders.remove(path);  // synchronizedSet — remove는 원자적
+                    continue;
+                }
+                if (folder.members().length == 0) {
+                    folder.delete(true, null);
+                    aiCreatedFolders.remove(path);
+                    logger.debug("Deleted empty AI-created folder: {}", path);
+                }
+            } catch (Exception e) {
+                logger.warn("Failed to delete empty folder {}: {}", path, e.getMessage());
+            }
         }
     }
 
@@ -1447,5 +1532,7 @@ public class DiffController implements DiffEngineListener {
         client.dispose();
         activeChangeSetId = null;
         mergedChangeSet = null;
+        // DC-602: 추적 중인 폴더 경로를 초기화해 컨트롤러 재사용/장기 세션 시 누적을 방지.
+        aiCreatedFolders.clear();
     }
 }
