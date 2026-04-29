@@ -104,7 +104,7 @@ public class DiffController implements DiffEngineListener {
             boolean autoApply = DavisPreferenceUtil.isDiffAutoApply();
 
             // DiffEditorManager 초기화
-            this.editorManager = new DiffEditorManager(changeSet, false);
+            this.editorManager = new DiffEditorManager(changeSet, autoApply);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
@@ -942,7 +942,7 @@ public class DiffController implements DiffEngineListener {
             mergedChangeSet = changeSet;
             activeChangeSetId = changeSet.getId();
 
-            this.editorManager = new DiffEditorManager(mergedChangeSet, false);
+            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
