@@ -104,6 +104,8 @@ import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
+import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -245,6 +247,9 @@ public class ChatContentView implements
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
+	// RUNNING 상태에서 WebSocket이 끊겼을 때 자동 재연결 시도 스로틀
+	private static final long WS_AUTO_RECONNECT_INTERVAL_MS = 5000;
+	private volatile long lastWsAutoReconnectAttemptMs = 0L;
 	private org.eclipse.jface.util.IPropertyChangeListener externalModeListener;  // 외부 모드 변경 감지
 	/** Guard: only send workspace_sync once per connection after auth (VS Code parity; avoids duplicate on repeated auth_state/auth_request valid). */
 	private boolean workspaceSyncSentAfterAuth = false;
@@ -261,6 +266,7 @@ public class ChatContentView implements
 
 	// Runtime status poller
 	private RuntimeStatusPoller runtimeStatusPoller = null;
+	private final RuntimeStatusEvaluator runtimeStatusEvaluator = new RuntimeStatusEvaluator();
 	
 	/**
 	 * Constructor for ChatContentView
@@ -4572,7 +4578,11 @@ public class ChatContentView implements
 			if (authFailed) return;
 
 			RuntimeManager manager = RuntimeManager.getInstance();
-			RuntimeStatus newStatus = determineStatus(manager);
+			RuntimeHealthSnapshot snapshot = runtimeStatusEvaluator.determineStatus(manager);
+			RuntimeStatus newStatus = snapshot.getStatus();
+			llmProvider = snapshot.getLlmProvider();
+			llmModel = snapshot.getLlmModel();
+			llmError = snapshot.getLlmError();
 
 			// [이관국 임시] STARTING/RUNNING/DEGRADED 이후 ERROR 발생 시 유예 처리
 			// Runtime Graph 컴파일 중(약 9초) /health 응답 불가 → 10회(10초)까지 "설정 중..."으로 표시
@@ -4606,163 +4616,6 @@ public class ChatContentView implements
 				updateRuntimeStatusUI(finalStatus, llmProvider, llmModel, llmError);
 			}, browser);
 		}
-
-		private RuntimeStatus determineStatus(RuntimeManager manager) {
-			// External Runtime 모드: 내부 상태 무시, health 체크로만 판단
-			if (DavisPreferenceUtil.isRuntimeExternal()) {
-				RuntimeStatus healthResult = checkHealthStatus(manager);
-				if (healthResult == RuntimeStatus.RUNNING ||
-				    healthResult == RuntimeStatus.DEGRADED ||
-				    healthResult == RuntimeStatus.INCOMPATIBLE) {
-					return healthResult;
-				}
-				return RuntimeStatus.STOPPED;
-			}
-
-			// Check if installed first
-			if (!manager.isInstalled()) {
-				// Even if not installed, check if an external runtime is running
-				// (e.g., running from source code)
-				RuntimeStatus externalHealthResult = checkHealthStatus(manager);
-				if (externalHealthResult == RuntimeStatus.RUNNING ||
-				    externalHealthResult == RuntimeStatus.DEGRADED ||
-				    externalHealthResult == RuntimeStatus.INCOMPATIBLE) {
-					logger.debug("External runtime detected (not installed but running)");
-					return externalHealthResult;
-				}
-				return RuntimeStatus.NOT_INSTALLED;
-			}
-
-			RuntimeManager.RuntimeStatus internalStatus = manager.getStatus();
-
-			switch (internalStatus) {
-				case STARTING:
-					// Check if Runtime is already up during STARTING state
-					RuntimeStatus startingHealthResult = checkHealthStatus(manager);
-					if (startingHealthResult == RuntimeStatus.RUNNING ||
-					    startingHealthResult == RuntimeStatus.DEGRADED ||
-					    startingHealthResult == RuntimeStatus.INCOMPATIBLE) {
-						// Runtime is actually running, sync manager status
-						manager.syncStatusFromHealth(true);
-						return startingHealthResult;
-					}
-					return RuntimeStatus.STARTING;
-				case RESTARTING:
-					// Check if Runtime is back up during RESTARTING state
-					RuntimeStatus restartingHealthResult = checkHealthStatus(manager);
-					if (restartingHealthResult == RuntimeStatus.RUNNING ||
-					    restartingHealthResult == RuntimeStatus.DEGRADED ||
-					    restartingHealthResult == RuntimeStatus.INCOMPATIBLE) {
-						// Runtime is back, sync manager status
-						manager.syncStatusFromHealth(true);
-						return restartingHealthResult;
-					}
-					// Health check failed but we're in RESTARTING state - stay in RESTARTING
-					return RuntimeStatus.RESTARTING;
-				case STOPPING:
-					return RuntimeStatus.STOPPING;
-				case STOPPED:
-					// Only check for self-restarted runtime if this session owned it.
-					// Without this guard, a health check could detect a FOREIGN runtime
-					// (e.g., VS Code on the same port) and show GREEN incorrectly.
-					if (manager.isStartedByThisSession()) {
-						RuntimeStatus stoppedHealthResult = checkHealthStatus(manager);
-						if (stoppedHealthResult == RuntimeStatus.RUNNING ||
-						    stoppedHealthResult == RuntimeStatus.DEGRADED ||
-						    stoppedHealthResult == RuntimeStatus.INCOMPATIBLE) {
-							manager.syncStatusFromHealth(true);
-							return stoppedHealthResult;
-						}
-					}
-					return RuntimeStatus.STOPPED;
-				case RUNNING:
-					return checkHealthStatus(manager);
-				default:
-					return RuntimeStatus.UNKNOWN;
-			}
-		}
-
-		private RuntimeStatus checkHealthStatus(RuntimeManager manager) {
-			HttpURLConnection conn = null;
-			try {
-				URL url = new URL(manager.getRuntimeUrl() + "/health");
-				conn = (HttpURLConnection) url.openConnection();
-				conn.setConnectTimeout(2000);
-				conn.setReadTimeout(2000);
-				conn.setRequestMethod("GET");
-
-				int responseCode = conn.getResponseCode();
-				if (responseCode == 200) {
-					String response = readResponse(conn);
-					parseLlmInfo(response);
-
-					// Check version compatibility
-					RuntimeManager.CompatibilityResult compat = manager.checkCompatibility();
-					if (!compat.compatible) {
-						logger.debug("[checkHealthStatus] 200 OK → INCOMPATIBLE");
-						return RuntimeStatus.INCOMPATIBLE;
-					}
-
-					// LLM provider/model이 아직 없으면 준비 중 (RUNNING 판정 보류)
-					if (llmProvider == null || llmProvider.isEmpty()) {
-						logger.debug("[checkHealthStatus] 200 OK → LLM없음 → STARTING 유지 | response={}", response);
-						return currentStatus == RuntimeStatus.RUNNING ? RuntimeStatus.RUNNING : RuntimeStatus.STARTING;
-					}
-
-					// Check degraded status
-					if (response.contains("\"status\":\"degraded\"") ||
-					    response.contains("\"status\": \"degraded\"")) {
-						logger.debug("[checkHealthStatus] 200 OK → DEGRADED | response={}", response);
-						return RuntimeStatus.DEGRADED;
-					}
-					logger.debug("[checkHealthStatus] 200 OK → RUNNING | llmProvider={} llmModel={}", llmProvider, llmModel);
-					return RuntimeStatus.RUNNING;
-				}
-				logger.debug("[checkHealthStatus] HTTP {} → ERROR", responseCode);
-			} catch (Exception e) {
-				logger.debug("[checkHealthStatus] Exception → ERROR | {}", e.getMessage());
-				logger.debug("Health check failed: {}", e.getMessage());
-			} finally {
-				if (conn != null) {
-					conn.disconnect();
-				}
-			}
-			return RuntimeStatus.ERROR;
-		}
-
-		private String readResponse(HttpURLConnection conn) {
-			try (BufferedReader reader = new BufferedReader(
-					new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-				StringBuilder response = new StringBuilder();
-				String line;
-				while ((line = reader.readLine()) != null) {
-					response.append(line);
-				}
-				return response.toString();
-			} catch (Exception e) {
-				return "";
-			}
-		}
-
-		private void parseLlmInfo(String json) {
-			llmProvider = extractJsonValue(json, "provider");
-			llmModel = extractJsonValue(json, "model");
-			llmError = extractJsonValue(json, "error");
-		}
-
-		private String extractJsonValue(String json, String key) {
-			try {
-				String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
-				java.util.regex.Pattern p = java.util.regex.Pattern.compile(pattern);
-				java.util.regex.Matcher m = p.matcher(json);
-				if (m.find()) {
-					return m.group(1);
-				}
-			} catch (Exception e) {
-				// Ignore
-			}
-			return null;
-		}
 	}
 
 	/**
@@ -4770,6 +4623,8 @@ public class ChatContentView implements
 	 */
 	private void updateRuntimeStatusUI(RuntimeStatus status, String provider, String model, String error) {
 		if (browser == null || browser.isDisposed()) return;
+
+		boolean wsConnected = websocketManager != null && websocketManager.isConnected();
 
 		// Hide thinking indicator on runtime error or when runtime is not running (VSCode parity)
 		if (status == RuntimeStatus.AUTH_FAILED || status == RuntimeStatus.ERROR || status == RuntimeStatus.DEGRADED || status == RuntimeStatus.STOPPED || status == RuntimeStatus.NOT_INSTALLED) {
@@ -4796,7 +4651,7 @@ public class ChatContentView implements
 				action = "loading";
 				break;
 			case RUNNING:
-				action = "none";
+				action = wsConnected ? "none" : "loading";
 				break;
 			case DEGRADED:
 			case ERROR:
@@ -4822,14 +4677,58 @@ public class ChatContentView implements
 
 		browser.execute(js);
 
-		// health=healthy(RUNNING) 시 "연결됨" 처리: 입력 활성화 + 배너 숨기기
+		// health=healthy(RUNNING)라도 WebSocket 연결 상태에 따라 분기 처리
 		if (status == RuntimeStatus.RUNNING) {
-			browser.execute("hideConnectionCheckingMessage();");
+			if (wsConnected) {
+				browser.execute("hideConnectionCheckingMessage();");
+				if (!isProcessingMessage) {
+					setInputEnabled(true);
+					logger.debug("Input enabled - health=healthy (RUNNING + WebSocket connected)");
+				}
+			} else {
+				browser.execute("showConnectionCheckingMessage('Agent 재연결 중...');");
+				if (!isProcessingMessage) {
+					setInputEnabled(false);
+				}
+				tryAutoReconnectWebSocket();
+			}
+		} else {
+			// RUNNING이 아닌 모든 상태에서 입력 비활성화 (STOPPED, NOT_INSTALLED, ERROR, DEGRADED 등)
 			if (!isProcessingMessage) {
-				setInputEnabled(true);
-				logger.debug("Input enabled — health=healthy (RUNNING)");
+				setInputEnabled(false);
+				logger.debug("Input disabled - runtime status is {}", status.name());
 			}
 		}
+	}
+
+	/**
+	 * Runtime은 RUNNING이지만 WebSocket이 끊긴 경우 자동 재연결을 시도한다.
+	 * 과도한 재시도를 막기 위해 간격 스로틀을 적용한다.
+	 */
+	private void tryAutoReconnectWebSocket() {
+		if (authFailed || websocketManager == null) {
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		if (now - lastWsAutoReconnectAttemptMs < WS_AUTO_RECONNECT_INTERVAL_MS) {
+			return;
+		}
+		lastWsAutoReconnectAttemptMs = now;
+
+		new Thread(() -> {
+			try {
+				boolean initiated;
+				if (webSocketFacade != null) {
+					initiated = webSocketFacade.connectManually();
+				} else {
+					initiated = websocketManager.connectManually();
+				}
+				logger.info("Auto WebSocket reconnect attempt while runtime RUNNING, initiated={}", initiated);
+			} catch (Exception e) {
+				logger.warn("Auto WebSocket reconnect attempt failed", e);
+			}
+		}, "ChatView-WS-AutoReconnect").start();
 	}
 
 	/**

@@ -2667,7 +2667,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     var mode = getCurrentMode();
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
-                    showPendingDavisingIndicator();
+                    // DC-528: 표시 순서 오류가 있어 주석 처리함
+                    // showPendingDavisingIndicator();
                     if (typeof davisHtmlSendMessage === 'function') {
                         davisHtmlSendMessage(text, mode.id);
                     }
@@ -2736,7 +2737,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     var mode = getCurrentMode();
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
-                    showPendingDavisingIndicator();
+                    // DC-528: 표시 순서 오류가 있어 주석 처리함
+                    // showPendingDavisingIndicator();
                     davisHtmlSendMessage(text, mode.id);
                 }
             }
