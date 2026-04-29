@@ -53,8 +53,13 @@ public class DiffController implements DiffEngineListener {
     // 파일이 reject/cancel되어 디스크에서 사라질 때마다 이 셋을 통째로 훑어,
     // 비어 있는 폴더만 깊은 깊이부터 정리한다 (DC-602).
     // 사용자가 원래 가지고 있던 폴더는 셋에 들어가지 않으므로 절대 삭제되지 않는다.
-    // LinkedHashSet — 삽입 순서 유지(디버깅 가독성), 중복 자동 방지.
-    private final java.util.Set<org.eclipse.core.runtime.IPath> aiCreatedFolders = new java.util.LinkedHashSet<>();
+    //
+    // 동시성: cleanup은 백그라운드 Job(scheduleAiCreatedFolderCleanup)에서 실행되고,
+    // add는 EDT의 openFileInEditorOnUiThread에서 실행되므로 두 스레드가 셋을 공유한다.
+    // synchronizedSet으로 add/remove를 원자화하고, iteration 시점에는 명시적 lock으로
+    // ConcurrentModificationException을 방지한다.
+    private final java.util.Set<org.eclipse.core.runtime.IPath> aiCreatedFolders =
+        java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
     private volatile boolean suppressDocumentListener = false;  // document.set() 중 listener 억제
     private String activeChangeSetId;
     private String activeWorkspacePath;
@@ -475,18 +480,22 @@ public class DiffController implements DiffEngineListener {
      * 컨트롤러 전역 셋({@code aiCreatedFolders})을 매번 통째로 훑는다.
      */
     private void cleanupAiCreatedEmptyFolders() {
-        if (aiCreatedFolders.isEmpty()) return;
-
-        org.eclipse.core.resources.IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
+        // 스냅샷 단계: synchronizedSet의 iterator는 외부 락 없이 사용 시 ConcurrentModificationException
+        // 위험이 있으므로, 명시적 lock으로 보호된 영역에서 List 복사본을 만든다.
+        List<org.eclipse.core.runtime.IPath> sorted;
+        synchronized (aiCreatedFolders) {
+            if (aiCreatedFolders.isEmpty()) return;
+            sorted = new ArrayList<>(aiCreatedFolders);
+        }
         // 깊은 깊이부터 정리해야 자식 폴더가 정리된 뒤 부모 폴더가 비게 되어 연쇄 삭제가 가능하다.
-        List<org.eclipse.core.runtime.IPath> sorted = new ArrayList<>(aiCreatedFolders);
         sorted.sort((a, b) -> Integer.compare(b.segmentCount(), a.segmentCount()));
 
+        org.eclipse.core.resources.IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
         for (org.eclipse.core.runtime.IPath path : sorted) {
             try {
                 org.eclipse.core.resources.IFolder folder = root.getFolder(path);
                 if (!folder.exists()) {
-                    aiCreatedFolders.remove(path);
+                    aiCreatedFolders.remove(path);  // synchronizedSet — remove는 원자적
                     continue;
                 }
                 if (folder.members().length == 0) {
@@ -1523,5 +1532,7 @@ public class DiffController implements DiffEngineListener {
         client.dispose();
         activeChangeSetId = null;
         mergedChangeSet = null;
+        // DC-602: 추적 중인 폴더 경로를 초기화해 컨트롤러 재사용/장기 세션 시 누적을 방지.
+        aiCreatedFolders.clear();
     }
 }
