@@ -1,11 +1,5 @@
 package com.skax.davis.ui.statusline;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
-
 import org.eclipse.jface.action.ContributionItem;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.events.PaintEvent;
@@ -20,6 +14,8 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
+import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
@@ -47,6 +43,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 	private String runtimeVersion = null;  // 현재 Runtime 버전
 	private volatile boolean disposed = false;
 	private Runnable statusUpdateRunnable;
+	private final RuntimeStatusEvaluator runtimeStatusEvaluator = new RuntimeStatusEvaluator();
 
 	public StatusLineRuntimeContribution() {
 		super(ID);
@@ -121,7 +118,15 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		if (disposed) return;
 
 		RuntimeManager manager = RuntimeManager.getInstance();
-		RuntimeStatus newStatus = determineStatus(manager);
+		RuntimeHealthSnapshot snapshot = runtimeStatusEvaluator.determineStatus(manager);
+		RuntimeStatus newStatus = snapshot.getStatus();
+		llmProvider = snapshot.getLlmProvider();
+		llmModel = snapshot.getLlmModel();
+		llmError = snapshot.getLlmError();
+		llmStatusMessage = snapshot.getLlmStatusMessage();
+		llmSetupGuide = snapshot.getLlmSetupGuide();
+		compatibilityWarning = snapshot.getCompatibilityWarning();
+		runtimeVersion = snapshot.getRuntimeVersion();
 
 		Display.getDefault().asyncExec(() -> {
 			if (disposed || statusLabel == null || statusLabel.isDisposed()) return;
@@ -197,142 +202,6 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		container.setToolTipText(tooltipText);
 		statusDot.setToolTipText(tooltipText);
 		statusLabel.setToolTipText(tooltipText);
-	}
-
-	private RuntimeStatus determineStatus(RuntimeManager manager) {
-		// External Runtime 모드: 내부 상태 무시, health 체크로만 판단
-		if (DavisPreferenceUtil.isRuntimeExternal()) {
-			RuntimeStatus healthResult = checkHealthStatus(manager);
-			if (healthResult == RuntimeStatus.RUNNING ||
-			    healthResult == RuntimeStatus.DEGRADED ||
-			    healthResult == RuntimeStatus.INCOMPATIBLE) {
-				return healthResult;
-			}
-			return RuntimeStatus.STOPPED;
-		}
-
-		RuntimeManager.RuntimeStatus internalStatus = manager.getStatus();
-
-		switch (internalStatus) {
-			case STARTING:
-				// STARTING 상태에서도 health 체크를 해서 실제로 시작 완료되었는지 확인
-				// (예: self-restart 후 실제로 Runtime이 실행 중인 경우)
-				RuntimeStatus startingHealthResult = checkHealthStatus(manager);
-				if (startingHealthResult == RuntimeStatus.RUNNING ||
-				    startingHealthResult == RuntimeStatus.DEGRADED ||
-				    startingHealthResult == RuntimeStatus.INCOMPATIBLE) {
-					// Runtime이 실제로 실행 중이면 RuntimeManager 상태도 업데이트
-					manager.syncStatusFromHealth(true);
-					return startingHealthResult;
-				}
-				return RuntimeStatus.STARTING;
-			case RESTARTING:
-				// RESTARTING 상태에서 health 체크를 해서 실제로 재시작 완료되었는지 확인
-				RuntimeStatus restartingHealthResult = checkHealthStatus(manager);
-				if (restartingHealthResult == RuntimeStatus.RUNNING ||
-				    restartingHealthResult == RuntimeStatus.DEGRADED ||
-				    restartingHealthResult == RuntimeStatus.INCOMPATIBLE) {
-					// Runtime이 실제로 실행 중이면 RuntimeManager 상태도 업데이트
-					manager.syncStatusFromHealth(true);
-					return restartingHealthResult;
-				}
-				return RuntimeStatus.RESTARTING;
-			case STOPPING:
-				return RuntimeStatus.STOPPING;
-			case STOPPED:
-				// Only check for self-restarted runtime if this session owned it.
-				// Without this guard, a health check could detect a FOREIGN runtime
-				// (e.g., VS Code on the same port) and show GREEN incorrectly.
-				if (manager.isStartedByThisSession()) {
-					RuntimeStatus healthResult = checkHealthStatus(manager);
-					if (healthResult == RuntimeStatus.RUNNING ||
-					    healthResult == RuntimeStatus.DEGRADED ||
-					    healthResult == RuntimeStatus.INCOMPATIBLE) {
-						manager.syncStatusFromHealth(true);
-						return healthResult;
-					}
-				}
-				return RuntimeStatus.STOPPED;
-			case RUNNING:
-				return checkHealthStatus(manager);
-			default:
-				return RuntimeStatus.UNKNOWN;
-		}
-	}
-
-	private RuntimeStatus checkHealthStatus(RuntimeManager manager) {
-		HttpURLConnection conn = null;
-		try {
-			URL url = new URL(manager.getRuntimeUrl() + "/health");
-			conn = (HttpURLConnection) url.openConnection();
-			conn.setConnectTimeout(2000);
-			conn.setReadTimeout(2000);
-			conn.setRequestMethod("GET");
-
-			int responseCode = conn.getResponseCode();
-			if (responseCode == 200) {
-				String response = readResponse(conn);
-				parseLlmInfo(response);
-
-				// 버전 호환성 체크
-				RuntimeManager.CompatibilityResult compat = manager.checkCompatibility();
-				runtimeVersion = compat.runtimeVersion;
-				if (!compat.compatible) {
-					compatibilityWarning = compat.message;
-					return RuntimeStatus.INCOMPATIBLE;
-				}
-				compatibilityWarning = null;
-
-				if (response.contains("\"status\":\"degraded\"") ||
-				    response.contains("\"status\": \"degraded\"")) {
-					return RuntimeStatus.DEGRADED;
-				}
-				return RuntimeStatus.RUNNING;
-			}
-		} catch (Exception e) {
-			logger.debug("Health check failed: {}", e.getMessage());
-		} finally {
-			if (conn != null) {
-				conn.disconnect();
-			}
-		}
-		return RuntimeStatus.ERROR;
-	}
-
-	private String readResponse(HttpURLConnection conn) {
-		try (BufferedReader reader = new BufferedReader(
-				new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-			StringBuilder response = new StringBuilder();
-			String line;
-			while ((line = reader.readLine()) != null) {
-				response.append(line);
-			}
-			return response.toString();
-		} catch (Exception e) {
-			return "";
-		}
-	}
-
-	private void parseLlmInfo(String json) {
-		llmProvider = extractJsonValue(json, "provider");
-		llmModel = extractJsonValue(json, "model");
-		llmError = extractJsonValue(json, "error");
-		llmStatusMessage = extractJsonValue(json, "status_message");
-		llmSetupGuide = extractJsonValue(json, "setup_guide");
-	}
-
-	private String extractJsonValue(String json, String key) {
-		try {
-			String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
-			java.util.regex.Pattern p = java.util.regex.Pattern.compile(pattern);
-			java.util.regex.Matcher m = p.matcher(json);
-			if (m.find()) {
-				return m.group(1);
-			}
-		} catch (Exception e) {
-			// Ignore
-		}
-		return null;
 	}
 
 	private void startStatusPolling() {
