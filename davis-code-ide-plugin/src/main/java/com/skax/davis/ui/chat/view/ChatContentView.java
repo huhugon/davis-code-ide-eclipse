@@ -241,6 +241,9 @@ public class ChatContentView implements
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
+	// RUNNING 상태에서 WebSocket이 끊겼을 때 자동 재연결 시도 스로틀
+	private static final long WS_AUTO_RECONNECT_INTERVAL_MS = 5000;
+	private volatile long lastWsAutoReconnectAttemptMs = 0L;
 	private org.eclipse.jface.util.IPropertyChangeListener externalModeListener;  // 외부 모드 변경 감지
 	/** Guard: only send workspace_sync once per connection after auth (VS Code parity; avoids duplicate on repeated auth_state/auth_request valid). */
 	private boolean workspaceSyncSentAfterAuth = false;
@@ -4615,6 +4618,8 @@ public class ChatContentView implements
 	private void updateRuntimeStatusUI(RuntimeStatus status, String provider, String model, String error) {
 		if (browser == null || browser.isDisposed()) return;
 
+		boolean wsConnected = websocketManager != null && websocketManager.isConnected();
+
 		// Hide thinking indicator on runtime error or when runtime is not running (VSCode parity)
 		if (status == RuntimeStatus.AUTH_FAILED || status == RuntimeStatus.ERROR || status == RuntimeStatus.DEGRADED || status == RuntimeStatus.STOPPED || status == RuntimeStatus.NOT_INSTALLED) {
 			browser.execute("hideThinkingStatus();");
@@ -4640,7 +4645,7 @@ public class ChatContentView implements
 				action = "loading";
 				break;
 			case RUNNING:
-				action = "none";
+				action = wsConnected ? "none" : "loading";
 				break;
 			case DEGRADED:
 			case ERROR:
@@ -4666,14 +4671,58 @@ public class ChatContentView implements
 
 		browser.execute(js);
 
-		// health=healthy(RUNNING) 시 "연결됨" 처리: 입력 활성화 + 배너 숨기기
+		// health=healthy(RUNNING)라도 WebSocket 연결 상태에 따라 분기 처리
 		if (status == RuntimeStatus.RUNNING) {
-			browser.execute("hideConnectionCheckingMessage();");
+			if (wsConnected) {
+				browser.execute("hideConnectionCheckingMessage();");
+				if (!isProcessingMessage) {
+					setInputEnabled(true);
+					logger.debug("Input enabled - health=healthy (RUNNING + WebSocket connected)");
+				}
+			} else {
+				browser.execute("showConnectionCheckingMessage('Agent 재연결 중...');");
+				if (!isProcessingMessage) {
+					setInputEnabled(false);
+				}
+				tryAutoReconnectWebSocket();
+			}
+		} else {
+			// RUNNING이 아닌 모든 상태에서 입력 비활성화 (STOPPED, NOT_INSTALLED, ERROR, DEGRADED 등)
 			if (!isProcessingMessage) {
-				setInputEnabled(true);
-				logger.debug("Input enabled — health=healthy (RUNNING)");
+				setInputEnabled(false);
+				logger.debug("Input disabled - runtime status is {}", status.name());
 			}
 		}
+	}
+
+	/**
+	 * Runtime은 RUNNING이지만 WebSocket이 끊긴 경우 자동 재연결을 시도한다.
+	 * 과도한 재시도를 막기 위해 간격 스로틀을 적용한다.
+	 */
+	private void tryAutoReconnectWebSocket() {
+		if (authFailed || websocketManager == null) {
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		if (now - lastWsAutoReconnectAttemptMs < WS_AUTO_RECONNECT_INTERVAL_MS) {
+			return;
+		}
+		lastWsAutoReconnectAttemptMs = now;
+
+		new Thread(() -> {
+			try {
+				boolean initiated;
+				if (webSocketFacade != null) {
+					initiated = webSocketFacade.connectManually();
+				} else {
+					initiated = websocketManager.connectManually();
+				}
+				logger.info("Auto WebSocket reconnect attempt while runtime RUNNING, initiated={}", initiated);
+			} catch (Exception e) {
+				logger.warn("Auto WebSocket reconnect attempt failed", e);
+			}
+		}, "ChatView-WS-AutoReconnect").start();
 	}
 
 	/**
