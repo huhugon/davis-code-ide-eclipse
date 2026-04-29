@@ -237,7 +237,13 @@ public class ChatContentView implements
 	// Pending image attachments for next chat message
 	private final List<ImageAttachmentItem> pendingImages = new ArrayList<>();
 
-	private String csid = PluginUniqueId.getInstance().getId();
+	// DC-607: 탭(ChatContentView)마다 unique csid 발급해 다중 창 환경에서 채팅 세션 분리.
+	// 기존엔 PluginUniqueId.getInstance().getId()가 JVM 전역 singleton이라 모든 탭/창이 같은 csid를
+	// 공유했고, 한 창에서 보낸 메시지가 다른 창에 동일하게 표시되는 동작이었음. IntelliJ는 ChatPanel
+	// (Project window)별로 독립 WebSocket을 가지는 패턴. Eclipse도 동일하게 ChatContentView마다
+	// unique csid를 가져 ChatWebSocketManagerRegistry가 각 탭에 별개 manager(=별개 WebSocket)를
+	// 발급하도록 한다. Runtime 인스턴스(=프로세스)는 여전히 1개 공유.
+	private String csid = PluginUniqueId.createReqId();
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
