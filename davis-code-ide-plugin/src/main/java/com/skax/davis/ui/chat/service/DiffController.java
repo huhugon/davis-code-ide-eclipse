@@ -436,13 +436,34 @@ public class DiffController implements DiffEngineListener {
         } catch (Exception e) {
             logger.error("Failed to delete file: {}", e.getMessage());
         } finally {
-            // 파일 삭제 성공 여부와 무관하게, AI가 새로 만든 폴더 중 비어 있는 것은 정리한다 (DC-602).
-            try {
-                cleanupAiCreatedEmptyFolders();
-            } catch (Exception e) {
-                logger.warn("Failed during AI-created folder cleanup: {}", e.getMessage());
-            }
+            // 파일 삭제 성공 여부와 무관하게, AI가 새로 만든 폴더 중 비어 있는 것을 정리한다 (DC-602).
+            // UI 스레드 블로킹을 피하기 위해 백그라운드 Job으로 스케줄.
+            scheduleAiCreatedFolderCleanup();
         }
+    }
+
+    /**
+     * {@link #cleanupAiCreatedEmptyFolders()}를 워크스페이스 락을 잡는 백그라운드 Job으로 실행한다.
+     * UI 스레드(EDT)에서 호출되어도 폴더 I/O가 비동기로 빠지므로 IDE 프리즈를 방지한다 (DC-602).
+     */
+    private void scheduleAiCreatedFolderCleanup() {
+        if (aiCreatedFolders.isEmpty()) return;
+        org.eclipse.core.runtime.jobs.Job job = new org.eclipse.core.runtime.jobs.Job("DAVIS: cleanup AI-created empty folders") {
+            @Override
+            protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
+                try {
+                    cleanupAiCreatedEmptyFolders();
+                } catch (Exception e) {
+                    logger.warn("Failed during AI-created folder cleanup: {}", e.getMessage());
+                }
+                return org.eclipse.core.runtime.Status.OK_STATUS;
+            }
+        };
+        // 워크스페이스 변경을 일관되게 직렬화하기 위해 워크스페이스 루트 스케줄링 룰 부여.
+        job.setRule(ResourcesPlugin.getWorkspace().getRoot());
+        job.setSystem(true);  // UI 진행 표시기에 노출하지 않음 (정리 잡)
+        job.setPriority(org.eclipse.core.runtime.jobs.Job.SHORT);
+        job.schedule();
     }
 
     /**
