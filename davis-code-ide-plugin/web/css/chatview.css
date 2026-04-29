@@ -4869,6 +4869,8 @@ kbd {
 }
 
 .diff-file-actions {
+    /* DC-611: 파일별 적용/취소 버튼 컨테이너 임시 숨김. 적용/취소 자체는 에디터 측에서 처리. */
+    display: none !important;
     float: right;
     margin-right: 8px;
 }
@@ -5061,11 +5063,12 @@ kbd {
 }
 
 .diff-panel-footer {
+    /* DC-611: 전체적용/전체취소 푸터 임시 숨김. */
+    display: none !important;
     padding: 10px 14px;
     text-align: right;
     background: rgba(255,255,255,0.02);
     border-top: 1px solid rgba(255,255,255,0.06);
-    display: flex;
     justify-content: flex-end;
     gap: 6px;
 }
