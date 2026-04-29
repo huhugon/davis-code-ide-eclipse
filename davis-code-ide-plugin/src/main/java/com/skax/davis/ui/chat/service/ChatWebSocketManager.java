@@ -69,6 +69,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private int reconnectAttempts = 0; // Used by onReconnectFailed (no auto-reconnect on close/error).
 
+    // DC-593: 사용자/시스템 의도로 disconnect()/forceReconnect()를 호출한 경우 true.
+    // onClose 콜백이 onReconnectFailed로 흘러갈 때 listener 알림(ERROR 로그)을 스킵하기 위한 가드.
+    // onReconnectFailed에서 항상 false로 리셋되므로 다음 비정상 종료는 정상적으로 ERROR 처리됨.
+    private volatile boolean userInitiatedDisconnect = false;
+
     // DCI-676: WebSocket Heartbeat watchdog (ADR-007)
     // Runtime이 30s마다 보내는 system/ping을 감지하여 pong 응답 + 90s timeout watchdog 동작.
     private static final long PING_WATCHDOG_MS = 90_000L; // 3 × ping_interval(30s)
@@ -484,6 +489,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public void disconnect() {
+        // DC-593: 의도적 종료 표시. onClose에서 onReconnectFailed가 listener를 깨우지 않도록 함.
+        userInitiatedDisconnect = true;
+
         // 1. WebSocket 종료
         if (client != null && client.isOpen()) {
             client.close();
@@ -915,16 +923,26 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
     
     private void onReconnectFailed() {
+        // DC-593: 사용자/시스템이 의도적으로 종료한 경우(disconnect, forceReconnect)는
+        // listener에게 ERROR로 알리지 않고 조용히 정리만 한다.
+        boolean wasUserInitiated = userInitiatedDisconnect;
+        userInitiatedDisconnect = false; // 다음 비정상 종료가 정상적으로 ERROR로 보고되도록 항상 리셋
+
         int finalAttemptCount = reconnectAttempts;  // Save before reset
         reconnectAttempts = 0;
         pendingMessage = null; // Clear pending message on final failure
 
+        // Reset manual retry flag (의도/비정상 모두 동일하게 정리)
+        isManualRetry = false;
+
+        if (wasUserInitiated) {
+            logger.debug("WebSocket closed by user/system intent — skipping reconnect failure notification");
+            return;
+        }
+
         for (ChatEventListener listener : listeners) {
             listener.onReconnectFailed(finalAttemptCount);
         }
-
-        // Reset manual retry flag
-        isManualRetry = false;
     }
 
     /**
@@ -1364,6 +1382,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      */
     public boolean forceReconnect() {
         if (client != null && client.isOpen()) {
+            // DC-593: 의도적 재연결을 위한 close. onClose의 onReconnectFailed 알림을 스킵.
+            userInitiatedDisconnect = true;
             try {
                 client.close();
             } catch (Exception ignored) {
