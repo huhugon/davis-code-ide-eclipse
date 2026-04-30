@@ -34,7 +34,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		// Dark Theme 체크박스
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.DAVIS_DARK_THEME,
-				"Dark Theme (DAVIS Code 뷰 재실행 필요)",
+				"Dark Theme (AXGentic Code 뷰 재실행 필요)",
 				getFieldEditorParent()));
 
 		// Debug 로그 활성화 체크박스

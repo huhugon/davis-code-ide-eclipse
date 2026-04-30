@@ -173,7 +173,7 @@ public class AboutDialogHandler extends AbstractHandler {
 
         public AboutDialog(Shell parentShell, String version, String bundleName, String bundleDisplayName,
                 String vendor, RuntimeInfo runtimeInfo, Image dialogIcon) {
-            super(parentShell, "DAVIS-C 정보", dialogIcon, "", MessageDialog.NONE,
+            super(parentShell, "AXGentic Code 정보", dialogIcon, "", MessageDialog.NONE,
                   new String[] { "확인" }, 0);
             this.pluginVersion = version;
             this.bundleName = bundleName;
@@ -198,7 +198,7 @@ public class AboutDialogHandler extends AbstractHandler {
             // 플러그인 정보 섹션
             createSectionHeader(composite, "플러그인 정보");
             Composite pluginSection = createSection(composite);
-            createInfoRow(pluginSection, "이름", bundleDisplayName != null ? bundleDisplayName : "DAVIS-C Eclipse Plugin");
+            createInfoRow(pluginSection, "이름", bundleDisplayName != null ? bundleDisplayName : "AXGentic Code Eclipse Plugin");
             createInfoRow(pluginSection, "버전", pluginVersion != null ? pluginVersion : "알 수 없음");
             if (DevelopmentMode.getInstance().isInDevelopmentMode()) {
                 createInfoRow(pluginSection, "동작 환경", "Development Mode");
