@@ -1,6 +1,6 @@
 Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
-Bundle-Name: DAVIS Code
+Bundle-Name: AXGentic Code
 Bundle-SymbolicName: com.skax.davis.ui;singleton:=true
 Bundle-Vendor: SKAX
 Bundle-Version: 2.5.1.qualifier

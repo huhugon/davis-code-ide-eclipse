@@ -149,12 +149,12 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			return;
 		}
 
-		Job job = new Job("DAVIS Runtime 시작") {
+		Job job = new Job("AXGentic Runtime 시작") {
 			@Override
 			protected IStatus run(IProgressMonitor monitor) {
 				try {
-					monitor.beginTask("DAVIS Runtime을 시작하는 중...", IProgressMonitor.UNKNOWN);
-					logger.debug("Starting DAVIS Runtime in background (via Job)...");
+					monitor.beginTask("AXGentic Runtime을 시작하는 중...", IProgressMonitor.UNKNOWN);
+					logger.debug("Starting AXGentic Runtime in background (via Job)...");
 
 					RuntimeManager runtimeManager = RuntimeManager.getInstance();
 
@@ -169,7 +169,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 					if (runtimeManager.isInstalled()) {
 						logger.debug("Runtime already installed, starting...");
 						runtimeManager.start();
-						logger.debug("✅ DAVIS Runtime is ready at: " + runtimeManager.getRuntimeUrl());
+						logger.debug("✅ AXGentic Runtime is ready at: " + runtimeManager.getRuntimeUrl());
 					} else {
 						// 설치되지 않은 경우: 로그만 남김
 						// ChatWebSocketManager에서 채팅 연결 시 다이얼로그를 표시하므로 여기서는 중복 표시하지 않음
@@ -180,7 +180,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 					return Status.OK_STATUS;
 
 				} catch (Exception e) {
-					logger.error("❌ Failed to start DAVIS Runtime", e);
+					logger.error("❌ Failed to start AXGentic Runtime", e);
 
 					// UI 스레드에서 다이얼로그 표시
 					Display.getDefault().asyncExec(() -> {
@@ -211,14 +211,14 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			message = e.getMessage();
 		} else {
 			title = "Runtime 시작 실패";
-			message = "DAVIS Runtime을 시작할 수 없습니다.\n\n" +
+			message = "AXGentic Runtime을 시작할 수 없습니다.\n\n" +
 							"오류: " + e.getMessage() + "\n\n" +
 							"가능한 원인:\n" +
 							"- Runtime 파일 손상\n" +
 							"- 포트 충돌 (8000번 포트 사용 중)\n" +
 							"- 권한 문제\n\n" +
 							"해결 방법:\n" +
-							"1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
+							"1. 하단 Status Line의 'AXGentic: Stopped' 클릭\n" +
 							"2. 메뉴에서 'Install Runtime' 또는 'Restart' 선택\n" +
 							"3. IT 지원팀에 문의";
 		}
@@ -242,9 +242,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			// Eclipse 종료 시에는 빠른 종료를 위해 graceful shutdown만 요청
 			// 실제 프로세스 종료는 JVM Shutdown Hook이 처리
 			manager.requestShutdown();
-			logger.debug("✅ DAVIS Runtime shutdown requested (actual termination will be handled by shutdown hook)");
+			logger.debug("✅ AXGentic Runtime shutdown requested (actual termination will be handled by shutdown hook)");
 		} catch (Exception e) {
-			logger.error("Failed to request DAVIS Runtime shutdown", e);
+			logger.error("Failed to request AXGentic Runtime shutdown", e);
 		}
 	}
 }
