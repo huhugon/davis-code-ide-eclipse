@@ -5,7 +5,7 @@
          point="org.eclipse.ui.views">
       <category
             id="com.skax.davis.chat"
-            name="DAVIS">
+            name="AXGentic">
       </category>
       <view
             category="com.skax.davis.chat"
@@ -13,7 +13,7 @@
             icon="icons/chat/icon_logo_daviscode.png"
             id="com.skax.davis.ui.chat.view.ChatView"
             inject="true"
-            name="DAVIS Code">
+            name="AXGentic Code">
       </view>
       <view
             category="com.skax.davis.chat"
@@ -57,7 +57,7 @@
             locationURI="menu:org.eclipse.ui.main.menu?endof=additions">
          <menu
                id="com.skax.davis.ui.menuBar"
-               label="DAVIS-C"
+               label="AXGentic"
                mnemonic="D">
             <command
                   commandId="com.skax.davis.ui.commands.OpenChatView"
@@ -121,7 +121,7 @@
             locationURI="popup:org.eclipse.ui.popup.any?after=additions">
          <menu
                id="com.skax.davis.ui.popup.davis.any"
-               label="DAVIS-C">
+               label="AXGentic">
             <command
                   commandId="com.skax.davis.ui.commands.AddToChatResource"
                   label="리소스 지정">
@@ -146,7 +146,7 @@
             locationURI="popup:#TextEditorContext?endof=additions">
          <menu
                id="com.skax.davis.ui.popup.davis.texteditor"
-               label="DAVIS-C">
+               label="AXGentic">
             <command
                   commandId="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
                   label="리소스 지정">
@@ -167,7 +167,7 @@
             locationURI="popup:#CompilationUnitEditorContext?endof=additions">
          <menu
                id="com.skax.davis.ui.popup.davis.javaeditor"
-               label="DAVIS-C">
+               label="AXGentic">
             <command
                   commandId="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
                   label="리소스 지정">
@@ -188,7 +188,7 @@
             locationURI="popup:org.eclipse.ui.genericeditor.GenericEditorContext?endof=additions">
          <menu
                id="com.skax.davis.ui.popup.davis.generateditor"
-               label="DAVIS-C">
+               label="AXGentic">
             <command
                   commandId="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
                   label="리소스 지정">
@@ -209,7 +209,7 @@
             locationURI="popup:#RulerContext?endof=additions">
          <menu
                id="com.skax.davis.ui.popup.davis.ruler"
-               label="DAVIS-C">
+               label="AXGentic">
             <command
                   commandId="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
                   label="리소스 지정">
@@ -299,7 +299,7 @@
          point="org.eclipse.ui.commands">
       <category
             id="com.skax.davis.ui.command"
-            name="DAVIS">
+            name="AXGentic">
       </category>
       <!--
       <command
@@ -326,12 +326,12 @@
       <command
             category="com.skax.davis.ui.command"
             id="com.skax.davis.ui.commands.AddToChatResource"
-            name="DAVIS-C > 리소스 지정">
+            name="AXGentic > 리소스 지정">
       </command>
       <command
             category="com.skax.davis.ui.command"
             id="com.skax.davis.ui.commands.AddToChatResourceFromEditor"
-            name="DAVIS-C > 리소스 지정 (에디터)">
+            name="AXGentic > 리소스 지정 (에디터)">
       </command>
       <command
             category="com.skax.davis.ui.command"
@@ -371,7 +371,7 @@
       <command
             category="com.skax.davis.ui.command"
             id="com.skax.davis.ui.commands.OpenDavisPreferences"
-            name="DAVIS 설정">
+            name="AXGentic 설정">
       </command>
    </extension>
    <extension
@@ -394,7 +394,7 @@
       <page
             class="com.skax.davis.ui.preference.DavisPreferencePage"
             id="com.skax.davis.ui.preference.DavisPreferencePage"
-            name="DAVIS Code">
+            name="AXGentic Code">
       </page>
       <page
             category="com.skax.davis.ui.preference.DavisPreferencePage"
