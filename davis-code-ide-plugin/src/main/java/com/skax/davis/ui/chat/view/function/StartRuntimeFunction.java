@@ -71,7 +71,7 @@ public class StartRuntimeFunction extends BrowserFunction {
 				this.getBrowser().execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(startingMsg) + "');");
 
 				// Start Runtime in background job
-				Job.create("Starting DAVIS Runtime", monitor -> {
+				Job.create("Starting AXGentic Runtime", monitor -> {
 					try {
 						logger.debug("Starting Runtime from chat view overlay");
 						manager.start();

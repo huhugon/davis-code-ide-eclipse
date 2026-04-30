@@ -453,7 +453,7 @@ public class DiffController implements DiffEngineListener {
      */
     private void scheduleAiCreatedFolderCleanup() {
         if (aiCreatedFolders.isEmpty()) return;
-        org.eclipse.core.runtime.jobs.Job job = new org.eclipse.core.runtime.jobs.Job("DAVIS: cleanup AI-created empty folders") {
+        org.eclipse.core.runtime.jobs.Job job = new org.eclipse.core.runtime.jobs.Job("AXGentic: cleanup AI-created empty folders") {
             @Override
             protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
                 try {

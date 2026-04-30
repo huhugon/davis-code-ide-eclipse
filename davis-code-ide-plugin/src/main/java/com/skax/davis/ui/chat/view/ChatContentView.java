@@ -441,7 +441,7 @@ public class ChatContentView implements
 
 		// Auto-connect to runtime on view open (initial connection).
 		// ensureOwnRuntimeBeforeConnect() inside connect() prevents connecting to a foreign runtime.
-		Job connectJob = new Job("DAVIS Agent 연결") {
+		Job connectJob = new Job("AXGentic Agent 연결") {
 			@Override
 			protected IStatus run(IProgressMonitor monitor) {
 				monitor.beginTask("Agent 연결 중...", IProgressMonitor.UNKNOWN);
@@ -1253,7 +1253,7 @@ public class ChatContentView implements
 
 		final RuntimeManager runtimeMgr = RuntimeManager.getInstance();
 
-		Job job = new Job("DAVIS Runtime " + action) {
+		Job job = new Job("AXGentic Runtime " + action) {
 			@Override
 			protected IStatus run(IProgressMonitor monitor) {
 				try {

@@ -13,7 +13,7 @@
     <artifactId>com.skax.davis.update</artifactId>
     <packaging>eclipse-repository</packaging>
 
-    <name>DAVIS Code Update Site</name>
+    <name>AXGentic Code Update Site</name>
 
     <properties>
         <plugin.zip.name>davis-eclipse-plugin-2.4.2.202503031544</plugin.zip.name>

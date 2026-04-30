@@ -13,5 +13,5 @@
     <artifactId>com.skax.davis.feature</artifactId>
     <packaging>eclipse-feature</packaging>
 
-    <name>DAVIS Code Feature</name>
+    <name>AXGentic Code Feature</name>
 </project>

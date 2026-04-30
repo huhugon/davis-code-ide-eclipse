@@ -959,11 +959,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * This shows progress in Eclipse's Progress Bar
      */
     private boolean startRuntimeAndConnect() {
-        Job job = new Job("DAVIS Runtime 시작") {
+        Job job = new Job("AXGentic Runtime 시작") {
             @Override
             protected IStatus run(IProgressMonitor monitor) {
                 try {
-                    monitor.beginTask("DAVIS Runtime을 시작하는 중...", IProgressMonitor.UNKNOWN);
+                    monitor.beginTask("AXGentic Runtime을 시작하는 중...", IProgressMonitor.UNKNOWN);
 
                     RuntimeManager runtimeManager = RuntimeManager.getInstance();
                     runtimeManager.start();
@@ -994,10 +994,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         MessageDialog.openError(
                             PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
                             "Runtime 시작 실패",
-                            "DAVIS Runtime 시작에 실패했습니다.\n\n" +
+                            "AXGentic Runtime 시작에 실패했습니다.\n\n" +
                             "오류: " + e.getMessage() + "\n\n" +
                             "해결 방법:\n" +
-                            "1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
+                            "1. 하단 Status Line의 'AXGentic: Stopped' 클릭\n" +
                             "2. 메뉴에서 'Restart' 또는 'Install Runtime' 선택");
                     });
 
@@ -1018,11 +1018,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * Wait for Runtime to become healthy via Eclipse Job and then connect
      */
     private boolean waitForRuntimeAndConnect() {
-        Job job = new Job("DAVIS Runtime 대기") {
+        Job job = new Job("AXGentic Runtime 대기") {
             @Override
             protected IStatus run(IProgressMonitor monitor) {
                 try {
-                    monitor.beginTask("DAVIS Runtime이 준비될 때까지 대기 중...", IProgressMonitor.UNKNOWN);
+                    monitor.beginTask("AXGentic Runtime이 준비될 때까지 대기 중...", IProgressMonitor.UNKNOWN);
 
                     RuntimeManager runtimeManager = RuntimeManager.getInstance();
                     boolean healthy = runtimeManager.waitForHealthy(60);
@@ -1035,7 +1035,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                             MessageDialog.openError(
                                 PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
                                 "Runtime 시작 시간 초과",
-                                "DAVIS Runtime이 60초 내에 시작되지 않았습니다.\n설정에서 Runtime 상태를 확인해주세요.");
+                                "AXGentic Runtime이 60초 내에 시작되지 않았습니다.\n설정에서 Runtime 상태를 확인해주세요.");
                         });
 
                         return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID, "Runtime 시작 시간 초과");
@@ -1606,7 +1606,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
             // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
             logger.debug("[ChatWebSocketManager] License key changed, resetting chat session then reconnecting (csid={})", csid);
-            org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("DAVIS License Key Reconnect") {
+            org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("AXGentic License Key Reconnect") {
                 @Override
                 protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
                     try {
