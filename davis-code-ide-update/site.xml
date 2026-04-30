@@ -4,9 +4,9 @@
       Update site for AXGentic Code - AI-powered coding assistant for Eclipse IDE.
    </description>
    <feature url="features/com.skax.davis.feature_2.5.1.202604071641.jar" id="com.skax.davis.feature" version="2.5.1.202604071641">
-      <category name="davis.code"/>
+      <category name="axgentic-wire"/>
    </feature>
-   <category-def name="davis.code" label="AXGentic Wire">
+   <category-def name="axgentic-wire" label="AXGentic Wire">
       <description>
          AI-powered coding assistant tools for Eclipse IDE
       </description>
