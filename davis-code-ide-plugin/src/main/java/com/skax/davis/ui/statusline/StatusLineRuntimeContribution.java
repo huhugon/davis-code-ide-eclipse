@@ -69,13 +69,13 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		statusDot.setLayoutData(dotData);
 		statusDot.addPaintListener(this::paintStatusDot);
 
-		// Status text: "DAVIS: Running"
+		// Status text: "AXGentic: Running"
 		statusLabel = new Label(container, SWT.NONE);
-		statusLabel.setText("DAVIS: Checking...");
+		statusLabel.setText("AXGentic: Checking...");
 		statusLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
 
 		// Tooltip
-		String tooltip = "DAVIS Runtime Status";
+		String tooltip = "AXGentic Runtime Status";
 		container.setToolTipText(tooltip);
 		statusDot.setToolTipText(tooltip);
 		statusLabel.setToolTipText(tooltip);
@@ -111,7 +111,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 			if (DavisPreferenceUtil.isRuntimeExternal()) {
 				displayText = displayText + "(외부)";
 			}
-			statusLabel.setText("DAVIS: " + displayText);
+			statusLabel.setText("AXGentic: " + displayText);
 			statusDot.redraw();
 
 			updateTooltip();
@@ -152,7 +152,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 
 	private void updateTooltip() {
 		StringBuilder tooltip = new StringBuilder();
-		tooltip.append("DAVIS Runtime Status\n");
+		tooltip.append("AXGentic Runtime Status\n");
 		tooltip.append("─────────────────\n");
 		tooltip.append("Status: ").append(currentStatus.getDisplayText());
 		if (DavisPreferenceUtil.isRuntimeExternal()) {

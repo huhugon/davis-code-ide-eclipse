@@ -1177,7 +1177,7 @@ public class RuntimeManager {
                 logLifecycle(startContext, "Note: Process tracking limited in console mode, using port-based management");
                 // cmd.exe /c "전체 명령어"  형식으로 실행
                 String command = String.format(
-                    "start \"DAVIS Runtime\" /wait \"%s\" --port %d --instance-dir \"%s\"",
+                    "start \"AXGentic Runtime\" /wait \"%s\" --port %d --instance-dir \"%s\"",
                     executable.toString(), runtimePort, instanceDir.toString()
                 );
                 pb = new ProcessBuilder("cmd.exe", "/c", command);

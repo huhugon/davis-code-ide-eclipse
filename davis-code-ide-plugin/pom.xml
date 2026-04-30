@@ -13,7 +13,7 @@
     <artifactId>com.skax.davis.ui</artifactId>
     <packaging>eclipse-plugin</packaging>
 
-    <name>DAVIS Code Plugin</name>
+    <name>AXGentic Code Plugin</name>
 
     <dependencies>
         <dependency>

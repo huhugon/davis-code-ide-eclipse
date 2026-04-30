@@ -1,6 +1,6 @@
-# DAVIS Code IDE Plugin for Eclipse
+# AXGentic Code IDE Plugin for Eclipse
 
-DAVIS Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하는 플러그인입니다.
+AXGentic Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하는 플러그인입니다.
 
 ## 프로젝트 정보
 
@@ -32,7 +32,7 @@ DAVIS Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하는
 - **Eclipse IDE**: 2020-09 (4.17) 이상
 - **Java**: JDK 11 이상
 - **OS**: Windows (SWT Browser가 IE11 렌더링 엔진 사용)
-- **WebSocket 서버**: DAVIS Code Runtime 서버
+- **WebSocket 서버**: AXGentic Code Runtime 서버
 
 ## 프로젝트 구조
 
@@ -192,14 +192,14 @@ cd davis-code-ide-eclipse/davis-code-ide-plugin
 ## 설정
 
 ### WebSocket 서버 연결
-플러그인은 WebSocket을 통해 DAVIS Code 백엔드 서버와 통신합니다.
+플러그인은 WebSocket을 통해 AXGentic Code 백엔드 서버와 통신합니다.
 
 **기본 설정값:**
 - 서버 URL: `ws://localhost:8080/chat`
 
 **서버 URL 변경 방법:**
 1. Eclipse 메뉴: `Window` → `Preferences`
-2. `DAVIS Code` → `Server Settings` 선택
+2. `AXGentic Code` → `Server Settings` 선택
 3. WebSocket URL 입력
 4. `Apply and Close` 클릭
 
@@ -325,4 +325,4 @@ SKAX
 
 ## 문의
 
-DAVIS Code 개발팀
+AXGentic Code 개발팀

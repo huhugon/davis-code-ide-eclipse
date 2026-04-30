@@ -142,7 +142,7 @@ public class UpdateManager {
         Path runtimeHome = runtimeManager.getRuntimeHome();
 
         try {
-            monitor.beginTask("Updating DAVIS Runtime", 100);
+            monitor.beginTask("Updating AXGentic Runtime", 100);
 
             // 1. 다운로드
             monitor.subTask("Downloading Runtime " + updateInfo.version + "...");
