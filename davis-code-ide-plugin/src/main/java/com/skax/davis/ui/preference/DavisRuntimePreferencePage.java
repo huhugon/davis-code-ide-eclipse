@@ -133,23 +133,25 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 			addDescription(parent, "디버깅용으로 Runtime 콘솔 창을 표시합니다.");
 		}
 
-		addSpacing(parent);
-
-		// External Runtime 구분선
-		Label separator = new Label(parent, SWT.SEPARATOR | SWT.HORIZONTAL);
-		GridData sepGd = new GridData(GridData.FILL_HORIZONTAL);
-		sepGd.horizontalSpan = 2;
-		separator.setLayoutData(sepGd);
-
-		addSpacing(parent);
-
-		// External Runtime 설정
-		addField(new BooleanFieldEditor(
-				DavisPreferenceConstants.RUNTIME_EXTERNAL,
-				"외부 Runtime 사용",
-				parent));
-
-		addDescription(parent, "외부에서 실행 중인 Runtime에 직접 접속합니다. (위 포트 번호 사용)");
+		// DC-622: "외부 Runtime 사용" 환경설정 UI 임시 숨김. 기능 자체는 유지하므로 preference key
+		// (davis.runtime.external)와 isRuntimeExternal() 호출 경로는 그대로 둔다 (default false).
+		// 필요 시 별도 설정 경로로 enable. 부활하려면 아래 블록 주석 해제.
+		//
+		// addSpacing(parent);
+		//
+		// Label separator = new Label(parent, SWT.SEPARATOR | SWT.HORIZONTAL);
+		// GridData sepGd = new GridData(GridData.FILL_HORIZONTAL);
+		// sepGd.horizontalSpan = 2;
+		// separator.setLayoutData(sepGd);
+		//
+		// addSpacing(parent);
+		//
+		// addField(new BooleanFieldEditor(
+		//         DavisPreferenceConstants.RUNTIME_EXTERNAL,
+		//         "외부 Runtime 사용",
+		//         parent));
+		//
+		// addDescription(parent, "외부에서 실행 중인 Runtime에 직접 접속합니다. (위 포트 번호 사용)");
 	}
 
 	@Override
