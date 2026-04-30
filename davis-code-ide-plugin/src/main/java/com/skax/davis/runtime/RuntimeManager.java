@@ -20,6 +20,7 @@ import java.util.zip.ZipInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 
@@ -310,7 +311,6 @@ public class RuntimeManager {
             if (reusablePort > 0) {
                 this.runtimePort = reusablePort;
                 this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(reusablePort));
-                DavisPreferenceUtil.setRuntimePort(reusablePort);
                 if (isHealthy()) {
                     logger.info("Reusing existing eclipse runtime on port " + reusablePort);
                     this.isRunning = true;
@@ -1098,6 +1098,12 @@ public class RuntimeManager {
      * Runtime 시작 (Thread-safe with synchronized)
      */
     public synchronized void start() throws Exception {
+        // External Runtime 모드: IDE가 프로세스를 시작하지 않음
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            logger.info("External Runtime mode — skipping start");
+            return;
+        }
+
         String startContext = buildContextId("START", startSequence.incrementAndGet());
         logLifecycle(startContext, "Start requested (installed=" + isInstalled() + ", runtimeHome=" + runtimeHome + ", port=" + runtimePort + ")");
         logLifecycle(startContext, "State before start: " + buildStateSnapshot());
@@ -1146,16 +1152,17 @@ public class RuntimeManager {
                 logger.info("Automatic port allocation: {} -> {}", runtimePort, freePort);
                 this.runtimePort = freePort;
                 this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(freePort));
-                DavisPreferenceUtil.setRuntimePort(freePort);
                 logLifecycle(startContext, "Switched to free port " + freePort);
             }
 
             logLifecycle(startContext, "Starting DAVIS Runtime executable " + executable + " on port " + runtimePort + "…");
 
             // CLI 인자로 포트, 인스턴스 디렉토리 전달
+            // --workspace 인자는 Runtime DC-305 머지 후 활성화 예정
             // macOS: /bin/sh를 통해 간접 실행 (Gatekeeper 우회)
             // Windows: 콘솔 표시 옵션에 따라 cmd.exe 사용 여부 결정
             String platform = Platform.getOS();
+            // String workspacePath = getWorkspacePath(); // DC-305 머지 후 활성화
             ProcessBuilder pb;
             if (Platform.OS_MACOSX.equals(platform)) {
                 String command = String.format("'%s' --port %d --instance-dir '%s'",
@@ -1170,7 +1177,7 @@ public class RuntimeManager {
                 logLifecycle(startContext, "Note: Process tracking limited in console mode, using port-based management");
                 // cmd.exe /c "전체 명령어"  형식으로 실행
                 String command = String.format(
-                    "start \"DAVIS Runtime\" /wait \"%s\" --port %d --instance-dir \"%s\"",
+                    "start \"AXGentic Runtime\" /wait \"%s\" --port %d --instance-dir \"%s\"",
                     executable.toString(), runtimePort, instanceDir.toString()
                 );
                 pb = new ProcessBuilder("cmd.exe", "/c", command);
@@ -1191,6 +1198,9 @@ public class RuntimeManager {
             // Multi-instance 지원을 위한 환경 변수
             pb.environment().put("DAVIS_CONTROLLER", "eclipse");
             pb.environment().put("DAVIS_INSTANCE_DIR", instanceDir.toString());
+
+            // DC-436: Runtime의 ParentWatchdog가 Eclipse 생존을 감시할 수 있도록 IDE PID 전달
+            pb.environment().put("DAVIS_PARENT_PID", String.valueOf(ProcessHandle.current().pid()));
 
             // Runtime 설정을 환경 변수로 전달 (Eclipse Preferences가 단일 소스)
             pb.environment().put("PORT", String.valueOf(runtimePort));
@@ -1377,6 +1387,12 @@ public class RuntimeManager {
      * @param force true이면 외부 Runtime도 강제 종료
      */
     public synchronized void stop(boolean force) {
+        // External Runtime 모드: IDE가 프로세스를 종료하지 않음
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            logger.info("External Runtime mode — skipping stop");
+            return;
+        }
+
         String stopContext = buildContextId("STOP", stopSequence.incrementAndGet());
         logLifecycle(stopContext, "Stop requested (force=" + force + "). Current state: " + buildStateSnapshot());
 
@@ -1595,6 +1611,19 @@ public class RuntimeManager {
     }
 
     /**
+     * Eclipse 워크스페이스 경로를 가져온다.
+     * @return 워크스페이스 절대 경로, 실패 시 빈 문자열
+     */
+    private String getWorkspacePath() {
+        try {
+            return ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString();
+        } catch (Exception e) {
+            logger.warn("Failed to get workspace path: " + e.getMessage());
+            return "";
+        }
+    }
+
+    /**
      * 포트가 사용 중인지 확인 (runtime.json과 무관하게 실제 포트 상태 확인)
      * @param port 확인할 포트 번호
      * @return 포트가 사용 중이면 true
@@ -1633,6 +1662,8 @@ public class RuntimeManager {
      * @return 재사용할 포트 번호, 없으면 -1
      */
     public int cleanupStaleRuntimes() {
+        // DC-436: Runtime DEFAULT_STALE_THRESHOLD_SECONDS와 일치 (120초)
+        final long STALE_THRESHOLD_MS = 120L * 1000L;
         Path instancesDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances");
         if (!Files.exists(instancesDir)) { return -1; }
         try {
@@ -1647,17 +1678,43 @@ public class RuntimeManager {
                     String controller = String.valueOf(json.getOrDefault("controller", ""));
                     if (!"eclipse".equals(controller)) { continue; }
                     int pid = json.containsKey("pid") ? ((Number) json.get("pid")).intValue() : -1;
-                    if (pid > 0 && isProcessRunning((long) pid)) {
-                        // Process alive — reuse
+                    boolean pidAlive = pid > 0 && isProcessRunning((long) pid);
+
+                    // DC-436: heartbeat_at 기반 stale 판정 (없으면 legacy config)
+                    // 파싱 로직은 TimestampUtil로 분리 — 단위 테스트 가능한 독립 유틸
+                    Long heartbeatAgeMs = null;
+                    Object heartbeatObj = json.get("heartbeat_at");
+                    if (heartbeatObj instanceof String) {
+                        Long heartbeatEpoch = com.skax.davis.runtime.protocol.TimestampUtil
+                                .parseIsoToEpochMillis((String) heartbeatObj);
+                        if (heartbeatEpoch != null) {
+                            heartbeatAgeMs = System.currentTimeMillis() - heartbeatEpoch;
+                        }
+                    }
+                    boolean heartbeatFresh = heartbeatAgeMs != null && heartbeatAgeMs <= STALE_THRESHOLD_MS;
+
+                    if (pidAlive && (heartbeatAgeMs == null || heartbeatFresh)) {
+                        // Process alive + heartbeat fresh (or legacy) — reuse
                         try {
                             int port = Integer.parseInt(dir.getFileName().toString());
-                            logger.info("Found alive eclipse runtime on port " + port + " (pid=" + pid + "), reusing.");
+                            String hbInfo = heartbeatAgeMs != null
+                                    ? "hb=" + (heartbeatAgeMs / 1000) + "s" : "legacy";
+                            logger.info("Found alive eclipse runtime on port " + port
+                                    + " (pid=" + pid + ", " + hbInfo + "), reusing.");
                             return port;
                         } catch (NumberFormatException ignored) {}
-                    } else {
+                    } else if (!pidAlive) {
                         // Process dead — cleanup
-                        logger.info("Cleaning up stale runtime.json for port " + dir.getFileName());
+                        String hbInfo = heartbeatAgeMs != null
+                                ? "hb age=" + (heartbeatAgeMs / 1000) + "s" : "no heartbeat";
+                        logger.info("Cleaning up stale runtime.json for port " + dir.getFileName()
+                                + " (pid dead, " + hbInfo + ")");
                         Files.deleteIfExists(rjPath);
+                    } else {
+                        // Process alive but heartbeat stale — skip reuse, leave for davis-cli cleanup
+                        logger.warn("Skipping port " + dir.getFileName() + ": pid " + pid
+                                + " alive but heartbeat stale (age="
+                                + (heartbeatAgeMs / 1000) + "s). Leaving config for davis-cli cleanup.");
                     }
                 } catch (Exception e) {
                     logger.debug("Failed to parse runtime.json in " + dir + ": " + e.getMessage());
@@ -2122,6 +2179,20 @@ public class RuntimeManager {
      * @return EnsureOwnResult with portChanged and newPort (preferences are updated by start() when port changes)
      */
     public synchronized EnsureOwnResult ensureOwnRuntimeBeforeConnect() throws Exception {
+        // External Runtime 모드: 포트 변경/프로세스 시작 없이 설정 포트를 그대로 사용
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            int configuredPort = DavisPreferenceUtil.getRuntimePort();
+            this.runtimePort = configuredPort;
+            logger.info("External Runtime mode — using configured port {} without ownership check", configuredPort);
+            return new EnsureOwnResult(false, configuredPort);
+        }
+
+        // 우리 Runtime이 살아 있으면 현재 포트 유지 (임시 포트 보호: 설정 8000인데 8001에서 돌고 있을 때 리셋 방지)
+        if (runtimeProcess != null && runtimeProcess.isAlive()) {
+            return new EnsureOwnResult(false, runtimePort);
+        }
+
+        // 우리 프로세스가 없을 때만 Preference에서 읽기
         int configuredPort = DavisPreferenceUtil.getRuntimePort();
         this.runtimePort = configuredPort;
         this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(configuredPort));
@@ -2129,11 +2200,11 @@ public class RuntimeManager {
         if (!isPortInUse(runtimePort)) {
             return new EnsureOwnResult(false, runtimePort);
         }
-        boolean weOwnIt = runtimeProcess != null && runtimeProcess.isAlive();
-        if (weOwnIt) {
-            return new EnsureOwnResult(false, runtimePort);
-        }
-        logger.info("Port {} in use by other process, starting own runtime on free port...", configuredPort);
+
+        // 포트가 사용 중이고 우리 프로세스가 없음 → 다른 IDE(VSCode 등)가 점유 중일 수 있음
+        // isHealthy()만으로 "우리 것"이라 판단하면 다른 IDE Runtime에 연결되는 버그 발생
+        // start()가 포트 충돌을 감지하고 free port를 할당함
+        logger.info("Port {} in use but no process handle, starting own runtime...", configuredPort);
         start();
         return new EnsureOwnResult(this.runtimePort != configuredPort, this.runtimePort);
     }
@@ -2174,8 +2245,8 @@ public class RuntimeManager {
     /**
      * Runtime 재시작 요청 (설정 변경 후 적용용)
      *
-     * IDE 주도 아키텍처: Runtime을 중지하고 다시 시작합니다.
-     * 외부 Runtime도 강제 종료합니다.
+     * IDE 주도 아키텍처: stop(true)로 종료 후 start()로 재시작합니다.
+     * start()가 Preference에서 포트를 읽고 충돌 시 free port를 할당합니다.
      *
      * @return 재시작 성공 여부
      */
@@ -2188,51 +2259,14 @@ public class RuntimeManager {
         }
 
         try {
-            logLifecycle(contextId, "Restarting Runtime (force stop + start)...");
-
-            // 상태 업데이트
+            logLifecycle(contextId, "Restarting Runtime (stop + start)...");
             status = RuntimeStatus.RESTARTING;
-            manuallyStopped = false;
 
-            // 1. Graceful shutdown 시도
-            boolean gracefulRequested = requestGracefulShutdown(contextId);
-            if (gracefulRequested) {
-                logLifecycle(contextId, "Graceful shutdown requested, waiting 3s...");
-                Thread.sleep(3000);
-            }
+            // 1. 강제 종료 (외부 Runtime 포함)
+            stop(true);
+            manuallyStopped = false;  // stop()이 true로 설정하므로 재시작 시 다시 해제
 
-            // 2. 포트가 아직 사용 중이면 강제 종료
-            if (isPortInUse(runtimePort)) {
-                logLifecycle(contextId, "Port " + runtimePort + " still in use, force killing process...");
-                killProcessUsingPort(runtimePort);
-                Thread.sleep(2000);
-            }
-
-            // 3. 프로세스 참조 초기화
-            runtimeProcess = null;
-            runtimePid = null;
-            isRunning = false;
-            status = RuntimeStatus.STOPPED;
-
-            // 4. 포트가 해제될 때까지 대기 (최대 5초)
-            int waitCount = 0;
-            while (isPortInUse(runtimePort) && waitCount < 10) {
-                logLifecycle(contextId, "Waiting for port " + runtimePort + " to be released...");
-                Thread.sleep(500);
-                waitCount++;
-            }
-
-            if (isPortInUse(runtimePort)) {
-                logLifecycle(contextId, "Port " + runtimePort + " still in use after force kill, restart may fail");
-            }
-
-            // 5. 재시작 전 포트/인스턴스 디렉토리를 preferences에서 갱신 (사용자가 포트 변경 후 Restart 시 새 포트로 기동)
-            int newPort = DavisPreferenceUtil.getRuntimePort();
-            this.runtimePort = newPort;
-            this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(newPort));
-            logLifecycle(contextId, "Refreshed port from preferences for restart: " + newPort);
-
-            // 6. 재시작
+            // 2. 재시작: start()가 Preference에서 포트를 읽고 충돌 처리까지 수행
             start();
 
             logLifecycle(contextId, "Runtime restart completed successfully");

@@ -48,7 +48,7 @@ public class ChatView extends ViewPart {
 	private int tabCounter = 1;
 
 	// Global message input history shared across all tabs
-	private static final int MAX_HISTORY_SIZE = 5;
+	private static final int MAX_HISTORY_SIZE = 10;
 	private List<String> recentRequestMessage = new ArrayList<>();
 
 	// Resources for tab styling
@@ -254,8 +254,14 @@ public class ChatView extends ViewPart {
 			}
 		});
 
-		// Set focus to the new tab
-		contentView.setFocus();
+		// Defer setFocus to next UI tick to avoid racing with the native
+		// Browser layout initialization above (see onTabSelected for details).
+		final ChatContentView viewToFocus = contentView;
+		Display.getDefault().asyncExec(() -> {
+			if (viewToFocus != null) {
+				viewToFocus.setFocus();
+			}
+		});
 
 		logger.debug("Tab created successfully: {}", title);
 		return contentView;
@@ -271,6 +277,150 @@ public class ChatView extends ViewPart {
 			return contentViews.get(index);
 		}
 		return null;
+	}
+
+	/**
+	 * 모든 탭의 WebSocket 재연결 트리거 (Runtime 재시작 후 호출)
+	 */
+	public void retryConnectionAllTabs() {
+		for (ChatContentView view : contentViews) {
+			try {
+				if (view.getChatViewFacade() != null) {
+					view.getChatViewFacade().retryConnection();
+				}
+			} catch (Exception e) {
+				logger.warn("retryConnection failed for tab: {}", e.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * 모든 탭의 WebSocket을 강제 재연결한다.
+	 *
+	 * <p>외부 Runtime 모드에서 포트 등 엔드포인트가 바뀐 경우 사용한다.
+	 * {@link #retryConnectionAllTabs()}는 기존 소켓이 살아있으면 새 엔드포인트로
+	 * 다시 연결하지 않으므로(connectManually가 isConnected에서 조기 종료),
+	 * 이 메서드는 기존 소켓을 닫고 새로 연결한다.</p>
+	 */
+	public void reconnectAllTabsForced() {
+		for (ChatContentView view : contentViews) {
+			try {
+				if (view.getChatViewFacade() != null) {
+					view.getChatViewFacade().forceReconnect();
+				}
+			} catch (Exception e) {
+				logger.warn("forceReconnect failed for tab: {}", e.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * 모든 탭의 Runtime 상태 폴러를 즉시 갱신한다.
+	 *
+	 * <p>RuntimeStatusPoller는 STOPPED 상태에서 SLOW(10초) 주기로 폴링하므로,
+	 * Runtime이 외부 트리거(설치/재시작)로 RUNNING이 되어도 다음 폴까지 노란 상태가 유지된다.
+	 * 이 메서드는 즉시 한 번 폴링하여 상태 표시를 갱신한다.</p>
+	 */
+	public void forceRuntimeStatusUpdateAllTabs() {
+		for (ChatContentView view : contentViews) {
+			try {
+				view.forceRuntimeStatusUpdate();
+			} catch (Exception e) {
+				logger.warn("forceRuntimeStatusUpdate failed for tab: {}", e.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * Runtime 재설치/재기동 직후 ChatView를 새 Runtime 프로세스에 리바인딩한다.
+	 *
+	 * <p>WebSocket을 강제 재연결하고 상태 폴러를 즉시 깨운다.
+	 * 챗뷰를 닫았다가 다시 여는 워크어라운드 없이 노란불→연두불 전이와
+	 * 첫 메시지 전송이 정상화된다.</p>
+	 *
+	 * <p>호출자: {@code InstallFromFileHandler}.</p>
+	 */
+	public static void reconnectAfterRuntimeRefresh() {
+		Display.getDefault().asyncExec(() -> {
+			try {
+				org.eclipse.ui.IWorkbench workbench = org.eclipse.ui.PlatformUI.getWorkbench();
+				if (workbench == null) {
+					return;
+				}
+				org.eclipse.ui.IWorkbenchWindow window = workbench.getActiveWorkbenchWindow();
+				if (window == null) {
+					return;
+				}
+				org.eclipse.ui.IWorkbenchPage page = window.getActivePage();
+				if (page == null) {
+					return;
+				}
+				ChatView chatView = (ChatView) page.findView(ID);
+				if (chatView == null) {
+					return;
+				}
+				chatView.reconnectAllTabsForced();
+				chatView.forceRuntimeStatusUpdateAllTabs();
+			} catch (Exception e) {
+				logger.warn("Reconnect after runtime refresh failed: {}", e.getMessage());
+			}
+		});
+	}
+
+	/**
+	 * Runtime 설정 변경을 반영해 WebSocket을 다시 연결한다.
+	 *
+	 * <ul>
+	 *   <li>내부 Runtime 모드: Runtime 프로세스를 재시작한 뒤 모든 탭을 재연결한다.</li>
+	 *   <li>외부 Runtime 모드: IDE는 외부 Runtime 프로세스를 소유하지 않으므로
+	 *       재시작 없이 새 엔드포인트로 강제 재연결만 수행한다.</li>
+	 * </ul>
+	 *
+	 * 호출자: {@code ReloadRuntimeHandler}, {@code DavisRuntimePreferencePage}.
+	 */
+	public static void restartRuntimeAndReconnect() {
+		final boolean external = DavisPreferenceUtil.isRuntimeExternal();
+		String jobName = external ? "Runtime 재연결" : "Runtime 재시작";
+		new org.eclipse.core.runtime.jobs.Job(jobName) {
+			@Override
+			protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
+				try {
+					if (external) {
+						// 외부 Runtime: 프로세스 관리 없이 새 엔드포인트로 즉시 재연결
+						Display.getDefault().asyncExec(() -> {
+							try {
+								ChatView chatView = (ChatView) org.eclipse.ui.PlatformUI.getWorkbench()
+									.getActiveWorkbenchWindow().getActivePage()
+									.findView(ID);
+								if (chatView != null) {
+									chatView.reconnectAllTabsForced();
+								}
+							} catch (Exception e) {
+								logger.warn("External runtime reconnect failed: {}", e.getMessage());
+							}
+						});
+					} else {
+						com.skax.davis.runtime.RuntimeManager.getInstance().requestRestart();
+						Thread.sleep(3000);
+						Display.getDefault().asyncExec(() -> {
+							try {
+								ChatView chatView = (ChatView) org.eclipse.ui.PlatformUI.getWorkbench()
+									.getActiveWorkbenchWindow().getActivePage()
+									.findView(ID);
+								if (chatView != null) {
+									chatView.retryConnectionAllTabs();
+								}
+							} catch (Exception e) {
+								logger.warn("Auto-reconnect after restart failed: {}", e.getMessage());
+							}
+						});
+					}
+				} catch (Exception e) {
+					logger.error("Runtime restart/reconnect failed: {}", e.getMessage());
+				}
+				return org.eclipse.core.runtime.Status.OK_STATUS;
+			}
+		}.schedule();
 	}
 
 	/**
@@ -312,8 +462,18 @@ public class ChatView extends ViewPart {
 			ChatContentView activeView = getActiveContentView();
 			if (activeView != null) {
 				activeView.refreshLayout();
-				activeView.setFocus();
 				activeView.onTabActivated(); // Update active editor display
+				// Defer setFocus to next UI tick. Running setFocus in the same
+				// dispatch as refreshLayout (which calls browser.setBounds →
+				// Cocoa layout) can trigger a Shell.becomeKeyWindow →
+				// WebKit focus handler → NSWindow.makeFirstResponder busy
+				// loop on macOS. Split the two ops across ticks.
+				final ChatContentView viewToFocus = activeView;
+				Display.getDefault().asyncExec(() -> {
+					if (viewToFocus != null) {
+						viewToFocus.setFocus();
+					}
+				});
 				logger.debug("Tab selected, index: {}", index);
 			}
 		}

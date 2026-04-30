@@ -62,7 +62,11 @@ public class ChatResponse {
     // workspace state / history state
     @JsonProperty("state")
     private String state;
-    
+
+    // auth error code (A-4: Backend 에러 코드 분리)
+    @JsonProperty("authErrorCode")
+    private String authErrorCode;
+
 	// chat history
     @JsonProperty("chat_id")
     private String chat_id;
@@ -300,7 +304,15 @@ public class ChatResponse {
 	public void setState(String state) {
 		this.state = state;
 	}
-	
+
+	public String getAuthErrorCode() {
+		return authErrorCode;
+	}
+
+	public void setAuthErrorCode(String authErrorCode) {
+		this.authErrorCode = authErrorCode;
+	}
+
 	public Map<String, Object> getData() {
 		return data;
 	}
@@ -323,6 +335,7 @@ public class ChatResponse {
 
         // Think 상태 표시용
         public static final String THINKING_START = "thinking_start";
+        public static final String THINKING_CHUNK = "thinking_chunk";
         public static final String THINKING_END = "thinking_end";
         
         // workspace state
@@ -333,6 +346,8 @@ public class ChatResponse {
         public static final String CHAT_HISTORY_LIST = "chat_history_list";
         public static final String CHAT_HISTORY_ADD = "chat_history_add";
         public static final String CHAT_HISTORY_REMOVE = "chat_history_remove";
+        /** Runtime → client: 대화 제목 갱신 (replyTo 없음) */
+        public static final String CHAT_HISTORY_TITLE = "chat_history_title";
 
         // authentication
         public static final String AUTH_STATE = "auth_state";
@@ -347,5 +362,14 @@ public class ChatResponse {
         /** JWT token expiration; resend AUTH_REQUEST to reauthenticate */
         public static final String EXPIRED = "expired";
     }
-    
+
+    /** Auth error codes from Runtime (A-4: Backend 에러 코드 분리) */
+    public static final class AuthErrorCode {
+        public static final String AUTH_REQUIRED = "AUTH_REQUIRED";
+        public static final String AUTH_SERVER_UNAVAILABLE = "AUTH_SERVER_UNAVAILABLE";
+        public static final String AUTH_INVALID_KEY = "AUTH_INVALID_KEY";
+        public static final String AUTH_KEY_EXPIRED = "AUTH_KEY_EXPIRED";
+        public static final String AUTH_DEVICE_LIMIT = "AUTH_DEVICE_LIMIT";
+    }
+
 }

@@ -13,7 +13,10 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
+import org.eclipse.jface.dialogs.MessageDialog;
+
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.view.ChatView;
 
 /**
  * Runtime 관련 설정 페이지
@@ -24,6 +27,9 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 	private StringFieldEditor portEditor;
 	private IPropertyChangeListener portChangeListener;
+
+	private String originalAdminUrl;
+	private String originalPort;
 
 	public DavisRuntimePreferencePage() {
 		super(GRID);
@@ -87,6 +93,16 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 		addSpacing(parent);
 
+		// Diff Engine 설정
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.DIFF_AUTO_APPLY,
+				"코드 변경 자동 적용 (Ctrl+Z로 되돌리기 가능)",
+				parent));
+
+		addDescription(parent, "체크하면 AI 코드 변경이 파일에 즉시 반영됩니다. 해제하면 비교 화면에서 Hunk별로 결정합니다.");
+
+		addSpacing(parent);
+
 		// Stable 버전만 체크박스
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.RUNTIME_STABLE_ONLY,
@@ -116,10 +132,86 @@ public class DavisRuntimePreferencePage extends FieldEditorPreferencePage implem
 
 			addDescription(parent, "디버깅용으로 Runtime 콘솔 창을 표시합니다.");
 		}
+
+		// DC-622: "외부 Runtime 사용" 환경설정 UI 임시 숨김. 기능 자체는 유지하므로 preference key
+		// (davis.runtime.external)와 isRuntimeExternal() 호출 경로는 그대로 둔다 (default false).
+		// 필요 시 별도 설정 경로로 enable. 부활하려면 아래 블록 주석 해제.
+		//
+		// addSpacing(parent);
+		//
+		// Label separator = new Label(parent, SWT.SEPARATOR | SWT.HORIZONTAL);
+		// GridData sepGd = new GridData(GridData.FILL_HORIZONTAL);
+		// sepGd.horizontalSpan = 2;
+		// separator.setLayoutData(sepGd);
+		//
+		// addSpacing(parent);
+		//
+		// addField(new BooleanFieldEditor(
+		//         DavisPreferenceConstants.RUNTIME_EXTERNAL,
+		//         "외부 Runtime 사용",
+		//         parent));
+		//
+		// addDescription(parent, "외부에서 실행 중인 Runtime에 직접 접속합니다. (위 포트 번호 사용)");
 	}
 
 	@Override
 	public void init(IWorkbench workbench) {
+		if (getPreferenceStore() != null) {
+			originalAdminUrl = getPreferenceStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+			originalPort = getPreferenceStore().getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
+		}
+	}
+
+	@Override
+	public boolean performOk() {
+		// 포트 유효성 검증 (8000~8099)
+		if (portEditor != null) {
+			String portStr = portEditor.getStringValue().trim();
+			try {
+				int port = Integer.parseInt(portStr);
+				if (port < 8000 || port > 8099) {
+					MessageDialog.openError(getShell(), "포트 오류",
+						"포트는 8000~8099 범위로 입력해주세요.");
+					return false;
+				}
+			} catch (NumberFormatException e) {
+				MessageDialog.openError(getShell(), "포트 오류",
+					"포트는 숫자만 입력 가능합니다.");
+				return false;
+			}
+		}
+
+		boolean result = super.performOk();
+		if (result && getPreferenceStore() != null) {
+			String newAdminUrl = getPreferenceStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
+			String newPort = getPreferenceStore().getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
+
+			boolean adminUrlChanged = originalAdminUrl != null && !originalAdminUrl.equals(newAdminUrl);
+			boolean portChanged = originalPort != null && !originalPort.equals(newPort);
+
+			if (adminUrlChanged || portChanged) {
+				// 원래 값 갱신 (Apply 후 OK 시 중복 질문 방지)
+				originalAdminUrl = newAdminUrl;
+				originalPort = newPort;
+
+				final boolean external = DavisPreferenceUtil.isRuntimeExternal();
+				final String dialogTitle = external ? "Runtime 재연결" : "Runtime 재시작";
+				final String dialogMessage = external
+					? "설정이 변경되었습니다. 외부 Runtime에 새 설정으로 다시 연결하시겠습니까?"
+					: "설정이 변경되었습니다. Runtime을 재시작하시겠습니까?";
+
+				Display.getDefault().asyncExec(() -> {
+					boolean confirmed = MessageDialog.openQuestion(
+						Display.getDefault().getActiveShell(),
+						dialogTitle,
+						dialogMessage);
+					if (confirmed) {
+						ChatView.restartRuntimeAndReconnect();
+					}
+				});
+			}
+		}
+		return result;
 	}
 
 	@Override

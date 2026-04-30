@@ -31,8 +31,9 @@ public class ChatAction {
 
     public static final String CHAT_HISTORY_LIST = "chat_history_list";
 	public static final String CHAT_HISTORY_ADD = "chat_history_add";
-	public static final String CHAT_HISTORY_REMOVE = "chat_history_remove";
+    public static final String CHAT_HISTORY_REMOVE = "chat_history_remove";
 	public static final String CHAT_HISTORY_LOAD = "chat_history_load";
+	public static final String CHAT_HISTORY_TITLE = "chat_history_title";
 
 	public static final String AUTH_STATE = "auth_state";
 	public static final String AUTH_REQUEST = "auth_request";

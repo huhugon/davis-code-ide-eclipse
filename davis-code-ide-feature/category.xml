@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <site>
    <feature id="com.skax.davis.feature" version="0.0.0">
-      <category name="davis.code"/>
+      <category name="axgentic-wire"/>
    </feature>
-   <category-def name="davis.code" label="DAVIS Code">
+   <category-def name="axgentic-wire" label="AXGentic Wire">
       <description>
          AI-powered coding assistant tools for Eclipse IDE
       </description>

@@ -34,7 +34,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		// Dark Theme 체크박스
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.DAVIS_DARK_THEME,
-				"Dark Theme (DAVIS Code 뷰 재실행 필요)",
+				"Dark Theme (AXGentic Code 뷰 재실행 필요)",
 				getFieldEditorParent()));
 
 		// Debug 로그 활성화 체크박스
@@ -47,6 +47,14 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED,
 				"Runtime-I/F로그 기록 (Debug로그 기록이 활성화된 경우만 해당)",
+				getFieldEditorParent()));
+
+		addSpacing(getFieldEditorParent());
+
+		// 자동 컨텍스트 수집 활성화 체크박스
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.AUTO_CONTEXT_ENABLED,
+				"자동 컨텍스트 수집 (최근 수정 파일을 채팅 컨텍스트에 자동 포함)",
 				getFieldEditorParent()));
 
 		addSpacing(getFieldEditorParent());

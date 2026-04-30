@@ -182,6 +182,31 @@ public class ChatViewFacade {
 	}
 
 	/**
+	 * WebSocket 취소 메시지만 즉시 전송 (별도 스레드에서 호출용, Display 스레드 큐 우회)
+	 */
+	public void sendStreamCancelImmediate() {
+		String currentStreamId = stateManager.getCurrentStreamId();
+		if (currentStreamId == null) {
+			logger.warn("Cannot cancel stream: no active stream");
+			return;
+		}
+		logger.debug("Sending stream cancel immediately: {}", currentStreamId);
+		webSocketFacade.sendStreamCancel(currentStreamId);
+	}
+
+	/**
+	 * 취소 후 UI 처리만 수행 (Display 스레드에서 호출용)
+	 */
+	public void cancelCurrentStreamUI() {
+		uiOperations.cancelButtonTimerCancel();
+		uiOperations.hideCancelButton();
+		stateManager.clearCurrentStreamId();
+		// 취소 후 새 채팅(+) 버튼 활성화
+		browserOperations.executeJavaScript("setNewChatEnabled(true);");
+		logger.debug("Stream cancel UI updated");
+	}
+
+	/**
 	 * Retries the WebSocket connection manually.
 	 *
 	 * <p>This operation:</p>
@@ -208,6 +233,23 @@ public class ChatViewFacade {
 			}
 		} else {
 			logger.debug("Already connected, retry not needed");
+		}
+	}
+
+	/**
+	 * Forces a fresh WebSocket reconnect — closes the current socket and reconnects.
+	 *
+	 * <p>Unlike {@link #retryConnection()}, this does <em>not</em> short-circuit when the
+	 * existing socket is still open. Required when the target endpoint has changed
+	 * (e.g. user updated the Runtime port in External Runtime mode), where the stale
+	 * socket must be torn down before connecting to the new port.</p>
+	 */
+	public void forceReconnect() {
+		logger.debug("Force WebSocket reconnect initiated");
+		webSocketFacade.resetReconnectAttempts();
+		boolean connectionAttempted = webSocketFacade.forceReconnect();
+		if (!connectionAttempted) {
+			logger.warn("Force reconnect was not initiated");
 		}
 	}
 

@@ -1,0 +1,47 @@
+package com.skax.davis.ui.chat.view.function;
+
+import org.eclipse.swt.browser.Browser;
+import org.eclipse.swt.browser.BrowserFunction;
+import org.eclipse.swt.widgets.Display;
+
+import com.skax.davis.ui.chat.view.ChatContentView;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
+
+/**
+ * BrowserFunction called from HTML textarea when user presses Enter to send.
+ * Accepts message text and optional mode (quick/edit/agent).
+ */
+public class HtmlSendMessageFunction extends BrowserFunction {
+
+	private static final Logger logger = LoggerFactory.getLogger(HtmlSendMessageFunction.class);
+	private final ChatContentView view;
+
+	public HtmlSendMessageFunction(Browser browser, String name, ChatContentView view) {
+		super(browser, name);
+		this.view = view;
+	}
+
+	@Override
+	public Object function(Object[] arguments) {
+		if (arguments.length > 0 && arguments[0] instanceof String) {
+			String message = ((String) arguments[0]).trim();
+			String mode = (arguments.length > 1 && arguments[1] instanceof String)
+				? (String) arguments[1] : "quick";
+
+			if (!message.isEmpty()) {
+				logger.debug("HTML send [{}]: {}", mode, message.substring(0, Math.min(50, message.length())));
+				Display.getDefault().asyncExec(() -> {
+					try {
+						// Store mode for WebSocket message construction
+						view.setCurrentMode(mode);
+						view.handleSendMessage(message);
+					} catch (Exception e) {
+						logger.error("Error sending message from HTML input", e);
+					}
+				});
+			}
+		}
+		return null;
+	}
+}

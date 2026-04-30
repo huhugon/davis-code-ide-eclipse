@@ -14,6 +14,7 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.ProjectChangeMonitor;
@@ -23,8 +24,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	public static final String PLUGIN_ID = "com.skax.davis.ui";
 
 	private static DavisCodeUI DAVISCODE_UI_PLUGIN;
-
-	//private ChatServiceManager chatServiceManager;
 
 	// New registry for managing multiple WebSocket managers (one per tab)
 	private ChatWebSocketManagerRegistry websocketManagerRegistry;
@@ -64,6 +63,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		// ChatView HTML 템플릿 캐시 초기화 (운영 모드에서만 실행됨)
 		ChatViewHtmlLoader.initializeCache();
 
+		// 최근 수정 파일 트래커 시작
+		com.skax.davis.util.RecentFileTracker.getInstance().start();
+
 		// Runtime 자동 시작 (백그라운드)
 		startRuntimeInBackground();
 	}
@@ -71,6 +73,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	@Override
 	public void stop(BundleContext context) throws Exception {
 		logger.debug("Shutting down DavisCode UI plugin...");
+
+		// 최근 수정 파일 트래커 중지
+		com.skax.davis.util.RecentFileTracker.getInstance().stop();
 
 		// Runtime 종료 (서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨)
 		try {
@@ -138,12 +143,18 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	 * 수동 실행과 자동 실행 모두 동일하게 Job으로 실행
 	 */
 	private void startRuntimeInBackground() {
-		Job job = new Job("DAVIS Runtime 시작") {
+		// External Runtime 모드: IDE가 프로세스를 시작하지 않음
+		if (DavisPreferenceUtil.isRuntimeExternal()) {
+			logger.debug("External Runtime mode — skipping auto-start. WebSocket will connect directly.");
+			return;
+		}
+
+		Job job = new Job("AXGentic Runtime 시작") {
 			@Override
 			protected IStatus run(IProgressMonitor monitor) {
 				try {
-					monitor.beginTask("DAVIS Runtime을 시작하는 중...", IProgressMonitor.UNKNOWN);
-					logger.debug("Starting DAVIS Runtime in background (via Job)...");
+					monitor.beginTask("AXGentic Runtime을 시작하는 중...", IProgressMonitor.UNKNOWN);
+					logger.debug("Starting AXGentic Runtime in background (via Job)...");
 
 					RuntimeManager runtimeManager = RuntimeManager.getInstance();
 
@@ -158,7 +169,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 					if (runtimeManager.isInstalled()) {
 						logger.debug("Runtime already installed, starting...");
 						runtimeManager.start();
-						logger.debug("✅ DAVIS Runtime is ready at: " + runtimeManager.getRuntimeUrl());
+						logger.debug("✅ AXGentic Runtime is ready at: " + runtimeManager.getRuntimeUrl());
 					} else {
 						// 설치되지 않은 경우: 로그만 남김
 						// ChatWebSocketManager에서 채팅 연결 시 다이얼로그를 표시하므로 여기서는 중복 표시하지 않음
@@ -169,7 +180,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 					return Status.OK_STATUS;
 
 				} catch (Exception e) {
-					logger.error("❌ Failed to start DAVIS Runtime", e);
+					logger.error("❌ Failed to start AXGentic Runtime", e);
 
 					// UI 스레드에서 다이얼로그 표시
 					Display.getDefault().asyncExec(() -> {
@@ -200,14 +211,14 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			message = e.getMessage();
 		} else {
 			title = "Runtime 시작 실패";
-			message = "DAVIS Runtime을 시작할 수 없습니다.\n\n" +
+			message = "AXGentic Runtime을 시작할 수 없습니다.\n\n" +
 							"오류: " + e.getMessage() + "\n\n" +
 							"가능한 원인:\n" +
 							"- Runtime 파일 손상\n" +
 							"- 포트 충돌 (8000번 포트 사용 중)\n" +
 							"- 권한 문제\n\n" +
 							"해결 방법:\n" +
-							"1. 하단 Status Line의 'DAVIS: Stopped' 클릭\n" +
+							"1. 하단 Status Line의 'AXGentic: Stopped' 클릭\n" +
 							"2. 메뉴에서 'Install Runtime' 또는 'Restart' 선택\n" +
 							"3. IT 지원팀에 문의";
 		}
@@ -220,14 +231,20 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	 * Eclipse 종료 시에는 graceful shutdown만 요청하고 바로 리턴 (Shutdown Hook이 실제 종료 처리)
 	 */
 	private void stopRuntime() {
+		// External Runtime 모드: IDE가 프로세스를 종료하지 않음
+		if (DavisPreferenceUtil.isRuntimeExternal()) {
+			logger.debug("External Runtime mode — skipping shutdown");
+			return;
+		}
+
 		try {
 			RuntimeManager manager = RuntimeManager.getInstance();
 			// Eclipse 종료 시에는 빠른 종료를 위해 graceful shutdown만 요청
 			// 실제 프로세스 종료는 JVM Shutdown Hook이 처리
 			manager.requestShutdown();
-			logger.debug("✅ DAVIS Runtime shutdown requested (actual termination will be handled by shutdown hook)");
+			logger.debug("✅ AXGentic Runtime shutdown requested (actual termination will be handled by shutdown hook)");
 		} catch (Exception e) {
-			logger.error("Failed to request DAVIS Runtime shutdown", e);
+			logger.error("Failed to request AXGentic Runtime shutdown", e);
 		}
 	}
 }

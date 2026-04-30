@@ -33,11 +33,24 @@ public class CancelStreamFunction extends BrowserFunction {
 
 	@Override
 	public Object function(Object[] arguments) {
+		// 즉시 취소 플래그 설정 (Display 큐에 쌓인 CHUNK 렌더링 스킵)
+		chatView.setStreamCancelled(true);
+
+		// WebSocket 취소 메시지를 별도 스레드에서 즉시 전송 (Display 스레드 큐에 밀리지 않도록)
+		new Thread(() -> {
+			try {
+				chatView.getChatViewFacade().sendStreamCancelImmediate();
+			} catch (Exception e) {
+				logger.error("Error sending stream cancel", e);
+			}
+		}, "StreamCancel").start();
+
+		// UI 처리(버튼 숨기기 등)는 Display 스레드에서
 		Display.getDefault().asyncExec(() -> {
 			try {
-				chatView.getChatViewFacade().cancelCurrentStream();
+				chatView.getChatViewFacade().cancelCurrentStreamUI();
 			} catch (Exception e) {
-				logger.error("Error cancelling stream", e);
+				logger.error("Error updating cancel UI", e);
 			}
 		});
 		return null;

@@ -1,10 +1,5 @@
 package com.skax.davis.ui.handler;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,7 +26,11 @@ import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
+import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
+import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.DevelopmentMode;
 
 /**
@@ -103,37 +102,20 @@ public class AboutDialogHandler extends AbstractHandler {
     private RuntimeInfo collectRuntimeInfo(RuntimeManager manager) {
         RuntimeInfo info = new RuntimeInfo();
 
-        info.status = manager.getStatus();
+        RuntimeHealthSnapshot snapshot = new RuntimeStatusEvaluator().determineStatus(manager);
+        info.status = snapshot.getStatus();
         info.port = manager.getRuntimePort();
 
-        if (info.status == RuntimeManager.RuntimeStatus.RUNNING) {
-            try {
-                URL url = new URL(manager.getRuntimeUrl() + "/health");
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(2000);
-                conn.setReadTimeout(2000);
-                conn.setRequestMethod("GET");
-
-                if (conn.getResponseCode() == 200) {
-                    String response = readResponse(conn);
-                    info.healthCheckOk = true;
-                    info.provider = extractJsonValue(response, "provider");
-                    info.model = extractJsonValue(response, "model");
-                    info.llmStatus = extractJsonValue(response, "status");
-                    info.error = extractJsonValue(response, "error");
-                    String healthVersion = extractJsonValue(response, "version");
-                    if (healthVersion != null) {
-                        info.version = healthVersion;
-                    }
-                } else {
-                    info.healthCheckOk = false;
-                }
-                conn.disconnect();
-            } catch (Exception e) {
-                info.healthCheckOk = false;
-            }
-        } else {
-            info.healthCheckOk = false;
+        RuntimeStatus healthStatus = snapshot.getStatus();
+        info.healthCheckOk = healthStatus == RuntimeStatus.RUNNING
+            || healthStatus == RuntimeStatus.DEGRADED
+            || healthStatus == RuntimeStatus.INCOMPATIBLE;
+        info.provider = snapshot.getLlmProvider();
+        info.model = snapshot.getLlmModel();
+        info.error = snapshot.getLlmError();
+        info.version = snapshot.getRuntimeVersion();
+        if (info.version == null || info.version.isEmpty()) {
+            info.version = manager.getInstalledVersion();
         }
 
         if (info.version != null) {
@@ -141,34 +123,6 @@ public class AboutDialogHandler extends AbstractHandler {
         }
 
         return info;
-    }
-
-    private String readResponse(HttpURLConnection conn) {
-        try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-            StringBuilder response = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                response.append(line);
-            }
-            return response.toString();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private String extractJsonValue(String json, String key) {
-        try {
-            String pattern = "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"";
-            Pattern p = Pattern.compile(pattern);
-            Matcher m = p.matcher(json);
-            if (m.find()) {
-                return m.group(1);
-            }
-        } catch (Exception e) {
-            // 무시
-        }
-        return null;
     }
 
     private String parseBuildDate(String version) {
@@ -195,7 +149,7 @@ public class AboutDialogHandler extends AbstractHandler {
      * Runtime 정보 DTO
      */
     private static class RuntimeInfo {
-        RuntimeManager.RuntimeStatus status;
+        RuntimeStatus status;
         /** true only when RUNNING and /health returned 200 (show version/date/Connection/LLM). */
         boolean healthCheckOk;
         String version;
@@ -203,7 +157,6 @@ public class AboutDialogHandler extends AbstractHandler {
         int port;
         String provider;
         String model;
-        String llmStatus;
         String error;
     }
 
@@ -220,7 +173,7 @@ public class AboutDialogHandler extends AbstractHandler {
 
         public AboutDialog(Shell parentShell, String version, String bundleName, String bundleDisplayName,
                 String vendor, RuntimeInfo runtimeInfo, Image dialogIcon) {
-            super(parentShell, "DAVIS-C 정보", dialogIcon, "", MessageDialog.NONE,
+            super(parentShell, "AXGentic Code 정보", dialogIcon, "", MessageDialog.NONE,
                   new String[] { "확인" }, 0);
             this.pluginVersion = version;
             this.bundleName = bundleName;
@@ -245,7 +198,7 @@ public class AboutDialogHandler extends AbstractHandler {
             // 플러그인 정보 섹션
             createSectionHeader(composite, "플러그인 정보");
             Composite pluginSection = createSection(composite);
-            createInfoRow(pluginSection, "이름", bundleDisplayName != null ? bundleDisplayName : "DAVIS-C Eclipse Plugin");
+            createInfoRow(pluginSection, "이름", bundleDisplayName != null ? bundleDisplayName : "AXGentic Code Eclipse Plugin");
             createInfoRow(pluginSection, "버전", pluginVersion != null ? pluginVersion : "알 수 없음");
             if (DevelopmentMode.getInstance().isInDevelopmentMode()) {
                 createInfoRow(pluginSection, "동작 환경", "Development Mode");
@@ -257,11 +210,12 @@ public class AboutDialogHandler extends AbstractHandler {
             // Runtime 정보 섹션 — Matrix: version/date/Connection/LLM only when RUNNING and health OK (optionally DEGRADED)
             createSectionHeader(composite, "Runtime 정보");
             Composite runtimeSection = createSection(composite);
-            boolean showFullInfo = runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && runtimeInfo.healthCheckOk;
-            String statusText = (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && !runtimeInfo.healthCheckOk)
-                ? "오류" : getStatusDisplayText(runtimeInfo.status);
-            Color statusColor = (runtimeInfo.status == RuntimeManager.RuntimeStatus.RUNNING && !runtimeInfo.healthCheckOk)
-                ? Display.getDefault().getSystemColor(SWT.COLOR_RED) : getStatusColor(runtimeInfo.status);
+            boolean showFullInfo = runtimeInfo.healthCheckOk;
+            String statusText = runtimeInfo.status != null ? runtimeInfo.status.getDisplayText() : "알 수 없음";
+            if (DavisPreferenceUtil.isRuntimeExternal()) {
+                statusText = statusText + "(외부)";
+            }
+            Color statusColor = getStatusColor(runtimeInfo.status);
             createStatusRow(runtimeSection, "상태", statusText, statusColor);
             if (showFullInfo && runtimeInfo.version != null) {
                 createInfoRow(runtimeSection, "버전", runtimeInfo.version);
@@ -351,27 +305,19 @@ public class AboutDialogHandler extends AbstractHandler {
             valueWidget.setLayoutData(gd);
         }
 
-        private String getStatusDisplayText(RuntimeManager.RuntimeStatus status) {
-            if (status == null) return "알 수 없음";
-            switch (status) {
-                case RUNNING: return "실행 중";
-                case STOPPED: return "중지됨";
-                case STARTING: return "시작 중...";
-                case STOPPING: return "종료 중...";
-                case RESTARTING: return "재시작 중...";
-                default: return status.name();
-            }
-        }
-
-        private Color getStatusColor(RuntimeManager.RuntimeStatus status) {
+        private Color getStatusColor(RuntimeStatus status) {
             if (status == null) return null;
             Display display = Display.getDefault();
             switch (status) {
                 case RUNNING: return display.getSystemColor(SWT.COLOR_DARK_GREEN);
+                case DEGRADED: return display.getSystemColor(SWT.COLOR_DARK_YELLOW);
+                case INCOMPATIBLE: return display.getSystemColor(SWT.COLOR_DARK_MAGENTA);
                 case STOPPED: return display.getSystemColor(SWT.COLOR_GRAY);
                 case STARTING:
                 case STOPPING:
                 case RESTARTING: return display.getSystemColor(SWT.COLOR_DARK_CYAN);
+                case ERROR:
+                case AUTH_FAILED: return display.getSystemColor(SWT.COLOR_DARK_RED);
                 default: return null;
             }
         }

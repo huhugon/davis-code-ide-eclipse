@@ -1,12 +1,16 @@
 package com.skax.davis.ui.chat.protocol;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.ui.chat.protocol.DiffAction;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
+import com.skax.davis.ui.chat.protocol.DiffAction;
 
 /**
  * Factory for WebSocket message serialization/deserialization
@@ -14,6 +18,14 @@ import com.skax.davis.util.PluginUniqueId;
 public class MessageFactory {
 
     private static final ObjectMapper objectMapper = new ObjectMapper();
+
+    /**
+     * 빠른 경로(예: ADR-007 ping/pong) 처리용 공유 ObjectMapper getter.
+     * 별도 인스턴스 생성을 피해 메모리/초기화 비용을 절감한다.
+     */
+    public static ObjectMapper getObjectMapper() {
+        return objectMapper;
+    }
 
     /**
      * Thread-safe thinking 상태 관리
@@ -51,6 +63,11 @@ public class MessageFactory {
      * @return ChatResponse or null if message should be filtered (e.g., thinking mode chunks)
      */
     public static ChatResponse toLegacyChatResponse(ChatWebSocketManager websocketManager, WebSocketMessage message) {
+        // Diff Engine messages are handled directly by DiffController
+        if (MessageKind.DIFF.equals(message.getKind())) {
+            return null;
+        }
+
         String messageType = message.getMessageType();
         ChatResponse response = null;
 
@@ -65,6 +82,7 @@ public class MessageFactory {
                 break;
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
+                response.setData(message.getData());
                 break;
             case "chat/stream_chunk":
                 response = convertStreamChunk(message);
@@ -91,6 +109,7 @@ public class MessageFactory {
             case "chat_history/chat_history_list":
             case "chat_history/chat_history_add":
             case "chat_history/chat_history_remove":
+            case "chat_history/chat_history_title":
            		response = convertHistoryData(message);
             	break;
             case "auth/ack":
@@ -98,6 +117,7 @@ public class MessageFactory {
             case "chat/ack":
             case "chat_history/ack":
             case "system/update_available":
+            case "system/ping":
             	// do-nothing - these are handled elsewhere or not displayed in chat
             	break;
             default:
@@ -154,6 +174,11 @@ public class MessageFactory {
         	response.setChatId(message.getDataString("chat_id"));
         	response.setState(message.getDataString("state"));
             return response;
+        } else if (ChatResponse.Type.CHAT_HISTORY_TITLE.equals(message.getAction())) {
+            ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("title"));
+            response.setChatId(message.getDataString("chat_id"));
+            response.setData(message.getData());
+            return response;
         } else {
             return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of history data");
         }
@@ -167,6 +192,7 @@ public class MessageFactory {
            ChatResponse.Type.AUTH_REQUEST.equals(message.getAction())) {
             ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
             response.setState(message.getDataString("state"));
+            response.setAuthErrorCode(message.getDataString("authErrorCode"));
             response.setData(message.getData());
             return response;
         } else {
@@ -192,9 +218,9 @@ public class MessageFactory {
                 }
             }
 
-            // Thinking 모드 중이면 null 반환 (중간 chunk 필터링)
+            // Thinking 모드 중이면 THINKING_CHUNK로 반환 (UI에서 thinking 블록에 표시)
             if (isThinkingMode.get()) {
-                return null;
+                return new ChatResponse(ChatResponse.Type.THINKING_CHUNK, textMessage);
             }
 
             // 구문 내에 <think>...</think>, <thinking>...</thinking>이 포함되어 있으면 제거 처리
@@ -313,6 +339,13 @@ public class MessageFactory {
     }
 
     /**
+     * Create chat request message with editor info and images
+     */
+    public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo, List<ImageAttachmentItem> images) {
+        return WebSocketMessage.createChatRequestWithEditorInfo(query, chatId, editorInfo, images);
+    }
+
+    /**
      * Create workspace sync message
      */
     public static WebSocketMessage createWorkspaceSync(Map<String, Object> workspaceData) {
@@ -428,6 +461,46 @@ public class MessageFactory {
                 .build();
     }
 
+
+    /**
+     * Create diff parse request message
+     */
+    public static WebSocketMessage createDiffParse(String rawResponse, String workspacePath) {
+        return WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.DIFF_PARSE)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("rawResponse", rawResponse)
+            .addData("workspacePath", workspacePath)
+            .build();
+    }
+
+    /**
+     * Create hunk decide request message
+     */
+    public static WebSocketMessage createHunkDecide(String fileId, String hunkId, String action) {
+        return WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.HUNK_DECIDE)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("fileId", fileId)
+            .addData("hunkId", hunkId)
+            .addData("action", action)
+            .build();
+    }
+
+    /**
+     * Create changeset apply request message
+     */
+    public static WebSocketMessage createChangesetApply(String changeSetId, String workspacePath) {
+        return WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.CHANGESET_APPLY)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("changeSetId", changeSetId)
+            .addData("workspacePath", workspacePath)
+            .build();
+    }
 
     // Exception classes
     public static class MessageParseException extends RuntimeException {

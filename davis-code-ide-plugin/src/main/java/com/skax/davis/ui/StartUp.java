@@ -4,6 +4,8 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.IStartup;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
@@ -11,7 +13,9 @@ import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.update.UpdateManager;
 import com.skax.davis.runtime.update.UpdateScheduler;
+import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
@@ -68,14 +72,55 @@ public class StartUp implements IStartup {
 		// preference store가 초기화된 후에 시작하도록 지연 실행
 		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
 			try {
-				UpdateScheduler.getInstance().start();
-				logger.debug("✅ UpdateScheduler started successfully");
+				UpdateScheduler scheduler = UpdateScheduler.getInstance();
+				scheduler.setUpdateListener(new UpdateScheduler.UpdateListener() {
+					@Override
+					public void onUpdateAvailable(VersionInfo currentVersion, VersionInfo latestVersion) {
+						logger.info("Auto update check: update available (current={}, latest={}), opening dialog",
+							currentVersion != null ? currentVersion.version : "unknown",
+							latestVersion != null ? latestVersion.version : "unknown");
+						Shell shell = resolveActiveShell();
+						UpdateManager.getInstance().checkAndPerformUpdate(shell);
+					}
+
+					@Override
+					public void onNoUpdateAvailable(VersionInfo currentVersion) {
+						logger.info("Auto update check: up to date (current={})",
+							currentVersion != null ? currentVersion.version : "unknown");
+					}
+
+					@Override
+					public void onUpdateCheckFailed(String error) {
+						logger.warn("Auto update check failed: {}", error);
+					}
+				});
+				logger.info("Registering UpdateScheduler listener and starting scheduler");
+				scheduler.start();
 			} catch (Exception e) {
 				logger.error("❌ Failed to start UpdateScheduler: {}", e.getMessage(), e);
 			}
 		});
 
 		logger.debug("✅ DAVIS Code plugin startup completed (Runtime will start on-demand)");
+	}
+
+	/**
+	 * 자동 업데이트 다이얼로그용 Shell 획득. 활성 workbench window가 일시적으로 null일 때를
+	 * 대비해 active shell, 등록된 shell 순으로 fallback.
+	 */
+	private static Shell resolveActiveShell() {
+		IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
+		if (window != null) {
+			Shell s = window.getShell();
+			if (s != null && !s.isDisposed()) return s;
+		}
+		Shell active = Display.getDefault().getActiveShell();
+		if (active != null && !active.isDisposed()) return active;
+		Shell[] shells = Display.getDefault().getShells();
+		for (Shell s : shells) {
+			if (s != null && !s.isDisposed()) return s;
+		}
+		return null;
 	}
 
 	/**

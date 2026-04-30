@@ -1,8 +1,7 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html>
 <head>
 	<meta charset="UTF-8">
-	<meta http-equiv="X-UA-Compatible" content="IE=edge">
 	<style>
 		${css}
 	</style>
@@ -10,47 +9,54 @@
 <body>
 	<div id="header">
 		<div id="header-left">
-			<div id="title">Chat</div>
+			<div id="title" role="heading" aria-level="1"><span class="brand-icon" aria-hidden="true"></span>AXGentic Code</div>
 			<div id="subtitle">새 채팅</div>
 		</div>
 		<div id="header-actions">
-			<button id="new-chat-btn" title="새 채팅">+</button>
-			<button id="history-btn" title="채팅 히스토리" style="display:none;">🕐</button>
-			<button id="settings-btn" title="설정">⚙</button>
+			<button id="new-chat-btn" title="새 채팅"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2z"/></svg></button>
+			<button id="history-btn" title="채팅 히스토리" style="display:none;"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3.5a.5.5 0 0 0-1 0V8a.5.5 0 0 0 .252.434l3.5 2a.5.5 0 0 0 .496-.868L8 7.71V3.5z"/><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16zm7-8A7 7 0 1 1 1 8a7 7 0 0 1 14 0z"/></svg></button>
+			<button id="bug-report-btn" title="버그/제안 전송" onclick="openBugReport()" style="display:none;"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="9" r="5"/><path d="M5 4V2M11 4V2M1 7h3M12 7h3M2 12l2-1M12 12l2-1M8 9v3"/></svg></button>
+			<button id="settings-btn" title="설정"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492zM5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0z"/><path d="M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.901 3.434 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52l-.094-.319zm-2.633.283c.246-.835 1.428-.835 1.674 0l.094.319a1.873 1.873 0 0 0 2.693 1.115l.291-.16c.764-.415 1.6.42 1.184 1.185l-.159.292a1.873 1.873 0 0 0 1.116 2.692l.318.094c.835.246.835 1.428 0 1.674l-.319.094a1.873 1.873 0 0 0-1.115 2.693l.16.291c.415.764-.42 1.6-1.185 1.184l-.291-.159a1.873 1.873 0 0 0-2.693 1.116l-.094.318c-.246.835-1.428.835-1.674 0l-.094-.319a1.873 1.873 0 0 0-2.692-1.115l-.292.16c-.764.415-1.6-.42-1.184-1.185l.159-.291A1.873 1.873 0 0 0 1.945 8.93l-.319-.094c-.835-.246-.835-1.428 0-1.674l.319-.094A1.873 1.873 0 0 0 3.06 4.377l-.16-.292c-.415-.764.42-1.6 1.185-1.184l.292.159a1.873 1.873 0 0 0 2.692-1.115l.094-.319z"/></svg></button>
 		</div>
 	</div>
 
-	<div id="content">
+	<!-- 공지사항 배너 영역 -->
+	<div id="announcement-area" class="announcement-area"></div>
+
+	<div id="content" role="log" aria-live="polite" aria-label="채팅 메시지">
 		<div id="welcome" class="status-message">
-			<h2>안녕하세요!</h2>
-			<p>코딩 작업을 도와드릴 준비가 되었습니다. 어떤 작업을 도와드릴까요?</p>
-			<ul>
-				<li>🆕 새로운 프로젝트 시작</li>
-				<li>🔧 기존 코드 수정이나 개선</li>
-				<li>🐛 버그 수정</li>
-				<li>🧑‍💻 특정 기능 구현</li>
-				<li>💡 코드 리뷰나 최적화</li>
-			</ul>
-			<p>무엇을 도와드릴지 말씀해 주세요!</p>
-			<div style="margin-top: 20px; padding: 10px; background: rgba(251, 191, 36, 0.1); border-left: 3px solid #fbbf24; border-radius: 4px;">
-				<p style="margin: 0; color: #fbbf24; font-weight: bold;">💡 Tip</p>
-				<p style="margin: 5px 0 0 0;">파일이나 폴더를 입력창에 <strong>드래그 앤 드롭</strong>하여 리소스를 추가할 수 있습니다.</p>
+			<div class="welcome-hero">
+				<img class="welcome-mascot" src="data:image/png;base64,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" alt="AXGentic Code" width="96" height="96" />
 			</div>
+			<p class="welcome-subtitle">What can I help you with?</p>
 		</div>
 	</div>
 
-	<div id="status-area">
-		<div id="runtime-status-container">
-			<span id="runtime-status" class="unknown">● 확인 중...</span>
-			<span id="thinking-status-indicator" class="thinking-status-indicator" style="display: none;"><span class="thinking-spinner-small"></span><span class="thinking-status-text"></span></span>
-			<span id="runtime-status-info"></span>
-			<button id="runtime-action-btn" style="display: none;"></button>
+	<!-- 통합 입력 컨테이너 (Claude Code 스타일) -->
+	<div id="input-container">
+		<!-- 자동완성 팝업 (@ 파일검색, / 커맨드) — input-container 기준 배치 -->
+		<div id="autocomplete-popup" class="autocomplete-popup" style="display: none;">
+			<div class="autocomplete-header" id="autocomplete-header"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg> 파일 검색</div>
+			<div class="autocomplete-list" id="autocomplete-list"></div>
 		</div>
-		<div id="button-group">
-			<span id="selected-resource" class="selected-resource"></span>
-			<button id="file-btn" title="컨텍스트 리소스">📁</button>
-			<button id="cancel-btn" title="스트림 취소" style="display: none;">취소</button>
-			<button id="send-btn" title="메시지 전송" disabled>전송</button>
+		<textarea id="chat-input" placeholder="메시지를 입력하세요..." rows="1" aria-label="채팅 입력"></textarea>
+		<!-- 이미지 미리보기 영역 -->
+		<div id="image-preview-area" style="display: none;"></div>
+		<div id="resource-chips" class="resource-chips"></div>
+		<div id="input-toolbar">
+			<div id="input-toolbar-left">
+				<span class="status-and-runtime-action"><span id="runtime-status" class="status-yellow" title="확인 중..."><span class="status-dot status-connecting-blink"></span></span><button id="runtime-action-btn" style="display: none;"></button></span>
+				<span id="thinking-status-indicator" class="thinking-status-indicator" style="display: none;"><span class="thinking-spinner-small"></span><span class="thinking-status-text"></span></span>
+				<span id="runtime-status-info"></span>
+			</div>
+			<div id="input-toolbar-right">
+				<span id="selected-resource" class="selected-resource"></span>
+				<button id="image-btn" title="이미지 첨부"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M6.002 5.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"/><path d="M2.002 1a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2h-12zm12 1a1 1 0 0 1 1 1v6.5l-3.777-1.947a.5.5 0 0 0-.577.093l-3.71 3.71-2.66-1.772a.5.5 0 0 0-.63.062L1.002 12V3a1 1 0 0 1 1-1h12z"/></svg></button>
+				<button id="file-btn" title="컨텍스트 리소스 (+)"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2z"/></svg></button>
+				<button id="cancel-btn" title="스트림 취소 (Esc)" aria-label="스트림 취소" style="display: none;"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/></svg> 취소</button>
+				<button id="edit-mode-btn" class="edit-mode-btn" onclick="toggleModesPopup()" title="모드 전환 (↑+Tab)" aria-label="모드 전환" style="display:none;"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M12.854 1.146a.5.5 0 0 0-.707 0L4.5 8.793l-.354.354-.5 2.5a.5.5 0 0 0 .598.598l2.5-.5.354-.354 7.647-7.647a.5.5 0 0 0 0-.707l-1.891-1.891zM5.1 10.9l-.4 2 2-.4 7.247-7.247-1.6-1.6L5.1 10.9z"/></svg> <span id="edit-mode-label">Edit</span></button>
+				<button id="send-btn" title="메시지 전송 (Enter)" aria-label="메시지 전송" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a.5.5 0 0 0 .5-.5V5.707l2.146 2.147a.5.5 0 0 0 .708-.708l-3-3a.5.5 0 0 0-.708 0l-3 3a.5.5 0 1 0 .708.708L7.5 5.707V11.5a.5.5 0 0 0 .5.5z"/></svg></button>
+			</div>
 		</div>
 	</div>
 
@@ -60,7 +66,7 @@
 			<div class="popup-header">
 				<h3 class="popup-title">컨텍스트 리소스</h3>
 				<div class="header-actions">
-					<button class="clear-all-btn" id="clearAllBtn" onclick="clearAllResources()" title="전체 삭제">🗑️</button>
+					<button class="clear-all-btn" id="clearAllBtn" onclick="clearAllResources()" title="전체 삭제"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5"/><path d="M3 4l1 10h8l1-10"/></svg></button>
 					<button class="close-btn" onclick="closeResourcePopup()" title="닫기">&times;</button>
 				</div>
 			</div>
@@ -100,14 +106,14 @@
 		</div>
 	</div>
 
-	<!-- 정보 팝업 (IE11 호환: 인라인 스타일) -->
-	<div id="versionOverlay" class="version-overlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1000;">
-		<div class="version-popup" style="position: absolute; top: 50px; right: 10px; background: #2d3748; border: 1px solid #4a5568; border-radius: 8px; width: 340px; max-height: 500px; overflow: hidden;">
+	<!-- 정보 팝업 -->
+	<div id="versionOverlay" class="version-overlay">
+		<div class="version-popup">
 			<div class="popup-header">
 				<h3 class="popup-title">정보</h3>
 				<button class="close-btn" onclick="closeVersionPopup()">&times;</button>
 			</div>
-			<div class="version-content" id="versionContent" style="padding: 12px; overflow-y: auto; max-height: 440px;">
+			<div class="version-content" id="versionContent">
 				<div class="version-loading">
 					<span class="loading-spinner"></span>
 					<span>정보 로딩 중...</span>
@@ -116,15 +122,134 @@
 		</div>
 	</div>
 
-	<!-- 업데이트 알림 배너 -->
-	<!-- 업데이트 알림 배너 (IE11 호환: 인라인 스타일) -->
-	<div id="updateBanner" class="update-banner" style="display: none; position: fixed; top: 44px; left: 0; right: 0; background: rgba(251, 191, 36, 0.15); border-bottom: 1px solid rgba(251, 191, 36, 0.3); z-index: 999;">
-		<div class="update-banner-content" style="display: block; padding: 8px 16px;">
-			<span class="update-icon" style="margin-right: 8px;">🆕</span>
-			<span class="update-text" style="color: #fbbf24; font-size: 12px;">새 버전이 있습니다!</span>
-			<button class="update-dismiss-btn" onclick="dismissUpdateBanner()" style="margin-left: 10px; background: transparent; border: none; color: #fbbf24; cursor: pointer; font-size: 16px;">&times;</button>
+	<!-- Unified Modes Popup (Claude Code style) -->
+	<div id="modesPopup" class="edit-mode-popup" style="display:none;">
+		<div class="edit-mode-popup-header">
+			<span>Modes</span>
+			<span class="edit-mode-hint">↑ + tab to switch</span>
+		</div>
+		<div class="edit-mode-option edit-mode-selected" data-mode="edit" onclick="selectUnifiedMode('edit')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M12.854 1.146a.5.5 0 0 0-.707 0L4.5 8.793l-.354.354-.5 2.5a.5.5 0 0 0 .598.598l2.5-.5.354-.354 7.647-7.647a.5.5 0 0 0 0-.707l-1.891-1.891z"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Edit</div>
+				<div class="edit-mode-option-desc">코드 변경 계획 설명, 승인 후 Auto로 실행</div>
+			</div>
+			<div class="edit-mode-check">✓</div>
+		</div>
+		<div class="edit-mode-option" data-mode="quick" onclick="selectUnifiedMode('quick')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h12v8H4l-2 2V3z"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Quick</div>
+				<div class="edit-mode-option-desc">간단한 질문, 개념 설명 (코드 수정 없음)</div>
+			</div>
+			<div class="edit-mode-check" style="visibility:hidden;">✓</div>
+		</div>
+		<div class="edit-mode-option" data-mode="auto" onclick="selectUnifiedMode('auto')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8.5 1L3 9h4.5L6.5 15 13 7H8.5L9.5 1z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Auto</div>
+				<div class="edit-mode-option-desc">코드 변경 Diff 리뷰 후 적용</div>
+			</div>
+			<div class="edit-mode-check" style="visibility:hidden;">✓</div>
+		</div>
+		<div class="edit-mode-option" data-mode="agent" onclick="selectUnifiedMode('agent')">
+			<div class="edit-mode-option-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="10" height="8" rx="1"/><path d="M6 4V2M10 4V2M6 9h.01M10 9h.01M5 12v2M11 12v2"/></svg></div>
+			<div class="edit-mode-option-content">
+				<div class="edit-mode-option-title">Agent</div>
+				<div class="edit-mode-option-desc">멀티스텝 자율 작업, 변경 자동 적용</div>
+			</div>
+			<div class="edit-mode-check" style="visibility:hidden;">✓</div>
 		</div>
 	</div>
+
+	<!-- 키보드 단축키 도움말 팝업 -->
+	<div id="shortcutOverlay" class="shortcut-overlay">
+		<div class="shortcut-popup">
+			<div class="popup-header">
+				<h3 class="popup-title">키보드 단축키</h3>
+				<button class="close-btn" onclick="closeShortcutPopup()">&times;</button>
+			</div>
+			<div class="shortcut-body">
+				<div class="shortcut-section">
+					<div class="shortcut-section-title">입력</div>
+					<div class="shortcut-row"><span class="shortcut-desc">메시지 전송</span><kbd>Enter</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">줄바꿈</span><kbd>Shift</kbd> + <kbd>Enter</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">모드 전환</span><kbd>Tab</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">파일 검색</span><kbd>@</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">명령어</span><kbd>/</kbd></div>
+				</div>
+				<div class="shortcut-section">
+					<div class="shortcut-section-title">제어</div>
+					<div class="shortcut-row"><span class="shortcut-desc">스트림 취소</span><kbd>Esc</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">채팅 클리어</span><kbd>Ctrl</kbd> + <kbd>L</kbd></div>
+					<div class="shortcut-row"><span class="shortcut-desc">단축키 도움말</span><kbd>Ctrl</kbd> + <kbd>/</kbd></div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- 토스트 알림 -->
+	<div id="toast" class="toast"></div>
+
+	<!-- 버그 리포트 팝업 -->
+	<div id="bugReportOverlay" class="bug-report-overlay" style="display:none;" onclick="closeBugReport(event)">
+		<div class="bug-report-popup" onclick="event.stopPropagation()">
+			<div class="popup-header">
+				<h3 class="popup-title">버그/제안 전송</h3>
+				<button class="close-btn" onclick="closeBugReport()">&times;</button>
+			</div>
+			<div class="bug-report-body">
+				<div class="bug-report-field">
+					<label>유형</label>
+					<select id="bugReportType">
+						<option value="bug">버그 리포트</option>
+						<option value="suggestion">기능 제안</option>
+					</select>
+				</div>
+				<div class="bug-report-field">
+					<label>제목</label>
+					<input type="text" id="bugReportTitle" placeholder="간단히 설명해주세요" />
+				</div>
+				<div class="bug-report-field">
+					<label>상세 설명</label>
+					<textarea id="bugReportDesc" rows="4" placeholder="어떤 상황에서 발생했는지 자세히 알려주세요"></textarea>
+				</div>
+				<div class="bug-report-field">
+					<label>우선순위</label>
+					<select id="bugReportPriority">
+						<option value="low">낮음</option>
+						<option value="medium" selected>보통</option>
+						<option value="high">높음</option>
+					</select>
+				</div>
+				<div class="bug-report-meta" id="bugReportMeta">
+					<label>자동 수집 정보</label>
+					<div class="bug-report-meta-list" id="bugReportMetaList"></div>
+				</div>
+				<div class="bug-report-actions">
+					<button class="bug-report-cancel" onclick="closeBugReport()">취소</button>
+					<button class="bug-report-submit" onclick="submitBugReport()">전송</button>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- 공지사항 모달 (urgent/critical) -->
+	<div id="announcementModal" class="ann-modal-overlay" style="display:none;" onclick="closeAnnouncementModal(event)">
+		<div class="ann-modal-card" onclick="event.stopPropagation()">
+			<div class="ann-modal-icon" id="annModalIcon"></div>
+			<div class="ann-modal-title" id="annModalTitle"></div>
+			<div class="ann-modal-message" id="annModalMessage"></div>
+			<div class="ann-modal-action" id="annModalAction" style="display:none;"></div>
+			<button class="ann-modal-btn" onclick="closeAnnouncementModal()">확인</button>
+		</div>
+	</div>
+
+	<!-- 공지사항 토스트 컨테이너 (normal/low) -->
+	<div id="announcementToasts" class="ann-toast-container"></div>
+
+	<!-- 업데이트 배너: 개발 중 비활성화 -->
+	<div id="updateBanner" class="update-banner" style="display:none;"></div>
 
 	<script>
 		${js}

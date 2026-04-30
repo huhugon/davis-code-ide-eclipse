@@ -9,6 +9,7 @@ import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.StringEscapeUtil;
 
 /**
@@ -31,6 +32,22 @@ public class StartRuntimeFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		Display.getDefault().asyncExec(() -> {
 			try {
+				// External Runtime 모드: 프로세스 시작 없이 연결만 시도
+				if (DavisPreferenceUtil.isRuntimeExternal()) {
+					logger.debug("External Runtime mode — attempting connection only (no process start)");
+					String connectingMsg = "외부 Runtime에 연결하는 중입니다...<br>잠시만 기다려주세요.";
+					this.getBrowser().execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(connectingMsg) + "');");
+					this.getBrowser().execute("hideConnectionFailedOverlay();");
+					Display.getDefault().timerExec(500, () -> {
+						try {
+							chatView.getChatViewFacade().retryConnection();
+						} catch (Exception e) {
+							logger.error("Failed to connect to external Runtime", e);
+						}
+					});
+					return;
+				}
+
 				RuntimeManager manager = RuntimeManager.getInstance();
 
 				// Check if already running
@@ -54,7 +71,7 @@ public class StartRuntimeFunction extends BrowserFunction {
 				this.getBrowser().execute("updateOverlayMessage('" + StringEscapeUtil.escapeJavaScript(startingMsg) + "');");
 
 				// Start Runtime in background job
-				Job.create("Starting DAVIS Runtime", monitor -> {
+				Job.create("Starting AXGentic Runtime", monitor -> {
 					try {
 						logger.debug("Starting Runtime from chat view overlay");
 						manager.start();
