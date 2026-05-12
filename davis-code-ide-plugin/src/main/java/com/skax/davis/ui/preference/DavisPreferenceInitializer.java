@@ -35,6 +35,6 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 
 		// Diff Engine & External Runtime
 		store.setDefault(DavisPreferenceConstants.DIFF_AUTO_APPLY, false);
-		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, false);
+		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, true);
 	}
 }

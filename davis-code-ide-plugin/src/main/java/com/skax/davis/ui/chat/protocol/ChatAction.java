@@ -37,7 +37,12 @@ public class ChatAction {
 
 	public static final String AUTH_STATE = "auth_state";
 	public static final String AUTH_REQUEST = "auth_request";
-	
+
+	/** Runtime → IDE HIL question */
+	public static final String USER_QUESTION = "user_question";
+
+	/** IDE → Runtime HIL answer */
+	public static final String USER_ANSWER = "user_answer";
 
     private ChatAction() {
         // Utility class - prevent instantiation

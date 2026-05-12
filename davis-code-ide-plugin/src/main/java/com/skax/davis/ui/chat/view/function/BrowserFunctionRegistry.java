@@ -89,5 +89,8 @@ public class BrowserFunctionRegistry {
 		new DiffApplyAllFunction(browser, "davisDiffApplyAll", view);
 		new DiffCancelFunction(browser, "davisDiffCancel", view);
 		new DiffOpenFileFunction(browser, "davisDiffOpenFile", view);
+
+		// HIL user_answer (ask_user interrupt response)
+		new UserAnswerFunction(browser, "davisUserAnswer", view);
 	}
 }

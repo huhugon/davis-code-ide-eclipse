@@ -3250,6 +3250,10 @@ public class ChatContentView implements
 				handleAuthRequest(chatResponse);
 				break;
 
+			case ChatResponse.Type.USER_QUESTION:
+				handleUserQuestion(chatResponse);
+				break;
+
 		}
 	}
 
@@ -4253,6 +4257,75 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * HIL user_question — injects showUserQuestion() into the browser.
+	 *
+	 * data map fields: questionId (String), question (String), options (List, nullable)
+	 * JS responds via davisUserAnswer(questionId, answer) → UserAnswerFunction.
+	 */
+	@SuppressWarnings("unchecked")
+	private void handleUserQuestion(ChatResponse response) {
+		// 히스토리 재생 중에는 이미 답변 완료된 위젯을 다시 표시하지 않음
+		if (isHistoryLoading) {
+			logger.debug("DC-631 user_question: skipped during history loading");
+			return;
+		}
+
+		java.util.Map<String, Object> data = response.getData();
+		logger.info("DC-631 user_question received — data={}", data);
+
+		if (data == null) {
+			logger.warn("DC-631 user_question: data is null, ignoring");
+			return;
+		}
+
+		// Runtime(Python)은 snake_case(question_id) 또는 camelCase(questionId)로 전송 가능
+		Object qIdObj = data.get("questionId");
+		if (qIdObj == null) qIdObj = data.get("question_id");
+		String questionId = qIdObj != null ? qIdObj.toString() : null;
+
+		// 질문 텍스트: ChatResponse.message 또는 data의 question/text 필드
+		String question = response.getMessage();
+		if (question == null || question.isEmpty()) {
+			Object qObj = data.get("question");
+			if (qObj == null) qObj = data.get("text");
+			if (qObj != null) question = qObj.toString();
+		}
+
+		if (questionId == null || questionId.isEmpty()) {
+			logger.warn("DC-631 user_question: questionId missing in data keys={}", data.keySet());
+			return;
+		}
+
+		// Build options JSON array (null → JS null)
+		String optionsJson = "null";
+		Object optObj = data.get("options");
+		if (optObj instanceof java.util.List) {
+			try {
+				optionsJson = new com.fasterxml.jackson.databind.ObjectMapper()
+						.writeValueAsString(optObj);
+			} catch (Exception e) {
+				logger.warn("DC-631 user_question: failed to serialize options", e);
+			}
+		}
+
+		logger.info("DC-631 user_question — id={} question={} options={}", questionId, question, optionsJson);
+
+		final String safeId      = StringEscapeUtil.escapeJavaScript(questionId);
+		final String safeQuestion = StringEscapeUtil.escapeJavaScript(question != null ? question : "");
+		final String safeOptions  = optionsJson;
+		final String safeChatId   = StringEscapeUtil.escapeJavaScript(
+				response.getChatId() != null ? response.getChatId() : "");
+
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "');";
+				logger.info("DC-631 executing JS: {}", js);
+				this.browser.execute(js);
+			}
+		}, this.browser);
+	}
+
+	/**
 	 * 인증 에러 코드별 분기 처리 (신기능 1번: Backend 에러 코드 분리)
 	 */
 	private void handleAuthFailureByErrorCode(String errorCode, String message) {
@@ -4462,6 +4535,14 @@ public class ChatContentView implements
 	@Override
 	public void setHistoryLoading(boolean flag) {
 		this.isHistoryLoading = flag;
+		// 히스토리 로딩 시작 시 잔여 HIL 위젯 제거
+		if (flag) {
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute("dismissUserQuestion();");
+				}
+			}, this.browser);
+		}
 	}
 
 	// ================================================================================

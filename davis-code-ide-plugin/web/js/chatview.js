@@ -7555,6 +7555,155 @@ function completeDiffPanel(mode) {
     }
 }
 
+// =============================================================================
+// DC-631: HIL (Human-In-the-Loop) user_question widget
+// =============================================================================
+
+var _hilCountdownTimer = null;
+
+/**
+ * Show a HIL question widget at the bottom of the chat area.
+ * Design: header(확인 필요 | countdown) + question + options or textarea + footer
+ */
+function showUserQuestion(questionId, question, options, chatId) {
+    dismissUserQuestion();
+
+    var content = document.getElementById('content');
+    if (!content) return;
+
+    var widget = document.createElement('div');
+    widget.id = 'hil-question-widget';
+    widget.className = 'hil-question-widget';
+    widget.setAttribute('data-question-id', questionId);
+    widget.setAttribute('data-chat-id', chatId || '');
+
+    // ── 헤더: 확인 필요 | 30s ────────────────────────────────
+    var header = document.createElement('div');
+    header.className = 'hil-header';
+
+    var headerTitle = document.createElement('span');
+    headerTitle.className = 'hil-header-title';
+    headerTitle.textContent = '확인 필요';
+
+    var countdownEl = document.createElement('span');
+    countdownEl.className = 'hil-countdown';
+    countdownEl.id = 'hil-countdown-label';
+    countdownEl.textContent = '30s';
+
+    header.appendChild(headerTitle);
+    header.appendChild(countdownEl);
+    widget.appendChild(header);
+
+    // ── 질문 텍스트 ──────────────────────────────────────────
+    var qText = document.createElement('div');
+    qText.className = 'hil-question-text';
+    qText.textContent = question;
+    widget.appendChild(qText);
+
+    // ── 응답 영역 ─────────────────────────────────────────────
+    if (options && options.length > 0) {
+        // 선택지: 풀 너비 세로 버튼
+        var optList = document.createElement('div');
+        optList.className = 'hil-option-list';
+        for (var i = 0; i < options.length; i++) {
+            (function(opt) {
+                var btn = document.createElement('button');
+                btn.className = 'hil-option-button';
+                btn.textContent = opt;
+                btn.onclick = function() { submitUserAnswer(questionId, opt); };
+                optList.appendChild(btn);
+            })(options[i]);
+        }
+        widget.appendChild(optList);
+
+        var footer = document.createElement('div');
+        footer.className = 'hil-footer';
+        footer.appendChild(_makeHilCancelButton(questionId));
+        widget.appendChild(footer);
+    } else {
+        // 자유 입력: textarea
+        var textarea = document.createElement('textarea');
+        textarea.className = 'hil-textarea';
+        textarea.id = 'hil-free-input';
+        textarea.placeholder = '답변을 입력하세요';
+        widget.appendChild(textarea);
+
+        var footer = document.createElement('div');
+        footer.className = 'hil-footer';
+        footer.appendChild(_makeHilCancelButton(questionId));
+
+        var submitBtn = document.createElement('button');
+        submitBtn.className = 'hil-submit-button';
+        submitBtn.textContent = '제출';
+        submitBtn.onclick = function() {
+            var el = document.getElementById('hil-free-input');
+            submitUserAnswer(questionId, el ? el.value : '');
+        };
+        footer.appendChild(submitBtn);
+        widget.appendChild(footer);
+    }
+
+    content.appendChild(widget);
+    content.scrollTop = content.scrollHeight;
+
+    _startHilCountdown(questionId, 30);
+
+    var fi = document.getElementById('hil-free-input');
+    if (fi) fi.focus();
+}
+
+function _makeHilCancelButton(questionId) {
+    var btn = document.createElement('button');
+    btn.className = 'hil-cancel-button';
+    btn.textContent = '취소';
+    btn.onclick = function() { submitUserAnswer(questionId, ''); };
+    return btn;
+}
+
+function _startHilCountdown(questionId, seconds) {
+    var remaining = seconds;
+    _hilCountdownTimer = setInterval(function() {
+        remaining--;
+        var el = document.getElementById('hil-countdown-label');
+        if (el) el.textContent = remaining + 's';
+        if (remaining <= 0) {
+            clearInterval(_hilCountdownTimer);
+            _hilCountdownTimer = null;
+            submitUserAnswer(questionId, '');
+        }
+    }, 1000);
+}
+
+function _stopHilCountdown() {
+    if (_hilCountdownTimer !== null) {
+        clearInterval(_hilCountdownTimer);
+        _hilCountdownTimer = null;
+    }
+}
+
+/**
+ * Remove the HIL widget and stop countdown.
+ */
+function dismissUserQuestion() {
+    _stopHilCountdown();
+    var existing = document.getElementById('hil-question-widget');
+    if (existing) existing.parentNode.removeChild(existing);
+}
+
+/**
+ * Send answer via davisUserAnswer BrowserFunction.
+ */
+function submitUserAnswer(questionId, answer) {
+    var widget = document.getElementById('hil-question-widget');
+    var chatId = widget ? widget.getAttribute('data-chat-id') : '';
+    dismissUserQuestion();
+    if (typeof davisUserAnswer === 'function') {
+        davisUserAnswer(questionId, answer || '', chatId || '');
+    }
+}
+
+// =============================================================================
+
 /**
  * Disable the diff panel footer only (without touching file status).
  */

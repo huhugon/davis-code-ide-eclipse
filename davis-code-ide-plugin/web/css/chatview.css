@@ -5919,3 +5919,189 @@ body.theme-light .message.assistant.message-codediff .message-content .expand-he
     background-color: rgba(207, 34, 46, 0.15);
     color: #cf222e;
 }
+
+/* ============================================================ */
+/* DC-631: HIL (Human-In-the-Loop) question widget              */
+/* ============================================================ */
+
+/* 위젯 컨테이너 — 채팅 하단 고정 카드 */
+.hil-question-widget {
+    margin: 8px 8px 4px;
+    border: 1px solid var(--border-default, #3d444d);
+    border-radius: 10px;
+    background: var(--surface-secondary, #161b22);
+    overflow: hidden;
+}
+
+/* 헤더: 확인 필요 | Xs */
+.hil-header {
+    display: -ms-flexbox;
+    display: flex;
+    -ms-flex-pack: justify;
+    justify-content: space-between;
+    -ms-flex-align: center;
+    align-items: center;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-default, #3d444d);
+    background: var(--surface-overlay, #1c2128);
+}
+
+.hil-header-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary, #8b949e);
+    letter-spacing: 0.3px;
+}
+
+.hil-countdown {
+    font-size: 12px;
+    color: var(--text-muted, #6e7681);
+}
+
+/* 질문 텍스트 */
+.hil-question-text {
+    padding: 12px 12px 8px;
+    font-size: 13px;
+    color: var(--text-primary, #e6edf3);
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.5;
+}
+
+/* 선택지 목록 — 풀 너비 세로 버튼 */
+.hil-option-list {
+    padding: 0 12px 8px;
+    display: -ms-flexbox;
+    display: flex;
+    -ms-flex-direction: column;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hil-option-button {
+    width: 100%;
+    padding: 9px 12px;
+    font-size: 13px;
+    text-align: left;
+    border: 1px solid var(--border-default, #3d444d);
+    border-radius: 6px;
+    background: var(--surface-primary, #21262d);
+    color: var(--text-primary, #e6edf3);
+    cursor: pointer;
+}
+
+.hil-option-button:hover {
+    background: var(--surface-hover, #30363d);
+    border-color: var(--accent-emphasis, #1f6feb);
+}
+
+/* 자유 입력 textarea */
+.hil-textarea {
+    display: block;
+    width: 100%;
+    -webkit-box-sizing: border-box;
+    box-sizing: border-box;
+    margin: 0 0 8px;
+    padding: 9px 12px;
+    min-height: 80px;
+    font-size: 13px;
+    border: none;
+    border-top: 1px solid var(--border-default, #3d444d);
+    border-radius: 0;
+    background: var(--surface-primary, #21262d);
+    color: var(--text-primary, #e6edf3);
+    resize: vertical;
+    outline: none;
+    font-family: inherit;
+    line-height: 1.5;
+}
+
+.hil-textarea:focus {
+    background: var(--surface-hover, #1e2430);
+}
+
+/* 푸터: 취소 / 제출 */
+.hil-footer {
+    display: -ms-flexbox;
+    display: flex;
+    -ms-flex-pack: end;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border-default, #3d444d);
+}
+
+.hil-cancel-button {
+    padding: 6px 14px;
+    font-size: 12px;
+    border: 1px solid var(--border-default, #3d444d);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary, #8b949e);
+    cursor: pointer;
+}
+
+.hil-cancel-button:hover {
+    background: var(--surface-hover, #30363d);
+    color: var(--text-primary, #e6edf3);
+}
+
+.hil-submit-button {
+    padding: 6px 14px;
+    font-size: 12px;
+    border: none;
+    border-radius: 6px;
+    background: var(--accent-emphasis, #1f6feb);
+    color: #fff;
+    cursor: pointer;
+}
+
+.hil-submit-button:hover {
+    opacity: 0.85;
+}
+
+/* 라이트 테마 */
+body.theme-light .hil-question-widget {
+    border-color: #d0d7de;
+    background: #ffffff;
+}
+
+body.theme-light .hil-header {
+    background: #f6f8fa;
+    border-bottom-color: #d0d7de;
+}
+
+body.theme-light .hil-header-title { color: #57606a; }
+body.theme-light .hil-countdown     { color: #6e7781; }
+body.theme-light .hil-question-text { color: #24292f; }
+
+body.theme-light .hil-option-button {
+    border-color: #d0d7de;
+    background: #ffffff;
+    color: #24292f;
+}
+
+body.theme-light .hil-option-button:hover {
+    background: #f3f4f6;
+    border-color: #0969da;
+}
+
+body.theme-light .hil-textarea {
+    border-top-color: #d0d7de;
+    background: #ffffff;
+    color: #24292f;
+}
+
+body.theme-light .hil-footer {
+    border-top-color: #d0d7de;
+}
+
+body.theme-light .hil-cancel-button {
+    border-color: #d0d7de;
+    color: #57606a;
+}
+
+body.theme-light .hil-cancel-button:hover {
+    background: #f3f4f6;
+    color: #24292f;
+}

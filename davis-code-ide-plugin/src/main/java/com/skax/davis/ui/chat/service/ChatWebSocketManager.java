@@ -114,6 +114,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // Diff Engine controller
     private DiffController diffController;
 
+    // interrupt handler for tool_approval_request
+    private com.skax.davis.ui.chat.interrupt.InterruptManager interruptManager;
+
 	private String chatSessionId = "";
 
     /**
@@ -129,6 +132,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         // Create project event listener (will be registered by Registry)
         this.projectEventListener = new ProjectEventListenerImpl();
+
+        // interrupt lifecycle manager
+        this.interruptManager = new com.skax.davis.ui.chat.interrupt.InterruptManager(this);
 
         logger.debug("ChatWebSocketManager initialized for session: {}", csid);
     }
@@ -475,6 +481,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     @Override
     public void close() {
         disconnect();
+        if (interruptManager != null) {
+            interruptManager.dispose();
+        }
         // Preference 리스너 해제는 close()에서만 수행 (disconnect 시에는 유지하여 라이선스 키 재변경 감지)
         if (listenerRegistered) {
             try {
@@ -682,6 +691,39 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         sendMessageDirect(rawMessage);
     }
 
+    /**
+     * Sends tool_approval_response to Runtime (graph resume).
+     */
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment) {
+        WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(com.skax.davis.ui.chat.protocol.MessageKind.TOOL_APPROVAL_RESPONSE)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("request_id", requestId)
+                .addData("approved", approved)
+                .addData("comment", comment != null ? comment : "")
+                .addData("follow_up", null)
+                .build();
+        sendMessageDirect(MessageFactory.serialize(msg));
+        logger.debug("DC-631 tool_approval_response sent — request_id={} approved={}", requestId, approved);
+    }
+
+    /**
+     * DC-631: Sends user_answer to Runtime for HIL (ask_user) resume.
+     */
+    public void sendUserAnswer(String questionId, String answer, String chatId) {
+        String resolvedChatId = (chatId != null && !chatId.isEmpty()) ? chatId : chatSessionId;
+        WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
+                .action(com.skax.davis.ui.chat.protocol.ChatAction.USER_ANSWER)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .chatId(resolvedChatId)
+                .addData("questionId", questionId)
+                .addData("answer", answer != null ? answer : "")
+                .build();
+        sendMessageDirect(MessageFactory.serialize(msg));
+        logger.debug("DC-631 user_answer sent — questionId={} chatId={}", questionId, resolvedChatId);
+    }
+
     private void sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
             if(isRuntimeIfLogEnabled) logger.debug("[rawSendMessage >>>] {}", rawMessage);
@@ -839,6 +881,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     diffController.handleMessage(wsMessage);
                 }
                 return;
+            }
+
+            // tool_approval_request → InterruptManager (listener 파이프라인 우회)
+            if (com.skax.davis.ui.chat.protocol.MessageKind.TOOL_APPROVAL_REQUEST.equals(wsMessage.getKind())) {
+                interruptManager.handleToolApproval(wsMessage);
+                return;
+            }
+
+            // user_question 수신 로그 (라우팅 확인용)
+            if ("chat".equals(wsMessage.getKind()) && "user_question".equals(wsMessage.getAction())) {
+                logger.info("DC-631 user_question received — data={}", wsMessage.getData());
             }
 
             response = MessageFactory.toLegacyChatResponse(this, wsMessage);
