@@ -149,6 +149,31 @@ var __davisProgress = null;
         setTimeout(initDavisProgress, 0);
     }
 
+    function isValidVerbsData(data) {
+        // Validate verbs data structure
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            return false;
+        }
+
+        // Check for required suffix field
+        if (!('suffix' in data) || typeof data.suffix !== 'string') {
+            return false;
+        }
+
+        // Check for at least one verb category with non-empty array
+        var hasValidCategory = false;
+        var requiredCategories = ['thinking', 'crafting', 'searching', 'cooking', 'nature', 'playful'];
+        for (var i = 0; i < requiredCategories.length; i++) {
+            var key = requiredCategories[i];
+            if (key in data && Array.isArray(data[key]) && data[key].length > 0) {
+                hasValidCategory = true;
+                break;
+            }
+        }
+
+        return hasValidCategory;
+    }
+
     function initDavisProgress() {
         try {
             if (typeof window.DavisProgress !== 'object' || typeof window.DavisProgress.createDavisProgress !== 'function') {
@@ -164,8 +189,8 @@ var __davisProgress = null;
 
             // Load verbs JSON (embed inline or fetch)
             var davisVerbs = getDavisVerbs();
-            if (!davisVerbs) {
-                console.warn('[DavisProgress] Failed to load verbs');
+            if (!isValidVerbsData(davisVerbs)) {
+                console.error('[DavisProgress] Invalid verbs data structure - aborting initialization');
                 return;
             }
 
@@ -185,7 +210,13 @@ var __davisProgress = null;
         try {
             // For now, return a minimal structure — DC-712 will provide full verbs
             return {
-                categories: {}
+                suffix: ' 중…',
+                thinking: ['고민하는'],
+                crafting: ['다듬는'],
+                searching: ['뒤지는'],
+                cooking: ['버무리는'],
+                nature: ['자아내는'],
+                playful: ['기지개 켜는']
             };
         } catch (e) {
             console.error('[DavisProgress] Failed to get verbs:', e);
