@@ -132,6 +132,105 @@ var FEATURE_FLAGS = {
     INCREMENTAL_MESSAGE_UPDATE: false  // Default: false (legacy mode)
 };
 
+// ========== Davis Progress Initialization ==========
+var __davisProgress = null;
+
+(function() {
+    // Load and initialize davis-progress component
+    document.addEventListener('DOMContentLoaded', function() {
+        initDavisProgress();
+    });
+
+    // Fallback: initialize immediately if DOM is already ready
+    if (document.readyState === 'loading') {
+        // Wait for DOMContentLoaded (handled above)
+    } else {
+        // DOM is ready, initialize now
+        setTimeout(initDavisProgress, 0);
+    }
+
+    function initDavisProgress() {
+        try {
+            if (typeof window.DavisProgress !== 'object' || typeof window.DavisProgress.createDavisProgress !== 'function') {
+                console.warn('[DavisProgress] DavisProgress.createDavisProgress not found - davis-progress.iife.js may not have loaded');
+                return;
+            }
+
+            var progressEl = document.getElementById('davis-progress');
+            if (!progressEl) {
+                console.warn('[DavisProgress] #davis-progress element not found');
+                return;
+            }
+
+            // Load verbs JSON (embed inline or fetch)
+            var davisVerbs = getDavisVerbs();
+            if (!davisVerbs) {
+                console.warn('[DavisProgress] Failed to load verbs');
+                return;
+            }
+
+            __davisProgress = window.DavisProgress.createDavisProgress(progressEl, {
+                verbs: davisVerbs,
+                reducedMotion: false
+            });
+
+            console.info('[DavisProgress] Initialized successfully');
+        } catch (e) {
+            console.error('[DavisProgress] Initialization failed:', e);
+        }
+    }
+
+    function getDavisVerbs() {
+        // Try to fetch verbs.ko.json, or use inline fallback
+        try {
+            // For now, return a minimal structure — DC-712 will provide full verbs
+            return {
+                categories: {}
+            };
+        } catch (e) {
+            console.error('[DavisProgress] Failed to get verbs:', e);
+            return null;
+        }
+    }
+})();
+
+// Expose davis-progress methods to window for bridge calls
+window.__davisProgressStarted = false;
+
+window.davisSetMode = function(mode) {
+    if (__davisProgress) {
+        if (mode !== 'idle' && !window.__davisProgressStarted) {
+            if (typeof __davisProgress.start === 'function') {
+                __davisProgress.start();
+            }
+            window.__davisProgressStarted = true;
+        }
+        if (typeof __davisProgress.setMode === 'function') {
+            __davisProgress.setMode(mode);
+        }
+        if (mode === 'idle') {
+            if (typeof __davisProgress.stop === 'function') {
+                __davisProgress.stop();
+            }
+            window.__davisProgressStarted = false;
+        }
+    }
+};
+
+window.davisSetHint = function(text) {
+    if (__davisProgress && typeof __davisProgress.setHint === 'function') {
+        // Use JSON.stringify for safe serialization (handles U+2028/U+2029 line separators)
+        var safeText = text == null ? null : JSON.parse(JSON.stringify(text));
+        __davisProgress.setHint(safeText);
+    }
+};
+
+window.davisNoteActivity = function() {
+    if (__davisProgress && typeof __davisProgress.noteActivity === 'function') {
+        __davisProgress.noteActivity();
+    }
+};
+
 // Performance optimization variables
 var renderCodeTimeout = null;
 var scrollTimeout = null;

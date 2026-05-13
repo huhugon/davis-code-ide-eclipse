@@ -203,6 +203,9 @@ public class ChatContentView implements
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
 
+	// DC-714: 첫 TEXT 청크 추적 (Runtime 신호용)
+	private volatile boolean firstTextChunk = true;
+
 	private static final long CANCEL_BUTTON_DELAY = 3000; // 3초 후 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
@@ -2379,11 +2382,14 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.STREAM_START:
 				streamCancelled = false;  // 새 스트림 시작 시 취소 플래그 리셋
+				firstTextChunk = true;    // DC-714: 첫 TEXT 청크 플래그 리셋
 				setInputEnabled(false);
 
 				// 응답 중 새 채팅(+) 버튼 비활성화
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("setNewChatEnabled(false);");
+					// DC-714: Runtime 신호 호출 — 요청 시작
+					this.browser.execute("window.davisSetMode('requesting');");
 				}, this.browser);
 
 				// Reset thinking state and hide thinking status
@@ -2463,6 +2469,13 @@ public class ChatContentView implements
 				if (streamCancelled) {
 					break;
 				}
+				// DC-714: 첫 TEXT 청크 시 응답 모드 전환
+				if (firstTextChunk) {
+					firstTextChunk = false;
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("window.davisSetMode('responding'); window.davisSetHint(null); window.davisNoteActivity();");
+					}, this.browser);
+				}
 				// Append new chunk to AI message with optimized processing
 				// Note: Thinking mode chunks are already filtered out by MessageFactory
 				if (this.stateManager.getCurrentReqId() != null && chatResponse.getMessage() != null) {
@@ -2523,6 +2536,11 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.STREAM_END:
+				// DC-714: 스트림 종료 시 idle 모드로 복귀
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("window.davisSetMode('idle');");
+				}, this.browser);
+
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -2669,6 +2687,11 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.ERROR:
+				// DC-714: 에러 발생 시 idle 모드로 복귀
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("window.davisSetMode('idle');");
+				}, this.browser);
+
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -2769,6 +2792,16 @@ public class ChatContentView implements
 				}
 
 				if ("start".equalsIgnoreCase(status)) {
+					// DC-714: TOOL_CALL 시작 시 tool-use 모드 + hint 설정
+					String hint = StringEscapeUtil.escapeJavaScript(chatResponse.getMessage());
+					if (hint == null || hint.isEmpty()) {
+						hint = toolName + " 실행 중";
+					}
+					final String finalHint = hint;
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("window.davisSetMode('tool-use'); window.davisSetHint('" + finalHint + "');");
+					}, this.browser);
+
 					// Use the generated or existing toolCallId
 					String displayToolId = toolCallId;
 
@@ -2831,6 +2864,11 @@ public class ChatContentView implements
 					}, this.browser);
 
 				} else if ("end".equalsIgnoreCase(status)) {
+					// DC-714: TOOL_CALL 종료 시 응답 모드로 복귀
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("window.davisSetMode('responding');");
+					}, this.browser);
+
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
 						(chatResponse.getMessage() != null ? chatResponse.getMessage() : "");
@@ -2940,6 +2978,12 @@ public class ChatContentView implements
 				logger.debug("🤖 Processing AGENT_TASK_START: taskId={}, agentName={}, message={}, replyTo={}",
 					taskId, agentName, taskStartMessage, taskReplyTo);
 
+				// DC-714: AGENT_TASK_START 시 tool-use 모드 + hint 설정
+				String taskHint = StringEscapeUtil.escapeJavaScript(agentName + " 실행 중");
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("window.davisSetMode('tool-use'); window.davisSetHint('" + taskHint + "');");
+				}, this.browser);
+
 				if (taskId == null || taskId.isEmpty()) {
 					logger.warn("⚠️ Received agent_task_start with empty taskId, generating UUID");
 					taskId = UUID.randomUUID().toString();
@@ -3018,6 +3062,11 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_END:
+				// DC-714: AGENT_TASK_END 시 응답 모드로 복귀
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("window.davisSetMode('responding');");
+				}, this.browser);
+
 				// Handle agent_task_end message type
 				String agentNameEnd = chatResponse.getAgentName() != null ? chatResponse.getAgentName() : "Agent";
 				String taskEndMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "작업이 완료되었습니다.";

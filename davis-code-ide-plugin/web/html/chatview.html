@@ -5,6 +5,7 @@
 	<style>
 		${css}
 	</style>
+	<link rel="stylesheet" href="css/davis-progress.css">
 </head>
 <body>
 	<div id="header">
@@ -188,6 +189,9 @@
 		</div>
 	</div>
 
+	<!-- 진행 표시 (davis-progress) -->
+	<div id="davis-progress" data-morphdom-key="davis-progress" style="display:none;"></div>
+
 	<!-- 토스트 알림 -->
 	<div id="toast" class="toast"></div>
 
@@ -251,6 +255,7 @@
 	<!-- 업데이트 배너: 개발 중 비활성화 -->
 	<div id="updateBanner" class="update-banner" style="display:none;"></div>
 
+	<script src="js/davis-progress.iife.js"></script>
 	<script>
 		${js}
 	</script>

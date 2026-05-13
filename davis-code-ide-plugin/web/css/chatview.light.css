@@ -1,4 +1,12 @@
 /* ChatView Custom Styles - Light Theme */
+
+:root {
+    /* Davis Progress - Light Theme */
+    --davis-progress-color: #0969da;
+    --davis-progress-shimmer: #54a3ff;
+    --davis-progress-stalled: #fb8500;
+}
+
 * {
     box-sizing: border-box;
     margin: 0;

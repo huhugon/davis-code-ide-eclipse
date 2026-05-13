@@ -26,6 +26,73 @@
 
     <build>
         <plugins>
+            <!-- Copy davis-progress assets from meta repo -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <version>3.3.1</version>
+                <executions>
+                    <execution>
+                        <id>copy-davis-progress</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.basedir}/web/js</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/../../shared/davis-progress/dist</directory>
+                                    <includes>
+                                        <include>davis-progress.iife.js</include>
+                                    </includes>
+                                </resource>
+                            </resources>
+                            <skip>false</skip><!-- Assets now available from DC-712 -->
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>copy-davis-progress-css</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.basedir}/web/css</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/../../shared/davis-progress</directory>
+                                    <includes>
+                                        <include>styles.css</include>
+                                    </includes>
+                                    <targetPath>.</targetPath>
+                                </resource>
+                            </resources>
+                            <skip>false</skip><!-- Assets now available from DC-712 -->
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>copy-davis-progress-verbs</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.basedir}/web/data</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/../../shared/davis-progress</directory>
+                                    <includes>
+                                        <include>verbs.ko.json</include>
+                                    </includes>
+                                </resource>
+                            </resources>
+                            <skip>false</skip><!-- Assets now available from DC-712 -->
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>

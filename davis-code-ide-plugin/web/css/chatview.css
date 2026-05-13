@@ -29,6 +29,11 @@
 
     /* Code */
     --code-bg: #161b22;
+
+    /* Davis Progress */
+    --davis-progress-color: #58a6ff;
+    --davis-progress-shimmer: #8cc8ff;
+    --davis-progress-stalled: #ff8c42;
 }
 
 * {
