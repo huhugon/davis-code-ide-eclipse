@@ -244,6 +244,14 @@ public class ChatContentView implements
 	// unique csid를 가져 ChatWebSocketManagerRegistry가 각 탭에 별개 manager(=별개 WebSocket)를
 	// 발급하도록 한다. Runtime 인스턴스(=프로세스)는 여전히 1개 공유.
 	private String csid = PluginUniqueId.createReqId();
+
+	/**
+	 * 외부 IDE 플러그인 통합용 — 본 ChatContentView 의 안정적 식별자.
+	 * spec ChatResult.tabId 에 매핑된다 (DC-665 codex review HIGH-5).
+	 */
+	public String getCsid() {
+		return csid;
+	}
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
@@ -1698,9 +1706,18 @@ public class ChatContentView implements
 	// Removed: createHtmlTemplate(), loadResourceFile(), getCssContent(), getJsContent()
 	// These methods are now handled by ChatViewHtmlLoader
 
-	public void handleSendMessage(String message) {
+	/**
+	 * Backward-compat 진입점 — 기존 SendMessageFunction 등 void 시그니처 호출자를 위해
+	 * void overload 를 보존한다 (DC-665 codex review HIGH-8). 새 code 는
+	 * {@link #handleSendMessage(String)} String 반환 버전을 사용한다.
+	 */
+	public void handleSendMessageVoid(String message) {
+		handleSendMessage(message);
+	}
 
-		if(message.trim().isEmpty()) return;
+	public String handleSendMessage(String message) {
+
+		if(message.trim().isEmpty()) return null;
 
 		// diff 세션 초기화 (어떤 경로로 전송하든 공통 처리)
 		if (getDiffController() != null) {
@@ -1713,7 +1730,7 @@ public class ChatContentView implements
 
 			this.isProcessingMessage = true;  // 메시지 처리 시작
 			this.isHistoryLoading = false;
-			
+
 			// Clear input
 			SwtUtils.invokeOnDisplayThread(() -> {
 				this.inputArea.setText("");
@@ -1763,8 +1780,33 @@ public class ChatContentView implements
 			// Note: We override the reqId in the message to match our tempReqId
 			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository, imagesToSend);
 			this.stateManager.setCurrentReqId(reqId);
+			return reqId;
 		}
+		return null;
 	}
+
+	/**
+	 * 외부 IDE 플러그인이 SendToChat command 로 호출할 때 사용하는 진입점.
+	 * 일반 chat 흐름과 동일하지만 internalReqId 가 발급되는 즉시
+	 * {@link com.skax.davis.ui.chat.bridge.ExternalChatBridge} 에 매핑을 등록해
+	 * lifecycle/response 이벤트를 외부에 전달할 수 있게 한다.
+	 *
+	 * <p>spec §3, §4.1 — autoSubmit / autoApplyCodeDiff / reviewMode 의 의미는
+	 * 호출자(SendToChatHandler) 가 사전 처리한 뒤 본 메서드는 단순 송신만 담당한다.</p>
+	 *
+	 * @param message 사용자 prompt
+	 * @param externalRequestId ExternalChatBridge.registerRequest 가 발급한 requestId
+	 * @return websocket 측 internalReqId, 송신 실패 시 null
+	 */
+	public String handleSendMessageFromExternal(String message, String externalRequestId) {
+		String internalReqId = handleSendMessage(message);
+		if (internalReqId != null && externalRequestId != null) {
+			com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+				.bindInternalReqId(externalRequestId, internalReqId);
+		}
+		return internalReqId;
+	}
+
 
 	// ===== Image Attachment Management =====
 
@@ -2363,6 +2405,10 @@ public class ChatContentView implements
 					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
 					this.stateManager.setCurrentReqId(streamReplyTo); // Store replyTo as currentReqId
 
+					// External plugin lifecycle (spec §3.3 phase=streaming) — bridge에 매핑이 없으면 silent skip
+					com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+						.notifyStreamStart(streamReplyTo);
+
 					// ✅ Schedule cancel button to appear after 3 seconds (skip during history loading)
 					if (!this.isHistoryLoading) {
 				    	scheduleCancelButton();
@@ -2608,6 +2654,18 @@ public class ChatContentView implements
 					});
 				}
 
+				// External plugin response (spec §3.2, §6.1) — bridge에 매핑이 없으면 silent skip.
+				// stateManager.clearCurrentStreamId() 가 위에서 호출됐어도 currentReqId 는 다음
+				// 요청 전까지 유지된다.
+				{
+					String externalEndReqId = this.stateManager.getCurrentReqId();
+					if (externalEndReqId != null) {
+						String finalContent = this.stateManager.getCurrentAiMessage().toString();
+						com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+							.notifyStreamEnd(externalEndReqId, finalContent);
+					}
+				}
+
 				break;
 
 			case ChatResponse.Type.ERROR:
@@ -2663,7 +2721,17 @@ public class ChatContentView implements
 				if("UNAUTHORIZED".equals(errorCode)) {
 					showAuthFailureAndDisconnect(errorMessage);
 				}
-				
+
+				// External plugin response (spec §3.2, §6.1) — error
+				{
+					String externalErrorReqId = this.stateManager.getCurrentReqId();
+					if (externalErrorReqId != null) {
+						String partial = this.stateManager.getCurrentAiMessage().toString();
+						com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+							.notifyError(externalErrorReqId, errorMessage, partial);
+					}
+				}
+
 				// Reset update time tracking
 				lastUpdateTime = 0;
 				break;

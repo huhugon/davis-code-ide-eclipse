@@ -235,6 +235,14 @@
             properties="isSupportedResource"
             type="java.lang.Object">
       </propertyTester>
+      <!-- 외부 IDE 플러그인용 isChatReady tester (spec external-ide-integration.md §4.1, §7) -->
+      <propertyTester
+            class="com.skax.davis.ui.expressions.ChatReadyTester"
+            id="com.skax.davis.ui.expressions.chatReadyTester"
+            namespace="com.skax.davis.ui"
+            properties="isChatReady"
+            type="java.lang.Object">
+      </propertyTester>
    </extension>
    <extension
          point="org.eclipse.ui.handlers">
@@ -293,6 +301,11 @@
       <handler
             class="com.skax.davis.ui.handler.OpenDavisPreferencesHandler"
             commandId="com.skax.davis.ui.commands.OpenDavisPreferences">
+      </handler>
+      <!-- 외부 IDE 플러그인용 SendToChat handler (spec external-ide-integration.md §3, §4.1) -->
+      <handler
+            class="com.skax.davis.ui.handler.SendToChatHandler"
+            commandId="com.skax.davis.ui.commands.SendToChat">
       </handler>
    </extension>
    <extension
@@ -372,6 +385,23 @@
             category="com.skax.davis.ui.command"
             id="com.skax.davis.ui.commands.OpenDavisPreferences"
             name="AXGentic 설정">
+      </command>
+      <!--
+        외부 IDE 플러그인용 채팅 호출 진입점.
+        - payload: ChatRequest JSON 문자열 (spec docs/conventions/external-ide-integration.md §3.1)
+        - returnTypeId: java.lang.String (requestId)
+        외부 플러그인은 cmd.isDefined() 로 graceful skip 후 호출한다 (Require-Bundle 강결합 회피).
+      -->
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.SendToChat"
+            name="채팅으로 전송 (외부 호출)"
+            returnTypeId="java.lang.String">
+         <commandParameter
+               id="payload"
+               name="ChatRequest JSON"
+               optional="false">
+         </commandParameter>
       </command>
    </extension>
    <extension

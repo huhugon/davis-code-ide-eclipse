@@ -1,0 +1,360 @@
+package com.skax.davis.ui.chat.bridge;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.eclipse.e4.core.services.events.IEventBroker;
+import org.eclipse.ui.PlatformUI;
+
+import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent;
+import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent.Phase;
+import com.skax.davis.ui.chat.protocol.external.ExternalChatRequest;
+import com.skax.davis.ui.chat.protocol.external.ExternalChatResult;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
+
+/**
+ * 외부 IDE 플러그인의 SendToChat 호출을 받아 davis-code ChatView 흐름과 연결하고,
+ * IEventBroker 토픽으로 lifecycle / response 를 외부에 발행하는 단일 진입점.
+ *
+ * <p>정식 사양: docs/conventions/external-ide-integration.md §3, §4.1</p>
+ *
+ * <p>매핑 관리:</p>
+ * <ul>
+ *   <li>{@code requestId} (외부에 노출, sendToChat 반환값) ↔ {@code internalReqId}
+ *       (ChatContentView 가 chat_request 발신 시 발급하는 내부 식별자)</li>
+ *   <li>매핑은 {@link ChatContentView#handleSendMessageFromExternal} 가 chat_request
+ *       발신 직후 {@link #bindInternalReqId} 로 등록하고, stream end 시점에
+ *       {@link #completeRequest} 로 정리한다.</li>
+ * </ul>
+ *
+ * <p>토픽:</p>
+ * <ul>
+ *   <li>{@value #TOPIC_LIFECYCLE} — phase 전환 시점마다 발행</li>
+ *   <li>{@value #TOPIC_RESPONSE} — 종료 시 1회 발행 (status: ok / error / cancelled)</li>
+ * </ul>
+ *
+ * @since 3.2.0
+ */
+public final class ExternalChatBridge {
+
+	public static final String TOPIC_LIFECYCLE = "davis/chat/lifecycle";
+	public static final String TOPIC_RESPONSE = "davis/chat/response";
+
+	public static final String PROPERTY_REQUEST_ID = "requestId";
+	public static final String PROPERTY_PHASE = "phase";
+	public static final String PROPERTY_AGENT_TASK = "agentTask";
+	public static final String PROPERTY_RESULT = "result";
+
+	// DavisLogger 는 OSGi Platform.getLog() 에 의존하므로 unit test (OSGi runtime 부재)
+	// 환경에서 static initializer 가 실패한다. nullable 로 두고 logIfPossible 로 감싼다.
+	private static final Logger logger = tryGetLogger();
+
+	private static Logger tryGetLogger() {
+		try {
+			return LoggerFactory.getLogger(ExternalChatBridge.class);
+		} catch (Throwable t) {
+			return null;
+		}
+	}
+
+	private static final ExternalChatBridge INSTANCE = new ExternalChatBridge();
+
+	public static ExternalChatBridge getInstance() {
+		return INSTANCE;
+	}
+
+	/**
+	 * Bridge → 외부 이벤트 publisher 추상화. production 에서는 IEventBroker.post 로
+	 * 위임하지만, OSGi 의 {@code EventHandler} 가 internal API (access restriction) 라
+	 * 테스트에서는 직접 IEventBroker 를 구현할 수 없다. 본 functional interface 로
+	 * test double 을 단순화한다.
+	 */
+	@FunctionalInterface
+	public interface EventPublisher {
+		boolean post(String topic, Object data);
+	}
+
+	/**
+	 * 활성 외부 요청의 컨텍스트. internalReqId 가 매핑되기 전 단계도 보관해야
+	 * 하므로 두 인덱스(requestId, internalReqId)로 동일 객체를 참조한다.
+	 */
+	private final Map<String, RequestContext> byRequestId = new ConcurrentHashMap<>();
+	private final Map<String, RequestContext> byInternalReqId = new ConcurrentHashMap<>();
+
+	// publisher 는 첫 호출 시 lazy resolve (IEventBroker → EventPublisher 변환).
+	// 테스트 / headless 환경에서 null 가능.
+	private volatile EventPublisher publisher;
+	private volatile boolean publisherResolved;
+
+	private ExternalChatBridge() {
+	}
+
+	/**
+	 * 새 외부 요청을 등록하고 requestId 를 발급한다. SendToChatHandler 가
+	 * ChatContentView 호출 직전에 호출한다.
+	 *
+	 * @param request 외부 payload (검증 완료 상태)
+	 * @param tabId 표적 탭 식별자 (현 단계는 active tab id 또는 null)
+	 * @return 외부에 반환할 requestId (UUID v4 hex)
+	 */
+	public String registerRequest(ExternalChatRequest request, String tabId) {
+		String requestId = UUID.randomUUID().toString();
+		RequestContext ctx = new RequestContext(requestId, request, tabId, System.currentTimeMillis());
+		byRequestId.put(requestId, ctx);
+		publishLifecycle(requestId, Phase.PENDING, null);
+		if (logger != null) {
+			logger.debug("ExternalChatBridge registered request: requestId={}, callerTag={}",
+				requestId, request.getCallerTag());
+		}
+		return requestId;
+	}
+
+	/**
+	 * ChatContentView 가 chat_request 를 발신한 직후 internalReqId 매핑을 등록한다.
+	 *
+	 * @param requestId {@link #registerRequest} 가 발급한 외부 requestId
+	 * @param internalReqId websocketManager.sendChatMessageWithCurrentResource() 반환값
+	 */
+	public void bindInternalReqId(String requestId, String internalReqId) {
+		if (requestId == null || internalReqId == null) {
+			return;
+		}
+		RequestContext ctx = byRequestId.get(requestId);
+		if (ctx == null) {
+			if (logger != null) {
+				logger.warn("bindInternalReqId: unknown requestId={}", requestId);
+			}
+			return;
+		}
+		ctx.internalReqId = internalReqId;
+		byInternalReqId.put(internalReqId, ctx);
+		if (logger != null) {
+			logger.debug("Bound external requestId={} to internalReqId={}", requestId, internalReqId);
+		}
+	}
+
+	/**
+	 * STREAM_START 시점 호출. internalReqId 로 외부 컨텍스트를 lookup 한다.
+	 */
+	public void notifyStreamStart(String internalReqId) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return; // 외부 호출이 아닌 일반 채팅
+		}
+		publishLifecycle(ctx.requestId, Phase.STREAMING, null);
+	}
+
+	/**
+	 * AGENT_TASK_START 시점 호출. (BSMS / fork sub-agent 진행률 표면화용)
+	 */
+	public void notifyAgentTaskStart(String internalReqId, String taskId, String description,
+			Integer current, Integer total) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return;
+		}
+		publishLifecycle(ctx.requestId, Phase.AGENT_TASK_START,
+				new ExternalChatLifecycleEvent.AgentTask(taskId, description, current, total));
+	}
+
+	/**
+	 * AGENT_TASK_END 시점 호출.
+	 */
+	public void notifyAgentTaskEnd(String internalReqId, String taskId, String description,
+			Integer current, Integer total) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return;
+		}
+		publishLifecycle(ctx.requestId, Phase.AGENT_TASK_END,
+				new ExternalChatLifecycleEvent.AgentTask(taskId, description, current, total));
+	}
+
+	/**
+	 * STREAM_END 시점 호출. 누적된 응답 본문과 함께 done 을 발행한 뒤 컨텍스트 정리.
+	 */
+	public void notifyStreamEnd(String internalReqId, String content) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return;
+		}
+		long durationMs = System.currentTimeMillis() - ctx.startedAtMs;
+		ExternalChatResult result = ExternalChatResult.builder()
+				.requestId(ctx.requestId)
+				.tabId(ctx.tabId)
+				.status("ok")
+				.content(content == null ? "" : content)
+				.durationMs(durationMs)
+				.build();
+		publishLifecycle(ctx.requestId, Phase.DONE, null);
+		publishResponse(result);
+		completeRequest(ctx);
+	}
+
+	/**
+	 * ERROR 시점 호출. error 상태로 응답 발행 후 컨텍스트 정리.
+	 */
+	public void notifyError(String internalReqId, String errorMessage, String partialContent) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return;
+		}
+		long durationMs = System.currentTimeMillis() - ctx.startedAtMs;
+		ExternalChatResult result = ExternalChatResult.builder()
+				.requestId(ctx.requestId)
+				.tabId(ctx.tabId)
+				.status("error")
+				.content(partialContent == null ? "" : partialContent)
+				.error(errorMessage)
+				.durationMs(durationMs)
+				.build();
+		publishLifecycle(ctx.requestId, Phase.ERROR, null);
+		publishResponse(result);
+		completeRequest(ctx);
+	}
+
+	/**
+	 * 사용자가 ChatView 에서 stream cancel 한 경우 호출.
+	 */
+	public void notifyCancelled(String internalReqId, String partialContent) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return;
+		}
+		long durationMs = System.currentTimeMillis() - ctx.startedAtMs;
+		ExternalChatResult result = ExternalChatResult.builder()
+				.requestId(ctx.requestId)
+				.tabId(ctx.tabId)
+				.status("cancelled")
+				.content(partialContent == null ? "" : partialContent)
+				.durationMs(durationMs)
+				.build();
+		publishLifecycle(ctx.requestId, Phase.CANCELLED, null);
+		publishResponse(result);
+		completeRequest(ctx);
+	}
+
+	/**
+	 * 등록 직후 ChatContentView 호출에 실패하여 internalReqId 가 발급되지 않은
+	 * 경우 SendToChatHandler 가 호출한다. requestId 를 directly 정리한다.
+	 */
+	public void abortRequest(String requestId, String errorMessage) {
+		RequestContext ctx = byRequestId.get(requestId);
+		if (ctx == null) {
+			return;
+		}
+		long durationMs = System.currentTimeMillis() - ctx.startedAtMs;
+		ExternalChatResult result = ExternalChatResult.builder()
+				.requestId(requestId)
+				.tabId(ctx.tabId)
+				.status("error")
+				.content("")
+				.error(errorMessage)
+				.durationMs(durationMs)
+				.build();
+		publishLifecycle(requestId, Phase.ERROR, null);
+		publishResponse(result);
+		completeRequest(ctx);
+	}
+
+	private void completeRequest(RequestContext ctx) {
+		byRequestId.remove(ctx.requestId);
+		if (ctx.internalReqId != null) {
+			byInternalReqId.remove(ctx.internalReqId);
+		}
+	}
+
+	private void publishLifecycle(String requestId, String phase,
+			ExternalChatLifecycleEvent.AgentTask agentTask) {
+		EventPublisher pub = getPublisher();
+		if (pub == null) {
+			return;
+		}
+		// spec §4.1 토픽 테이블 — property keys: requestId, phase, agentTask.
+		// IEventBroker.post(topic, Map) 는 Map entry 를 OSGi Event property 로 자동 분해한다.
+		// 외부 구독자는 event.getProperty("requestId") / "phase" / "agentTask" 로 조회.
+		Map<String, Object> props = new HashMap<>();
+		props.put(PROPERTY_REQUEST_ID, requestId);
+		props.put(PROPERTY_PHASE, phase);
+		if (agentTask != null) {
+			props.put(PROPERTY_AGENT_TASK, agentTask);
+		}
+		pub.post(TOPIC_LIFECYCLE, props);
+	}
+
+	private void publishResponse(ExternalChatResult result) {
+		EventPublisher pub = getPublisher();
+		if (pub == null) {
+			return;
+		}
+		// spec §4.1 토픽 테이블 — property keys: requestId, result.
+		Map<String, Object> props = new HashMap<>();
+		props.put(PROPERTY_REQUEST_ID, result.getRequestId());
+		props.put(PROPERTY_RESULT, result);
+		pub.post(TOPIC_RESPONSE, props);
+	}
+
+	private EventPublisher getPublisher() {
+		if (publisherResolved) {
+			return publisher;
+		}
+		synchronized (this) {
+			if (publisherResolved) {
+				return publisher;
+			}
+			try {
+				if (PlatformUI.isWorkbenchRunning()) {
+					IEventBroker broker = PlatformUI.getWorkbench().getService(IEventBroker.class);
+					if (broker != null) {
+						publisher = broker::post;
+					}
+				}
+			} catch (Exception e) {
+				if (logger != null) {
+					logger.warn("Failed to resolve IEventBroker — lifecycle events will not be published: {}",
+						e.getMessage());
+				}
+			}
+			publisherResolved = true;
+			return publisher;
+		}
+	}
+
+	/**
+	 * 테스트 전용 — 매핑 상태 reset.
+	 */
+	public void resetForTest() {
+		byRequestId.clear();
+		byInternalReqId.clear();
+		publisher = null;
+		publisherResolved = false;
+	}
+
+	/**
+	 * 테스트 전용 — publisher 직접 주입. {@link IEventBroker} 의 EventHandler 가
+	 * OSGi internal access restriction 이라 production 인터페이스 그대로 mock 하기
+	 * 어려우므로 functional interface 를 노출한다.
+	 */
+	public void setEventPublisherForTest(EventPublisher publisher) {
+		this.publisher = publisher;
+		this.publisherResolved = true;
+	}
+
+	private static final class RequestContext {
+		final String requestId;
+		final ExternalChatRequest request;
+		final String tabId;
+		final long startedAtMs;
+		volatile String internalReqId;
+
+		RequestContext(String requestId, ExternalChatRequest request, String tabId, long startedAtMs) {
+			this.requestId = requestId;
+			this.request = request;
+			this.tabId = tabId;
+			this.startedAtMs = startedAtMs;
+		}
+	}
+}
