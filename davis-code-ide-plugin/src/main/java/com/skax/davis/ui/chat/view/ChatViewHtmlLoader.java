@@ -160,20 +160,26 @@ public class ChatViewHtmlLoader {
 	private static String getCssContent() {
 		String highlightCss = loadResourceFile("web/css/highlight-github-9.18.5.css");
 		String customCss = loadResourceFile("web/css/chatview.css");
-		return highlightCss + "\n" + customCss;
+		String davisProgressCss = loadResourceFile("web/css/styles.css");
+		return highlightCss + "\n" + customCss + "\n" + davisProgressCss;
 	}
 
 	private static String getLightCssContent() {
 		String highlightCss = loadResourceFile("web/css/highlight-github-light-9.18.5.css");
 		String customCss = loadResourceFile("web/css/chatview.light.css");
-		return highlightCss + "\n" + customCss;
+		String davisProgressCss = loadResourceFile("web/css/styles.css");
+		return highlightCss + "\n" + customCss + "\n" + davisProgressCss;
 	}
 
 	private static String getJsContent() {
 		String highlightJs = loadResourceFile("web/js/highlight-9.18.5.min.js");
 		String morphdomJs = loadResourceFile("web/js/morphdom.min.js");
+		// davis-progress IIFE는 chatview.js의 mountDavisProgress 가 호출하므로 customJs 앞에 주입.
+		// (chatview.html의 외부 <script src="js/davis-progress.iife.js">는 bundleresource:// 상대 경로
+		// 미작동으로 무시되므로 inline 주입이 필요.)
+		String davisProgressIife = loadResourceFile("web/js/davis-progress.iife.js");
 		String customJs = loadResourceFile("web/js/chatview.js");
-		return highlightJs + "\n" + morphdomJs + "\n" + customJs;
+		return highlightJs + "\n" + morphdomJs + "\n" + davisProgressIife + "\n" + customJs;
 	}
 
 	/**
