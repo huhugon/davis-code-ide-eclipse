@@ -201,4 +201,12 @@ public class DavisPreferenceUtil {
 		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_EXTERNAL);
 	}
 
+	/**
+	 * Check if announcement push notifications are enabled
+	 * @return true if announcement popups should be shown (default: true)
+	 */
+	public static boolean isAnnouncementPushEnabled() {
+		return getStore().getBoolean(DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED);
+	}
+
 }

@@ -1126,13 +1126,13 @@ public class ChatContentView implements
 		// Register runtime action browser function
 		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
 
-		// Setup announcement listener
-		com.skax.davis.ui.announcement.AnnouncementManager.getInstance().addListener(announcements -> {
+		// Setup announcement listener (DC-487: runtime push)
+		com.skax.davis.ui.announcement.AnnouncementManager.getInstance().addListener(json -> {
+			if (!com.skax.davis.ui.preference.DavisPreferenceUtil.isAnnouncementPushEnabled()) return;
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (this.browser != null && !this.browser.isDisposed()) {
-					String json = com.skax.davis.ui.announcement.AnnouncementManager.getInstance().toJson();
 					String escaped = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(json);
-					this.browser.execute("showAnnouncements('" + escaped + "');");
+					this.browser.execute("showPushAnnouncement('" + escaped + "');");
 				}
 			}, this.browser);
 		});
@@ -2332,14 +2332,6 @@ public class ChatContentView implements
 			}
 		});
 
-		// Fetch announcements from Admin API on startup
-		new Thread(() -> {
-			try {
-				com.skax.davis.ui.announcement.AnnouncementManager.getInstance().fetchAnnouncements();
-			} catch (Exception e) {
-				logger.debug("Announcement fetch on startup failed: {}", e.getMessage());
-			}
-		}, "AnnouncementFetch").start();
 
 		/***************************************************
 		 * 메시지 테스트

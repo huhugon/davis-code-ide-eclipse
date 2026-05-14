@@ -2208,73 +2208,92 @@ function applyMode() {
 
 var _announcementModalQueue = [];
 
-function showAnnouncements(announcementsJson) {
-    var announcements;
-    try {
-        announcements = JSON.parse(announcementsJson);
-    } catch (e) {
-        console.error('Failed to parse announcements', e);
-        return;
-    }
+// ===== Push Banner (DC-487 push path: banner → click → modal) =====
+var _pushQueue = [];
+var _pushPhase = 'idle'; // 'idle' | 'banner' | 'modal'
 
-    if (!announcements || announcements.length === 0) return;
-
-    // Also show in banner area (backward compat)
-    var area = document.getElementById('announcement-area');
-    if (area) area.innerHTML = '';
-
-    for (var i = 0; i < announcements.length; i++) {
-        var ann = announcements[i];
-        // priority can be string ("urgent","normal","low") or number
-        var priority = String(ann.priorityStr || ann.priority || 'normal').toLowerCase();
-
-        // Infer type from priority if type is missing
-        if (!ann.type) {
-            if (priority === 'urgent' || priority === 'critical') ann.type = 'critical';
-            else ann.type = 'info';
-        }
-
-        if (priority === 'urgent' || priority === 'critical') {
-            // Modal popup for urgent/critical
-            _announcementModalQueue.push(ann);
-        } else {
-            // Toast for normal/low
-            showAnnouncementToast(ann);
-        }
-
-        // Also add to banner area
-        showAnnouncementBanner(ann, area);
-    }
-
-    // Show first modal in queue
-    if (_announcementModalQueue.length > 0) {
-        showNextAnnouncementModal();
+function showPushAnnouncement(json) {
+    var ann;
+    try { ann = JSON.parse(json); } catch (e) { return; }
+    _pushQueue.push(ann);
+    if (_pushPhase === 'idle') {
+        _showPushBanner();
+    } else if (_pushPhase === 'banner') {
+        _updatePushBannerCount();
     }
 }
 
-function showAnnouncementBanner(ann, area) {
-    if (!area) return;
-    var typeClass = ann.type || 'info';
-    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
-    var icon = icons[typeClass] || SVG.info;
+function _showPushBanner() {
+    if (_pushQueue.length === 0) { _pushPhase = 'idle'; return; }
+    _pushPhase = 'banner';
+    var ann = _pushQueue[0];
+    var area = document.getElementById('push-banner-area');
+    if (!area) { _pushPhase = 'idle'; return; }
 
-    var div = document.createElement('div');
-    div.className = 'announcement-banner ' + typeClass;
-    div.setAttribute('data-id', ann.id);
+    var priority = String(ann.priority || 'normal').toLowerCase();
+    var isUrgent = priority === 'urgent' || priority === 'critical';
+    var isLow = priority === 'low';
+    var accentColor = isUrgent ? '#f85149' : isLow ? '#6e7681' : '#58a6ff';
+    var badgeText = isUrgent ? '긴급' : isLow ? '알림' : '공지';
+    var queueCount = _pushQueue.length;
 
-    var html = '<span class="announcement-icon">' + icon + '</span>' +
-        '<div class="announcement-body">' +
-            '<div class="announcement-title">' + escapeHtml(ann.title || '') + '</div>' +
-            '<div class="announcement-message">' + escapeHtml(ann.message || '') + '</div>' +
-        '</div>';
+    var badgeBg = isUrgent ? 'rgba(248,81,73,0.15)' : isLow ? 'rgba(110,118,129,0.15)' : 'rgba(88,166,255,0.15)';
+    var badgeBorder = isUrgent ? 'rgba(248,81,73,0.3)' : isLow ? 'rgba(110,118,129,0.3)' : 'rgba(88,166,255,0.3)';
+    var bellIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1a5 5 0 0 1 5 5v3l1.5 2H1.5L3 9V6a5 5 0 0 1 5-5z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></svg>';
+    var queueHtml = (queueCount > 1)
+        ? '<span class="push-queue-count" style="font-size:11px;padding:1px 6px;border-radius:10px;background:rgba(88,166,255,0.12);color:#58a6ff;flex-shrink:0;">+' + (queueCount - 1) + '</span>'
+        : '';
 
-    if (ann.dismissible !== false) {
-        html += '<button class="announcement-dismiss" onclick="dismissAnnouncement(\'' +
-            escapeHtml(ann.id) + '\')">&times;</button>';
+    var inner = document.createElement('div');
+    inner.id = 'push-banner-inner';
+    inner.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel-bg,#1c2128);border:1px solid var(--border,#30363d);border-left:3px solid ' + accentColor + ';border-radius:8px;box-shadow:0 -2px 12px rgba(0,0,0,0.2),0 2px 8px rgba(0,0,0,0.15);cursor:pointer;opacity:0;transform:translateY(-12px);transition:transform 0.22s cubic-bezier(0.34,1.56,0.64,1),opacity 0.18s ease;';
+    inner.onclick = _openPushModal;
+    inner.innerHTML =
+        '<span style="color:' + accentColor + ';display:flex;align-items:center;flex-shrink:0;">' + bellIcon + '</span>' +
+        '<span style="display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;letter-spacing:0.3px;flex-shrink:0;background:' + badgeBg + ';color:' + accentColor + ';border:1px solid ' + badgeBorder + ';">' + badgeText + '</span>' +
+        '<span style="flex:1;font-size:13px;font-weight:600;color:var(--text-primary,#e6edf3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(ann.title || '') + '</span>' +
+        queueHtml +
+        '<span style="font-size:11px;color:var(--text-secondary,#8b949e);flex-shrink:0;opacity:0.7;">클릭하여 보기</span>' +
+        '<button onclick="event.stopPropagation();_dismissPushBanner();" style="background:none;border:none;color:var(--text-secondary,#8b949e);cursor:pointer;font-size:18px;line-height:1;padding:0 2px;flex-shrink:0;border-radius:4px;" title="닫기">×</button>';
+
+    area.innerHTML = '';
+    area.style.cssText = 'margin:0 8px 6px;';
+    area.appendChild(inner);
+
+    requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            inner.style.opacity = '1';
+            inner.style.transform = 'translateY(0)';
+        });
+    });
+}
+
+function _updatePushBannerCount() {
+    var countEl = document.querySelector('#push-banner-inner .push-queue-count');
+    if (countEl) {
+        countEl.textContent = '+' + (_pushQueue.length - 1);
+    } else if (_pushQueue.length > 1) {
+        _showPushBanner();
     }
+}
 
-    div.innerHTML = html;
-    area.appendChild(div);
+function _dismissPushBanner() {
+    var area = document.getElementById('push-banner-area');
+    if (area) area.innerHTML = '';
+    if (_pushQueue.length > 0) {
+        var ann = _pushQueue.shift();
+        if (ann && ann.id) dismissAnnouncement(String(ann.id));
+    }
+    _pushPhase = 'idle';
+    if (_pushQueue.length > 0) _showPushBanner();
+}
+
+function _openPushModal() {
+    var area = document.getElementById('push-banner-area');
+    if (area) area.innerHTML = '';
+    _pushPhase = 'modal';
+    _announcementModalQueue.push(_pushQueue.shift());
+    showNextAnnouncementModal();
 }
 
 // ===== Modal Popup (urgent/critical) =====
@@ -2286,20 +2305,58 @@ function showNextAnnouncementModal() {
     var modal = document.getElementById('announcementModal');
     if (!modal) return;
 
-    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
-    var icon = icons[ann.type || 'critical'] || SVG.alert;
+    var priority = String(ann.priority || 'normal').toLowerCase();
+    var isUrgent = priority === 'urgent' || priority === 'critical';
+    var isLow = priority === 'low';
+    var accentColor = isUrgent ? '#f85149' : isLow ? '#6e7681' : '#58a6ff';
+    var badgeText = isUrgent ? '긴급' : isLow ? '알림' : '공지';
+    var badgeClass = isUrgent ? 'ann-badge-urgent' : isLow ? 'ann-badge-low' : 'ann-badge-normal';
 
-    document.getElementById('annModalIcon').innerHTML = icon;
+    // Accent top border on card
+    var card = modal.querySelector('.ann-modal-card');
+    if (card) card.style.borderTop = '3px solid ' + accentColor;
+
+    // Bell icon color
+    var bellEl = document.getElementById('annModalBellIcon');
+    if (bellEl) bellEl.style.color = accentColor;
+
+    var badge = document.getElementById('annModalBadge');
+    badge.textContent = badgeText;
+    badge.className = 'ann-modal-badge ' + badgeClass;
+
+    // Queue count
+    var countEl = document.getElementById('annQueueCount');
+    if (countEl) {
+        if (_announcementModalQueue.length > 1) {
+            countEl.textContent = _announcementModalQueue.length + '개 대기 중';
+            countEl.style.display = '';
+        } else {
+            countEl.style.display = 'none';
+        }
+    }
+
     document.getElementById('annModalTitle').textContent = ann.title || '';
-    document.getElementById('annModalMessage').textContent = ann.message || '';
+    document.getElementById('annModalContent').textContent = ann.content || ann.message || '';
 
-    var actionEl = document.getElementById('annModalAction');
-    if (ann.actionUrl && ann.actionLabel) {
-        actionEl.innerHTML = '<a href="' + escapeHtml(ann.actionUrl) + '" target="_blank" class="ann-modal-link">' +
-            escapeHtml(ann.actionLabel) + '</a>';
-        actionEl.style.display = '';
+    var releaseEl = document.getElementById('annModalRelease');
+    if (ann.release) {
+        var r = ann.release;
+        var dateStr = '';
+        if (r.release_date) {
+            try {
+                dateStr = new Date(r.release_date).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
+            } catch(e) {
+                dateStr = String(r.release_date).substring(0, 10);
+            }
+        }
+        var metaHtml = '';
+        if (r.version) metaHtml += '<span class="ann-release-version">' + escapeHtml(r.version) + '</span>';
+        if (r.category) metaHtml += '<span class="ann-release-category">' + escapeHtml(r.category) + '</span>';
+        if (dateStr) metaHtml += '<span class="ann-release-date">' + escapeHtml(dateStr) + '</span>';
+        document.getElementById('annReleaseMeta').innerHTML = metaHtml;
+        releaseEl.style.display = '';
     } else {
-        actionEl.style.display = 'none';
+        releaseEl.style.display = 'none';
     }
 
     modal.style.display = 'flex';
@@ -2320,78 +2377,25 @@ function closeAnnouncementModal(event) {
         dismissAnnouncement(annId);
     }
 
-    // Remove from queue and show next
     _announcementModalQueue.shift();
-    if (_announcementModalQueue.length > 0) {
+    if (_pushQueue.length > 0) {
+        // push path: remaining items → back to banner
+        _pushPhase = 'idle';
+        _showPushBanner();
+    } else if (_announcementModalQueue.length > 0) {
+        // polling path: more urgent items → show next modal
         setTimeout(showNextAnnouncementModal, 300);
+    } else {
+        _pushPhase = 'idle';
     }
-}
-
-// ===== Toast (normal/low) =====
-
-function showAnnouncementToast(ann) {
-    var container = document.getElementById('announcementToasts');
-    if (!container) return;
-
-    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
-    var icon = icons[ann.type || 'info'] || SVG.info;
-
-    var toast = document.createElement('div');
-    toast.className = 'ann-toast';
-    toast.setAttribute('data-id', ann.id || '');
-
-    toast.innerHTML =
-        '<div class="ann-toast-header">' +
-            '<span class="ann-toast-icon">' + icon + '</span>' +
-            '<span class="ann-toast-title">' + escapeHtml(ann.title || '') + '</span>' +
-            '<button class="ann-toast-close" onclick="dismissAnnouncementToast(this)">&times;</button>' +
-        '</div>' +
-        '<div class="ann-toast-body">' + escapeHtml(ann.message || '') + '</div>';
-
-    container.appendChild(toast);
-
-    // Auto-dismiss after 5 seconds
-    setTimeout(function() {
-        toast.classList.add('ann-toast-fadeout');
-        setTimeout(function() {
-            if (toast.parentNode) {
-                var id = toast.getAttribute('data-id');
-                toast.remove();
-                if (id) dismissAnnouncement(id);
-            }
-        }, 300);
-    }, 5000);
-}
-
-function dismissAnnouncementToast(btn) {
-    var toast = btn.closest('.ann-toast');
-    if (!toast) return;
-    var id = toast.getAttribute('data-id');
-    toast.remove();
-    if (id) dismissAnnouncement(id);
 }
 
 // ===== Common =====
 
 function dismissAnnouncement(announcementId) {
-    // Remove from banner area
-    var area = document.getElementById('announcement-area');
-    if (area) {
-        var banner = area.querySelector('[data-id="' + announcementId + '"]');
-        if (banner) banner.remove();
-    }
-
-    // Notify Java to persist dismissal (local file)
     if (typeof davisDismissAnnouncement === 'function') {
         davisDismissAnnouncement(announcementId);
     }
-}
-
-function clearAnnouncements() {
-    var area = document.getElementById('announcement-area');
-    if (area) area.innerHTML = '';
-    var toasts = document.getElementById('announcementToasts');
-    if (toasts) toasts.innerHTML = '';
 }
 
 // ========== Resource Chips Functions ==========

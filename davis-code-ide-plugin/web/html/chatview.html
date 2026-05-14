@@ -21,8 +21,8 @@
 		</div>
 	</div>
 
-	<!-- 공지사항 배너 영역 -->
-	<div id="announcement-area" class="announcement-area"></div>
+	<!-- 공지사항 푸시 배너 영역 (헤더 바로 아래) -->
+	<div id="push-banner-area"></div>
 
 	<div id="content" role="log" aria-live="polite" aria-label="채팅 메시지">
 		<div id="welcome" class="status-message">
@@ -235,19 +235,27 @@
 		</div>
 	</div>
 
-	<!-- 공지사항 모달 (urgent/critical) -->
-	<div id="announcementModal" class="ann-modal-overlay" style="display:none;" onclick="closeAnnouncementModal(event)">
+	<!-- 공지사항 모달 -->
+	<div id="announcementModal" class="ann-modal-overlay" style="display:none;">
 		<div class="ann-modal-card" onclick="event.stopPropagation()">
-			<div class="ann-modal-icon" id="annModalIcon"></div>
-			<div class="ann-modal-title" id="annModalTitle"></div>
-			<div class="ann-modal-message" id="annModalMessage"></div>
-			<div class="ann-modal-action" id="annModalAction" style="display:none;"></div>
-			<button class="ann-modal-btn" onclick="closeAnnouncementModal()">확인</button>
+			<div class="ann-modal-header">
+				<span class="ann-modal-bell" id="annModalBellIcon"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1a5 5 0 0 1 5 5v3l1.5 2H1.5L3 9V6a5 5 0 0 1 5-5z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></svg></span>
+				<span class="ann-modal-badge" id="annModalBadge"></span>
+				<span class="ann-queue-count" id="annQueueCount" style="display:none;"></span>
+				<button class="ann-modal-close-btn" onclick="closeAnnouncementModal()">&times;</button>
+			</div>
+			<div class="ann-modal-body">
+				<div class="ann-modal-title" id="annModalTitle"></div>
+				<div class="ann-modal-content" id="annModalContent"></div>
+				<div class="ann-modal-release" id="annModalRelease" style="display:none;">
+					<div class="ann-release-meta" id="annReleaseMeta"></div>
+				</div>
+			</div>
+			<div class="ann-modal-footer">
+				<button class="ann-modal-btn" onclick="closeAnnouncementModal()">확인</button>
+			</div>
 		</div>
 	</div>
-
-	<!-- 공지사항 토스트 컨테이너 (normal/low) -->
-	<div id="announcementToasts" class="ann-toast-container"></div>
 
 	<!-- 업데이트 배너: 개발 중 비활성화 -->
 	<div id="updateBanner" class="update-banner" style="display:none;"></div>

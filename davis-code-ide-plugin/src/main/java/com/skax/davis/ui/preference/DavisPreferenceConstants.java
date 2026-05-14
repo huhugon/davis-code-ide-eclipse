@@ -35,4 +35,7 @@ public class DavisPreferenceConstants {
 	// External Runtime 설정
 	public static final String RUNTIME_EXTERNAL = "davis.runtime.external";
 
+	// 공지사항 푸시 알림 수신 여부
+	public static final String ANNOUNCEMENT_PUSH_ENABLED = "davis.announcement.push.enabled";
+
 }
