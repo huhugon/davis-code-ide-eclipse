@@ -16,6 +16,7 @@ import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.update.UpdateManager;
 import com.skax.davis.runtime.update.UpdateScheduler;
 import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
+import com.skax.davis.ui.feedback.PluginFileLogger;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
@@ -28,6 +29,9 @@ public class StartUp implements IStartup {
 	private static final String CHAT_VIEW_ID = "com.skax.davis.ui.chat.view.ChatView";
 
 	public void earlyStartup() {
+
+		// 플러그인 파일 로거 초기화 (피드백 plugin_log 수집용)
+		PluginFileLogger.getInstance().info("AXGentic Code plugin activated");
 
 		// 플러그인 고유 ID 초기화
 		try {

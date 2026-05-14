@@ -2047,6 +2047,17 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * 채팅 뷰 브라우저에서 피드백 오버레이를 'menu' 진입점으로 엽니다.
+	 */
+	public void openFeedbackOverlay() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("openFeedbackOverlay('menu');");
+			}
+		}, this.browser);
+	}
+
+	/**
 	 * Dispose resources when this tab is closed
 	 */
 	public void dispose() {

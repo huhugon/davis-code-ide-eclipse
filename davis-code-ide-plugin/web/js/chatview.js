@@ -1804,6 +1804,15 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
         html += '</div>';
     }
 
+    // 오류 메시지일 때 피드백 버튼 추가
+    if (data.type === 'error') {
+        var errCode = escapeHtml(data.errorCode || data.id || '');
+        var errMsg = escapeHtml(data.message || '');
+        html += '<div class="notify-feedback-row">' +
+            '<button class="notify-feedback-btn" onclick="openFeedbackOverlay(\'error\', {errorCode:\'' + errCode + '\', errorMessage:\'' + errMsg + '\'})">' +
+            '피드백 보내기</button></div>';
+    }
+
     // Add details section (initially hidden)
     html += '<div id="details-' + data.id + '" class="notify-details" style="display: none;">' +
             '<div class="details-label">상세 오류 정보:</div>' +
@@ -2658,8 +2667,16 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
     summarySpan.onclick = toggleFn;
     toggleIcon.onclick = toggleFn;
 
+    // 피드백 아이콘 버튼 (token-icon 진입점)
+    var feedbackBtn = document.createElement('button');
+    feedbackBtn.className = 'msg-token-feedback-btn';
+    feedbackBtn.title = '피드백 보내기';
+    feedbackBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3l3 2 3-2h3a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1z"/></svg>';
+    feedbackBtn.onclick = function() { openFeedbackOverlay('token-icon'); };
+
     row.appendChild(summarySpan);
     row.appendChild(toggleIcon);
+    row.appendChild(feedbackBtn);
     row.appendChild(detailDiv);
     messageElement.appendChild(row);
 }
@@ -4639,6 +4656,15 @@ function setHistoryButtonVisible(visible) {
     if (historyBtn) {
         historyBtn.style.display = visible ? '' : 'none';
         console.debug('History button visible:', visible);
+    }
+}
+
+// Show/hide feedback menu button
+function setFeedbackMenuButtonVisible(visible) {
+    var feedbackMenuBtn = document.getElementById('feedback-menu-btn');
+    if (feedbackMenuBtn) {
+        feedbackMenuBtn.style.display = visible ? '' : 'none';
+        console.debug('Feedback menu button visible:', visible);
     }
 }
 
@@ -7046,81 +7072,209 @@ document.addEventListener('click', function(e) {
 
 // ========== Bug Report ==========
 
-function openBugReport() {
-    var overlay = document.getElementById('bugReportOverlay');
-    if (!overlay) return;
+// ========== Feedback Overlay (DC-650) ==========
 
-    // Reset form
-    document.getElementById('bugReportType').value = 'bug';
-    document.getElementById('bugReportTitle').value = '';
-    document.getElementById('bugReportDesc').value = '';
-    document.getElementById('bugReportPriority').value = 'medium';
+var _feedbackTriggerSource = 'menu';
+var _feedbackErrorCode = null;
+var _feedbackAttachments = [];
+var _feedbackSelectedType = '';
+var _feedbackSubmitting = false;
 
-    // Collect auto metadata
-    var meta = collectBugReportMeta();
-    var metaList = document.getElementById('bugReportMetaList');
-    if (metaList) {
-        var html = '';
-        for (var key in meta) {
-            html += '<div class="bug-meta-item"><span class="bug-meta-key">' + escapeHtml(key) + ':</span> ' +
-                '<span class="bug-meta-value">' + escapeHtml(String(meta[key])) + '</span></div>';
+function openFeedbackOverlay(source, opts) {
+    _feedbackTriggerSource = source || 'menu';
+    _feedbackErrorCode = (opts && opts.errorCode) || null;
+    _feedbackAttachments = [];
+    _feedbackSelectedType = '';
+    _feedbackSubmitting = false;
+
+    // 폼 초기화
+    var desc = document.getElementById('feedbackDesc');
+    if (desc) {
+        desc.value = (source === 'error' && opts && opts.errorMessage)
+            ? ('오류: ' + opts.errorMessage) : '';
+    }
+    _renderFeedbackFileList();
+    _setFeedbackTypeActive('');
+    _showFeedbackForm();
+    _hideFeedbackError();
+    updateFeedbackSubmitBtn();
+
+    // 오버레이 표시
+    var overlay = document.getElementById('feedbackOverlay');
+    if (overlay) overlay.style.display = 'flex';
+
+    // 환경 정보 요청
+    document.getElementById('feedbackEnvInfo').textContent = '환경 정보 수집 중...';
+    if (typeof davisGetFeedbackEnvInfo === 'function') {
+        try {
+            var envJson = davisGetFeedbackEnvInfo();
+            var env = JSON.parse(envJson);
+            var parts = [env.ideVersion || ''];
+            if (env.pluginVersion) parts.push('플러그인 ' + env.pluginVersion);
+            if (env.runtimeVersion) parts.push('런타임 ' + env.runtimeVersion);
+            if (env.os) parts.push(env.os);
+            if (env.hostname) parts.push(env.hostname);
+            document.getElementById('feedbackEnvInfo').textContent = parts.filter(Boolean).join(' / ');
+        } catch (e) {
+            document.getElementById('feedbackEnvInfo').textContent = '환경 정보 수집 실패';
         }
-        metaList.innerHTML = html;
     }
 
-    overlay.style.display = 'flex';
-}
+    // Escape 키 닫기
+    document._feedbackEscHandler = function(e) { if (e.key === 'Escape') closeFeedbackOverlay(); };
+    document.addEventListener('keydown', document._feedbackEscHandler);
 
-function closeBugReport(event) {
-    if (event && event.target !== document.getElementById('bugReportOverlay')) return;
-    var overlay = document.getElementById('bugReportOverlay');
-    if (overlay) overlay.style.display = 'none';
-}
+    // 백드롭 클릭 닫기
+    overlay.onclick = function(e) { if (e.target === overlay) closeFeedbackOverlay(); };
 
-function collectBugReportMeta() {
-    var meta = {};
-    // Runtime status
-    var statusEl = document.getElementById('runtime-status');
-    meta['Runtime'] = statusEl ? statusEl.textContent.trim() : 'unknown';
-    // Current mode
-    meta['Mode'] = getCurrentMode().id;
-    // Session
-    meta['Session'] = _currentStreamingMessageId || 'none';
-    // Browser info
-    meta['UserAgent'] = navigator.userAgent;
-    return meta;
-}
-
-function submitBugReport() {
-    var type = document.getElementById('bugReportType').value;
-    var title = document.getElementById('bugReportTitle').value.trim();
-    var desc = document.getElementById('bugReportDesc').value.trim();
-    var priority = document.getElementById('bugReportPriority').value;
-
-    if (!title) {
-        showToast('제목을 입력해주세요.');
-        return;
-    }
-    if (!desc) {
-        showToast('설명을 입력해주세요.');
-        return;
-    }
-
-    var meta = collectBugReportMeta();
-    var metaJson = JSON.stringify(meta);
-
-    // Call Java BrowserFunction
-    if (typeof davisSubmitBugReport === 'function') {
-        var result = davisSubmitBugReport(type, title, desc, priority, metaJson);
-        if (result === 'ok') {
-            showToast('전송 완료!');
-            closeBugReport();
+    // 전송 결과 콜백 등록
+    window.__onFeedbackSubmitResult = function(result) {
+        _feedbackSubmitting = false;
+        if (result.ok) {
+            _showFeedbackSuccess();
+            setTimeout(function() { closeFeedbackOverlay(); }, 1800);
         } else {
-            showToast('전송 실패: ' + (result || 'unknown error'));
+            _showFeedbackError(result.error || '전송 실패');
+            updateFeedbackSubmitBtn();
         }
-    } else {
-        showToast('Admin 연결이 필요합니다.');
+    };
+}
+
+function closeFeedbackOverlay() {
+    var overlay = document.getElementById('feedbackOverlay');
+    if (overlay) overlay.style.display = 'none';
+    if (document._feedbackEscHandler) {
+        document.removeEventListener('keydown', document._feedbackEscHandler);
+        document._feedbackEscHandler = null;
     }
+    window.__onFeedbackSubmitResult = null;
+}
+
+function selectFeedbackType(type) {
+    _feedbackSelectedType = type;
+    _setFeedbackTypeActive(type);
+    updateFeedbackSubmitBtn();
+}
+
+function _setFeedbackTypeActive(type) {
+    var btns = document.querySelectorAll('.feedback-type-btn');
+    btns.forEach(function(btn) {
+        if (btn.getAttribute('data-type') === type) {
+            btn.classList.add('-active');
+        } else {
+            btn.classList.remove('-active');
+        }
+    });
+}
+
+function updateFeedbackSubmitBtn() {
+    var btn = document.getElementById('feedbackSubmitBtn');
+    if (!btn) return;
+    var desc = document.getElementById('feedbackDesc');
+    var hasDesc = desc && desc.value.trim().length > 0;
+    btn.disabled = !(_feedbackSelectedType && hasDesc && !_feedbackSubmitting);
+}
+
+function handleFeedbackFileChange(input) {
+    var files = Array.from(input.files || []);
+    input.value = '';
+    if (files.length === 0) return;
+    var MAX_PER_FILE = 10 * 1024 * 1024;
+    var MAX_TOTAL = 30 * 1024 * 1024;
+    files.forEach(function(file) {
+        if (file.size > MAX_PER_FILE) {
+            showToast(file.name + ': 파일 크기가 10MB를 초과합니다.');
+            return;
+        }
+        if (_feedbackAttachments.some(function(a) { return a.name === file.name; })) return;
+        var currentTotal = _feedbackAttachments.reduce(function(sum, a) { return sum + (a._size || 0); }, 0);
+        if (currentTotal + file.size > MAX_TOTAL) {
+            showToast('첨부파일 전체 크기가 30MB를 초과합니다.');
+            return;
+        }
+        var reader = new FileReader();
+        reader.onload = function(ev) {
+            _feedbackAttachments.push({ name: file.name, data: ev.target.result, _size: file.size });
+            _renderFeedbackFileList();
+        };
+        reader.onerror = function() {
+            showToast(file.name + ': 파일을 읽는 중 오류가 발생했습니다.');
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+function _renderFeedbackFileList() {
+    var list = document.getElementById('feedbackFileList');
+    if (!list) return;
+    if (_feedbackAttachments.length === 0) {
+        list.style.display = 'none';
+        list.innerHTML = '';
+        return;
+    }
+    list.style.display = 'flex';
+    list.innerHTML = _feedbackAttachments.map(function(f) {
+        return '<span class="feedback-file-tag">' +
+            '<span class="feedback-file-tag-name">' + escapeHtml(f.name) + '</span>' +
+            '<button class="feedback-file-remove" onclick="_removeFeedbackFile(\'' + escapeHtml(f.name) + '\')" title="' + escapeHtml(f.name) + ' 제거">&times;</button>' +
+            '</span>';
+    }).join('');
+}
+
+function _removeFeedbackFile(name) {
+    _feedbackAttachments = _feedbackAttachments.filter(function(a) { return a.name !== name; });
+    _renderFeedbackFileList();
+}
+
+function submitFeedback() {
+    var desc = document.getElementById('feedbackDesc');
+    if (!desc || !desc.value.trim() || !_feedbackSelectedType) return;
+    _feedbackSubmitting = true;
+    _hideFeedbackError();
+    updateFeedbackSubmitBtn();
+
+    var attachments = _feedbackAttachments.length > 0
+        ? _feedbackAttachments.map(function(a) { return { name: a.name, data: a.data }; })
+        : null;
+    var payload = {
+        feedbackType: _feedbackSelectedType,
+        description: desc.value.trim(),
+        attachLogs: true,
+        attachments: attachments,
+        source: _feedbackTriggerSource,
+        submitted_at: new Date().toISOString()
+    };
+    if (_feedbackErrorCode) payload.errorCode = _feedbackErrorCode;
+
+    if (typeof davisSubmitFeedback === 'function') {
+        davisSubmitFeedback(JSON.stringify(payload));
+    } else {
+        _feedbackSubmitting = false;
+        _showFeedbackError('Admin 연결이 필요합니다.');
+        updateFeedbackSubmitBtn();
+    }
+}
+
+function _showFeedbackSuccess() {
+    document.getElementById('feedbackSuccess').style.display = 'flex';
+    document.getElementById('feedbackForm').style.display = 'none';
+}
+
+function _showFeedbackForm() {
+    document.getElementById('feedbackSuccess').style.display = 'none';
+    document.getElementById('feedbackForm').style.display = 'block';
+}
+
+function _showFeedbackError(msg) {
+    var el = document.getElementById('feedbackSubmitError');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.display = 'inline';
+}
+
+function _hideFeedbackError() {
+    var el = document.getElementById('feedbackSubmitError');
+    if (el) { el.textContent = ''; el.style.display = 'none'; }
 }
 
 // ========== Shortcut Help Popup ==========

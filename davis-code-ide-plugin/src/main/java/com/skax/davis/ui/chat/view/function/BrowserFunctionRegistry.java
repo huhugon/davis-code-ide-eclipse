@@ -70,8 +70,12 @@ public class BrowserFunctionRegistry {
 		// Edit mode function
 		new SetEditModeFunction(browser, "davisSetEditMode", view);
 
-		// Bug report function
+		// Bug report function (legacy)
 		new BugReportFunction(browser, "davisSubmitBugReport");
+
+		// Feedback functions (DC-650)
+		new FeedbackEnvInfoFunction(browser, "davisGetFeedbackEnvInfo");
+		new SubmitFeedbackFunction(browser, "davisSubmitFeedback");
 
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
