@@ -2280,12 +2280,11 @@ function _updatePushBannerCount() {
 function _dismissPushBanner() {
     var area = document.getElementById('push-banner-area');
     if (area) area.innerHTML = '';
-    if (_pushQueue.length > 0) {
-        var ann = _pushQueue.shift();
+    _pushQueue.forEach(function(ann) {
         if (ann && ann.id) dismissAnnouncement(String(ann.id));
-    }
+    });
+    _pushQueue = [];
     _pushPhase = 'idle';
-    if (_pushQueue.length > 0) _showPushBanner();
 }
 
 function _openPushModal() {

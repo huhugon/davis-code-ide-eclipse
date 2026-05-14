@@ -5,6 +5,12 @@
     --davis-progress-color: #0969da;
     --davis-progress-shimmer: #54a3ff;
     --davis-progress-stalled: #fb8500;
+
+    /* Push banner / inline-style variables - Light Theme */
+    --panel-bg: #f6f8fa;
+    --border: #d0d7de;
+    --text-primary: #24292f;
+    --text-secondary: #57606a;
 }
 
 * {
