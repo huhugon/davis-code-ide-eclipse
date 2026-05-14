@@ -2876,11 +2876,7 @@ public class ChatContentView implements
 					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
 					toolMessageIds.put(trackingKey, displayToolId + ":" + targetReplyTo);
 
-					// 상태바에 도구 실행 스피너 표시
-					final String escapedToolName = StringEscapeUtil.escapeJavaScript(toolName != null ? toolName : "Tool");
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("showThinkingStatusWithMessage('" + escapedToolName + " 실행 중...');");
-					}, this.browser);
+					// 입력바 위 thinking indicator는 채팅 버블 내 tool display와 중복되므로 생략.
 
 				} else if ("end".equalsIgnoreCase(status)) {
 					// DC-714: TOOL_CALL 종료 시 응답 모드로 복귀
