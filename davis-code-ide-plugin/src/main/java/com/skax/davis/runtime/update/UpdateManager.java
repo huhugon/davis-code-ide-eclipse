@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import java.lang.reflect.InvocationTargetException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -44,6 +45,7 @@ public class UpdateManager {
 
     private final VersionChecker versionChecker;
     private final RuntimeInstaller installer;
+    private final AtomicBoolean updateInProgress = new AtomicBoolean(false);
 
     private static UpdateManager INSTANCE;
 
@@ -68,64 +70,74 @@ public class UpdateManager {
      * @param shell Parent shell for dialogs
      */
     public void checkAndPerformUpdate(Shell shell) {
-        logger.info("User requested update check");
-
-        // 1. 먼저 버전 체크 (빠른 작업이므로 동기적으로)
-        String platform = versionChecker.getCurrentPlatform();
-        VersionInfo currentVersion = versionChecker.getCurrentVersion();
-        VersionInfo latestVersion = versionChecker.getLatestVersion(platform);
-
-        if (latestVersion == null) {
-            MessageDialog.openWarning(shell, "Update Check Failed",
-                "Failed to check for updates.\n\n" +
-                "Please check your network connection and Admin Backend settings.");
+        // 중복 진입 가드. 이미 한 번의 업데이트 플로우(다이얼로그·다운로드·설치)가 진행 중이면
+        // 신규 트리거는 무시한다. 메뉴/채팅/스케줄러 어느 경로든 동시에 진입해도 modal 중첩을 만들지 않는다.
+        if (!updateInProgress.compareAndSet(false, true)) {
+            logger.info("Update already in progress; ignoring duplicate trigger");
             return;
         }
-
-        String currentVersionStr = currentVersion != null ? currentVersion.version : "unknown";
-
-        // 2. 업데이트 필요 여부 확인
-        boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) > 0;
-
-        if (!updateNeeded) {
-            MessageDialog.openInformation(shell, "No Update Available",
-                "Runtime is up to date.\n\n" +
-                "Current version: " + currentVersionStr);
-            return;
-        }
-
-        // 3. 사용자 확인
-        boolean confirmed = MessageDialog.openQuestion(shell, "Update Available",
-            "A new Runtime version is available.\n\n" +
-            "Current version: " + currentVersionStr + "\n" +
-            "New version: " + latestVersion.version + "\n\n" +
-            "Do you want to update now?\n" +
-            "(The current session will be interrupted)");
-
-        if (!confirmed) {
-            logger.info("User cancelled update");
-            return;
-        }
-
-        // 4. ProgressMonitorDialog로 업데이트 수행
-        final VersionInfo updateInfo = latestVersion;
         try {
-            new ProgressMonitorDialog(shell).run(true, true, new IRunnableWithProgress() {
-                @Override
-                public void run(IProgressMonitor monitor) throws InvocationTargetException, InterruptedException {
-                    IStatus status = performUpdate(shell, updateInfo, monitor);
-                    if (!status.isOK() && status.getSeverity() == IStatus.ERROR) {
-                        throw new InvocationTargetException(status.getException());
+            logger.info("User requested update check");
+
+            // 1. 먼저 버전 체크 (빠른 작업이므로 동기적으로)
+            String platform = versionChecker.getCurrentPlatform();
+            VersionInfo currentVersion = versionChecker.getCurrentVersion();
+            VersionInfo latestVersion = versionChecker.getLatestVersion(platform);
+
+            if (latestVersion == null) {
+                MessageDialog.openWarning(shell, "Update Check Failed",
+                    "Failed to check for updates.\n\n" +
+                    "Please check your network connection and Admin Backend settings.");
+                return;
+            }
+
+            String currentVersionStr = currentVersion != null ? currentVersion.version : "unknown";
+
+            // 2. 업데이트 필요 여부 확인
+            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) > 0;
+
+            if (!updateNeeded) {
+                MessageDialog.openInformation(shell, "No Update Available",
+                    "Runtime is up to date.\n\n" +
+                    "Current version: " + currentVersionStr);
+                return;
+            }
+
+            // 3. 사용자 확인
+            boolean confirmed = MessageDialog.openQuestion(shell, "Update Available",
+                "A new Runtime version is available.\n\n" +
+                "Current version: " + currentVersionStr + "\n" +
+                "New version: " + latestVersion.version + "\n\n" +
+                "Do you want to update now?\n" +
+                "(The current session will be interrupted)");
+
+            if (!confirmed) {
+                logger.info("User cancelled update");
+                return;
+            }
+
+            // 4. ProgressMonitorDialog로 업데이트 수행
+            final VersionInfo updateInfo = latestVersion;
+            try {
+                new ProgressMonitorDialog(shell).run(true, true, new IRunnableWithProgress() {
+                    @Override
+                    public void run(IProgressMonitor monitor) throws InvocationTargetException, InterruptedException {
+                        IStatus status = performUpdate(shell, updateInfo, monitor);
+                        if (!status.isOK() && status.getSeverity() == IStatus.ERROR) {
+                            throw new InvocationTargetException(status.getException());
+                        }
                     }
-                }
-            });
-        } catch (InvocationTargetException e) {
-            logger.error("Update failed", e.getCause());
-            MessageDialog.openError(shell, "Update Failed",
-                "Runtime update failed:\n" + e.getCause().getMessage());
-        } catch (InterruptedException e) {
-            logger.info("Update cancelled by user");
-            Thread.currentThread().interrupt();
+                });
+            } catch (InvocationTargetException e) {
+                logger.error("Update failed", e.getCause());
+                MessageDialog.openError(shell, "Update Failed",
+                    "Runtime update failed:\n" + e.getCause().getMessage());
+            } catch (InterruptedException e) {
+                logger.info("Update cancelled by user");
+                Thread.currentThread().interrupt();
+            }
+        } finally {
+            updateInProgress.set(false);
         }
     }
 

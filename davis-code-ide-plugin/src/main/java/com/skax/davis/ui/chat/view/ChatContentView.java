@@ -203,6 +203,9 @@ public class ChatContentView implements
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
 
+	// DC-714: 첫 TEXT 청크 추적 (Runtime 신호용)
+	private volatile boolean firstTextChunk = true;
+
 	private static final long CANCEL_BUTTON_DELAY = 3000; // 3초 후 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
@@ -244,6 +247,14 @@ public class ChatContentView implements
 	// unique csid를 가져 ChatWebSocketManagerRegistry가 각 탭에 별개 manager(=별개 WebSocket)를
 	// 발급하도록 한다. Runtime 인스턴스(=프로세스)는 여전히 1개 공유.
 	private String csid = PluginUniqueId.createReqId();
+
+	/**
+	 * 외부 IDE 플러그인 통합용 — 본 ChatContentView 의 안정적 식별자.
+	 * spec ChatResult.tabId 에 매핑된다 (DC-665 codex review HIGH-5).
+	 */
+	public String getCsid() {
+		return csid;
+	}
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
@@ -414,6 +425,22 @@ public class ChatContentView implements
 
 		// Initialize browser content and functions
 		initializeBrowser();
+
+		// DC-726 후속: tool_approval_request 모달이 SWT dialog로 떠 있는 동안
+		// webview의 davis-progress가 STREAM_END로 사라지지 않도록 lifecycle hook
+		// 등록. user_question은 webview JS에서 직접 처리하므로 별도 wire 불필요.
+		com.skax.davis.ui.chat.interrupt.InterruptManager.setHilLifecycleHooks(
+			() -> Display.getDefault().asyncExec(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					browser.execute("if (typeof window.davisHilEnter === 'function') window.davisHilEnter();");
+				}
+			}),
+			() -> Display.getDefault().asyncExec(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					browser.execute("if (typeof window.davisHilLeave === 'function') window.davisHilLeave();");
+				}
+			})
+		);
 		initializeBrowserFunctions();
 
 		// Hidden controls container (input moved to HTML, SWT Text kept for Java compat)
@@ -1099,13 +1126,13 @@ public class ChatContentView implements
 		// Register runtime action browser function
 		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
 
-		// Setup announcement listener
-		com.skax.davis.ui.announcement.AnnouncementManager.getInstance().addListener(announcements -> {
+		// Setup announcement listener (DC-487: runtime push)
+		com.skax.davis.ui.announcement.AnnouncementManager.getInstance().addListener(json -> {
+			if (!com.skax.davis.ui.preference.DavisPreferenceUtil.isAnnouncementPushEnabled()) return;
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (this.browser != null && !this.browser.isDisposed()) {
-					String json = com.skax.davis.ui.announcement.AnnouncementManager.getInstance().toJson();
 					String escaped = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(json);
-					this.browser.execute("showAnnouncements('" + escaped + "');");
+					this.browser.execute("showPushAnnouncement('" + escaped + "');");
 				}
 			}, this.browser);
 		});
@@ -1698,9 +1725,18 @@ public class ChatContentView implements
 	// Removed: createHtmlTemplate(), loadResourceFile(), getCssContent(), getJsContent()
 	// These methods are now handled by ChatViewHtmlLoader
 
-	public void handleSendMessage(String message) {
+	/**
+	 * Backward-compat 진입점 — 기존 SendMessageFunction 등 void 시그니처 호출자를 위해
+	 * void overload 를 보존한다 (DC-665 codex review HIGH-8). 새 code 는
+	 * {@link #handleSendMessage(String)} String 반환 버전을 사용한다.
+	 */
+	public void handleSendMessageVoid(String message) {
+		handleSendMessage(message);
+	}
 
-		if(message.trim().isEmpty()) return;
+	public String handleSendMessage(String message) {
+
+		if(message.trim().isEmpty()) return null;
 
 		// diff 세션 초기화 (어떤 경로로 전송하든 공통 처리)
 		if (getDiffController() != null) {
@@ -1713,7 +1749,7 @@ public class ChatContentView implements
 
 			this.isProcessingMessage = true;  // 메시지 처리 시작
 			this.isHistoryLoading = false;
-			
+
 			// Clear input
 			SwtUtils.invokeOnDisplayThread(() -> {
 				this.inputArea.setText("");
@@ -1763,8 +1799,33 @@ public class ChatContentView implements
 			// Note: We override the reqId in the message to match our tempReqId
 			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository, imagesToSend);
 			this.stateManager.setCurrentReqId(reqId);
+			return reqId;
 		}
+		return null;
 	}
+
+	/**
+	 * 외부 IDE 플러그인이 SendToChat command 로 호출할 때 사용하는 진입점.
+	 * 일반 chat 흐름과 동일하지만 internalReqId 가 발급되는 즉시
+	 * {@link com.skax.davis.ui.chat.bridge.ExternalChatBridge} 에 매핑을 등록해
+	 * lifecycle/response 이벤트를 외부에 전달할 수 있게 한다.
+	 *
+	 * <p>spec §3, §4.1 — autoSubmit / autoApplyCodeDiff / reviewMode 의 의미는
+	 * 호출자(SendToChatHandler) 가 사전 처리한 뒤 본 메서드는 단순 송신만 담당한다.</p>
+	 *
+	 * @param message 사용자 prompt
+	 * @param externalRequestId ExternalChatBridge.registerRequest 가 발급한 requestId
+	 * @return websocket 측 internalReqId, 송신 실패 시 null
+	 */
+	public String handleSendMessageFromExternal(String message, String externalRequestId) {
+		String internalReqId = handleSendMessage(message);
+		if (internalReqId != null && externalRequestId != null) {
+			com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+				.bindInternalReqId(externalRequestId, internalReqId);
+		}
+		return internalReqId;
+	}
+
 
 	// ===== Image Attachment Management =====
 
@@ -1983,6 +2044,17 @@ public class ChatContentView implements
 
 			logger.debug("Input enabled: {}", enabled);
 		}, this.inputArea);
+	}
+
+	/**
+	 * 채팅 뷰 브라우저에서 피드백 오버레이를 'menu' 진입점으로 엽니다.
+	 */
+	public void openFeedbackOverlay() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("openFeedbackOverlay('menu');");
+			}
+		}, this.browser);
 	}
 
 	/**
@@ -2271,14 +2343,6 @@ public class ChatContentView implements
 			}
 		});
 
-		// Fetch announcements from Admin API on startup
-		new Thread(() -> {
-			try {
-				com.skax.davis.ui.announcement.AnnouncementManager.getInstance().fetchAnnouncements();
-			} catch (Exception e) {
-				logger.debug("Announcement fetch on startup failed: {}", e.getMessage());
-			}
-		}, "AnnouncementFetch").start();
 
 		/***************************************************
 		 * 메시지 테스트
@@ -2337,11 +2401,14 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.STREAM_START:
 				streamCancelled = false;  // 새 스트림 시작 시 취소 플래그 리셋
+				firstTextChunk = true;    // DC-714: 첫 TEXT 청크 플래그 리셋
 				setInputEnabled(false);
 
 				// 응답 중 새 채팅(+) 버튼 비활성화
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("setNewChatEnabled(false);");
+					// DC-714: Runtime 신호 호출 — 요청 시작
+					this.browser.execute("window.davisSetMode('requesting');");
 				}, this.browser);
 
 				// Reset thinking state and hide thinking status
@@ -2362,6 +2429,10 @@ public class ChatContentView implements
 					// Store current streamId and replyTo for cancellation
 					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
 					this.stateManager.setCurrentReqId(streamReplyTo); // Store replyTo as currentReqId
+
+					// External plugin lifecycle (spec §3.3 phase=streaming) — bridge에 매핑이 없으면 silent skip
+					com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+						.notifyStreamStart(streamReplyTo);
 
 					// ✅ Schedule cancel button to appear after 3 seconds (skip during history loading)
 					if (!this.isHistoryLoading) {
@@ -2416,6 +2487,13 @@ public class ChatContentView implements
 				// 취소된 스트림의 CHUNK는 렌더링 스킵
 				if (streamCancelled) {
 					break;
+				}
+				// DC-714: 첫 TEXT 청크 시 응답 모드 전환
+				if (firstTextChunk) {
+					firstTextChunk = false;
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("window.davisSetMode('responding'); window.davisSetHint(null); window.davisNoteActivity();");
+					}, this.browser);
 				}
 				// Append new chunk to AI message with optimized processing
 				// Note: Thinking mode chunks are already filtered out by MessageFactory
@@ -2477,6 +2555,11 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.STREAM_END:
+				// DC-714: 스트림 종료 시 idle 모드로 복귀
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("window.davisSetMode('idle');");
+				}, this.browser);
+
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -2608,9 +2691,26 @@ public class ChatContentView implements
 					});
 				}
 
+				// External plugin response (spec §3.2, §6.1) — bridge에 매핑이 없으면 silent skip.
+				// stateManager.clearCurrentStreamId() 가 위에서 호출됐어도 currentReqId 는 다음
+				// 요청 전까지 유지된다.
+				{
+					String externalEndReqId = this.stateManager.getCurrentReqId();
+					if (externalEndReqId != null) {
+						String finalContent = this.stateManager.getCurrentAiMessage().toString();
+						com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+							.notifyStreamEnd(externalEndReqId, finalContent);
+					}
+				}
+
 				break;
 
 			case ChatResponse.Type.ERROR:
+				// DC-714: 에러 발생 시 idle 모드로 복귀
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("window.davisSetMode('idle');");
+				}, this.browser);
+
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -2663,7 +2763,17 @@ public class ChatContentView implements
 				if("UNAUTHORIZED".equals(errorCode)) {
 					showAuthFailureAndDisconnect(errorMessage);
 				}
-				
+
+				// External plugin response (spec §3.2, §6.1) — error
+				{
+					String externalErrorReqId = this.stateManager.getCurrentReqId();
+					if (externalErrorReqId != null) {
+						String partial = this.stateManager.getCurrentAiMessage().toString();
+						com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+							.notifyError(externalErrorReqId, errorMessage, partial);
+					}
+				}
+
 				// Reset update time tracking
 				lastUpdateTime = 0;
 				break;
@@ -2701,6 +2811,16 @@ public class ChatContentView implements
 				}
 
 				if ("start".equalsIgnoreCase(status)) {
+					// DC-714: TOOL_CALL 시작 시 tool-use 모드 + hint 설정
+					String hint = StringEscapeUtil.escapeJavaScript(chatResponse.getMessage());
+					if (hint == null || hint.isEmpty()) {
+						hint = toolName + " 실행 중";
+					}
+					final String finalHint = hint;
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("window.davisSetMode('tool-use'); window.davisSetHint('" + finalHint + "');");
+					}, this.browser);
+
 					// Use the generated or existing toolCallId
 					String displayToolId = toolCallId;
 
@@ -2756,13 +2876,14 @@ public class ChatContentView implements
 					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
 					toolMessageIds.put(trackingKey, displayToolId + ":" + targetReplyTo);
 
-					// 상태바에 도구 실행 스피너 표시
-					final String escapedToolName = StringEscapeUtil.escapeJavaScript(toolName != null ? toolName : "Tool");
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("showThinkingStatusWithMessage('" + escapedToolName + " 실행 중...');");
-					}, this.browser);
+					// 입력바 위 thinking indicator는 채팅 버블 내 tool display와 중복되므로 생략.
 
 				} else if ("end".equalsIgnoreCase(status)) {
+					// DC-714: TOOL_CALL 종료 시 응답 모드로 복귀
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("window.davisSetMode('responding');");
+					}, this.browser);
+
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
 						(chatResponse.getMessage() != null ? chatResponse.getMessage() : "");
@@ -2872,6 +2993,12 @@ public class ChatContentView implements
 				logger.debug("🤖 Processing AGENT_TASK_START: taskId={}, agentName={}, message={}, replyTo={}",
 					taskId, agentName, taskStartMessage, taskReplyTo);
 
+				// DC-714: AGENT_TASK_START 시 tool-use 모드 + hint 설정
+				String taskHint = StringEscapeUtil.escapeJavaScript(agentName + " 실행 중");
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("window.davisSetMode('tool-use'); window.davisSetHint('" + taskHint + "');");
+				}, this.browser);
+
 				if (taskId == null || taskId.isEmpty()) {
 					logger.warn("⚠️ Received agent_task_start with empty taskId, generating UUID");
 					taskId = UUID.randomUUID().toString();
@@ -2950,6 +3077,11 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_END:
+				// DC-714: AGENT_TASK_END 시 응답 모드로 복귀
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("window.davisSetMode('responding');");
+				}, this.browser);
+
 				// Handle agent_task_end message type
 				String agentNameEnd = chatResponse.getAgentName() != null ? chatResponse.getAgentName() : "Agent";
 				String taskEndMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "작업이 완료되었습니다.";
@@ -3248,6 +3380,10 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.AUTH_REQUEST:
 				handleAuthRequest(chatResponse);
+				break;
+
+			case ChatResponse.Type.USER_QUESTION:
+				handleUserQuestion(chatResponse);
 				break;
 
 		}
@@ -4253,6 +4389,75 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * HIL user_question — injects showUserQuestion() into the browser.
+	 *
+	 * data map fields: questionId (String), question (String), options (List, nullable)
+	 * JS responds via davisUserAnswer(questionId, answer) → UserAnswerFunction.
+	 */
+	@SuppressWarnings("unchecked")
+	private void handleUserQuestion(ChatResponse response) {
+		// 히스토리 재생 중에는 이미 답변 완료된 위젯을 다시 표시하지 않음
+		if (isHistoryLoading) {
+			logger.debug("DC-631 user_question: skipped during history loading");
+			return;
+		}
+
+		java.util.Map<String, Object> data = response.getData();
+		logger.info("DC-631 user_question received — data={}", data);
+
+		if (data == null) {
+			logger.warn("DC-631 user_question: data is null, ignoring");
+			return;
+		}
+
+		// Runtime(Python)은 snake_case(question_id) 또는 camelCase(questionId)로 전송 가능
+		Object qIdObj = data.get("questionId");
+		if (qIdObj == null) qIdObj = data.get("question_id");
+		String questionId = qIdObj != null ? qIdObj.toString() : null;
+
+		// 질문 텍스트: ChatResponse.message 또는 data의 question/text 필드
+		String question = response.getMessage();
+		if (question == null || question.isEmpty()) {
+			Object qObj = data.get("question");
+			if (qObj == null) qObj = data.get("text");
+			if (qObj != null) question = qObj.toString();
+		}
+
+		if (questionId == null || questionId.isEmpty()) {
+			logger.warn("DC-631 user_question: questionId missing in data keys={}", data.keySet());
+			return;
+		}
+
+		// Build options JSON array (null → JS null)
+		String optionsJson = "null";
+		Object optObj = data.get("options");
+		if (optObj instanceof java.util.List) {
+			try {
+				optionsJson = new com.fasterxml.jackson.databind.ObjectMapper()
+						.writeValueAsString(optObj);
+			} catch (Exception e) {
+				logger.warn("DC-631 user_question: failed to serialize options", e);
+			}
+		}
+
+		logger.info("DC-631 user_question — id={} question={} options={}", questionId, question, optionsJson);
+
+		final String safeId      = StringEscapeUtil.escapeJavaScript(questionId);
+		final String safeQuestion = StringEscapeUtil.escapeJavaScript(question != null ? question : "");
+		final String safeOptions  = optionsJson;
+		final String safeChatId   = StringEscapeUtil.escapeJavaScript(
+				response.getChatId() != null ? response.getChatId() : "");
+
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "');";
+				logger.info("DC-631 executing JS: {}", js);
+				this.browser.execute(js);
+			}
+		}, this.browser);
+	}
+
+	/**
 	 * 인증 에러 코드별 분기 처리 (신기능 1번: Backend 에러 코드 분리)
 	 */
 	private void handleAuthFailureByErrorCode(String errorCode, String message) {
@@ -4462,6 +4667,14 @@ public class ChatContentView implements
 	@Override
 	public void setHistoryLoading(boolean flag) {
 		this.isHistoryLoading = flag;
+		// 히스토리 로딩 시작 시 잔여 HIL 위젯 제거
+		if (flag) {
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute("dismissUserQuestion();");
+				}
+			}, this.browser);
+		}
 	}
 
 	// ================================================================================

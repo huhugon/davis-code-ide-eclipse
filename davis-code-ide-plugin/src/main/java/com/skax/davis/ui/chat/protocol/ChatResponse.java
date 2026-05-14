@@ -352,6 +352,10 @@ public class ChatResponse {
         // authentication
         public static final String AUTH_STATE = "auth_state";
         public static final String AUTH_REQUEST = "auth_request";
+
+        // HIL (Human-In-the-Loop) — ask_user interrupt
+        public static final String USER_QUESTION = "user_question";
+        public static final String USER_QUESTION_EXPIRED = "user_question_expired";
     }
 
     /** Auth state values (auth_state response: valid | invalid | expired). Protocol / VS Code parity. */

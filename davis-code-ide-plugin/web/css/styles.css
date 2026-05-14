@@ -1,0 +1,148 @@
+/**
+ * DavisProgress CSS
+ *
+ * 라이트/다크 모드 지원, 글리프 회전 + shimmer 애니메이션
+ */
+
+:root {
+  /* 기본 색상 (light mode) */
+  --davis-progress-color: rgb(59, 130, 246);
+  --davis-progress-shimmer: rgba(59, 130, 246, 0.4);
+  --davis-progress-stalled: rgb(255, 140, 66);
+  --davis-progress-text: rgb(30, 30, 30);
+  --davis-progress-meta: rgb(120, 120, 120);
+  --davis-progress-duration: 300ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --davis-progress-text: rgb(240, 240, 240);
+    --davis-progress-meta: rgb(140, 140, 140);
+  }
+}
+
+.davis-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 0.95em;
+  color: var(--davis-progress-text);
+}
+
+/* 글리프 */
+.davis-progress__glyph {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1;
+  font-weight: bold;
+  color: var(--davis-progress-color);
+  transition: color var(--davis-progress-duration) ease-out;
+}
+
+.davis-progress--stalled .davis-progress__glyph {
+  color: var(--davis-progress-stalled);
+}
+
+/* Reduced motion: 점멸 */
+@media (prefers-reduced-motion: reduce) {
+  .davis-progress__glyph {
+    animation: none;
+  }
+
+  .davis-progress__verb {
+    animation: none;
+    text-shadow: none;
+  }
+}
+
+/* 동사 텍스트 — 글리머 (텍스트 자체 색상 그라데이션) */
+.davis-progress__verb {
+  position: relative;
+  white-space: nowrap;
+  background-image: linear-gradient(
+    90deg,
+    var(--davis-progress-meta) 0%,
+    var(--davis-progress-meta) 30%,
+    var(--davis-progress-text) 50%,
+    var(--davis-progress-meta) 70%,
+    var(--davis-progress-meta) 100%
+  );
+  background-size: 200% 100%;
+  background-position: 200% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: davis-progress-shimmer-slide 2s linear infinite;
+}
+
+.davis-progress--stalled .davis-progress__verb {
+  background-image: none;
+  color: var(--davis-progress-stalled);
+  -webkit-text-fill-color: var(--davis-progress-stalled);
+  animation: none;
+}
+
+@keyframes davis-progress-shimmer-slide {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+/* 모드별 상태 */
+.davis-progress--requesting .davis-progress__glyph {
+  color: rgb(59, 130, 246);
+}
+
+.davis-progress--thinking .davis-progress__glyph {
+  color: rgb(139, 92, 246);
+}
+
+.davis-progress--tool-use .davis-progress__glyph {
+  color: rgb(34, 197, 94);
+}
+
+.davis-progress--responding .davis-progress__glyph {
+  color: rgb(249, 115, 22);
+}
+
+/* Stall 상태: 주황색 경고 */
+.davis-progress--stalled {
+  opacity: 0.9;
+}
+
+.davis-progress--stalled .davis-progress__glyph {
+  animation: davis-progress-stall-pulse 0.6s ease-in-out infinite;
+}
+
+@keyframes davis-progress-stall-pulse {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* Reduced motion: fallback */
+@media (prefers-reduced-motion: reduce) {
+  .davis-progress__glyph {
+    content: '●';
+  }
+
+  .davis-progress__verb {
+    background: none;
+  }
+
+  .davis-progress--stalled .davis-progress__glyph {
+    animation: davis-progress-stall-pulse 0.6s ease-in-out infinite;
+  }
+}

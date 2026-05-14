@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html>
 <head>
 	<meta charset="UTF-8">
@@ -15,13 +15,13 @@
 		<div id="header-actions">
 			<button id="new-chat-btn" title="새 채팅"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2z"/></svg></button>
 			<button id="history-btn" title="채팅 히스토리" style="display:none;"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3.5a.5.5 0 0 0-1 0V8a.5.5 0 0 0 .252.434l3.5 2a.5.5 0 0 0 .496-.868L8 7.71V3.5z"/><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16zm7-8A7 7 0 1 1 1 8a7 7 0 0 1 14 0z"/></svg></button>
-			<button id="bug-report-btn" title="버그/제안 전송" onclick="openBugReport()" style="display:none;"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="9" r="5"/><path d="M5 4V2M11 4V2M1 7h3M12 7h3M2 12l2-1M12 12l2-1M8 9v3"/></svg></button>
+			<button id="feedback-menu-btn" title="피드백 보내기" onclick="openFeedbackOverlay('menu')" style="display:none;"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3l3 2 3-2h3a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1z"/></svg></button>
 			<button id="settings-btn" title="설정"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492zM5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0z"/><path d="M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.901 3.434 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52l-.094-.319zm-2.633.283c.246-.835 1.428-.835 1.674 0l.094.319a1.873 1.873 0 0 0 2.693 1.115l.291-.16c.764-.415 1.6.42 1.184 1.185l-.159.292a1.873 1.873 0 0 0 1.116 2.692l.318.094c.835.246.835 1.428 0 1.674l-.319.094a1.873 1.873 0 0 0-1.115 2.693l.16.291c.415.764-.42 1.6-1.185 1.184l-.291-.159a1.873 1.873 0 0 0-2.693 1.116l-.094.318c-.246.835-1.428.835-1.674 0l-.094-.319a1.873 1.873 0 0 0-2.692-1.115l-.292.16c-.764.415-1.6-.42-1.184-1.185l.159-.291A1.873 1.873 0 0 0 1.945 8.93l-.319-.094c-.835-.246-.835-1.428 0-1.674l.319-.094A1.873 1.873 0 0 0 3.06 4.377l-.16-.292c-.415-.764.42-1.6 1.185-1.184l.292.159a1.873 1.873 0 0 0 2.692-1.115l.094-.319z"/></svg></button>
 		</div>
 	</div>
 
-	<!-- 공지사항 배너 영역 -->
-	<div id="announcement-area" class="announcement-area"></div>
+	<!-- 공지사항 푸시 배너 영역 (헤더 바로 아래) -->
+	<div id="push-banner-area"></div>
 
 	<div id="content" role="log" aria-live="polite" aria-label="채팅 메시지">
 		<div id="welcome" class="status-message">
@@ -191,62 +191,83 @@
 	<!-- 토스트 알림 -->
 	<div id="toast" class="toast"></div>
 
-	<!-- 버그 리포트 팝업 -->
-	<div id="bugReportOverlay" class="bug-report-overlay" style="display:none;" onclick="closeBugReport(event)">
-		<div class="bug-report-popup" onclick="event.stopPropagation()">
-			<div class="popup-header">
-				<h3 class="popup-title">버그/제안 전송</h3>
-				<button class="close-btn" onclick="closeBugReport()">&times;</button>
+	<!-- 피드백 오버레이 (DC-650) -->
+	<div id="feedbackOverlay" class="feedback-overlay-backdrop" style="display:none;" id-backdrop="feedbackOverlay">
+		<div class="feedback-overlay-panel" role="dialog" aria-modal="true" aria-label="피드백 보내기">
+			<div class="feedback-overlay-header">
+				<div class="feedback-overlay-title">
+					<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3l3 2 3-2h3a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1z"/></svg>
+					피드백 보내기
+				</div>
+				<button class="feedback-overlay-close" onclick="closeFeedbackOverlay()" title="닫기">&times;</button>
 			</div>
-			<div class="bug-report-body">
-				<div class="bug-report-field">
-					<label>유형</label>
-					<select id="bugReportType">
-						<option value="bug">버그 리포트</option>
-						<option value="suggestion">기능 제안</option>
-					</select>
+
+			<!-- 성공 화면 -->
+			<div id="feedbackSuccess" class="feedback-success" style="display:none;">
+				<svg class="feedback-success-icon" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+					<circle cx="8" cy="8" r="6.5"/><path d="M5.5 8l2 2 3.5-3.5"/>
+				</svg>
+				<div class="feedback-success-text">피드백이 전송되었습니다. 감사합니다!</div>
+			</div>
+
+			<!-- 입력 폼 -->
+			<div id="feedbackForm">
+				<div class="feedback-overlay-body">
+					<div>
+						<div class="feedback-env-info-label" style="margin-bottom:6px;">유형 선택 <span style="color:#f48771;">*</span></div>
+						<div class="feedback-type-buttons">
+							<button class="feedback-type-btn" data-type="bug" onclick="selectFeedbackType('bug')">버그/오류</button>
+							<button class="feedback-type-btn" data-type="improvement" onclick="selectFeedbackType('improvement')">개선/제안</button>
+							<button class="feedback-type-btn" data-type="other" onclick="selectFeedbackType('other')">기타</button>
+						</div>
+					</div>
+					<div class="feedback-field">
+						<div class="feedback-env-info-label" style="margin-bottom:6px;">현상 설명 및 재현 방법 <span style="color:#f48771;">*</span></div>
+						<textarea id="feedbackDesc" rows="4" placeholder="어떤 문제가 있으셨나요?&#10;에이전트명, Tool명, 발생한 문제를 최대한 자세히 적어주세요." oninput="updateFeedbackSubmitBtn()"></textarea>
+					</div>
+					<div class="feedback-attach-row">
+						<input id="feedbackFileInput" type="file" multiple style="display:none;" onchange="handleFeedbackFileChange(this)"/>
+						<button class="feedback-file-btn" onclick="document.getElementById('feedbackFileInput').click()">
+							<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 10.5v2a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-2M8 10.5V2.5M5 5.5l3-3 3 3"/></svg>
+							파일 첨부
+						</button>
+					</div>
+					<div id="feedbackFileList" class="feedback-file-list" style="display:none;"></div>
+					<div>
+						<div class="feedback-env-info-label">자동 수집 환경 정보</div>
+						<div id="feedbackEnvInfo" class="feedback-env-info">환경 정보 수집 중...</div>
+					</div>
 				</div>
-				<div class="bug-report-field">
-					<label>제목</label>
-					<input type="text" id="bugReportTitle" placeholder="간단히 설명해주세요" />
-				</div>
-				<div class="bug-report-field">
-					<label>상세 설명</label>
-					<textarea id="bugReportDesc" rows="4" placeholder="어떤 상황에서 발생했는지 자세히 알려주세요"></textarea>
-				</div>
-				<div class="bug-report-field">
-					<label>우선순위</label>
-					<select id="bugReportPriority">
-						<option value="low">낮음</option>
-						<option value="medium" selected>보통</option>
-						<option value="high">높음</option>
-					</select>
-				</div>
-				<div class="bug-report-meta" id="bugReportMeta">
-					<label>자동 수집 정보</label>
-					<div class="bug-report-meta-list" id="bugReportMetaList"></div>
-				</div>
-				<div class="bug-report-actions">
-					<button class="bug-report-cancel" onclick="closeBugReport()">취소</button>
-					<button class="bug-report-submit" onclick="submitBugReport()">전송</button>
+				<div class="feedback-overlay-footer">
+					<span id="feedbackSubmitError" class="feedback-submit-error" style="display:none;"></span>
+					<button class="feedback-btn-cancel" onclick="closeFeedbackOverlay()">취소</button>
+					<button id="feedbackSubmitBtn" class="feedback-btn-submit" onclick="submitFeedback()" disabled>보내기</button>
 				</div>
 			</div>
 		</div>
 	</div>
 
-	<!-- 공지사항 모달 (urgent/critical) -->
-	<div id="announcementModal" class="ann-modal-overlay" style="display:none;" onclick="closeAnnouncementModal(event)">
+	<!-- 공지사항 모달 -->
+	<div id="announcementModal" class="ann-modal-overlay" style="display:none;">
 		<div class="ann-modal-card" onclick="event.stopPropagation()">
-			<div class="ann-modal-icon" id="annModalIcon"></div>
-			<div class="ann-modal-title" id="annModalTitle"></div>
-			<div class="ann-modal-message" id="annModalMessage"></div>
-			<div class="ann-modal-action" id="annModalAction" style="display:none;"></div>
-			<button class="ann-modal-btn" onclick="closeAnnouncementModal()">확인</button>
+			<div class="ann-modal-header">
+				<span class="ann-modal-bell" id="annModalBellIcon"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1a5 5 0 0 1 5 5v3l1.5 2H1.5L3 9V6a5 5 0 0 1 5-5z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></svg></span>
+				<span class="ann-modal-badge" id="annModalBadge"></span>
+				<span class="ann-queue-count" id="annQueueCount" style="display:none;"></span>
+				<button class="ann-modal-close-btn" onclick="closeAnnouncementModal()">&times;</button>
+			</div>
+			<div class="ann-modal-body">
+				<div class="ann-modal-title" id="annModalTitle"></div>
+				<div class="ann-modal-content" id="annModalContent"></div>
+				<div class="ann-modal-release" id="annModalRelease" style="display:none;">
+					<div class="ann-release-meta" id="annReleaseMeta"></div>
+				</div>
+			</div>
+			<div class="ann-modal-footer">
+				<button class="ann-modal-btn" onclick="closeAnnouncementModal()">확인</button>
+			</div>
 		</div>
 	</div>
-
-	<!-- 공지사항 토스트 컨테이너 (normal/low) -->
-	<div id="announcementToasts" class="ann-toast-container"></div>
 
 	<!-- 업데이트 배너: 개발 중 비활성화 -->
 	<div id="updateBanner" class="update-banner" style="display:none;"></div>
