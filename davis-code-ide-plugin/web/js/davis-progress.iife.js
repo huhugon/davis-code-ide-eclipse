@@ -18,7 +18,7 @@ var DavisProgress = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // progress.ts
+  // webview/lib/davis-progress/progress.ts
   var progress_exports = {};
   __export(progress_exports, {
     createDavisProgress: () => createDavisProgress
@@ -29,7 +29,8 @@ var DavisProgress = (() => {
   var STALL_THRESHOLD_MS = 3e3;
   var DEBOUNCE_DURATION_MS = 300;
   function createDavisProgress(container, opts) {
-    const { verbs, reducedMotion = false, onStall } = opts;
+    var _a;
+    const { verbs, onStall } = opts;
     let currentMode = "idle";
     let currentHint = null;
     let currentVerb = "";
@@ -38,13 +39,10 @@ var DavisProgress = (() => {
     let clockMs = 0;
     let stallTimerMs = 0;
     let stallNotified = false;
-    let startTimeMs = 0;
-    let elapsedSecs = 0;
-    let tokenCount = 0;
     let clockInterval = null;
     let containerIsHidden = false;
     let progressElement = null;
-    const SUFFIX = verbs.suffix ?? " \uC911\u2026";
+    const SUFFIX = (_a = verbs.suffix) != null ? _a : " \uC911\u2026";
     function getAllVerbs() {
       const all = [];
       Object.entries(verbs).forEach(([key, list]) => {
@@ -54,9 +52,9 @@ var DavisProgress = (() => {
       });
       return all;
     }
+    const PROGRESS_TAIL_RE = /\s*중\s*(?:\.{2,3}|…)?\s*$/;
     function applySuffix(text) {
-      const trimmedSuffix = SUFFIX.trim();
-      if (text.endsWith(SUFFIX) || text.endsWith(trimmedSuffix)) {
+      if (PROGRESS_TAIL_RE.test(text)) {
         return text;
       }
       return text + SUFFIX;
@@ -73,7 +71,6 @@ var DavisProgress = (() => {
         progressElement.innerHTML = `
         <span class="davis-progress__glyph" role="status" aria-label="Processing indicator"></span>
         <span class="davis-progress__verb"></span>
-        <span class="davis-progress__meta"></span>
       `;
         container.appendChild(progressElement);
       }
@@ -97,21 +94,10 @@ var DavisProgress = (() => {
         const shimmerPos = Math.floor(clockMs / CLOCK_INTERVAL_MS % 20);
         verb.setAttribute("data-glimmer-pos", String(shimmerPos));
       }
-      const meta = progress.querySelector(":scope > .davis-progress__meta");
-      if (meta) {
-        if (elapsedSecs >= 30) {
-          const mins = Math.floor(elapsedSecs / 60);
-          const secs = elapsedSecs % 60;
-          const timeStr = mins > 0 ? `${mins}:${secs.toString().padStart(2, "0")}` : `${secs}s`;
-          meta.textContent = `(${timeStr} \xB7 ${tokenCount} \uD1A0\uD070)`;
-        } else {
-          meta.textContent = "";
-        }
-      }
       if (stallTimerMs >= STALL_THRESHOLD_MS && !stallNotified) {
         stallNotified = true;
         progress.classList.add("davis-progress--stalled");
-        onStall?.();
+        onStall == null ? void 0 : onStall();
       } else if (stallTimerMs < STALL_THRESHOLD_MS) {
         progress.classList.remove("davis-progress--stalled");
         stallNotified = false;
@@ -137,7 +123,6 @@ var DavisProgress = (() => {
       }
       clockMs += CLOCK_INTERVAL_MS;
       stallTimerMs += CLOCK_INTERVAL_MS;
-      elapsedSecs = Math.floor(clockMs / 1e3);
       if (clockMs >= DEBOUNCE_DURATION_MS) {
         isVisible = true;
       }
@@ -169,10 +154,7 @@ var DavisProgress = (() => {
         clockMs = 0;
         stallTimerMs = 0;
         stallNotified = false;
-        startTimeMs = Date.now();
         currentVerb = pickRandomVerb();
-        elapsedSecs = 0;
-        tokenCount = 0;
         if (clockInterval === null) {
           clockInterval = window.setInterval(() => {
             tick();
@@ -188,11 +170,6 @@ var DavisProgress = (() => {
       noteActivity() {
         stallTimerMs = 0;
         stallNotified = false;
-      },
-      setMetadata(elapsed, tokens) {
-        elapsedSecs = elapsed;
-        tokenCount = tokens;
-        updateDOM();
       },
       destroy() {
         isRunning = false;

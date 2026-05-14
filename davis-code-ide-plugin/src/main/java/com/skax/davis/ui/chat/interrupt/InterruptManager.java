@@ -53,6 +53,38 @@ public class InterruptManager {
     }
 
     /**
+     * Webview davis-progress의 HIL lifecycle hook (DC-726 후속).
+     * tool_approval_request로 ToolApprovalDialog가 모달로 떠 있는 동안 webview의
+     * davis-progress가 사라지지 않도록 enter, dialog 종료 후 leave를 호출한다.
+     * ChatContentView가 init에서 등록한다.
+     */
+    private static volatile Runnable hilEnterHook;
+    private static volatile Runnable hilLeaveHook;
+
+    public static void setHilLifecycleHooks(Runnable onEnter, Runnable onLeave) {
+        hilEnterHook = onEnter;
+        hilLeaveHook = onLeave;
+    }
+
+    private static void notifyHilEnter() {
+        Runnable r = hilEnterHook;
+        if (r != null) {
+            try { r.run(); } catch (Throwable t) {
+                logger.warn("HIL enter hook failed", t);
+            }
+        }
+    }
+
+    private static void notifyHilLeave() {
+        Runnable r = hilLeaveHook;
+        if (r != null) {
+            try { r.run(); } catch (Throwable t) {
+                logger.warn("HIL leave hook failed", t);
+            }
+        }
+    }
+
+    /**
      * Handles an incoming tool_approval_request message.
      * Schedules a safety-net timeout and opens ToolApprovalDialog on the SWT thread.
      */
@@ -99,7 +131,15 @@ public class InterruptManager {
             Shell parent = Display.getDefault().getActiveShell();
             ToolApprovalDialog dialog = new ToolApprovalDialog(
                     parent, toolName, argsObj, reasonMsg, reasonSource);
-            int result = dialog.open();
+            // Webview davis-progress 유지: dialog 모달이 떠 있는 동안 indicator가
+            // 사라지지 않도록 enter 신호. dialog 종료 후 leave 신호.
+            notifyHilEnter();
+            int result;
+            try {
+                result = dialog.open();
+            } finally {
+                notifyHilLeave();
+            }
 
             if (responded.compareAndSet(false, true)) {
                 ScheduledFuture<?> pending = pendingTimeouts.remove(requestId);

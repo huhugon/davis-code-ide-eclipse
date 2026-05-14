@@ -132,84 +132,53 @@ var FEATURE_FLAGS = {
     INCREMENTAL_MESSAGE_UPDATE: false  // Default: false (legacy mode)
 };
 
-// ========== Davis Progress Initialization ==========
-var __davisProgress = null;
+// ========== Davis Progress (인라인 인스턴스 + bridge 호환 API) ==========
+// 메시지마다 새 인스턴스를 생성한다. verbs는 한 번 fetch해서 캐시.
+var __davisVerbs = null;        // 캐시된 verbs.ko.json
+var __davisVerbsPromise = null; // 비동기 로드 중 promise
+var __davisStreamingInstance = null;     // 현재 streaming 메시지의 인스턴스
+var __davisStreamingContainer = null;    // 현재 streaming 메시지의 컨테이너 element
+var __davisStreamingMode = 'idle';
+var __davisStreamingHint = null;
 
-(function() {
-    // Load and initialize davis-progress component
-    document.addEventListener('DOMContentLoaded', function() {
-        initDavisProgress();
-    });
-
-    // Fallback: initialize immediately if DOM is already ready
-    if (document.readyState === 'loading') {
-        // Wait for DOMContentLoaded (handled above)
-    } else {
-        // DOM is ready, initialize now
-        setTimeout(initDavisProgress, 0);
-    }
-
-    function isValidVerbsData(data) {
-        // Validate verbs data structure
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-            return false;
-        }
-
-        // Check for required suffix field
-        if (!('suffix' in data) || typeof data.suffix !== 'string') {
-            return false;
-        }
-
-        // Check for at least one verb category with non-empty array
-        var hasValidCategory = false;
-        var requiredCategories = ['thinking', 'crafting', 'searching', 'cooking', 'nature', 'playful'];
-        for (var i = 0; i < requiredCategories.length; i++) {
-            var key = requiredCategories[i];
-            if (key in data && Array.isArray(data[key]) && data[key].length > 0) {
-                hasValidCategory = true;
-                break;
-            }
-        }
-
-        return hasValidCategory;
-    }
-
-    function initDavisProgress() {
-        try {
-            if (typeof window.DavisProgress !== 'object' || typeof window.DavisProgress.createDavisProgress !== 'function') {
-                console.warn('[DavisProgress] DavisProgress.createDavisProgress not found - davis-progress.iife.js may not have loaded');
-                return;
-            }
-
-            var progressEl = document.getElementById('davis-progress');
-            if (!progressEl) {
-                console.warn('[DavisProgress] #davis-progress element not found');
-                return;
-            }
-
-            // Load verbs JSON (embed inline or fetch)
-            var davisVerbs = getDavisVerbs();
-            if (!isValidVerbsData(davisVerbs)) {
-                console.error('[DavisProgress] Invalid verbs data structure - aborting initialization');
-                return;
-            }
-
-            __davisProgress = window.DavisProgress.createDavisProgress(progressEl, {
-                verbs: davisVerbs,
-                reducedMotion: false
-            });
-
-            console.info('[DavisProgress] Initialized successfully');
-        } catch (e) {
-            console.error('[DavisProgress] Initialization failed:', e);
+function isValidVerbsData(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+    if (!('suffix' in data) || typeof data.suffix !== 'string') return false;
+    var requiredCategories = ['thinking', 'crafting', 'searching', 'cooking', 'nature', 'playful'];
+    for (var i = 0; i < requiredCategories.length; i++) {
+        var key = requiredCategories[i];
+        if (key in data && Array.isArray(data[key]) && data[key].length > 0) {
+            return true;
         }
     }
+    return false;
+}
 
-    function getDavisVerbs() {
-        // Try to fetch verbs.ko.json, or use inline fallback
-        try {
-            // For now, return a minimal structure — DC-712 will provide full verbs
-            return {
+function loadDavisVerbs() {
+    if (__davisVerbs) return Promise.resolve(__davisVerbs);
+    if (__davisVerbsPromise) return __davisVerbsPromise;
+    __davisVerbsPromise = fetch('data/verbs.ko.json', { cache: 'force-cache' })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(data) {
+            if (isValidVerbsData(data)) {
+                __davisVerbs = data;
+                return data;
+            }
+            console.warn('[DavisProgress] verbs.ko.json invalid; using minimal fallback');
+            __davisVerbs = {
+                suffix: ' 중…',
+                thinking: ['고민하는', '생각하는'],
+                crafting: ['엮는', '빚는', '다듬는'],
+                searching: ['뒤지는', '찾는'],
+                cooking: ['버무리는', '끓이는'],
+                nature: ['피워내는', '자라는'],
+                playful: ['기지개 켜는', '리듬 타는']
+            };
+            return __davisVerbs;
+        })
+        .catch(function(e) {
+            console.warn('[DavisProgress] verbs fetch failed:', e);
+            __davisVerbs = {
                 suffix: ' 중…',
                 thinking: ['고민하는'],
                 crafting: ['다듬는'],
@@ -218,48 +187,95 @@ var __davisProgress = null;
                 nature: ['자아내는'],
                 playful: ['기지개 켜는']
             };
-        } catch (e) {
-            console.error('[DavisProgress] Failed to get verbs:', e);
-            return null;
-        }
+            return __davisVerbs;
+        });
+    return __davisVerbsPromise;
+}
+
+// 페이지 로드 시 미리 verbs 캐시
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function() { loadDavisVerbs(); });
+} else {
+    loadDavisVerbs();
+}
+
+// 인스턴스 생성/마운트. container element 안에 davis-progress mount.
+function mountDavisProgress(container, opts) {
+    if (typeof window.DavisProgress !== 'object' ||
+        typeof window.DavisProgress.createDavisProgress !== 'function') {
+        console.warn('[DavisProgress] iife bundle not loaded');
+        return null;
     }
-})();
+    var instance = window.DavisProgress.createDavisProgress(container, {
+        verbs: __davisVerbs || (opts && opts.verbsFallback) || {
+            suffix: ' 중…',
+            thinking: ['고민하는'], crafting: ['다듬는'], searching: ['뒤지는'],
+            cooking: ['버무리는'], nature: ['자아내는'], playful: ['기지개 켜는']
+        }
+    });
+    instance.start();
+    instance.setMode((opts && opts.initialMode) || 'requesting');
+    if (opts && opts.initialHint) instance.setHint(opts.initialHint);
+    return instance;
+}
 
-// Expose davis-progress methods to window for bridge calls
-window.__davisProgressStarted = false;
+// HIL(approval/user_question) 응답 대기 동안 davis-progress 유지를 위한 플래그.
+// showUserQuestion / showApprovalModal 진입 시 true, dismiss 시 false.
+window.__davisHilActive = false;
+// HIL 진입 직전 mode 보존 — leave 후 시각 일관성 유지를 위해. idle/null이면 'tool-use' 폴백.
+var __davisModeBeforeHil = null;
 
+// Bridge 호환 API — 현재 streaming 인스턴스에 위임.
 window.davisSetMode = function(mode) {
-    if (__davisProgress) {
-        if (mode !== 'idle' && !window.__davisProgressStarted) {
-            if (typeof __davisProgress.start === 'function') {
-                __davisProgress.start();
-            }
-            window.__davisProgressStarted = true;
+    // HIL 대기 중에는 'idle' 무시 — STREAM_END가 도착해도 indicator 유지.
+    // 직전 mode가 있으면 그것을 보존 (예: 'responding'/'tool-use'), 없으면 'tool-use' 폴백.
+    if (mode === 'idle' && window.__davisHilActive) {
+        var keep = (__davisModeBeforeHil && __davisModeBeforeHil !== 'idle')
+            ? __davisModeBeforeHil
+            : 'tool-use';
+        console.debug('[davis-progress] HIL 대기 중 → setMode(idle) 보류, ' + keep + ' 유지');
+        if (__davisStreamingInstance && typeof __davisStreamingInstance.setMode === 'function') {
+            __davisStreamingInstance.setMode(keep);
         }
-        if (typeof __davisProgress.setMode === 'function') {
-            __davisProgress.setMode(mode);
-        }
-        if (mode === 'idle') {
-            if (typeof __davisProgress.stop === 'function') {
-                __davisProgress.stop();
-            }
-            window.__davisProgressStarted = false;
-        }
+        __davisStreamingMode = keep;
+        return;
+    }
+    __davisStreamingMode = mode;
+    if (__davisStreamingInstance && typeof __davisStreamingInstance.setMode === 'function') {
+        __davisStreamingInstance.setMode(mode);
     }
 };
 
 window.davisSetHint = function(text) {
-    if (__davisProgress && typeof __davisProgress.setHint === 'function') {
-        // Use JSON.stringify for safe serialization (handles U+2028/U+2029 line separators)
-        var safeText = text == null ? null : JSON.parse(JSON.stringify(text));
-        __davisProgress.setHint(safeText);
+    var safeText = text == null ? null : JSON.parse(JSON.stringify(text));
+    __davisStreamingHint = safeText;
+    if (__davisStreamingInstance && typeof __davisStreamingInstance.setHint === 'function') {
+        __davisStreamingInstance.setHint(safeText);
     }
 };
 
 window.davisNoteActivity = function() {
-    if (__davisProgress && typeof __davisProgress.noteActivity === 'function') {
-        __davisProgress.noteActivity();
+    if (__davisStreamingInstance && typeof __davisStreamingInstance.noteActivity === 'function') {
+        __davisStreamingInstance.noteActivity();
     }
+};
+
+// HIL 위젯/모달 진입·이탈 시점 신호 — JS 측 다른 흐름이 호출.
+window.davisHilEnter = function() {
+    window.__davisHilActive = true;
+    // 직전 mode 저장 (idle이면 'tool-use' 폴백). leave 후 streamMode가 그대로 보존된다.
+    __davisModeBeforeHil = (__davisStreamingMode && __davisStreamingMode !== 'idle')
+        ? __davisStreamingMode
+        : 'tool-use';
+    if (__davisStreamingInstance && typeof __davisStreamingInstance.setMode === 'function') {
+        __davisStreamingInstance.setMode(__davisModeBeforeHil);
+    }
+    __davisStreamingMode = __davisModeBeforeHil;
+};
+
+window.davisHilLeave = function() {
+    window.__davisHilActive = false;
+    __davisModeBeforeHil = null;
 };
 
 // Performance optimization variables
@@ -6827,26 +6843,45 @@ function retryReconnect() {
     pollServerAndReconnect();
 }
 
-// ========== "Davising..." Typing Animation ==========
-// Streams text character by character: D > Da > Dav > ... > Davising... then repeats
+// ========== Davis Progress Indicator (davis-progress 인라인 마운트) ==========
+// 메시지마다 새 davis-progress 인스턴스를 만들어 .taz-thinking 컨테이너 안에 마운트한다.
+// .taz-thinking 클래스명은 기존 selector 호환을 위해 유지.
 
-var _davisingTimer = null;
-var _davisingFullText = 'Davising...';
-
-function showDavisingIndicator(messageElement) {
-    // Remove existing
-    removeDavisingIndicator(messageElement);
-
+function createDavisingContainer() {
     var el = document.createElement('div');
     el.className = 'taz-thinking';
-    el.innerHTML = '<span class="taz-thinking-star">' + SVG.sparkle + '</span>' +
-        '<span class="taz-thinking-text" id="davising-text"></span>';
+    return el;
+}
 
-    // Always append at the very bottom of the message
-    messageElement.appendChild(el);
+function attachDavisProgress(container) {
+    var instance = mountDavisProgress(container, {
+        initialMode: __davisStreamingMode === 'idle' ? 'requesting' : __davisStreamingMode,
+        initialHint: __davisStreamingHint
+    });
+    container.__davisInstance = instance;
+    __davisStreamingInstance = instance;
+    __davisStreamingContainer = container;
+    return instance;
+}
 
-    // Start typing animation
-    startDavisingAnimation();
+function detachDavisProgress(container) {
+    if (!container) return;
+    var instance = container.__davisInstance;
+    if (instance && typeof instance.destroy === 'function') {
+        try { instance.destroy(); } catch (e) { /* swallow */ }
+    }
+    container.__davisInstance = null;
+    if (__davisStreamingContainer === container) {
+        __davisStreamingInstance = null;
+        __davisStreamingContainer = null;
+    }
+}
+
+function showDavisingIndicator(messageElement) {
+    removeDavisingIndicator(messageElement);
+    var container = createDavisingContainer();
+    messageElement.appendChild(container);
+    attachDavisProgress(container);
 }
 
 function showPendingDavisingIndicator() {
@@ -6856,54 +6891,28 @@ function showPendingDavisingIndicator() {
     var placeholder = document.createElement('div');
     placeholder.id = 'pending-davising';
     placeholder.className = 'chat-bubble you ai-message-empty';
-    var el = document.createElement('div');
-    el.className = 'taz-thinking';
-    el.innerHTML = '<span class="taz-thinking-star">' + SVG.sparkle + '</span>' +
-        '<span class="taz-thinking-text" id="davising-text"></span>';
-    placeholder.appendChild(el);
+    var container = createDavisingContainer();
+    placeholder.appendChild(container);
     content.appendChild(placeholder);
-    startDavisingAnimation();
+    attachDavisProgress(container);
     smoothScrollToBottom();
 }
 
 function removePendingDavisingIndicator() {
     var pending = document.getElementById('pending-davising');
     if (pending) {
+        var container = pending.querySelector('.taz-thinking');
+        detachDavisProgress(container);
         pending.remove();
-        stopDavisingAnimation();
     }
 }
 
 function removeDavisingIndicator(messageElement) {
+    if (!messageElement) return;
     var existing = messageElement.querySelector('.taz-thinking');
-    if (existing) existing.remove();
-    stopDavisingAnimation();
-}
-
-function startDavisingAnimation() {
-    stopDavisingAnimation();
-    var charIndex = 0;
-
-    _davisingTimer = setInterval(function() {
-        var textEl = document.getElementById('davising-text');
-        if (!textEl) {
-            stopDavisingAnimation();
-            return;
-        }
-
-        charIndex++;
-        if (charIndex > _davisingFullText.length) {
-            charIndex = 1; // restart from 'D'
-        }
-        textEl.textContent = _davisingFullText.substring(0, charIndex);
-    }, 120);
-}
-
-function stopDavisingAnimation() {
-    if (_davisingTimer) {
-        clearInterval(_davisingTimer);
-        _davisingTimer = null;
-    }
+    if (!existing) return;
+    detachDavisProgress(existing);
+    existing.remove();
 }
 
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
@@ -7697,6 +7706,7 @@ var _hilCountdownTimer = null;
  */
 function showUserQuestion(questionId, question, options, chatId) {
     dismissUserQuestion();
+    if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
 
     var content = document.getElementById('content');
     if (!content) return;
@@ -7818,6 +7828,7 @@ function dismissUserQuestion() {
     _stopHilCountdown();
     var existing = document.getElementById('hil-question-widget');
     if (existing) existing.parentNode.removeChild(existing);
+    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
 }
 
 /**

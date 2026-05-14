@@ -425,6 +425,22 @@ public class ChatContentView implements
 
 		// Initialize browser content and functions
 		initializeBrowser();
+
+		// DC-726 후속: tool_approval_request 모달이 SWT dialog로 떠 있는 동안
+		// webview의 davis-progress가 STREAM_END로 사라지지 않도록 lifecycle hook
+		// 등록. user_question은 webview JS에서 직접 처리하므로 별도 wire 불필요.
+		com.skax.davis.ui.chat.interrupt.InterruptManager.setHilLifecycleHooks(
+			() -> Display.getDefault().asyncExec(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					browser.execute("if (typeof window.davisHilEnter === 'function') window.davisHilEnter();");
+				}
+			}),
+			() -> Display.getDefault().asyncExec(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					browser.execute("if (typeof window.davisHilLeave === 'function') window.davisHilLeave();");
+				}
+			})
+		);
 		initializeBrowserFunctions();
 
 		// Hidden controls container (input moved to HTML, SWT Text kept for Java compat)
