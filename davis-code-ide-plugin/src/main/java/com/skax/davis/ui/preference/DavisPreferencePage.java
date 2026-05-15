@@ -58,6 +58,14 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				getFieldEditorParent()));
 
 		addSpacing(getFieldEditorParent());
+
+		// 공지사항 푸시 알림 수신 체크박스
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED,
+				"공지사항 푸시 알림 수신 (체크 해제 시 공지사항 팝업을 표시하지 않습니다)",
+				getFieldEditorParent()));
+
+		addSpacing(getFieldEditorParent());
 	}
 
 	@Override

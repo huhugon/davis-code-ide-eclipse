@@ -1,21 +1,12 @@
 package com.skax.davis.ui;
 
-import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.Status;
-import org.eclipse.core.runtime.jobs.Job;
-import org.eclipse.swt.widgets.Display;
-import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.IStartup;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 
-import com.skax.davis.runtime.RuntimeManager;
-import com.skax.davis.runtime.update.UpdateManager;
-import com.skax.davis.runtime.update.UpdateScheduler;
-import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
+import com.skax.davis.ui.feedback.PluginFileLogger;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
@@ -28,6 +19,9 @@ public class StartUp implements IStartup {
 	private static final String CHAT_VIEW_ID = "com.skax.davis.ui.chat.view.ChatView";
 
 	public void earlyStartup() {
+
+		// 플러그인 파일 로거 초기화 (피드백 plugin_log 수집용)
+		PluginFileLogger.getInstance().info("AXGentic Code plugin activated");
 
 		// 플러그인 고유 ID 초기화
 		try {
@@ -68,59 +62,10 @@ public class StartUp implements IStartup {
 			}
 		});
 
-		// UpdateScheduler 시작 (주기적 업데이트 체크)
-		// preference store가 초기화된 후에 시작하도록 지연 실행
-		PlatformUI.getWorkbench().getDisplay().asyncExec(() -> {
-			try {
-				UpdateScheduler scheduler = UpdateScheduler.getInstance();
-				scheduler.setUpdateListener(new UpdateScheduler.UpdateListener() {
-					@Override
-					public void onUpdateAvailable(VersionInfo currentVersion, VersionInfo latestVersion) {
-						logger.info("Auto update check: update available (current={}, latest={}), opening dialog",
-							currentVersion != null ? currentVersion.version : "unknown",
-							latestVersion != null ? latestVersion.version : "unknown");
-						Shell shell = resolveActiveShell();
-						UpdateManager.getInstance().checkAndPerformUpdate(shell);
-					}
-
-					@Override
-					public void onNoUpdateAvailable(VersionInfo currentVersion) {
-						logger.info("Auto update check: up to date (current={})",
-							currentVersion != null ? currentVersion.version : "unknown");
-					}
-
-					@Override
-					public void onUpdateCheckFailed(String error) {
-						logger.warn("Auto update check failed: {}", error);
-					}
-				});
-				logger.info("Registering UpdateScheduler listener and starting scheduler");
-				scheduler.start();
-			} catch (Exception e) {
-				logger.error("❌ Failed to start UpdateScheduler: {}", e.getMessage(), e);
-			}
-		});
-
-		logger.debug("✅ DAVIS Code plugin startup completed (Runtime will start on-demand)");
-	}
-
-	/**
-	 * 자동 업데이트 다이얼로그용 Shell 획득. 활성 workbench window가 일시적으로 null일 때를
-	 * 대비해 active shell, 등록된 shell 순으로 fallback.
-	 */
-	private static Shell resolveActiveShell() {
-		IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-		if (window != null) {
-			Shell s = window.getShell();
-			if (s != null && !s.isDisposed()) return s;
-		}
-		Shell active = Display.getDefault().getActiveShell();
-		if (active != null && !active.isDisposed()) return active;
-		Shell[] shells = Display.getDefault().getShells();
-		for (Shell s : shells) {
-			if (s != null && !s.isDisposed()) return s;
-		}
-		return null;
+		// 자동 업데이트 스케줄러는 비활성화. 사용자가 메뉴(CheckForUpdatesHandler) 또는
+		// 채팅 UI(StartUpdateFunction)에서 명시적으로 트리거할 때만 동작한다.
+		// 자동 트리거가 About 등 사용자 modal 위로 올라가 팝업이 중첩되는 문제를 회피한다.
+		logger.debug("✅ DAVIS Code plugin startup completed (Runtime will start on-demand; auto update disabled)");
 	}
 
 	/**

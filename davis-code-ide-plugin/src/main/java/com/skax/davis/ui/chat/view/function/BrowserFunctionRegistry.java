@@ -70,8 +70,12 @@ public class BrowserFunctionRegistry {
 		// Edit mode function
 		new SetEditModeFunction(browser, "davisSetEditMode", view);
 
-		// Bug report function
+		// Bug report function (legacy)
 		new BugReportFunction(browser, "davisSubmitBugReport");
+
+		// Feedback functions (DC-650)
+		new FeedbackEnvInfoFunction(browser, "davisGetFeedbackEnvInfo");
+		new SubmitFeedbackFunction(browser, "davisSubmitFeedback");
 
 		// Utility functions
 		new ConsoleLogFunction(browser, "eclipseConsoleLog");
@@ -89,5 +93,11 @@ public class BrowserFunctionRegistry {
 		new DiffApplyAllFunction(browser, "davisDiffApplyAll", view);
 		new DiffCancelFunction(browser, "davisDiffCancel", view);
 		new DiffOpenFileFunction(browser, "davisDiffOpenFile", view);
+
+		// HIL user_answer (ask_user interrupt response)
+		new UserAnswerFunction(browser, "davisUserAnswer", view);
+
+		// Tool approval response (tool_permission ask interrupt)
+		new ToolApprovalResponseFunction(browser, "davisToolApprovalResponse", view);
 	}
 }

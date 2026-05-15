@@ -114,6 +114,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // Diff Engine controller
     private DiffController diffController;
 
+    // interrupt handler for tool_approval_request
+    private com.skax.davis.ui.chat.interrupt.InterruptManager interruptManager;
+
 	private String chatSessionId = "";
 
     /**
@@ -129,6 +132,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         // Create project event listener (will be registered by Registry)
         this.projectEventListener = new ProjectEventListenerImpl();
+
+        // interrupt lifecycle manager
+        this.interruptManager = new com.skax.davis.ui.chat.interrupt.InterruptManager(this);
 
         logger.debug("ChatWebSocketManager initialized for session: {}", csid);
     }
@@ -475,6 +481,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     @Override
     public void close() {
         disconnect();
+        if (interruptManager != null) {
+            interruptManager.dispose();
+        }
         // Preference 리스너 해제는 close()에서만 수행 (disconnect 시에는 유지하여 라이선스 키 재변경 감지)
         if (listenerRegistered) {
             try {
@@ -682,6 +691,52 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         sendMessageDirect(rawMessage);
     }
 
+    /**
+     * Sends tool_approval_response to Runtime (graph resume).
+     */
+    public void cancelToolApprovalTimeout(String requestId) {
+        interruptManager.cancelTimeout(requestId);
+    }
+
+    public void registerSessionAutoApprove(String toolName) {
+        interruptManager.registerSessionAutoApprove(toolName);
+    }
+
+    public void clearSessionAutoApprove() {
+        interruptManager.clearSessionAutoApprove();
+    }
+
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId) {
+        WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
+                .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .chatId(chatId != null ? chatId : chatSessionId)
+                .addData("requestId", requestId)
+                .addData("approved", approved)
+                .addData("comment", comment != null ? comment : "")
+                .build();
+        sendMessageDirect(MessageFactory.serialize(msg));
+        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} chatId={}", requestId, approved, chatId);
+    }
+
+    /**
+     * DC-631: Sends user_answer to Runtime for HIL (ask_user) resume.
+     */
+    public void sendUserAnswer(String questionId, String answer, String chatId) {
+        String resolvedChatId = (chatId != null && !chatId.isEmpty()) ? chatId : chatSessionId;
+        WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
+                .action(com.skax.davis.ui.chat.protocol.ChatAction.USER_ANSWER)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .chatId(resolvedChatId)
+                .addData("questionId", questionId)
+                .addData("answer", answer != null ? answer : "")
+                .build();
+        sendMessageDirect(MessageFactory.serialize(msg));
+        logger.debug("DC-631 user_answer sent — questionId={} chatId={}", questionId, resolvedChatId);
+    }
+
     private void sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
             if(isRuntimeIfLogEnabled) logger.debug("[rawSendMessage >>>] {}", rawMessage);
@@ -839,6 +894,25 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     diffController.handleMessage(wsMessage);
                 }
                 return;
+            }
+
+            // tool_approval_request — 타임아웃 안전망 등록 후 리스너 파이프라인으로 전달
+            // Runtime은 kind=chat / action=stream_chunk / data.messageType=tool_approval_request 형태로 전송
+            if (com.skax.davis.ui.chat.protocol.MessageKind.CHAT.equals(wsMessage.getKind())
+                    && com.skax.davis.ui.chat.protocol.ChatAction.STREAM_CHUNK.equals(wsMessage.getAction())
+                    && wsMessage.getData() != null
+                    && com.skax.davis.ui.chat.protocol.MessageKind.TOOL_APPROVAL_REQUEST
+                            .equals(wsMessage.getData().get("messageType"))) {
+                boolean needsUserAction = interruptManager.scheduleTimeout(wsMessage);
+                if (!needsUserAction) {
+                    return;  // 세션 자동 승인 처리됨 — 위젯 표시 불필요
+                }
+                // 사용자 확인 필요 — MessageFactory 변환 후 리스너(ChatContentView)가 JS 위젯으로 처리
+            }
+
+            // user_question 수신 로그 (라우팅 확인용)
+            if ("chat".equals(wsMessage.getKind()) && "user_question".equals(wsMessage.getAction())) {
+                logger.info("DC-631 user_question received — data={}", wsMessage.getData());
             }
 
             response = MessageFactory.toLegacyChatResponse(this, wsMessage);

@@ -98,6 +98,9 @@ public class MessageFactory {
             case "auth/auth_request":
                 response = convertAuthResponse(message);
                 break;
+            case "chat/user_question":
+                response = convertUserQuestion(message);
+                break;
             case "system/connected":
             case "system/disconnected":
             	// do-nothing
@@ -182,6 +185,19 @@ public class MessageFactory {
         } else {
             return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of history data");
         }
+    }
+
+    /**
+     * Convert HIL user_question to ChatResponse.
+     * data map carries: questionId, question, options (nullable list)
+     */
+    private static ChatResponse convertUserQuestion(WebSocketMessage message) {
+        // Runtime(Python)은 "question" 또는 "text" 필드로 질문 텍스트를 보낼 수 있음
+        String questionText = message.getDataString("question");
+        if (questionText == null) questionText = message.getDataString("text");
+        ChatResponse response = new ChatResponse(ChatResponse.Type.USER_QUESTION, questionText);
+        response.setData(message.getData());
+        return response;
     }
 
     /**
@@ -291,6 +307,23 @@ public class MessageFactory {
             response.setModifiedCode(message.getDataString("modifiedCode"));
             response.setOriginalCode(message.getDataString("originalCode"));
             response.setDiff(message.getDataString("diff"));
+            return response;
+
+        } else if ("user_question".equals(messageType)) {
+            // HIL — Runtime이 stream_chunk + messageType=user_question 으로 전송
+            String questionText = message.getDataString("question");
+            if (questionText == null) questionText = message.getDataString("message");
+            ChatResponse response = new ChatResponse(ChatResponse.Type.USER_QUESTION, questionText);
+            response.setData(message.getData());
+            response.setChatId(message.getChatId());  // interrupt resume 시 필요
+            return response;
+
+        } else if ("tool_approval_request".equals(messageType)) {
+            // Tool approval — Runtime이 stream_chunk + messageType=tool_approval_request 으로 전송
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_APPROVAL_REQUEST,
+                    message.getDataString("message"));
+            response.setData(message.getData());
+            response.setChatId(message.getChatId());
             return response;
 
         } else {

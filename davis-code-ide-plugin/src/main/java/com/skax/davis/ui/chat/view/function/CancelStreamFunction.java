@@ -4,6 +4,7 @@ import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.browser.BrowserFunction;
 import org.eclipse.swt.widgets.Display;
 
+import com.skax.davis.ui.chat.bridge.ExternalChatBridge;
 import com.skax.davis.ui.chat.facade.ChatViewFacade;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
@@ -35,6 +36,15 @@ public class CancelStreamFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		// 즉시 취소 플래그 설정 (Display 큐에 쌓인 CHUNK 렌더링 스킵)
 		chatView.setStreamCancelled(true);
+
+		// External plugin lifecycle (spec §3.2 status='cancelled', §3.3 phase=cancelled).
+		// stateManager.getCurrentReqId() 를 stream cancel 직전에 capture — 이후 clearCurrentStreamId 가
+		// streamId 만 비우고 reqId 는 남기지만, ChatStateManager 동시성 보장 차원에서 즉시 capture.
+		String cancelReqId = chatView.getChatViewFacade().getStateManager().getCurrentReqId();
+		String partial = chatView.getChatViewFacade().getStateManager().getCurrentAiMessage().toString();
+		if (cancelReqId != null) {
+			ExternalChatBridge.getInstance().notifyCancelled(cancelReqId, partial);
+		}
 
 		// WebSocket 취소 메시지를 별도 스레드에서 즉시 전송 (Display 스레드 큐에 밀리지 않도록)
 		new Thread(() -> {

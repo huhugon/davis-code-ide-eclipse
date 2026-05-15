@@ -12,6 +12,8 @@ public class DavisPreferenceUtil {
 	private static final String SYSTEM_PROPERTY_PORT = "davis.runtime.port";
 	private static final String ENV_RUNTIME_PORT = "DAVIS_RUNTIME_PORT";
 	private static final int DEFAULT_RUNTIME_PORT = 8000;
+	private static final String SYSTEM_PROPERTY_RUNTIME_EXTERNAL = "davis.runtime.external";
+	private static final String ENV_RUNTIME_EXTERNAL = "DAVIS_RUNTIME_EXTERNAL";
 
 	// Lazy initialization to ensure DavisCodeUI is ready
 	private static IPreferenceStore store;
@@ -178,11 +180,33 @@ public class DavisPreferenceUtil {
 	}
 
 	/**
-	 * Check if external Runtime mode is enabled
+	 * Check if external Runtime mode is enabled.
+	 * Priority: eclipse.ini(-Ddavis.runtime.external) > env(DAVIS_RUNTIME_EXTERNAL) > preference store > default(false)
+	 *
+	 * 일반 사용자 UI 노출은 의도적으로 차단되어 있으나 (DC-622/DCI-674), 내부 인력이
+	 * 디버깅·설치 점검 시 임시로 외부 Runtime에 연결해야 하는 경우를 위해 시스템 프로퍼티와
+	 * 환경 변수로 override 가능하다. preference store는 영구 적용용.
+	 *
 	 * @return true if using external Runtime, false for internal (default: false)
 	 */
 	public static boolean isRuntimeExternal() {
+		String sys = System.getProperty(SYSTEM_PROPERTY_RUNTIME_EXTERNAL);
+		if (sys != null && !sys.isBlank()) {
+			return Boolean.parseBoolean(sys.trim());
+		}
+		String env = System.getenv(ENV_RUNTIME_EXTERNAL);
+		if (env != null && !env.isBlank()) {
+			return Boolean.parseBoolean(env.trim());
+		}
 		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_EXTERNAL);
+	}
+
+	/**
+	 * Check if announcement push notifications are enabled
+	 * @return true if announcement popups should be shown (default: true)
+	 */
+	public static boolean isAnnouncementPushEnabled() {
+		return getStore().getBoolean(DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED);
 	}
 
 }

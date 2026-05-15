@@ -1,4 +1,18 @@
 /* ChatView Custom Styles - Light Theme */
+
+:root {
+    /* Davis Progress - Light Theme */
+    --davis-progress-color: #0969da;
+    --davis-progress-shimmer: #54a3ff;
+    --davis-progress-stalled: #fb8500;
+
+    /* Push banner / inline-style variables - Light Theme */
+    --panel-bg: #f6f8fa;
+    --border: #d0d7de;
+    --text-primary: #24292f;
+    --text-secondary: #57606a;
+}
+
 * {
     box-sizing: border-box;
     margin: 0;
@@ -2557,7 +2571,7 @@ table tbody tr:hover {
 .bug-report-submit { background-color: #0969da; border: none; border-radius: 6px; color: #fff; padding: 6px 20px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .bug-report-submit:hover { background-color: #0860ca; }
 
-/* ===== Announcement Modal (urgent/critical) ===== */
+/* ===== Announcement Modal ===== */
 .ann-modal-overlay {
     position: fixed;
     top: 0; left: 0; right: 0; bottom: 0;
@@ -2573,30 +2587,104 @@ table tbody tr:hover {
     background-color: #ffffff;
     border: 1px solid #d0d7de;
     border-radius: 12px;
-    padding: 28px 24px;
-    max-width: 400px;
-    width: 90%;
-    text-align: center;
+    max-width: 480px;
+    width: 92%;
+    max-height: 85vh;
+    display: flex;
+    flex-direction: column;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+    overflow: hidden;
 }
 
-.ann-modal-icon { margin-bottom: 12px; color: #d1242f; }
-.ann-modal-icon svg { width: 32px; height: 32px; }
-.ann-modal-title { font-size: 16px; font-weight: 700; color: #24292f; margin-bottom: 8px; }
-.ann-modal-message { font-size: 14px; color: #57606a; line-height: 1.5; margin-bottom: 16px; }
-.ann-modal-link { color: #0969da; text-decoration: none; font-size: 13px; }
-.ann-modal-link:hover { text-decoration: underline; }
-.ann-modal-action { margin-bottom: 16px; }
-.ann-modal-btn {
-    background-color: #0969da;
-    color: #ffffff;
-    border: none;
-    border-radius: 6px;
-    padding: 8px 32px;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
+.ann-modal-body { overflow-y: auto; flex: 1; }
+
+.ann-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px 12px;
+    border-bottom: 1px solid #eaeef2;
 }
+
+.ann-modal-badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 20px;
+    letter-spacing: 0.3px;
+}
+
+.ann-badge-urgent { background-color: rgba(209, 36, 47, 0.1); color: #d1242f; border: 1px solid rgba(209, 36, 47, 0.25); }
+.ann-badge-normal { background-color: rgba(9, 105, 218, 0.1); color: #0969da; border: 1px solid rgba(9, 105, 218, 0.25); }
+.ann-badge-low { background-color: rgba(87, 96, 106, 0.1); color: #57606a; border: 1px solid rgba(87, 96, 106, 0.2); }
+
+.ann-modal-close-btn {
+    background: none;
+    border: none;
+    color: #8c959f;
+    font-size: 20px;
+    cursor: pointer;
+    padding: 0;
+    line-height: 1;
+}
+
+.ann-modal-close-btn:hover { color: #24292f; }
+
+.ann-modal-title { font-size: 16px; font-weight: 700; color: #24292f; padding: 16px 20px 6px; line-height: 1.4; }
+
+.ann-modal-content {
+    font-size: 14px;
+    color: #57606a;
+    line-height: 1.6;
+    padding: 0 20px 16px;
+    white-space: pre-wrap;
+}
+
+.ann-modal-message { font-size: 14px; color: #57606a; line-height: 1.5; padding: 0 20px 16px; }
+
+.ann-modal-release {
+    margin: 0 20px 16px;
+    background-color: #f6f8fa;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.ann-release-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 14px 8px;
+    border-bottom: 1px solid #d0d7de;
+}
+
+.ann-release-version { font-size: 12px; font-weight: 700; color: #24292f; font-family: 'SFMono-Regular', Consolas, monospace; }
+
+.ann-release-category {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 12px;
+    background-color: rgba(9, 105, 218, 0.1);
+    color: #0969da;
+    border: 1px solid rgba(9, 105, 218, 0.2);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
+.ann-release-date { font-size: 12px; color: #57606a; margin-left: auto; }
+
+
+.ann-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 12px 20px 16px;
+    border-top: 1px solid #eaeef2;
+}
+
+.ann-modal-btn { background-color: #0969da; color: #ffffff; border: none; border-radius: 6px; padding: 7px 24px; font-size: 14px; font-weight: 600; cursor: pointer; }
 .ann-modal-btn:hover { background-color: #0860ca; }
 
 /* DC-532: confirm 모달용 보조 variant (라이트 톤) */

@@ -203,46 +203,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Jira 릴리즈 자동화
-  jira-release:
-    name: Jira Release
-    needs: [create-release]
-    runs-on:
-      group: organization/Default
-    if: startsWith(github.ref, 'refs/tags/v')
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Extract Jira tickets from commits
-        id: tickets
-        run: |
-          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          if [ -z "$PREV_TAG" ]; then
-            echo "No previous tag found, scanning all commits"
-            COMMITS=$(git log --format="%s %b")
-          else
-            echo "Previous tag: $PREV_TAG"
-            COMMITS=$(git log --format="%s %b" ${PREV_TAG}..HEAD)
-          fi
-          TICKETS=$(echo "$COMMITS" | grep -oE "DCI-[0-9]+" | sort -u | tr '\n' ',' | sed 's/,$//')
-          echo "tickets=$TICKETS" >> $GITHUB_OUTPUT
-          echo "Found tickets: ${TICKETS:-none}"
-
-      - name: Jira Release
-        uses: charpi/jira-release-actions@v1
-        with:
-          email: ${{ secrets.JIRA_USER_EMAIL }}
-          api_token: ${{ secrets.JIRA_API_TOKEN }}
-          subdomain: sk-ai-act
-          jira_project: DCI
-          release_name: dc-eclipse-${{ github.ref_name }}
-          create: true
-          tickets: ${{ steps.tickets.outputs.tickets }}
-
   deploy-update-site:
     name: Deploy Update Site
     needs: build

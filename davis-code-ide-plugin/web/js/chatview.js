@@ -132,6 +132,152 @@ var FEATURE_FLAGS = {
     INCREMENTAL_MESSAGE_UPDATE: false  // Default: false (legacy mode)
 };
 
+// ========== Davis Progress (인라인 인스턴스 + bridge 호환 API) ==========
+// 메시지마다 새 인스턴스를 생성한다. verbs는 한 번 fetch해서 캐시.
+var __davisVerbs = null;        // 캐시된 verbs.ko.json
+var __davisVerbsPromise = null; // 비동기 로드 중 promise
+var __davisStreamingInstance = null;     // 현재 streaming 메시지의 인스턴스
+var __davisStreamingContainer = null;    // 현재 streaming 메시지의 컨테이너 element
+var __davisStreamingMode = 'idle';
+var __davisStreamingHint = null;
+
+function isValidVerbsData(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+    if (!('suffix' in data) || typeof data.suffix !== 'string') return false;
+    var requiredCategories = ['thinking', 'crafting', 'searching', 'cooking', 'nature', 'playful'];
+    for (var i = 0; i < requiredCategories.length; i++) {
+        var key = requiredCategories[i];
+        if (key in data && Array.isArray(data[key]) && data[key].length > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function loadDavisVerbs() {
+    if (__davisVerbs) return Promise.resolve(__davisVerbs);
+    if (__davisVerbsPromise) return __davisVerbsPromise;
+    __davisVerbsPromise = fetch('data/verbs.ko.json', { cache: 'force-cache' })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(data) {
+            if (isValidVerbsData(data)) {
+                __davisVerbs = data;
+                return data;
+            }
+            console.warn('[DavisProgress] verbs.ko.json invalid; using minimal fallback');
+            __davisVerbs = {
+                suffix: ' 중…',
+                thinking: ['고민하는', '생각하는'],
+                crafting: ['엮는', '빚는', '다듬는'],
+                searching: ['뒤지는', '찾는'],
+                cooking: ['버무리는', '끓이는'],
+                nature: ['피워내는', '자라는'],
+                playful: ['기지개 켜는', '리듬 타는']
+            };
+            return __davisVerbs;
+        })
+        .catch(function(e) {
+            console.warn('[DavisProgress] verbs fetch failed:', e);
+            __davisVerbs = {
+                suffix: ' 중…',
+                thinking: ['고민하는'],
+                crafting: ['다듬는'],
+                searching: ['뒤지는'],
+                cooking: ['버무리는'],
+                nature: ['자아내는'],
+                playful: ['기지개 켜는']
+            };
+            return __davisVerbs;
+        });
+    return __davisVerbsPromise;
+}
+
+// 페이지 로드 시 미리 verbs 캐시
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function() { loadDavisVerbs(); });
+} else {
+    loadDavisVerbs();
+}
+
+// 인스턴스 생성/마운트. container element 안에 davis-progress mount.
+function mountDavisProgress(container, opts) {
+    if (typeof window.DavisProgress !== 'object' ||
+        typeof window.DavisProgress.createDavisProgress !== 'function') {
+        console.warn('[DavisProgress] iife bundle not loaded');
+        return null;
+    }
+    var instance = window.DavisProgress.createDavisProgress(container, {
+        verbs: __davisVerbs || (opts && opts.verbsFallback) || {
+            suffix: ' 중…',
+            thinking: ['고민하는'], crafting: ['다듬는'], searching: ['뒤지는'],
+            cooking: ['버무리는'], nature: ['자아내는'], playful: ['기지개 켜는']
+        }
+    });
+    instance.start();
+    instance.setMode((opts && opts.initialMode) || 'requesting');
+    if (opts && opts.initialHint) instance.setHint(opts.initialHint);
+    return instance;
+}
+
+// HIL(approval/user_question) 응답 대기 동안 davis-progress 유지를 위한 플래그.
+// showUserQuestion / showApprovalModal 진입 시 true, dismiss 시 false.
+window.__davisHilActive = false;
+// HIL 진입 직전 mode 보존 — leave 후 시각 일관성 유지를 위해. idle/null이면 'tool-use' 폴백.
+var __davisModeBeforeHil = null;
+
+// Bridge 호환 API — 현재 streaming 인스턴스에 위임.
+window.davisSetMode = function(mode) {
+    // HIL 대기 중에는 'idle' 무시 — STREAM_END가 도착해도 indicator 유지.
+    // 직전 mode가 있으면 그것을 보존 (예: 'responding'/'tool-use'), 없으면 'tool-use' 폴백.
+    if (mode === 'idle' && window.__davisHilActive) {
+        var keep = (__davisModeBeforeHil && __davisModeBeforeHil !== 'idle')
+            ? __davisModeBeforeHil
+            : 'tool-use';
+        console.debug('[davis-progress] HIL 대기 중 → setMode(idle) 보류, ' + keep + ' 유지');
+        if (__davisStreamingInstance && typeof __davisStreamingInstance.setMode === 'function') {
+            __davisStreamingInstance.setMode(keep);
+        }
+        __davisStreamingMode = keep;
+        return;
+    }
+    __davisStreamingMode = mode;
+    if (__davisStreamingInstance && typeof __davisStreamingInstance.setMode === 'function') {
+        __davisStreamingInstance.setMode(mode);
+    }
+};
+
+window.davisSetHint = function(text) {
+    var safeText = text == null ? null : JSON.parse(JSON.stringify(text));
+    __davisStreamingHint = safeText;
+    if (__davisStreamingInstance && typeof __davisStreamingInstance.setHint === 'function') {
+        __davisStreamingInstance.setHint(safeText);
+    }
+};
+
+window.davisNoteActivity = function() {
+    if (__davisStreamingInstance && typeof __davisStreamingInstance.noteActivity === 'function') {
+        __davisStreamingInstance.noteActivity();
+    }
+};
+
+// HIL 위젯/모달 진입·이탈 시점 신호 — JS 측 다른 흐름이 호출.
+window.davisHilEnter = function() {
+    window.__davisHilActive = true;
+    // 직전 mode 저장 (idle이면 'tool-use' 폴백). leave 후 streamMode가 그대로 보존된다.
+    __davisModeBeforeHil = (__davisStreamingMode && __davisStreamingMode !== 'idle')
+        ? __davisStreamingMode
+        : 'tool-use';
+    if (__davisStreamingInstance && typeof __davisStreamingInstance.setMode === 'function') {
+        __davisStreamingInstance.setMode(__davisModeBeforeHil);
+    }
+    __davisStreamingMode = __davisModeBeforeHil;
+};
+
+window.davisHilLeave = function() {
+    window.__davisHilActive = false;
+    __davisModeBeforeHil = null;
+};
+
 // Performance optimization variables
 var renderCodeTimeout = null;
 var scrollTimeout = null;
@@ -1658,6 +1804,15 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
         html += '</div>';
     }
 
+    // 오류 메시지일 때 피드백 버튼 추가
+    if (data.type === 'error') {
+        var errCode = escapeHtml(data.errorCode || data.id || '');
+        var errMsg = escapeHtml(data.message || '');
+        html += '<div class="notify-feedback-row">' +
+            '<button class="notify-feedback-btn" onclick="openFeedbackOverlay(\'error\', {errorCode:\'' + errCode + '\', errorMessage:\'' + errMsg + '\'})">' +
+            '피드백 보내기</button></div>';
+    }
+
     // Add details section (initially hidden)
     html += '<div id="details-' + data.id + '" class="notify-details" style="display: none;">' +
             '<div class="details-label">상세 오류 정보:</div>' +
@@ -2062,73 +2217,91 @@ function applyMode() {
 
 var _announcementModalQueue = [];
 
-function showAnnouncements(announcementsJson) {
-    var announcements;
-    try {
-        announcements = JSON.parse(announcementsJson);
-    } catch (e) {
-        console.error('Failed to parse announcements', e);
-        return;
-    }
+// ===== Push Banner (DC-487 push path: banner → click → modal) =====
+var _pushQueue = [];
+var _pushPhase = 'idle'; // 'idle' | 'banner' | 'modal'
 
-    if (!announcements || announcements.length === 0) return;
-
-    // Also show in banner area (backward compat)
-    var area = document.getElementById('announcement-area');
-    if (area) area.innerHTML = '';
-
-    for (var i = 0; i < announcements.length; i++) {
-        var ann = announcements[i];
-        // priority can be string ("urgent","normal","low") or number
-        var priority = String(ann.priorityStr || ann.priority || 'normal').toLowerCase();
-
-        // Infer type from priority if type is missing
-        if (!ann.type) {
-            if (priority === 'urgent' || priority === 'critical') ann.type = 'critical';
-            else ann.type = 'info';
-        }
-
-        if (priority === 'urgent' || priority === 'critical') {
-            // Modal popup for urgent/critical
-            _announcementModalQueue.push(ann);
-        } else {
-            // Toast for normal/low
-            showAnnouncementToast(ann);
-        }
-
-        // Also add to banner area
-        showAnnouncementBanner(ann, area);
-    }
-
-    // Show first modal in queue
-    if (_announcementModalQueue.length > 0) {
-        showNextAnnouncementModal();
+function showPushAnnouncement(json) {
+    var ann;
+    try { ann = JSON.parse(json); } catch (e) { return; }
+    _pushQueue.push(ann);
+    if (_pushPhase === 'idle') {
+        _showPushBanner();
+    } else if (_pushPhase === 'banner') {
+        _updatePushBannerCount();
     }
 }
 
-function showAnnouncementBanner(ann, area) {
-    if (!area) return;
-    var typeClass = ann.type || 'info';
-    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
-    var icon = icons[typeClass] || SVG.info;
+function _showPushBanner() {
+    if (_pushQueue.length === 0) { _pushPhase = 'idle'; return; }
+    _pushPhase = 'banner';
+    var ann = _pushQueue[0];
+    var area = document.getElementById('push-banner-area');
+    if (!area) { _pushPhase = 'idle'; return; }
 
-    var div = document.createElement('div');
-    div.className = 'announcement-banner ' + typeClass;
-    div.setAttribute('data-id', ann.id);
+    var priority = String(ann.priority || 'normal').toLowerCase();
+    var isUrgent = priority === 'urgent' || priority === 'critical';
+    var isLow = priority === 'low';
+    var accentColor = isUrgent ? '#f85149' : isLow ? '#6e7681' : '#58a6ff';
+    var badgeText = isUrgent ? '긴급' : isLow ? '알림' : '공지';
+    var queueCount = _pushQueue.length;
 
-    var html = '<span class="announcement-icon">' + icon + '</span>' +
-        '<div class="announcement-body">' +
-            '<div class="announcement-title">' + escapeHtml(ann.title || '') + '</div>' +
-            '<div class="announcement-message">' + escapeHtml(ann.message || '') + '</div>' +
-        '</div>';
+    var badgeBg = isUrgent ? 'rgba(248,81,73,0.15)' : isLow ? 'rgba(110,118,129,0.15)' : 'rgba(88,166,255,0.15)';
+    var badgeBorder = isUrgent ? 'rgba(248,81,73,0.3)' : isLow ? 'rgba(110,118,129,0.3)' : 'rgba(88,166,255,0.3)';
+    var bellIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1a5 5 0 0 1 5 5v3l1.5 2H1.5L3 9V6a5 5 0 0 1 5-5z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></svg>';
+    var queueHtml = (queueCount > 1)
+        ? '<span class="push-queue-count" style="font-size:11px;padding:1px 6px;border-radius:10px;background:rgba(88,166,255,0.12);color:#58a6ff;flex-shrink:0;">+' + (queueCount - 1) + '</span>'
+        : '';
 
-    if (ann.dismissible !== false) {
-        html += '<button class="announcement-dismiss" onclick="dismissAnnouncement(\'' +
-            escapeHtml(ann.id) + '\')">&times;</button>';
+    var inner = document.createElement('div');
+    inner.id = 'push-banner-inner';
+    inner.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel-bg,#1c2128);border:1px solid var(--border,#30363d);border-left:3px solid ' + accentColor + ';border-radius:8px;box-shadow:0 -2px 12px rgba(0,0,0,0.2),0 2px 8px rgba(0,0,0,0.15);cursor:pointer;opacity:0;transform:translateY(-12px);transition:transform 0.22s cubic-bezier(0.34,1.56,0.64,1),opacity 0.18s ease;';
+    inner.onclick = _openPushModal;
+    inner.innerHTML =
+        '<span style="color:' + accentColor + ';display:flex;align-items:center;flex-shrink:0;">' + bellIcon + '</span>' +
+        '<span style="display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;letter-spacing:0.3px;flex-shrink:0;background:' + badgeBg + ';color:' + accentColor + ';border:1px solid ' + badgeBorder + ';">' + badgeText + '</span>' +
+        '<span style="flex:1;font-size:13px;font-weight:600;color:var(--text-primary,#e6edf3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(ann.title || '') + '</span>' +
+        queueHtml +
+        '<span style="font-size:11px;color:var(--text-secondary,#8b949e);flex-shrink:0;opacity:0.7;">클릭하여 보기</span>' +
+        '<button onclick="event.stopPropagation();_dismissPushBanner();" style="background:none;border:none;color:var(--text-secondary,#8b949e);cursor:pointer;font-size:18px;line-height:1;padding:0 2px;flex-shrink:0;border-radius:4px;" title="닫기">×</button>';
+
+    area.innerHTML = '';
+    area.style.cssText = 'margin:0 8px 6px;';
+    area.appendChild(inner);
+
+    requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            inner.style.opacity = '1';
+            inner.style.transform = 'translateY(0)';
+        });
+    });
+}
+
+function _updatePushBannerCount() {
+    var countEl = document.querySelector('#push-banner-inner .push-queue-count');
+    if (countEl) {
+        countEl.textContent = '+' + (_pushQueue.length - 1);
+    } else if (_pushQueue.length > 1) {
+        _showPushBanner();
     }
+}
 
-    div.innerHTML = html;
-    area.appendChild(div);
+function _dismissPushBanner() {
+    var area = document.getElementById('push-banner-area');
+    if (area) area.innerHTML = '';
+    _pushQueue.forEach(function(ann) {
+        if (ann && ann.id) dismissAnnouncement(String(ann.id));
+    });
+    _pushQueue = [];
+    _pushPhase = 'idle';
+}
+
+function _openPushModal() {
+    var area = document.getElementById('push-banner-area');
+    if (area) area.innerHTML = '';
+    _pushPhase = 'modal';
+    _announcementModalQueue.push(_pushQueue.shift());
+    showNextAnnouncementModal();
 }
 
 // ===== Modal Popup (urgent/critical) =====
@@ -2140,20 +2313,58 @@ function showNextAnnouncementModal() {
     var modal = document.getElementById('announcementModal');
     if (!modal) return;
 
-    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
-    var icon = icons[ann.type || 'critical'] || SVG.alert;
+    var priority = String(ann.priority || 'normal').toLowerCase();
+    var isUrgent = priority === 'urgent' || priority === 'critical';
+    var isLow = priority === 'low';
+    var accentColor = isUrgent ? '#f85149' : isLow ? '#6e7681' : '#58a6ff';
+    var badgeText = isUrgent ? '긴급' : isLow ? '알림' : '공지';
+    var badgeClass = isUrgent ? 'ann-badge-urgent' : isLow ? 'ann-badge-low' : 'ann-badge-normal';
 
-    document.getElementById('annModalIcon').innerHTML = icon;
+    // Accent top border on card
+    var card = modal.querySelector('.ann-modal-card');
+    if (card) card.style.borderTop = '3px solid ' + accentColor;
+
+    // Bell icon color
+    var bellEl = document.getElementById('annModalBellIcon');
+    if (bellEl) bellEl.style.color = accentColor;
+
+    var badge = document.getElementById('annModalBadge');
+    badge.textContent = badgeText;
+    badge.className = 'ann-modal-badge ' + badgeClass;
+
+    // Queue count
+    var countEl = document.getElementById('annQueueCount');
+    if (countEl) {
+        if (_announcementModalQueue.length > 1) {
+            countEl.textContent = _announcementModalQueue.length + '개 대기 중';
+            countEl.style.display = '';
+        } else {
+            countEl.style.display = 'none';
+        }
+    }
+
     document.getElementById('annModalTitle').textContent = ann.title || '';
-    document.getElementById('annModalMessage').textContent = ann.message || '';
+    document.getElementById('annModalContent').textContent = ann.content || ann.message || '';
 
-    var actionEl = document.getElementById('annModalAction');
-    if (ann.actionUrl && ann.actionLabel) {
-        actionEl.innerHTML = '<a href="' + escapeHtml(ann.actionUrl) + '" target="_blank" class="ann-modal-link">' +
-            escapeHtml(ann.actionLabel) + '</a>';
-        actionEl.style.display = '';
+    var releaseEl = document.getElementById('annModalRelease');
+    if (ann.release) {
+        var r = ann.release;
+        var dateStr = '';
+        if (r.release_date) {
+            try {
+                dateStr = new Date(r.release_date).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
+            } catch(e) {
+                dateStr = String(r.release_date).substring(0, 10);
+            }
+        }
+        var metaHtml = '';
+        if (r.version) metaHtml += '<span class="ann-release-version">' + escapeHtml(r.version) + '</span>';
+        if (r.category) metaHtml += '<span class="ann-release-category">' + escapeHtml(r.category) + '</span>';
+        if (dateStr) metaHtml += '<span class="ann-release-date">' + escapeHtml(dateStr) + '</span>';
+        document.getElementById('annReleaseMeta').innerHTML = metaHtml;
+        releaseEl.style.display = '';
     } else {
-        actionEl.style.display = 'none';
+        releaseEl.style.display = 'none';
     }
 
     modal.style.display = 'flex';
@@ -2174,78 +2385,25 @@ function closeAnnouncementModal(event) {
         dismissAnnouncement(annId);
     }
 
-    // Remove from queue and show next
     _announcementModalQueue.shift();
-    if (_announcementModalQueue.length > 0) {
+    if (_pushQueue.length > 0) {
+        // push path: remaining items → back to banner
+        _pushPhase = 'idle';
+        _showPushBanner();
+    } else if (_announcementModalQueue.length > 0) {
+        // polling path: more urgent items → show next modal
         setTimeout(showNextAnnouncementModal, 300);
+    } else {
+        _pushPhase = 'idle';
     }
-}
-
-// ===== Toast (normal/low) =====
-
-function showAnnouncementToast(ann) {
-    var container = document.getElementById('announcementToasts');
-    if (!container) return;
-
-    var icons = { info: SVG.info, warning: SVG.warn, critical: SVG.alert, maintenance: SVG.tool };
-    var icon = icons[ann.type || 'info'] || SVG.info;
-
-    var toast = document.createElement('div');
-    toast.className = 'ann-toast';
-    toast.setAttribute('data-id', ann.id || '');
-
-    toast.innerHTML =
-        '<div class="ann-toast-header">' +
-            '<span class="ann-toast-icon">' + icon + '</span>' +
-            '<span class="ann-toast-title">' + escapeHtml(ann.title || '') + '</span>' +
-            '<button class="ann-toast-close" onclick="dismissAnnouncementToast(this)">&times;</button>' +
-        '</div>' +
-        '<div class="ann-toast-body">' + escapeHtml(ann.message || '') + '</div>';
-
-    container.appendChild(toast);
-
-    // Auto-dismiss after 5 seconds
-    setTimeout(function() {
-        toast.classList.add('ann-toast-fadeout');
-        setTimeout(function() {
-            if (toast.parentNode) {
-                var id = toast.getAttribute('data-id');
-                toast.remove();
-                if (id) dismissAnnouncement(id);
-            }
-        }, 300);
-    }, 5000);
-}
-
-function dismissAnnouncementToast(btn) {
-    var toast = btn.closest('.ann-toast');
-    if (!toast) return;
-    var id = toast.getAttribute('data-id');
-    toast.remove();
-    if (id) dismissAnnouncement(id);
 }
 
 // ===== Common =====
 
 function dismissAnnouncement(announcementId) {
-    // Remove from banner area
-    var area = document.getElementById('announcement-area');
-    if (area) {
-        var banner = area.querySelector('[data-id="' + announcementId + '"]');
-        if (banner) banner.remove();
-    }
-
-    // Notify Java to persist dismissal (local file)
     if (typeof davisDismissAnnouncement === 'function') {
         davisDismissAnnouncement(announcementId);
     }
-}
-
-function clearAnnouncements() {
-    var area = document.getElementById('announcement-area');
-    if (area) area.innerHTML = '';
-    var toasts = document.getElementById('announcementToasts');
-    if (toasts) toasts.innerHTML = '';
 }
 
 // ========== Resource Chips Functions ==========
@@ -2509,8 +2667,16 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
     summarySpan.onclick = toggleFn;
     toggleIcon.onclick = toggleFn;
 
+    // 피드백 아이콘 버튼 (token-icon 진입점)
+    var feedbackBtn = document.createElement('button');
+    feedbackBtn.className = 'msg-token-feedback-btn';
+    feedbackBtn.title = '피드백 보내기';
+    feedbackBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3l3 2 3-2h3a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1z"/></svg>';
+    feedbackBtn.onclick = function() { openFeedbackOverlay('token-icon'); };
+
     row.appendChild(summarySpan);
     row.appendChild(toggleIcon);
+    row.appendChild(feedbackBtn);
     row.appendChild(detailDiv);
     messageElement.appendChild(row);
 }
@@ -4490,6 +4656,15 @@ function setHistoryButtonVisible(visible) {
     if (historyBtn) {
         historyBtn.style.display = visible ? '' : 'none';
         console.debug('History button visible:', visible);
+    }
+}
+
+// Show/hide feedback menu button
+function setFeedbackMenuButtonVisible(visible) {
+    var feedbackMenuBtn = document.getElementById('feedback-menu-btn');
+    if (feedbackMenuBtn) {
+        feedbackMenuBtn.style.display = visible ? '' : 'none';
+        console.debug('Feedback menu button visible:', visible);
     }
 }
 
@@ -6697,26 +6872,45 @@ function retryReconnect() {
     pollServerAndReconnect();
 }
 
-// ========== "Davising..." Typing Animation ==========
-// Streams text character by character: D > Da > Dav > ... > Davising... then repeats
+// ========== Davis Progress Indicator (davis-progress 인라인 마운트) ==========
+// 메시지마다 새 davis-progress 인스턴스를 만들어 .taz-thinking 컨테이너 안에 마운트한다.
+// .taz-thinking 클래스명은 기존 selector 호환을 위해 유지.
 
-var _davisingTimer = null;
-var _davisingFullText = 'Davising...';
-
-function showDavisingIndicator(messageElement) {
-    // Remove existing
-    removeDavisingIndicator(messageElement);
-
+function createDavisingContainer() {
     var el = document.createElement('div');
     el.className = 'taz-thinking';
-    el.innerHTML = '<span class="taz-thinking-star">' + SVG.sparkle + '</span>' +
-        '<span class="taz-thinking-text" id="davising-text"></span>';
+    return el;
+}
 
-    // Always append at the very bottom of the message
-    messageElement.appendChild(el);
+function attachDavisProgress(container) {
+    var instance = mountDavisProgress(container, {
+        initialMode: __davisStreamingMode === 'idle' ? 'requesting' : __davisStreamingMode,
+        initialHint: __davisStreamingHint
+    });
+    container.__davisInstance = instance;
+    __davisStreamingInstance = instance;
+    __davisStreamingContainer = container;
+    return instance;
+}
 
-    // Start typing animation
-    startDavisingAnimation();
+function detachDavisProgress(container) {
+    if (!container) return;
+    var instance = container.__davisInstance;
+    if (instance && typeof instance.destroy === 'function') {
+        try { instance.destroy(); } catch (e) { /* swallow */ }
+    }
+    container.__davisInstance = null;
+    if (__davisStreamingContainer === container) {
+        __davisStreamingInstance = null;
+        __davisStreamingContainer = null;
+    }
+}
+
+function showDavisingIndicator(messageElement) {
+    removeDavisingIndicator(messageElement);
+    var container = createDavisingContainer();
+    messageElement.appendChild(container);
+    attachDavisProgress(container);
 }
 
 function showPendingDavisingIndicator() {
@@ -6726,54 +6920,28 @@ function showPendingDavisingIndicator() {
     var placeholder = document.createElement('div');
     placeholder.id = 'pending-davising';
     placeholder.className = 'chat-bubble you ai-message-empty';
-    var el = document.createElement('div');
-    el.className = 'taz-thinking';
-    el.innerHTML = '<span class="taz-thinking-star">' + SVG.sparkle + '</span>' +
-        '<span class="taz-thinking-text" id="davising-text"></span>';
-    placeholder.appendChild(el);
+    var container = createDavisingContainer();
+    placeholder.appendChild(container);
     content.appendChild(placeholder);
-    startDavisingAnimation();
+    attachDavisProgress(container);
     smoothScrollToBottom();
 }
 
 function removePendingDavisingIndicator() {
     var pending = document.getElementById('pending-davising');
     if (pending) {
+        var container = pending.querySelector('.taz-thinking');
+        detachDavisProgress(container);
         pending.remove();
-        stopDavisingAnimation();
     }
 }
 
 function removeDavisingIndicator(messageElement) {
+    if (!messageElement) return;
     var existing = messageElement.querySelector('.taz-thinking');
-    if (existing) existing.remove();
-    stopDavisingAnimation();
-}
-
-function startDavisingAnimation() {
-    stopDavisingAnimation();
-    var charIndex = 0;
-
-    _davisingTimer = setInterval(function() {
-        var textEl = document.getElementById('davising-text');
-        if (!textEl) {
-            stopDavisingAnimation();
-            return;
-        }
-
-        charIndex++;
-        if (charIndex > _davisingFullText.length) {
-            charIndex = 1; // restart from 'D'
-        }
-        textEl.textContent = _davisingFullText.substring(0, charIndex);
-    }, 120);
-}
-
-function stopDavisingAnimation() {
-    if (_davisingTimer) {
-        clearInterval(_davisingTimer);
-        _davisingTimer = null;
-    }
+    if (!existing) return;
+    detachDavisProgress(existing);
+    existing.remove();
 }
 
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
@@ -6904,81 +7072,209 @@ document.addEventListener('click', function(e) {
 
 // ========== Bug Report ==========
 
-function openBugReport() {
-    var overlay = document.getElementById('bugReportOverlay');
-    if (!overlay) return;
+// ========== Feedback Overlay (DC-650) ==========
 
-    // Reset form
-    document.getElementById('bugReportType').value = 'bug';
-    document.getElementById('bugReportTitle').value = '';
-    document.getElementById('bugReportDesc').value = '';
-    document.getElementById('bugReportPriority').value = 'medium';
+var _feedbackTriggerSource = 'menu';
+var _feedbackErrorCode = null;
+var _feedbackAttachments = [];
+var _feedbackSelectedType = '';
+var _feedbackSubmitting = false;
 
-    // Collect auto metadata
-    var meta = collectBugReportMeta();
-    var metaList = document.getElementById('bugReportMetaList');
-    if (metaList) {
-        var html = '';
-        for (var key in meta) {
-            html += '<div class="bug-meta-item"><span class="bug-meta-key">' + escapeHtml(key) + ':</span> ' +
-                '<span class="bug-meta-value">' + escapeHtml(String(meta[key])) + '</span></div>';
+function openFeedbackOverlay(source, opts) {
+    _feedbackTriggerSource = source || 'menu';
+    _feedbackErrorCode = (opts && opts.errorCode) || null;
+    _feedbackAttachments = [];
+    _feedbackSelectedType = '';
+    _feedbackSubmitting = false;
+
+    // 폼 초기화
+    var desc = document.getElementById('feedbackDesc');
+    if (desc) {
+        desc.value = (source === 'error' && opts && opts.errorMessage)
+            ? ('오류: ' + opts.errorMessage) : '';
+    }
+    _renderFeedbackFileList();
+    _setFeedbackTypeActive('');
+    _showFeedbackForm();
+    _hideFeedbackError();
+    updateFeedbackSubmitBtn();
+
+    // 오버레이 표시
+    var overlay = document.getElementById('feedbackOverlay');
+    if (overlay) overlay.style.display = 'flex';
+
+    // 환경 정보 요청
+    document.getElementById('feedbackEnvInfo').textContent = '환경 정보 수집 중...';
+    if (typeof davisGetFeedbackEnvInfo === 'function') {
+        try {
+            var envJson = davisGetFeedbackEnvInfo();
+            var env = JSON.parse(envJson);
+            var parts = [env.ideVersion || ''];
+            if (env.pluginVersion) parts.push('플러그인 ' + env.pluginVersion);
+            if (env.runtimeVersion) parts.push('런타임 ' + env.runtimeVersion);
+            if (env.os) parts.push(env.os);
+            if (env.hostname) parts.push(env.hostname);
+            document.getElementById('feedbackEnvInfo').textContent = parts.filter(Boolean).join(' / ');
+        } catch (e) {
+            document.getElementById('feedbackEnvInfo').textContent = '환경 정보 수집 실패';
         }
-        metaList.innerHTML = html;
     }
 
-    overlay.style.display = 'flex';
-}
+    // Escape 키 닫기
+    document._feedbackEscHandler = function(e) { if (e.key === 'Escape') closeFeedbackOverlay(); };
+    document.addEventListener('keydown', document._feedbackEscHandler);
 
-function closeBugReport(event) {
-    if (event && event.target !== document.getElementById('bugReportOverlay')) return;
-    var overlay = document.getElementById('bugReportOverlay');
-    if (overlay) overlay.style.display = 'none';
-}
+    // 백드롭 클릭 닫기
+    overlay.onclick = function(e) { if (e.target === overlay) closeFeedbackOverlay(); };
 
-function collectBugReportMeta() {
-    var meta = {};
-    // Runtime status
-    var statusEl = document.getElementById('runtime-status');
-    meta['Runtime'] = statusEl ? statusEl.textContent.trim() : 'unknown';
-    // Current mode
-    meta['Mode'] = getCurrentMode().id;
-    // Session
-    meta['Session'] = _currentStreamingMessageId || 'none';
-    // Browser info
-    meta['UserAgent'] = navigator.userAgent;
-    return meta;
-}
-
-function submitBugReport() {
-    var type = document.getElementById('bugReportType').value;
-    var title = document.getElementById('bugReportTitle').value.trim();
-    var desc = document.getElementById('bugReportDesc').value.trim();
-    var priority = document.getElementById('bugReportPriority').value;
-
-    if (!title) {
-        showToast('제목을 입력해주세요.');
-        return;
-    }
-    if (!desc) {
-        showToast('설명을 입력해주세요.');
-        return;
-    }
-
-    var meta = collectBugReportMeta();
-    var metaJson = JSON.stringify(meta);
-
-    // Call Java BrowserFunction
-    if (typeof davisSubmitBugReport === 'function') {
-        var result = davisSubmitBugReport(type, title, desc, priority, metaJson);
-        if (result === 'ok') {
-            showToast('전송 완료!');
-            closeBugReport();
+    // 전송 결과 콜백 등록
+    window.__onFeedbackSubmitResult = function(result) {
+        _feedbackSubmitting = false;
+        if (result.ok) {
+            _showFeedbackSuccess();
+            setTimeout(function() { closeFeedbackOverlay(); }, 1800);
         } else {
-            showToast('전송 실패: ' + (result || 'unknown error'));
+            _showFeedbackError(result.error || '전송 실패');
+            updateFeedbackSubmitBtn();
         }
-    } else {
-        showToast('Admin 연결이 필요합니다.');
+    };
+}
+
+function closeFeedbackOverlay() {
+    var overlay = document.getElementById('feedbackOverlay');
+    if (overlay) overlay.style.display = 'none';
+    if (document._feedbackEscHandler) {
+        document.removeEventListener('keydown', document._feedbackEscHandler);
+        document._feedbackEscHandler = null;
     }
+    window.__onFeedbackSubmitResult = null;
+}
+
+function selectFeedbackType(type) {
+    _feedbackSelectedType = type;
+    _setFeedbackTypeActive(type);
+    updateFeedbackSubmitBtn();
+}
+
+function _setFeedbackTypeActive(type) {
+    var btns = document.querySelectorAll('.feedback-type-btn');
+    btns.forEach(function(btn) {
+        if (btn.getAttribute('data-type') === type) {
+            btn.classList.add('-active');
+        } else {
+            btn.classList.remove('-active');
+        }
+    });
+}
+
+function updateFeedbackSubmitBtn() {
+    var btn = document.getElementById('feedbackSubmitBtn');
+    if (!btn) return;
+    var desc = document.getElementById('feedbackDesc');
+    var hasDesc = desc && desc.value.trim().length > 0;
+    btn.disabled = !(_feedbackSelectedType && hasDesc && !_feedbackSubmitting);
+}
+
+function handleFeedbackFileChange(input) {
+    var files = Array.from(input.files || []);
+    input.value = '';
+    if (files.length === 0) return;
+    var MAX_PER_FILE = 10 * 1024 * 1024;
+    var MAX_TOTAL = 30 * 1024 * 1024;
+    files.forEach(function(file) {
+        if (file.size > MAX_PER_FILE) {
+            showToast(file.name + ': 파일 크기가 10MB를 초과합니다.');
+            return;
+        }
+        if (_feedbackAttachments.some(function(a) { return a.name === file.name; })) return;
+        var currentTotal = _feedbackAttachments.reduce(function(sum, a) { return sum + (a._size || 0); }, 0);
+        if (currentTotal + file.size > MAX_TOTAL) {
+            showToast('첨부파일 전체 크기가 30MB를 초과합니다.');
+            return;
+        }
+        var reader = new FileReader();
+        reader.onload = function(ev) {
+            _feedbackAttachments.push({ name: file.name, data: ev.target.result, _size: file.size });
+            _renderFeedbackFileList();
+        };
+        reader.onerror = function() {
+            showToast(file.name + ': 파일을 읽는 중 오류가 발생했습니다.');
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+function _renderFeedbackFileList() {
+    var list = document.getElementById('feedbackFileList');
+    if (!list) return;
+    if (_feedbackAttachments.length === 0) {
+        list.style.display = 'none';
+        list.innerHTML = '';
+        return;
+    }
+    list.style.display = 'flex';
+    list.innerHTML = _feedbackAttachments.map(function(f) {
+        return '<span class="feedback-file-tag">' +
+            '<span class="feedback-file-tag-name">' + escapeHtml(f.name) + '</span>' +
+            '<button class="feedback-file-remove" onclick="_removeFeedbackFile(\'' + escapeHtml(f.name) + '\')" title="' + escapeHtml(f.name) + ' 제거">&times;</button>' +
+            '</span>';
+    }).join('');
+}
+
+function _removeFeedbackFile(name) {
+    _feedbackAttachments = _feedbackAttachments.filter(function(a) { return a.name !== name; });
+    _renderFeedbackFileList();
+}
+
+function submitFeedback() {
+    var desc = document.getElementById('feedbackDesc');
+    if (!desc || !desc.value.trim() || !_feedbackSelectedType) return;
+    _feedbackSubmitting = true;
+    _hideFeedbackError();
+    updateFeedbackSubmitBtn();
+
+    var attachments = _feedbackAttachments.length > 0
+        ? _feedbackAttachments.map(function(a) { return { name: a.name, data: a.data }; })
+        : null;
+    var payload = {
+        feedbackType: _feedbackSelectedType,
+        description: desc.value.trim(),
+        attachLogs: true,
+        attachments: attachments,
+        source: _feedbackTriggerSource,
+        submitted_at: new Date().toISOString()
+    };
+    if (_feedbackErrorCode) payload.errorCode = _feedbackErrorCode;
+
+    if (typeof davisSubmitFeedback === 'function') {
+        davisSubmitFeedback(JSON.stringify(payload));
+    } else {
+        _feedbackSubmitting = false;
+        _showFeedbackError('Admin 연결이 필요합니다.');
+        updateFeedbackSubmitBtn();
+    }
+}
+
+function _showFeedbackSuccess() {
+    document.getElementById('feedbackSuccess').style.display = 'flex';
+    document.getElementById('feedbackForm').style.display = 'none';
+}
+
+function _showFeedbackForm() {
+    document.getElementById('feedbackSuccess').style.display = 'none';
+    document.getElementById('feedbackForm').style.display = 'block';
+}
+
+function _showFeedbackError(msg) {
+    var el = document.getElementById('feedbackSubmitError');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.display = 'inline';
+}
+
+function _hideFeedbackError() {
+    var el = document.getElementById('feedbackSubmitError');
+    if (el) { el.textContent = ''; el.style.display = 'none'; }
 }
 
 // ========== Shortcut Help Popup ==========
@@ -7554,6 +7850,304 @@ function completeDiffPanel(mode) {
         showToast('Ctrl+Z로 되돌릴 수 있습니다', 3000);
     }
 }
+
+// =============================================================================
+// DC-631: HIL (Human-In-the-Loop) user_question widget
+// =============================================================================
+
+var _hilCountdownTimer = null;
+
+/**
+ * Show a HIL question widget at the bottom of the chat area.
+ * Design: header(확인 필요 | countdown) + question + options or textarea + footer
+ */
+function showUserQuestion(questionId, question, options, chatId) {
+    dismissUserQuestion();
+    if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
+
+    var content = document.getElementById('content');
+    if (!content) return;
+
+    var widget = document.createElement('div');
+    widget.id = 'hil-question-widget';
+    widget.className = 'hil-question-widget';
+    widget.setAttribute('data-question-id', questionId);
+    widget.setAttribute('data-chat-id', chatId || '');
+
+    // ── 헤더: 확인 필요 | 30s ────────────────────────────────
+    var header = document.createElement('div');
+    header.className = 'hil-header';
+
+    var headerTitle = document.createElement('span');
+    headerTitle.className = 'hil-header-title';
+    headerTitle.textContent = '확인 필요';
+
+    var countdownEl = document.createElement('span');
+    countdownEl.className = 'hil-countdown';
+    countdownEl.id = 'hil-countdown-label';
+    countdownEl.textContent = '30s';
+
+    header.appendChild(headerTitle);
+    header.appendChild(countdownEl);
+    widget.appendChild(header);
+
+    // ── 질문 텍스트 ──────────────────────────────────────────
+    var qText = document.createElement('div');
+    qText.className = 'hil-question-text';
+    qText.textContent = question;
+    widget.appendChild(qText);
+
+    // ── 응답 영역 ─────────────────────────────────────────────
+    if (options && options.length > 0) {
+        // 선택지: 풀 너비 세로 버튼
+        var optList = document.createElement('div');
+        optList.className = 'hil-option-list';
+        for (var i = 0; i < options.length; i++) {
+            (function(opt) {
+                var btn = document.createElement('button');
+                btn.className = 'hil-option-button';
+                btn.textContent = opt;
+                btn.onclick = function() { submitUserAnswer(questionId, opt); };
+                optList.appendChild(btn);
+            })(options[i]);
+        }
+        widget.appendChild(optList);
+
+        var footer = document.createElement('div');
+        footer.className = 'hil-footer';
+        footer.appendChild(_makeHilCancelButton(questionId));
+        widget.appendChild(footer);
+    } else {
+        // 자유 입력: textarea
+        var textarea = document.createElement('textarea');
+        textarea.className = 'hil-textarea';
+        textarea.id = 'hil-free-input';
+        textarea.placeholder = '답변을 입력하세요';
+        widget.appendChild(textarea);
+
+        var footer = document.createElement('div');
+        footer.className = 'hil-footer';
+        footer.appendChild(_makeHilCancelButton(questionId));
+
+        var submitBtn = document.createElement('button');
+        submitBtn.className = 'hil-submit-button';
+        submitBtn.textContent = '제출';
+        submitBtn.onclick = function() {
+            var el = document.getElementById('hil-free-input');
+            submitUserAnswer(questionId, el ? el.value : '');
+        };
+        footer.appendChild(submitBtn);
+        widget.appendChild(footer);
+    }
+
+    content.appendChild(widget);
+    content.scrollTop = content.scrollHeight;
+
+    _startHilCountdown(questionId, 30);
+
+    var fi = document.getElementById('hil-free-input');
+    if (fi) fi.focus();
+}
+
+function _makeHilCancelButton(questionId) {
+    var btn = document.createElement('button');
+    btn.className = 'hil-cancel-button';
+    btn.textContent = '취소';
+    btn.onclick = function() { submitUserAnswer(questionId, ''); };
+    return btn;
+}
+
+function _startHilCountdown(questionId, seconds) {
+    var remaining = seconds;
+    _hilCountdownTimer = setInterval(function() {
+        remaining--;
+        var el = document.getElementById('hil-countdown-label');
+        if (el) el.textContent = remaining + 's';
+        if (remaining <= 0) {
+            clearInterval(_hilCountdownTimer);
+            _hilCountdownTimer = null;
+            submitUserAnswer(questionId, '');
+        }
+    }, 1000);
+}
+
+function _stopHilCountdown() {
+    if (_hilCountdownTimer !== null) {
+        clearInterval(_hilCountdownTimer);
+        _hilCountdownTimer = null;
+    }
+}
+
+/**
+ * Remove the HIL widget and stop countdown.
+ */
+function dismissUserQuestion() {
+    _stopHilCountdown();
+    var existing = document.getElementById('hil-question-widget');
+    if (existing) existing.parentNode.removeChild(existing);
+    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
+}
+
+/**
+ * Send answer via davisUserAnswer BrowserFunction.
+ */
+function submitUserAnswer(questionId, answer) {
+    var widget = document.getElementById('hil-question-widget');
+    var chatId = widget ? widget.getAttribute('data-chat-id') : '';
+    dismissUserQuestion();
+    if (typeof davisUserAnswer === 'function') {
+        davisUserAnswer(questionId, answer || '', chatId || '');
+    }
+}
+
+// =============================================================================
+// DC-631: Tool Approval Widget (tool_approval_request)
+// =============================================================================
+
+var _toolApprovalCountdownTimer = null;
+
+function showToolApproval(requestId, toolName, args, reason, chatId) {
+    dismissToolApproval();
+    if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
+    window.__davisHilActive = true;
+
+    // 오버레이 backdrop
+    var overlay = document.createElement('div');
+    overlay.id = 'tool-approval-overlay';
+    overlay.className = 'tool-approval-overlay';
+
+    var widget = document.createElement('div');
+    widget.id = 'tool-approval-widget';
+    widget.className = 'tool-approval-widget';
+    widget.setAttribute('data-request-id', requestId);
+    widget.setAttribute('data-chat-id', chatId || '');
+    widget.setAttribute('data-tool-name', toolName || '');
+
+    // 헤더
+    var header = document.createElement('div');
+    header.className = 'hil-header';
+    var title = document.createElement('span');
+    title.className = 'hil-header-title';
+    title.textContent = '도구 실행 승인';
+    var countdown = document.createElement('span');
+    countdown.className = 'hil-countdown';
+    countdown.id = 'tool-approval-countdown';
+    countdown.textContent = '30s';
+    header.appendChild(title);
+    header.appendChild(countdown);
+    widget.appendChild(header);
+
+    // 도구명
+    widget.appendChild(_makeApprovalRow('도구', toolName || 'unknown', true));
+
+    // 사유
+    if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
+
+    // 인자
+    if (args !== null && args !== undefined) {
+        var argsRow = document.createElement('div');
+        argsRow.className = 'tool-approval-row';
+        var argsLabel = document.createElement('div');
+        argsLabel.className = 'tool-approval-label';
+        argsLabel.textContent = '인자';
+        var argsPre = document.createElement('pre');
+        argsPre.className = 'tool-approval-args';
+        var argsStr = (typeof args === 'string') ? args : JSON.stringify(args, null, 2);
+        if (argsStr && argsStr.length > 400) argsStr = argsStr.substring(0, 400) + '\n…';
+        argsPre.textContent = argsStr || '';
+        argsRow.appendChild(argsLabel);
+        argsRow.appendChild(argsPre);
+        widget.appendChild(argsRow);
+    }
+
+    // 푸터
+    var footer = document.createElement('div');
+    // 이 세션 동안 자동 승인 체크박스
+    var autoRow = document.createElement('div');
+    autoRow.className = 'tool-approval-auto-row';
+    var autoCheck = document.createElement('input');
+    autoCheck.type = 'checkbox';
+    autoCheck.id = 'tool-approval-auto-check';
+    autoCheck.className = 'tool-approval-auto-check';
+    var autoLabel = document.createElement('label');
+    autoLabel.htmlFor = 'tool-approval-auto-check';
+    autoLabel.className = 'tool-approval-auto-label';
+    autoLabel.textContent = '이 세션 동안 자동 승인';
+    autoRow.appendChild(autoCheck);
+    autoRow.appendChild(autoLabel);
+    widget.appendChild(autoRow);
+
+    footer.className = 'hil-footer';
+    var denyBtn = document.createElement('button');
+    denyBtn.className = 'hil-cancel-button';
+    denyBtn.textContent = '거부';
+    denyBtn.onclick = function() { submitToolApproval(requestId, false); };
+    var approveBtn = document.createElement('button');
+    approveBtn.className = 'hil-submit-button';
+    approveBtn.textContent = '승인';
+    approveBtn.onclick = function() { submitToolApproval(requestId, true); };
+    footer.appendChild(denyBtn);
+    footer.appendChild(approveBtn);
+    widget.appendChild(footer);
+
+    overlay.appendChild(widget);
+    document.body.appendChild(overlay);
+
+    _startToolApprovalCountdown(requestId, 30);
+}
+
+function _makeApprovalRow(labelText, valueText, bold) {
+    var row = document.createElement('div');
+    row.className = 'tool-approval-row';
+    var label = document.createElement('div');
+    label.className = 'tool-approval-label';
+    label.textContent = labelText;
+    var value = document.createElement('div');
+    value.className = bold ? 'tool-approval-value tool-approval-toolname' : 'tool-approval-value';
+    value.textContent = valueText;
+    row.appendChild(label);
+    row.appendChild(value);
+    return row;
+}
+
+function _startToolApprovalCountdown(requestId, seconds) {
+    var remaining = seconds;
+    _toolApprovalCountdownTimer = setInterval(function() {
+        remaining--;
+        var el = document.getElementById('tool-approval-countdown');
+        if (el) el.textContent = remaining + 's';
+        if (remaining <= 0) {
+            clearInterval(_toolApprovalCountdownTimer);
+            _toolApprovalCountdownTimer = null;
+            submitToolApproval(requestId, false);
+        }
+    }, 1000);
+}
+
+function dismissToolApproval() {
+    if (_toolApprovalCountdownTimer !== null) {
+        clearInterval(_toolApprovalCountdownTimer);
+        _toolApprovalCountdownTimer = null;
+    }
+    window.__davisHilActive = false;
+    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
+    var overlay = document.getElementById('tool-approval-overlay');
+    if (overlay) overlay.parentNode.removeChild(overlay);
+}
+
+function submitToolApproval(requestId, approved) {
+    var widget = document.getElementById('tool-approval-widget');
+    var chatId   = widget ? widget.getAttribute('data-chat-id')   : '';
+    var toolName = widget ? widget.getAttribute('data-tool-name') : '';
+    var autoCheck = document.getElementById('tool-approval-auto-check');
+    var sessionAutoApprove = approved && autoCheck && autoCheck.checked;
+    dismissToolApproval();
+    if (typeof davisToolApprovalResponse === 'function') {
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', String(sessionAutoApprove));
+    }
+}
+
+// =============================================================================
 
 /**
  * Disable the diff panel footer only (without touching file status).

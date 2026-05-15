@@ -26,6 +26,12 @@ public class MessageKind {
 	/** Diff domain - for diff and changeset operations */
 	public static final String DIFF = "diff";
 
+	/** Runtime → IDE tool execution approval request */
+	public static final String TOOL_APPROVAL_REQUEST = "tool_approval_request";
+
+	/** IDE → Runtime tool execution approval response */
+	public static final String TOOL_APPROVAL_RESPONSE = "tool_approval_response";
+
     private MessageKind() {
         // Utility class - prevent instantiation
     }
