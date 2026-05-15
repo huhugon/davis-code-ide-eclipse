@@ -318,6 +318,14 @@ public class MessageFactory {
             response.setChatId(message.getChatId());  // interrupt resume 시 필요
             return response;
 
+        } else if ("tool_approval_request".equals(messageType)) {
+            // Tool approval — Runtime이 stream_chunk + messageType=tool_approval_request 으로 전송
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_APPROVAL_REQUEST,
+                    message.getDataString("message"));
+            response.setData(message.getData());
+            response.setChatId(message.getChatId());
+            return response;
+
         } else {
             return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
         }

@@ -44,6 +44,9 @@ public class ChatAction {
 	/** IDE → Runtime HIL answer */
 	public static final String USER_ANSWER = "user_answer";
 
+	/** IDE → Runtime tool approval response */
+	public static final String TOOL_APPROVAL_RESPONSE = "tool_approval_response";
+
     private ChatAction() {
         // Utility class - prevent instantiation
     }

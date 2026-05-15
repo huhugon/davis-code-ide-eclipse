@@ -8001,6 +8001,153 @@ function submitUserAnswer(questionId, answer) {
 }
 
 // =============================================================================
+// DC-631: Tool Approval Widget (tool_approval_request)
+// =============================================================================
+
+var _toolApprovalCountdownTimer = null;
+
+function showToolApproval(requestId, toolName, args, reason, chatId) {
+    dismissToolApproval();
+    if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
+    window.__davisHilActive = true;
+
+    // 오버레이 backdrop
+    var overlay = document.createElement('div');
+    overlay.id = 'tool-approval-overlay';
+    overlay.className = 'tool-approval-overlay';
+
+    var widget = document.createElement('div');
+    widget.id = 'tool-approval-widget';
+    widget.className = 'tool-approval-widget';
+    widget.setAttribute('data-request-id', requestId);
+    widget.setAttribute('data-chat-id', chatId || '');
+    widget.setAttribute('data-tool-name', toolName || '');
+
+    // 헤더
+    var header = document.createElement('div');
+    header.className = 'hil-header';
+    var title = document.createElement('span');
+    title.className = 'hil-header-title';
+    title.textContent = '도구 실행 승인';
+    var countdown = document.createElement('span');
+    countdown.className = 'hil-countdown';
+    countdown.id = 'tool-approval-countdown';
+    countdown.textContent = '30s';
+    header.appendChild(title);
+    header.appendChild(countdown);
+    widget.appendChild(header);
+
+    // 도구명
+    widget.appendChild(_makeApprovalRow('도구', toolName || 'unknown', true));
+
+    // 사유
+    if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
+
+    // 인자
+    if (args !== null && args !== undefined) {
+        var argsRow = document.createElement('div');
+        argsRow.className = 'tool-approval-row';
+        var argsLabel = document.createElement('div');
+        argsLabel.className = 'tool-approval-label';
+        argsLabel.textContent = '인자';
+        var argsPre = document.createElement('pre');
+        argsPre.className = 'tool-approval-args';
+        var argsStr = (typeof args === 'string') ? args : JSON.stringify(args, null, 2);
+        if (argsStr && argsStr.length > 400) argsStr = argsStr.substring(0, 400) + '\n…';
+        argsPre.textContent = argsStr || '';
+        argsRow.appendChild(argsLabel);
+        argsRow.appendChild(argsPre);
+        widget.appendChild(argsRow);
+    }
+
+    // 푸터
+    var footer = document.createElement('div');
+    // 이 세션 동안 자동 승인 체크박스
+    var autoRow = document.createElement('div');
+    autoRow.className = 'tool-approval-auto-row';
+    var autoCheck = document.createElement('input');
+    autoCheck.type = 'checkbox';
+    autoCheck.id = 'tool-approval-auto-check';
+    autoCheck.className = 'tool-approval-auto-check';
+    var autoLabel = document.createElement('label');
+    autoLabel.htmlFor = 'tool-approval-auto-check';
+    autoLabel.className = 'tool-approval-auto-label';
+    autoLabel.textContent = '이 세션 동안 자동 승인';
+    autoRow.appendChild(autoCheck);
+    autoRow.appendChild(autoLabel);
+    widget.appendChild(autoRow);
+
+    footer.className = 'hil-footer';
+    var denyBtn = document.createElement('button');
+    denyBtn.className = 'hil-cancel-button';
+    denyBtn.textContent = '거부';
+    denyBtn.onclick = function() { submitToolApproval(requestId, false); };
+    var approveBtn = document.createElement('button');
+    approveBtn.className = 'hil-submit-button';
+    approveBtn.textContent = '승인';
+    approveBtn.onclick = function() { submitToolApproval(requestId, true); };
+    footer.appendChild(denyBtn);
+    footer.appendChild(approveBtn);
+    widget.appendChild(footer);
+
+    overlay.appendChild(widget);
+    document.body.appendChild(overlay);
+
+    _startToolApprovalCountdown(requestId, 30);
+}
+
+function _makeApprovalRow(labelText, valueText, bold) {
+    var row = document.createElement('div');
+    row.className = 'tool-approval-row';
+    var label = document.createElement('div');
+    label.className = 'tool-approval-label';
+    label.textContent = labelText;
+    var value = document.createElement('div');
+    value.className = bold ? 'tool-approval-value tool-approval-toolname' : 'tool-approval-value';
+    value.textContent = valueText;
+    row.appendChild(label);
+    row.appendChild(value);
+    return row;
+}
+
+function _startToolApprovalCountdown(requestId, seconds) {
+    var remaining = seconds;
+    _toolApprovalCountdownTimer = setInterval(function() {
+        remaining--;
+        var el = document.getElementById('tool-approval-countdown');
+        if (el) el.textContent = remaining + 's';
+        if (remaining <= 0) {
+            clearInterval(_toolApprovalCountdownTimer);
+            _toolApprovalCountdownTimer = null;
+            submitToolApproval(requestId, false);
+        }
+    }, 1000);
+}
+
+function dismissToolApproval() {
+    if (_toolApprovalCountdownTimer !== null) {
+        clearInterval(_toolApprovalCountdownTimer);
+        _toolApprovalCountdownTimer = null;
+    }
+    window.__davisHilActive = false;
+    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
+    var overlay = document.getElementById('tool-approval-overlay');
+    if (overlay) overlay.parentNode.removeChild(overlay);
+}
+
+function submitToolApproval(requestId, approved) {
+    var widget = document.getElementById('tool-approval-widget');
+    var chatId   = widget ? widget.getAttribute('data-chat-id')   : '';
+    var toolName = widget ? widget.getAttribute('data-tool-name') : '';
+    var autoCheck = document.getElementById('tool-approval-auto-check');
+    var sessionAutoApprove = approved && autoCheck && autoCheck.checked;
+    dismissToolApproval();
+    if (typeof davisToolApprovalResponse === 'function') {
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', String(sessionAutoApprove));
+    }
+}
+
+// =============================================================================
 
 /**
  * Disable the diff panel footer only (without touching file status).
