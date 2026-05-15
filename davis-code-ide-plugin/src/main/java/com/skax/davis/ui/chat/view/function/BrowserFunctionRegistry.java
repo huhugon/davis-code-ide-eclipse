@@ -96,5 +96,8 @@ public class BrowserFunctionRegistry {
 
 		// HIL user_answer (ask_user interrupt response)
 		new UserAnswerFunction(browser, "davisUserAnswer", view);
+
+		// Tool approval response (tool_permission ask interrupt)
+		new ToolApprovalResponseFunction(browser, "davisToolApprovalResponse", view);
 	}
 }

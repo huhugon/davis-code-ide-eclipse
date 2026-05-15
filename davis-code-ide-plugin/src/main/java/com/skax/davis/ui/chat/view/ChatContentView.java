@@ -3386,6 +3386,10 @@ public class ChatContentView implements
 				handleUserQuestion(chatResponse);
 				break;
 
+			case ChatResponse.Type.TOOL_APPROVAL_REQUEST:
+				handleToolApprovalRequest(chatResponse);
+				break;
+
 		}
 	}
 
@@ -4452,6 +4456,56 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "');";
 				logger.info("DC-631 executing JS: {}", js);
+				this.browser.execute(js);
+			}
+		}, this.browser);
+	}
+
+	/**
+	 * Tool approval — injects showToolApproval() into the browser.
+	 * JS responds via davisToolApprovalResponse(requestId, approved, chatId) → ToolApprovalResponseFunction.
+	 */
+	private void handleToolApprovalRequest(ChatResponse response) {
+		if (isHistoryLoading) return;
+
+		java.util.Map<String, Object> data = response.getData();
+		if (data == null) {
+			logger.warn("tool_approval_request: data is null, ignoring");
+			return;
+		}
+
+		String requestId = data.get("requestId") != null ? data.get("requestId").toString() : null;
+		String toolName  = data.get("toolName")  != null ? data.get("toolName").toString()  : "unknown";
+		String reason    = data.get("reason")    != null ? data.get("reason").toString()    : "";
+		String chatId    = response.getChatId()  != null ? response.getChatId()             : "";
+
+		if (requestId == null || requestId.isEmpty()) {
+			logger.warn("tool_approval_request: requestId missing");
+			return;
+		}
+
+		String argsJson = "null";
+		Object argsObj = data.get("args");
+		if (argsObj != null) {
+			try {
+				argsJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(argsObj);
+			} catch (Exception e) {
+				argsJson = "{}";
+			}
+		}
+
+		final String safeId       = StringEscapeUtil.escapeJavaScript(requestId);
+		final String safeToolName = StringEscapeUtil.escapeJavaScript(toolName);
+		final String safeReason   = StringEscapeUtil.escapeJavaScript(reason);
+		final String safeArgs     = argsJson;
+		final String safeChatId   = StringEscapeUtil.escapeJavaScript(chatId);
+
+		logger.info("tool_approval_request — id={} toolName={}", requestId, toolName);
+
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
+						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "');";
 				this.browser.execute(js);
 			}
 		}, this.browser);

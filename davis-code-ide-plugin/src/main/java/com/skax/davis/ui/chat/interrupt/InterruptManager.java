@@ -6,10 +6,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-import org.eclipse.swt.widgets.Display;
-import org.eclipse.swt.widgets.Shell;
 
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
@@ -85,77 +81,65 @@ public class InterruptManager {
     }
 
     /**
-     * Handles an incoming tool_approval_request message.
-     * Schedules a safety-net timeout and opens ToolApprovalDialog on the SWT thread.
+     * 타임아웃 안전망 등록 — JS 위젯이 응답하지 않을 경우 31초 후 자동 거부.
+     * 실제 UI는 ChatContentView → browser.execute("showToolApproval(...)") 로 처리.
+     *
+     * @return true  — 사용자 확인 필요 (위젯 표시)
+     *         false — 세션 자동 승인 처리됨 (위젯 표시 불필요)
      */
-    public void handleToolApproval(WebSocketMessage msg) {
-        String requestId = getStringData(msg, "request_id");
+    public boolean scheduleTimeout(WebSocketMessage msg) {
+        String chatId    = msg.getChatId();
+        String requestId = getStringData(msg, "requestId");
         if (requestId == null || requestId.isEmpty()) {
-            logger.warn("tool_approval_request missing request_id — ignored");
-            return;
+            logger.warn("tool_approval_request missing requestId — timeout not scheduled");
+            return false;
         }
         if (pendingTimeouts.containsKey(requestId)) {
             logger.warn("Duplicate tool_approval_request id={} — ignored", requestId);
-            return;
+            return false;
         }
 
-        AtomicBoolean responded = new AtomicBoolean(false);
-
-        ScheduledFuture<?> timeoutFuture = timeoutScheduler.schedule(() -> {
-            if (responded.compareAndSet(false, true)) {
-                pendingTimeouts.remove(requestId);
-                logger.info("tool_approval id={} safety-net timeout — auto-denying", requestId);
-                wsManager.sendToolApprovalResponse(requestId, false, "자동 거부 (타임아웃)");
-            }
-        }, SAFETY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        pendingTimeouts.put(requestId, timeoutFuture);
-
-        String toolName     = getStringData(msg, "tool_name");
-        Object argsObj      = msg.getData() != null ? msg.getData().get("args") : null;
-        String reasonMsg    = getStringData(msg, "reason_message");
-        Object reasonObj    = msg.getData() != null ? msg.getData().get("reason") : null;
-        String reasonSource = extractReasonSource(reasonObj);
+        String toolName = getStringData(msg, "toolName");
 
         // 세션 자동 승인 도구인지 먼저 확인
         if (toolName != null && sessionAutoApproveTools.contains(toolName)) {
             logger.info("tool_approval id={} tool={} — 세션 자동 승인 적용", requestId, toolName);
-            ScheduledFuture<?> pending = pendingTimeouts.remove(requestId);
-            if (pending != null) pending.cancel(false);
-            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인");
-            return;
+            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인", chatId);
+            return false;  // 위젯 표시 불필요
         }
 
-        Display.getDefault().asyncExec(() -> {
-            if (responded.get()) return;
-
-            Shell parent = Display.getDefault().getActiveShell();
-            ToolApprovalDialog dialog = new ToolApprovalDialog(
-                    parent, toolName, argsObj, reasonMsg, reasonSource);
-            // Webview davis-progress 유지: dialog 모달이 떠 있는 동안 indicator가
-            // 사라지지 않도록 enter 신호. dialog 종료 후 leave 신호.
-            notifyHilEnter();
-            int result;
-            try {
-                result = dialog.open();
-            } finally {
-                notifyHilLeave();
+        ScheduledFuture<?> timeoutFuture = timeoutScheduler.schedule(() -> {
+            if (pendingTimeouts.remove(requestId) != null) {
+                logger.info("tool_approval id={} safety-net timeout — auto-denying", requestId);
+                wsManager.sendToolApprovalResponse(requestId, false, "자동 거부 (타임아웃)", chatId);
             }
+        }, SAFETY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        pendingTimeouts.put(requestId, timeoutFuture);
+        logger.debug("tool_approval id={} safety-net scheduled ({}s)", requestId, SAFETY_TIMEOUT_SECONDS);
+        return true;  // 사용자 확인 필요
+    }
 
-            if (responded.compareAndSet(false, true)) {
-                ScheduledFuture<?> pending = pendingTimeouts.remove(requestId);
-                if (pending != null) pending.cancel(false);
-                boolean approved = (result == ToolApprovalDialog.APPROVED);
+    /** JS 위젯에서 응답 시 타임아웃 취소. */
+    public void cancelTimeout(String requestId) {
+        ScheduledFuture<?> future = pendingTimeouts.remove(requestId);
+        if (future != null) {
+            future.cancel(false);
+            logger.debug("tool_approval id={} timeout cancelled", requestId);
+        }
+    }
 
-                // "이 세션 동안 자동 승인" 체크박스 처리
-                if (approved && dialog.isSessionAutoApprove() && toolName != null) {
-                    sessionAutoApproveTools.add(toolName);
-                    logger.info("tool={} 이 세션 동안 자동 승인 등록", toolName);
-                }
+    /** 새 대화 세션 시작 시 자동 승인 목록 초기화. */
+    public void clearSessionAutoApprove() {
+        sessionAutoApproveTools.clear();
+        logger.debug("세션 자동 승인 목록 초기화");
+    }
 
-                wsManager.sendToolApprovalResponse(
-                        requestId, approved, approved ? "사용자 승인" : "사용자 거부");
-            }
-        });
+    /** 세션 자동 승인 도구 등록. */
+    public void registerSessionAutoApprove(String toolName) {
+        if (toolName != null && !toolName.isEmpty()) {
+            sessionAutoApproveTools.add(toolName);
+            logger.info("tool={} 이 세션 동안 자동 승인 등록", toolName);
+        }
     }
 
     public void dispose() {
@@ -169,15 +153,4 @@ public class InterruptManager {
         return val != null ? val.toString() : null;
     }
 
-    private String extractReasonSource(Object reasonObj) {
-        if (reasonObj instanceof Map) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> m = (Map<String, Object>) reasonObj;
-            Object type = m.get("type");
-            if ("policy".equals(type)) return "조직 정책";
-            if ("user".equals(type))   return "사용자 설정";
-            if ("safety".equals(type)) return "안전 가드";
-        }
-        return "조직 정책";
-    }
 }
