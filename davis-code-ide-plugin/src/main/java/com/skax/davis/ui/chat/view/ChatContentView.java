@@ -2572,6 +2572,10 @@ public class ChatContentView implements
 				Object cost = null;
 				Object tokenModel = null;
 				Object tokenDuration = null;
+				// DC-747: 현재 컨텍스트 크기 표시용
+				Object lastInputTokens = null;
+				Object contextLength = null;
+				Object contextUsageRatio = null;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
 					promptTokens = data.get("prompt_tokens");
@@ -2582,6 +2586,7 @@ public class ChatContentView implements
 					tokenDuration = data.get("duration");
 
 					// DC-426: tokenUsage 필드 추가 파싱
+					// DC-747: lastInputTokens / contextLength / contextUsageRatio 함께 파싱
 					Object tokenUsageObj = data.get("tokenUsage");
 					if (tokenUsageObj instanceof Map) {
 						@SuppressWarnings("unchecked")
@@ -2600,6 +2605,9 @@ public class ChatContentView implements
 						if (totalTokens == null && totalTokensVal != null) {
 							totalTokens = totalTokensVal;
 						}
+						lastInputTokens = tokenUsage.get("lastInputTokens");
+						contextLength = tokenUsage.get("contextLength");
+						contextUsageRatio = tokenUsage.get("contextUsageRatio");
 					}
 				}
 
@@ -2626,6 +2634,9 @@ public class ChatContentView implements
 					final Object fCost = cost;
 					final Object fModel = tokenModel;
 					final Object fDuration = tokenDuration;
+					final Object fLastInputTokens = lastInputTokens;
+					final Object fContextLength = contextLength;
+					final Object fContextUsageRatio = contextUsageRatio;
 
 					if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
 						SwtUtils.invokeOnDisplayThread(() -> {
@@ -2656,7 +2667,10 @@ public class ChatContentView implements
 									fTotalTokens + "," +
 									(fCost != null ? fCost : 0) + "," +
 									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + ");");
+									(fDuration != null ? fDuration : 0) + "," +
+									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
+									(fContextLength != null ? fContextLength : 0) + "," +
+									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
 							}
 						}, this.browser);
 					} else {
@@ -2671,7 +2685,10 @@ public class ChatContentView implements
 									fTotalTokens + "," +
 									(fCost != null ? fCost : 0) + "," +
 									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + ");");
+									(fDuration != null ? fDuration : 0) + "," +
+									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
+									(fContextLength != null ? fContextLength : 0) + "," +
+									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
 							}
 							this.browser.execute("debouncedScroll();");
 						}, this.browser);
