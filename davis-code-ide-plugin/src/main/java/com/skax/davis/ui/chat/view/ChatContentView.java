@@ -2133,10 +2133,26 @@ public class ChatContentView implements
 
 	/**
 	 * Set focus to input area
+	 *
+	 * <p>SWT {@code inputArea}는 sashForm weight 0으로 접혀 있는 hidden 위젯이고,
+	 * 사용자가 실제로 보고 타이핑하는 곳은 Browser 내부 HTML {@code <textarea id="chat-input">}이다.
+	 * 따라서 SWT 포커스만 잡으면 캐럿이 보이지 않는 hidden Text로 들어가 입력이 끊긴 것처럼 보인다.
+	 * Browser에도 JS focus를 라우팅한다. macOS Cocoa의 makeFirstResponder busy loop 회피를 위해
+	 * 다음 dispatch tick으로 defer (CTabFolder.layout 직후 같은 tick에 실행하면 hang 관측).</p>
 	 */
 	public void setFocus() {
 		if (this.inputArea != null && !this.inputArea.isDisposed()) {
 			this.inputArea.setFocus();
+		}
+		if (this.browser != null && !this.browser.isDisposed()) {
+			final Browser b = this.browser;
+			Display.getDefault().asyncExec(() -> {
+				if (!b.isDisposed()) {
+					b.execute(
+						"var el = document.getElementById('chat-input');"
+						+ "if (el && !el.disabled) el.focus();");
+				}
+			});
 		}
 	}
 
