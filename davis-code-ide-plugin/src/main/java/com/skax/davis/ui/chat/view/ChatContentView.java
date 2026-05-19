@@ -2047,6 +2047,30 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * 사용자 취소(Cancel) 후 입력 상태를 즉시 복구한다.
+	 *
+	 * <p>{@code CancelStreamFunction}이 호출하는 진입점. 정상 완료(STREAM_END) 경로는
+	 * 서버 응답 도착 시 {@code setInputEnabled(true)} + {@code isProcessingMessage=false}를
+	 * 함께 수행하지만, 취소 경로는 서버 ACK를 기다리지 않고 클라이언트가 선제적으로 입력을
+	 * 되돌려야 한다. 이 메서드는 다음을 수행한다:</p>
+	 * <ul>
+	 *   <li>{@code isProcessingMessage}를 false로 리셋 — runtime 상태 폴러의 자동 복구 가드 해제</li>
+	 *   <li>{@code setInputEnabled(true)} — SWT inputArea와 Browser HTML chat-input/send 버튼 활성화</li>
+	 * </ul>
+	 *
+	 * <p>{@code streamCancelled} 플래그는 여기서 리셋하지 않는다. cancel 직후에도 WebSocket 리더
+	 * 스레드가 이미 큐잉한 CHUNK들이 Display 큐에 남아 있을 수 있고, 이 가드가 풀리면 그 CHUNK들이
+	 * 렌더링되어 취소가 무효화된 것처럼 보인다. 플래그는 다음 STREAM_START(line 2419)에서 새 스트림
+	 * 시작 시 안전하게 false로 리셋된다.</p>
+	 *
+	 * <p>서버에서 늦게 STREAM_END가 도착해도 동일 로직을 idempotent하게 다시 호출하므로 부작용 없음.</p>
+	 */
+	public void onStreamCancelledFinalize() {
+		this.isProcessingMessage = false;
+		setInputEnabled(true);
+	}
+
+	/**
 	 * 채팅 뷰 브라우저에서 피드백 오버레이를 'menu' 진입점으로 엽니다.
 	 */
 	public void openFeedbackOverlay() {
