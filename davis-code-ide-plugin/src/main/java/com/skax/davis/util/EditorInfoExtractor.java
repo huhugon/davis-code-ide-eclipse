@@ -86,12 +86,22 @@ public class EditorInfoExtractor {
         public List<ContextFile> autoContext;
         public String activeProject;
         public List<String> openProjects;
+        /**
+         * Diff Engine V2 (DC-603): chat request 시점에 저장되지 않은
+         * editor buffer를 가진 파일들의 절대 경로 목록.
+         *
+         * <p>Runtime은 이 목록에 포함된 경로의 디스크 write를 거부한다.
+         * 빈 리스트는 "dirty 파일 없음"을 명시적으로 의미한다.
+         * rpc-contract §3.4 참조.</p>
+         */
+        public List<String> dirtyFiles;
 
         public EditorInfo() {
             this.openEditors = new ArrayList<>();
             this.contextFiles = new ArrayList<>();
             this.autoContext = new ArrayList<>();
             this.openProjects = new ArrayList<>();
+            this.dirtyFiles = new ArrayList<>();
         }
 
         @Override
@@ -102,6 +112,7 @@ public class EditorInfoExtractor {
                 ", autoContext=" + autoContext +
                 ", activeProject='" + activeProject + '\'' +
                 ", openProjects=" + openProjects +
+                ", dirtyFiles=" + dirtyFiles +
                 '}';
         }
     }
@@ -159,6 +170,10 @@ public class EditorInfoExtractor {
             }
 
             // 모든 열린 에디터의 파일 경로 추출
+            //
+            // DC-603: 같은 루프에서 isDirty()인 에디터의 절대 경로를 dirtyFiles에 누적한다.
+            // restoreState=false로 호출해 closed editor를 강제로 깨우지 않으며,
+            // open editor의 dirty 상태만 본다 (저장되지 않은 IDE 버퍼만 보호 대상).
             IEditorReference[] editorRefs = activePage.getEditorReferences();
             for (IEditorReference editorRef : editorRefs) {
                 try {
@@ -168,6 +183,18 @@ public class EditorInfoExtractor {
                         if (file != null && file.getLocation() != null) {
                             String filePath = file.getLocation().toOSString().replace('\\', '/');
                             info.openEditors.add(new OpenEditor(filePath));
+
+                            // V2 dirty editor guard용 dirtyFiles 수집.
+                            // isDirty 호출 시 editor가 깨어날 수 있으므로 false로 lookup
+                            // (이미 활성화된 editor만 체크 — closed restorable editor는 dirty일 수 없음).
+                            try {
+                                IEditorPart editor = editorRef.getEditor(false);
+                                if (editor != null && editor.isDirty()) {
+                                    info.dirtyFiles.add(filePath);
+                                }
+                            } catch (Exception ignore) {
+                                // dirty 판정 실패 — 보수적으로 무시 (false negative 허용)
+                            }
                         }
                     }
                 } catch (Exception e) {

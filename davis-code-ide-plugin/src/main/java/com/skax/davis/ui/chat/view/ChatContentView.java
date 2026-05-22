@@ -1970,6 +1970,35 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * Diff Engine V2 (DC-603): JS turn-level Accept/Reject 버튼 콜백.
+	 * action: accept / reject / accept_current / mark_resolved
+	 */
+	public void onDiffTurnDecide(String turnId, String action) {
+		if (diffController != null) {
+			diffController.handleTurnDecide(turnId, action);
+		}
+	}
+
+	/**
+	 * ADR-0002: checkpoint rollback icon callback.
+	 * Unlike davisDiffTurnDecide, this can target an already-acked historical turn.
+	 */
+	public void onDiffRewindToTurn(String turnId) {
+		if (diffController != null) {
+			diffController.rewindCheckpointTurn(turnId);
+		}
+	}
+
+	/**
+	 * Diff Engine V2 (DC-603): TurnReviewPanel 파일 경로 클릭 시 reload/refresh 후 editor 오픈.
+	 */
+	public void onTurnReviewOpenFile(String turnId, String absolutePath) {
+		if (diffController != null) {
+			diffController.openTurnReviewFile(turnId, absolutePath);
+		}
+	}
+
+	/**
 	 * Add message to global recent msg area (delegated to ChatView)
 	 */
 	private void addToRecentRequestMessage(String message) {
@@ -2008,11 +2037,16 @@ public class ChatContentView implements
 	}
 
 	private void appendAiMessage(String messageId, String message) {
+		appendAiMessage(messageId, message, null);
+	}
+
+	private void appendAiMessage(String messageId, String message, String streamId) {
 		// Parse markdown for AI message (can contain code blocks, formatting, etc.)
 		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
-			this.browser.execute("appendMessage('" + messageId + "', 'assistant');");
+			String escapedStreamId = streamId != null ? StringEscapeUtil.escapeJavaScript(streamId) : "";
+			this.browser.execute("appendMessage('" + messageId + "', 'assistant', '" + escapedStreamId + "');");
 			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 		}, this.browser);
 	}
@@ -2422,7 +2456,7 @@ public class ChatContentView implements
 				String streamReplyTo = chatResponse.getReplyTo();
 				if (streamReplyTo != null) {
 					this.stateManager.clearCurrentAiMessage(); // Clear previous message
-					appendAiMessage(streamReplyTo + "_ai", "");
+					appendAiMessage(streamReplyTo + "_ai", "", chatResponse.getStreamId());
 					this.lastUpdateTime = 0; // Reset update time for immediate first update
 					this.lastConfirmedPosition = 0; // Reset confirmed position for incremental rendering
 
