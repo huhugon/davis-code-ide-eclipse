@@ -1811,13 +1811,10 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
         html += '</div>';
     }
 
-    // 오류 메시지일 때 피드백 버튼 추가
+    // 오류 메시지일 때 피드백 버튼 추가 (핸들러는 렌더 후 addEventListener로 연결)
     if (data.type === 'error') {
-        var errCode = escapeHtml(data.errorCode || data.id || '');
-        var errMsg = escapeHtml(data.message || '');
         html += '<div class="notify-feedback-row">' +
-            '<button class="notify-feedback-btn" onclick="openFeedbackOverlay(\'error\', {errorCode:\'' + errCode + '\', errorMessage:\'' + errMsg + '\'})">' +
-            '피드백 보내기</button></div>';
+            '<button class="notify-feedback-btn">피드백 보내기</button></div>';
     }
 
     // Add details section (initially hidden)
@@ -1830,6 +1827,19 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
     messageDiv.innerHTML = html;
 
     content.appendChild(messageDiv);
+
+    // 피드백 버튼 핸들러 연결: onclick 인라인 문자열에 메시지를 끼워넣으면
+    // 줄바꿈/따옴표 등으로 JS가 깨져 클릭이 동작하지 않으므로 클로저로 연결한다.
+    if (data.type === 'error') {
+        var feedbackBtn = messageDiv.querySelector('.notify-feedback-btn');
+        if (feedbackBtn) {
+            var errorCode = data.errorCode || data.id || '';
+            var errorMessage = data.message || '';
+            feedbackBtn.addEventListener('click', function() {
+                openFeedbackOverlay('error', { errorCode: errorCode, errorMessage: errorMessage });
+            });
+        }
+    }
 }
 
 // Append code diff bubble
