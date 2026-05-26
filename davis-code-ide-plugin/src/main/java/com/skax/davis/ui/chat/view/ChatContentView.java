@@ -2081,6 +2081,30 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * 사용자 취소(Cancel) 후 입력 상태를 즉시 복구한다.
+	 *
+	 * <p>{@code CancelStreamFunction}이 호출하는 진입점. 정상 완료(STREAM_END) 경로는
+	 * 서버 응답 도착 시 {@code setInputEnabled(true)} + {@code isProcessingMessage=false}를
+	 * 함께 수행하지만, 취소 경로는 서버 ACK를 기다리지 않고 클라이언트가 선제적으로 입력을
+	 * 되돌려야 한다. 이 메서드는 다음을 수행한다:</p>
+	 * <ul>
+	 *   <li>{@code isProcessingMessage}를 false로 리셋 — runtime 상태 폴러의 자동 복구 가드 해제</li>
+	 *   <li>{@code setInputEnabled(true)} — SWT inputArea와 Browser HTML chat-input/send 버튼 활성화</li>
+	 * </ul>
+	 *
+	 * <p>{@code streamCancelled} 플래그는 여기서 리셋하지 않는다. cancel 직후에도 WebSocket 리더
+	 * 스레드가 이미 큐잉한 CHUNK들이 Display 큐에 남아 있을 수 있고, 이 가드가 풀리면 그 CHUNK들이
+	 * 렌더링되어 취소가 무효화된 것처럼 보인다. 플래그는 다음 STREAM_START(line 2419)에서 새 스트림
+	 * 시작 시 안전하게 false로 리셋된다.</p>
+	 *
+	 * <p>서버에서 늦게 STREAM_END가 도착해도 동일 로직을 idempotent하게 다시 호출하므로 부작용 없음.</p>
+	 */
+	public void onStreamCancelledFinalize() {
+		this.isProcessingMessage = false;
+		setInputEnabled(true);
+	}
+
+	/**
 	 * 채팅 뷰 브라우저에서 피드백 오버레이를 'menu' 진입점으로 엽니다.
 	 */
 	public void openFeedbackOverlay() {
@@ -2167,10 +2191,26 @@ public class ChatContentView implements
 
 	/**
 	 * Set focus to input area
+	 *
+	 * <p>SWT {@code inputArea}는 sashForm weight 0으로 접혀 있는 hidden 위젯이고,
+	 * 사용자가 실제로 보고 타이핑하는 곳은 Browser 내부 HTML {@code <textarea id="chat-input">}이다.
+	 * 따라서 SWT 포커스만 잡으면 캐럿이 보이지 않는 hidden Text로 들어가 입력이 끊긴 것처럼 보인다.
+	 * Browser에도 JS focus를 라우팅한다. macOS Cocoa의 makeFirstResponder busy loop 회피를 위해
+	 * 다음 dispatch tick으로 defer (CTabFolder.layout 직후 같은 tick에 실행하면 hang 관측).</p>
 	 */
 	public void setFocus() {
 		if (this.inputArea != null && !this.inputArea.isDisposed()) {
 			this.inputArea.setFocus();
+		}
+		if (this.browser != null && !this.browser.isDisposed()) {
+			final Browser b = this.browser;
+			Display.getDefault().asyncExec(() -> {
+				if (!b.isDisposed()) {
+					b.execute(
+						"var el = document.getElementById('chat-input');"
+						+ "if (el && !el.disabled) el.focus();");
+				}
+			});
 		}
 	}
 
@@ -2606,6 +2646,10 @@ public class ChatContentView implements
 				Object cost = null;
 				Object tokenModel = null;
 				Object tokenDuration = null;
+				// DC-747: 현재 컨텍스트 크기 표시용
+				Object lastInputTokens = null;
+				Object contextLength = null;
+				Object contextUsageRatio = null;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
 					promptTokens = data.get("prompt_tokens");
@@ -2616,6 +2660,7 @@ public class ChatContentView implements
 					tokenDuration = data.get("duration");
 
 					// DC-426: tokenUsage 필드 추가 파싱
+					// DC-747: lastInputTokens / contextLength / contextUsageRatio 함께 파싱
 					Object tokenUsageObj = data.get("tokenUsage");
 					if (tokenUsageObj instanceof Map) {
 						@SuppressWarnings("unchecked")
@@ -2634,6 +2679,9 @@ public class ChatContentView implements
 						if (totalTokens == null && totalTokensVal != null) {
 							totalTokens = totalTokensVal;
 						}
+						lastInputTokens = tokenUsage.get("lastInputTokens");
+						contextLength = tokenUsage.get("contextLength");
+						contextUsageRatio = tokenUsage.get("contextUsageRatio");
 					}
 				}
 
@@ -2660,6 +2708,9 @@ public class ChatContentView implements
 					final Object fCost = cost;
 					final Object fModel = tokenModel;
 					final Object fDuration = tokenDuration;
+					final Object fLastInputTokens = lastInputTokens;
+					final Object fContextLength = contextLength;
+					final Object fContextUsageRatio = contextUsageRatio;
 
 					if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
 						SwtUtils.invokeOnDisplayThread(() -> {
@@ -2690,7 +2741,10 @@ public class ChatContentView implements
 									fTotalTokens + "," +
 									(fCost != null ? fCost : 0) + "," +
 									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + ");");
+									(fDuration != null ? fDuration : 0) + "," +
+									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
+									(fContextLength != null ? fContextLength : 0) + "," +
+									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
 							}
 						}, this.browser);
 					} else {
@@ -2705,7 +2759,10 @@ public class ChatContentView implements
 									fTotalTokens + "," +
 									(fCost != null ? fCost : 0) + "," +
 									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + ");");
+									(fDuration != null ? fDuration : 0) + "," +
+									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
+									(fContextLength != null ? fContextLength : 0) + "," +
+									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
 							}
 							this.browser.execute("debouncedScroll();");
 						}, this.browser);

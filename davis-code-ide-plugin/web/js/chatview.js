@@ -2604,7 +2604,7 @@ function updateModelBadge(modelName) {
  * @param {string} modelName - Model name (optional, null if unavailable)
  * @param {number} durationSec - Processing duration in seconds (optional, 0 if unavailable)
  */
-function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec) {
+function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec, lastInputTokens, contextLength, contextUsageRatio) {
     if (!totalTokens || totalTokens <= 0) return;
 
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
@@ -2614,16 +2614,40 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
     var existing = messageElement.querySelector('.msg-token-usage');
     if (existing) existing.remove();
 
-    // Build summary line: "입력: 1,234 토큰 | 출력: 567 토큰"
+    // DC-747: context window 사용률 (lastInputTokens / contextLength)
+    var fmtToken = function(n) {
+        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+        return Number(n).toLocaleString();
+    };
+    var ratioPct = (contextUsageRatio && contextUsageRatio > 0)
+        ? Math.round(Number(contextUsageRatio) * 100)
+        : null;
+    var ctxColor = null;
+    if (ratioPct !== null) {
+        if (ratioPct >= 90) ctxColor = '#d63838';
+        else if (ratioPct >= 80) ctxColor = '#d97706';
+    }
+
+    // Build summary: "컨텍스트: 142K / 200K (71%) | 입력 누적: 573K | 출력: 1.5K"
     var summaryParts = [];
+    if (lastInputTokens && lastInputTokens > 0 && contextLength && contextLength > 0) {
+        var ctxText = '컨텍스트: ' + fmtToken(lastInputTokens) + ' / ' + fmtToken(contextLength)
+            + (ratioPct !== null ? ' (' + ratioPct + '%)' : '');
+        if (ctxColor) {
+            summaryParts.push('<span style="color:' + ctxColor + ';font-weight:600">' + ctxText + '</span>');
+        } else {
+            summaryParts.push(ctxText);
+        }
+    }
     if (promptTokens && promptTokens > 0) {
-        summaryParts.push('입력: ' + Number(promptTokens).toLocaleString() + ' 토큰');
+        summaryParts.push('입력 누적: ' + fmtToken(promptTokens));
     }
     if (completionTokens && completionTokens > 0) {
-        summaryParts.push('출력: ' + Number(completionTokens).toLocaleString() + ' 토큰');
+        summaryParts.push('출력: ' + fmtToken(completionTokens));
     }
     if (summaryParts.length === 0) {
-        summaryParts.push(Number(totalTokens).toLocaleString() + ' 토큰');
+        summaryParts.push(fmtToken(totalTokens) + ' 토큰');
     }
     var summaryText = summaryParts.join(' | ');
 

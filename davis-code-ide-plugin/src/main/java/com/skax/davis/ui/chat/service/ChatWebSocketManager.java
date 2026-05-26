@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -95,6 +96,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private String pendingMessage = null;
     private boolean autoReconnectOnSend = true;
     private boolean isManualRetry = false;
+
+    // DC-744: License Key 미설정 안내 다이얼로그 중첩 방지 가드.
+    // connect()가 짧은 간격으로 여러 번 호출되어도(여러 ChatView 탭, 자동 업데이트
+    // 후 reconnect, 폴링 등) 다이얼로그는 세션당 한 번만 띄운다.
+    // 사용자가 라이선스 키를 입력하면 propertyChange에서 false로 리셋하여
+    // 이후 키가 다시 비워지는 경우 한 번 더 안내한다.
+    private static final AtomicBoolean licenseDialogShownInSession = new AtomicBoolean(false);
 
     // Chat history manager
     private IChatHistoryManager historyManager = null;
@@ -206,6 +214,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 			// Check if License key is configured before attempting connection
 	        String licenseKey = DavisPreferenceUtil.getLicenseKey();
 	        if (licenseKey == null || licenseKey.trim().isEmpty()) {
+	            // DC-744: 다이얼로그 중첩 방지 — 이미 띄운 적이 있으면 추가 호출은 skip.
+	            // 라이선스 키 변경(propertyChange)에서 flag를 false로 리셋한다.
+	            if (!licenseDialogShownInSession.compareAndSet(false, true)) {
+	                logger.debug("License key not configured; dialog already shown in this session, skipping duplicate");
+	                return false;
+	            }
 	            logger.warn("License key is not configured. Showing message dialog...");
 
 	            // Show message dialog and open settings on UI thread
@@ -1684,6 +1698,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             }
         } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
             // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
+            // DC-744: 키 변경 시 다이얼로그 가드 리셋 — 키가 다시 비워지는 경우 한 번 더 안내 가능.
+            licenseDialogShownInSession.set(false);
             logger.debug("[ChatWebSocketManager] License key changed, resetting chat session then reconnecting (csid={})", csid);
             org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("AXGentic License Key Reconnect") {
                 @Override
