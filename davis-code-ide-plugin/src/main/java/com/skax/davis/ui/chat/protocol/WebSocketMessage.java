@@ -219,6 +219,15 @@ public class WebSocketMessage {
             builder.addData("autoContext", autoContextData);
         }
 
+        // dirtyFiles 추가 (DC-603 V2 dirty editor guard).
+        // 항상 직렬화 — 빈 배열은 "dirty 파일 없음"을 명시적으로 의미한다.
+        // Runtime이 V2 미지원 버전이면 이 필드는 무시되므로 V1 호환에 영향 없음.
+        List<String> dirtyFilesData = new ArrayList<>();
+        if (editorInfo.dirtyFiles != null) {
+            dirtyFilesData.addAll(editorInfo.dirtyFiles);
+        }
+        builder.addData("dirtyFiles", dirtyFilesData);
+
         return builder.build();
     }
 

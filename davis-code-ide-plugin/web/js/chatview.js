@@ -698,7 +698,7 @@ function showChatInterface() {
     }
 }
 
-function appendMessage(messageId, role) {
+function appendMessage(messageId, role, streamId) {
     var content = document.getElementById('content');
     var cssClass = role === 'user' ? 'chat-bubble me' : 'chat-bubble you';
 
@@ -706,6 +706,13 @@ function appendMessage(messageId, role) {
     messageDiv.id = 'message-' + messageId;
     messageDiv.className = cssClass;
     messageDiv.setAttribute('data-role', role);
+    messageDiv.setAttribute('data-message-id', messageId);
+    if (streamId) {
+        messageDiv.setAttribute('data-stream-id', streamId);
+    } else if (role === 'assistant' && /_ai$/.test(messageId || '')) {
+        // Fallback for restored/legacy messages where Java did not pass streamId.
+        messageDiv.setAttribute('data-stream-id', messageId.replace(/_ai$/, ''));
+    }
     if (role === 'assistant') {
         removePendingDavisingIndicator();
         messageDiv.classList.add('ai-message-empty');
@@ -2115,6 +2122,10 @@ function escapeHtml(text) {
         "'": '&#039;'
     };
     return text.replace(/[&<>"']/g, function(m) { return map[m]; });
+}
+
+function jsStringLiteral(text) {
+    return JSON.stringify(text == null ? '' : String(text));
 }
 
 // Thinking status control functions
@@ -8183,4 +8194,480 @@ function disableDiffPanelFooter() {
     if (footer) {
         footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
     }
+}
+
+// ========== Diff Engine V2 (DC-603) — Turn Review Panel ==========
+//
+// V2 페이로드 (turn_changes / turn_status) 도착 시 사용하는 패널.
+// V1 renderDiffPanel(ChangeSet)과 공존한다 — turnId 기반으로 별도 DOM을 사용한다.
+//
+// V2 IDE는 Turn Review Surface 역할만 한다:
+// - 파일/hunk 단위 결정 UI 없음 (footer turn-level 버튼만)
+// - IDE가 디스크 write 하지 않음 (Runtime이 직접 write 완료 상태)
+// - 변경 파일 목록 + diff text preview + 턴 단위 Accept/Reject 만 제공
+
+/**
+ * Render Turn Review Panel into the chat area.
+ * Called from Java: browser.execute("renderTurnReview('...')").
+ */
+function renderTurnReview(reviewJson) {
+    try {
+        var review = JSON.parse(reviewJson);
+        var turnId = review.turnId || '';
+        var panelId = 'turn-review-panel-' + turnId;
+
+        // 동일 turnId 패널이 이미 있으면 footer/상태만 갱신 (status 전이 시).
+        var existing = document.getElementById(panelId);
+        var html = buildTurnReviewHtml(review);
+
+        if (existing) {
+            existing.innerHTML = html;
+            existing.setAttribute('data-status', review.status || '');
+            debouncedScroll();
+            return;
+        }
+
+        // post-ack-reject-flip: 새 turn panel 이 생기면 기존 turn-review-panel 들은
+        // 더 이상 마지막 turn 이 아니므로 footer 의 적용/거부 버튼을 비활성화한다.
+        // backend 의 finalize_pending 후 notification 도착 전이라도 즉시 다운그레이드.
+        deactivatePriorTurnReviewPanels(panelId);
+
+        var container = document.createElement('div');
+        container.id = panelId;
+        container.className = 'diff-engine-panel turn-review-panel';
+        container.setAttribute('data-turn-id', turnId);
+        container.setAttribute('data-status', review.status || '');
+        container.innerHTML = html;
+
+        // 현재 스트리밍 중인 AI 메시지 내부에 추가 (V1과 동일 정책)
+        var targetMsg = null;
+        if (_currentStreamingMessageId) {
+            targetMsg = document.getElementById('message-' + _currentStreamingMessageId) || document.getElementById(_currentStreamingMessageId);
+        }
+
+        if (targetMsg) {
+            var thinkingEl = targetMsg.querySelector('.taz-thinking');
+            if (thinkingEl) {
+                targetMsg.insertBefore(container, thinkingEl);
+            } else {
+                targetMsg.appendChild(container);
+                showDavisingIndicator(targetMsg);
+            }
+        } else {
+            var chatMessages = document.getElementById('content');
+            if (!chatMessages) {
+                console.error('content element not found');
+                return;
+            }
+            chatMessages.appendChild(container);
+        }
+
+        renderRollbackButtons();
+        debouncedScroll();
+    } catch (e) {
+        console.error('renderTurnReview error:', e);
+    }
+}
+
+/**
+ * 새 turn panel 이 추가될 때 기존 turn-review-panel 들의 footer 를
+ * 결과 라벨만 남기도록 다운그레이드한다. post-ack-reject-flip: 마지막 turn 한정
+ * 적용/거부 버튼 활성 (옵션 1, DOM 기반).
+ */
+function deactivatePriorTurnReviewPanels(newPanelId) {
+    var panels = document.querySelectorAll('.turn-review-panel');
+    for (var i = 0; i < panels.length; i++) {
+        var p = panels[i];
+        if (p.id === newPanelId) continue;
+        p.setAttribute('data-finalized', '1');
+        var footer = p.querySelector('.diff-panel-footer');
+        if (footer) {
+            var statusAttr = p.getAttribute('data-status') || '';
+            var label = turnReviewStatusLabel(statusAttr, true);
+            footer.innerHTML = '<span class="turn-review-result">' + label + '</span>';
+        }
+        var hint = p.querySelector('.turn-review-provisional-hint');
+        if (hint) {
+            hint.parentNode.removeChild(hint);
+        }
+    }
+}
+
+/**
+ * 기존 turn review panel의 상태/footer를 갱신한다 (turn_status notification 처리용).
+ * 패널 자체가 없으면 renderTurnReview를 호출.
+ */
+function updateTurnReviewStatus(reviewJson) {
+    try {
+        var review = JSON.parse(reviewJson);
+        var turnId = review.turnId || '';
+        var panelId = 'turn-review-panel-' + turnId;
+        var existing = document.getElementById(panelId);
+        if (!existing) {
+            // 아직 panel이 없으면 전체 렌더 (file 정보가 없을 수 있어도 status는 표시)
+            renderTurnReview(reviewJson);
+            return;
+        }
+        // 기존 file 목록을 보존하기 위해 footer + status badge만 갱신.
+        existing.setAttribute('data-status', review.status || '');
+        existing.setAttribute('data-finalized', review.isFinalized ? '1' : '0');
+        var statusBadge = existing.querySelector('.turn-review-status');
+        if (statusBadge) {
+            statusBadge.textContent = turnReviewStatusLabel(review.status, review.isFinalized);
+            statusBadge.className = turnReviewStatusClass(review);
+        }
+        var footer = existing.querySelector('.diff-panel-footer');
+        if (footer) {
+            footer.innerHTML = buildTurnReviewFooterInner(review);
+        }
+        // 기존 provisional hint 가 DOM 에 남아 있으면 제거 (이전 빌드 호환).
+        var hint = existing.querySelector('.turn-review-provisional-hint');
+        if (hint) {
+            hint.parentNode.removeChild(hint);
+        }
+        renderRollbackButtons();
+    } catch (e) {
+        console.error('updateTurnReviewStatus error:', e);
+    }
+}
+
+function buildTurnReviewHtml(review) {
+    var files = review.files || [];
+    var totalFiles = (review.summary && review.summary.files) || review.totalFiles || files.length;
+    var totalAdditions = (review.summary && review.summary.additions) || review.totalAdditions || 0;
+    var totalDeletions = (review.summary && review.summary.deletions) || review.totalDeletions || 0;
+
+    var html = '<div class="diff-panel-header">';
+    html += '<span class="diff-panel-title">변경 사항</span>';
+    html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
+    html += '</div>';
+
+    // ACCEPT_CONFLICT / RESTORE_CONFLICT 사유 안내
+    if (review.status === 'ACCEPT_CONFLICT' || review.status === 'RESTORE_CONFLICT') {
+        html += '<div class="turn-review-conflict-banner">';
+        html += review.status === 'ACCEPT_CONFLICT'
+            ? '디스크 상태가 변경되어 적용을 마무리하지 못했습니다. 현재 디스크 내용을 새 기준으로 확정하려면 [현재 상태 적용]을, 변경을 포기하려면 [거부]를 선택하세요.'
+            : '복원 중 디스크 상태가 달라졌습니다. 현재 상태를 직접 정리한 뒤 [정리 완료] 또는 [현재 상태 적용]을 선택하세요.';
+        html += '</div>';
+    }
+    if (review.status === 'MANUAL_RESOLUTION_PENDING') {
+        html += '<div class="turn-review-conflict-banner">사용자가 수동으로 정리 중입니다. 정리가 끝나면 [정리 완료]를 눌러주세요.</div>';
+    }
+
+    for (var i = 0; i < files.length; i++) {
+        html += buildTurnReviewFileSection(files[i], review.turnId);
+    }
+
+    html += '<div class="diff-panel-footer">';
+    html += buildTurnReviewFooterInner(review);
+    html += '</div>';
+
+    return html;
+}
+
+function buildTurnReviewFooterInner(review) {
+    var turnId = review.turnId || '';
+    var actions = review.actions || [];
+    var status = review.status || '';
+    var isFinalized = !!review.isFinalized;
+
+    // 확정된 종료 상태 또는 actions 없음 → 결과만 표시
+    if (isFinalized || !actions.length) {
+        return '<span class="turn-review-result">' + turnReviewStatusLabel(status, isFinalized) + '</span>';
+    }
+
+    // ADR-0002 post-ack-reject-flip: provisional 상태 (ACCEPTED/REJECTED + isFinalized=false)
+    // 에선 반대 결정 버튼을 활성화한다. 현재 선택은 ` is-current` + disabled 표시.
+    var html = '';
+    var acceptIsCurrent = status === 'ACCEPTED' || status === 'USER_ACKED';
+    var rejectIsCurrent = status === 'REJECTED';
+
+    if (actions.indexOf('accept') >= 0 || acceptIsCurrent) {
+        var acceptClass = 'diff-btn diff-btn-apply' + (acceptIsCurrent ? ' is-current' : '');
+        var acceptDisabled = acceptIsCurrent ? ' disabled' : '';
+        var acceptTitle = acceptIsCurrent ? '현재 선택: 적용됨' : '이 턴의 변경을 적용합니다';
+        html += '<button class="' + acceptClass + '" title="' + acceptTitle + '"'
+              + acceptDisabled
+              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'accept\')">적용'
+              + (acceptIsCurrent ? ' ✓' : '') + '</button>';
+    }
+    if (actions.indexOf('accept_current') >= 0) {
+        html += '<button class="diff-btn diff-btn-apply" title="현재 디스크 상태를 새 기준으로 확정합니다" onclick="davisDiffTurnRewindConfirm(\'' + turnId + '\',\'accept_current\')">현재 상태 적용</button>';
+    }
+    if (actions.indexOf('mark_resolved') >= 0) {
+        html += '<button class="diff-btn diff-btn-apply" title="수동 정리 완료를 기록합니다" onclick="davisDiffTurnRewindConfirm(\'' + turnId + '\',\'mark_resolved\')">정리 완료</button>';
+    }
+    if (actions.indexOf('reject') >= 0 || rejectIsCurrent) {
+        var rejectClass = 'diff-btn diff-btn-cancel' + (rejectIsCurrent ? ' is-current' : '');
+        var rejectDisabled = rejectIsCurrent ? ' disabled' : '';
+        var rejectTitle = rejectIsCurrent ? '현재 선택: 거부됨' : '이 턴의 변경을 거부합니다 (디스크만 원복, 대화 유지)';
+        // Soft reject (turn/reject) — 대화/LangGraph state 유지하고 디스크만 원복하므로
+        // 별도 confirm dialog 없이 즉시 호출한다. 사용자가 후속 메시지로 피드백 가능.
+        html += '<button class="' + rejectClass + '" title="' + rejectTitle + '"'
+              + rejectDisabled
+              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'reject\')">거부'
+              + (rejectIsCurrent ? ' ✓' : '') + '</button>';
+    }
+    return html;
+}
+
+/**
+ * ADR-0002 — accept_current / mark_resolved는 chat/rewind를 트리거 (대화도 제거).
+ * reject는 turn/reject (Soft Reject) — 디스크만 원복, 대화는 유지.
+ * 확정 전 사용자 확인 다이얼로그를 표시한다. 확인되면 기존 davisDiffTurnDecide를 호출하여
+ * Java 측 라우팅에 위임 (DiffController.handleTurnDecide).
+ */
+function davisDiffTurnRewindConfirm(turnId, action) {
+    var messages = {
+        'reject': '이 턴의 변경을 거부합니다.\n디스크는 직전 상태로 복원되며, 대화 내용은 그대로 유지됩니다.\n후속 메시지로 어떤 부분이 맘에 안 들었는지 피드백을 줄 수 있습니다.\n계속하시겠습니까?',
+        'accept_current': '현재 디스크 상태를 그대로 두고 이 턴의 결정을 취소합니다.\n어시스턴트의 원래 변경 시점은 대화에서 제거됩니다.\n계속하시겠습니까?',
+        'mark_resolved': '수동 정리가 끝난 것으로 표시하고 어시스턴트의 변경 시점을 대화에서 제거합니다.\n계속하시겠습니까?'
+    };
+    var msg = messages[action] || '이 작업을 진행하시겠습니까?';
+    try {
+        if (window.confirm(msg)) {
+            davisDiffTurnDecide(turnId, action);
+        }
+    } catch (e) {
+        // confirm 실패 시 보수적으로 그냥 진행.
+        console.error('davisDiffTurnRewindConfirm error:', e);
+        davisDiffTurnDecide(turnId, action);
+    }
+}
+
+var _davisRollbackCheckpointIds = {};
+var _davisRollbackDisabled = false;
+
+function updateRollbackCheckpoints(checkpointsJson, inProgress) {
+    try {
+        var checkpoints = typeof checkpointsJson === 'string'
+            ? JSON.parse(checkpointsJson || '[]')
+            : (checkpointsJson || []);
+        _davisRollbackCheckpointIds = {};
+        _davisRollbackDisabled = !!inProgress;
+
+        for (var i = 0; i < checkpoints.length; i++) {
+            var turnId = checkpoints[i] && checkpoints[i].turnId;
+            if (turnId) {
+                _davisRollbackCheckpointIds[turnId] = true;
+            }
+        }
+        renderRollbackButtons();
+    } catch (e) {
+        console.error('updateRollbackCheckpoints error:', e);
+    }
+}
+
+function renderRollbackButtons() {
+    var container = document.getElementById('content') || document.querySelector('.chat-messages') || document.body;
+    if (!container) return;
+
+    var oldButtons = container.querySelectorAll('.turn-rollback-button');
+    for (var i = 0; i < oldButtons.length; i++) {
+        oldButtons[i].parentNode && oldButtons[i].parentNode.removeChild(oldButtons[i]);
+    }
+    var oldHosts = container.querySelectorAll('.has-turn-rollback');
+    for (var h = 0; h < oldHosts.length; h++) {
+        oldHosts[h].classList.remove('has-turn-rollback');
+    }
+
+    var candidates = container.querySelectorAll('.chat-bubble[data-stream-id], .turn-review-panel[data-turn-id]');
+    var attached = {};
+    for (var c = 0; c < candidates.length; c++) {
+        var node = candidates[c];
+        var turnId = node.getAttribute('data-stream-id') || node.getAttribute('data-turn-id');
+        if (!turnId || !_davisRollbackCheckpointIds[turnId] || attached[turnId]) continue;
+
+        var status = node.getAttribute('data-status') || '';
+        var finalized = node.getAttribute('data-finalized') === '1';
+        if (!finalized && (status === 'IN_PROGRESS' || status === 'PENDING_USER_ACK' || status === 'PENDING_DECISION')) {
+            continue;
+        }
+
+        attachRollbackButton(node, turnId, _davisRollbackDisabled);
+        attached[turnId] = true;
+    }
+}
+
+function attachRollbackButton(host, turnId, disabled) {
+    if (!host || !turnId) return;
+    host.classList.add('has-turn-rollback');
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'turn-rollback-button';
+    btn.setAttribute('data-turn-id', turnId);
+    btn.title = disabled ? '응답 진행 중에는 되돌릴 수 없습니다' : '이 턴 이전 상태로 되돌리기';
+    btn.innerHTML = '&#8630;';
+    if (disabled) {
+        btn.disabled = true;
+    }
+    btn.onclick = function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (btn.disabled) return false;
+        davisDiffRollbackConfirm(turnId);
+        return false;
+    };
+    host.appendChild(btn);
+}
+
+function davisDiffRollbackConfirm(turnId) {
+    var msg = '이 턴의 변경 직전 상태로 되돌립니다.\n이후 어시스턴트 응답도 대화에서 제거됩니다.\n계속하시겠습니까?';
+    try {
+        if (window.confirm(msg)) {
+            davisDiffRewindToTurn(turnId);
+        }
+    } catch (e) {
+        console.error('davisDiffRollbackConfirm error:', e);
+        davisDiffRewindToTurn(turnId);
+    }
+}
+
+/**
+ * ADR-0002 — chat/rewound broadcast 수신 시 Java가 호출하는 JS 콜백.
+ * targetTurnId 이후 chat history DOM 요소를 제거한다. 동일 chat이 아니면 무시.
+ */
+function davisChatRewound(chatId, targetTurnId) {
+    if (!targetTurnId) return;
+    try {
+        // 현재 활성 chat이 아니면 무시.
+        if (typeof getCurrentChatId === 'function') {
+            var currentChat = getCurrentChatId();
+            if (chatId && currentChat && currentChat !== chatId) {
+                return;
+            }
+        }
+
+        // data-stream-id 또는 data-turn-id로 마킹된 메시지 노드들을 찾는다.
+        // target 이후 (DOM 순서상 뒤쪽) 노드 모두 제거.
+        var container = document.getElementById('content') || document.querySelector('.chat-messages') || document.getElementById('chatMessages') || document.body;
+        if (!container) return;
+
+        var nodes = container.querySelectorAll('.chat-bubble[data-stream-id], .turn-review-panel[data-turn-id]');
+        var found = false;
+        var toRemove = [];
+        for (var i = 0; i < nodes.length; i++) {
+            var node = nodes[i];
+            var id = node.getAttribute('data-stream-id') || node.getAttribute('data-turn-id');
+            var removeNode = node.classList && node.classList.contains('turn-review-panel')
+                ? (node.closest ? (node.closest('.chat-bubble') || node) : node)
+                : node;
+            if (found) {
+                if (toRemove.indexOf(removeNode) < 0) toRemove.push(removeNode);
+            } else if (id === targetTurnId) {
+                found = true;
+                if (toRemove.indexOf(removeNode) < 0) toRemove.push(removeNode);
+            }
+        }
+        for (var r = 0; r < toRemove.length; r++) {
+            toRemove[r].parentNode && toRemove[r].parentNode.removeChild(toRemove[r]);
+        }
+
+        // active turn review 패널이 rewind 대상 turn이면 닫는다.
+        var panels = container.querySelectorAll('.turn-review-panel[data-turn-id]');
+        for (var p = 0; p < panels.length; p++) {
+            if (panels[p].getAttribute('data-turn-id') === targetTurnId) {
+                panels[p].parentNode && panels[p].parentNode.removeChild(panels[p]);
+            }
+        }
+        renderRollbackButtons();
+
+        console.log('[ADR-0002] davisChatRewound applied: target=', targetTurnId);
+    } catch (e) {
+        console.error('davisChatRewound error:', e);
+    }
+}
+
+function isReviewProvisional(review) {
+    if (!review) return false;
+    if (review.isFinalized) return false;
+    return review.status === 'ACCEPTED' || review.status === 'REJECTED';
+}
+
+function turnReviewStatusClass(review) {
+    var statusLower = (review && review.status || '').toLowerCase();
+    var cls = 'turn-review-status turn-review-status-' + statusLower;
+    if (review && !review.isFinalized && (review.status === 'ACCEPTED' || review.status === 'REJECTED')) {
+        cls += ' is-provisional';
+    }
+    return cls;
+}
+
+function buildTurnReviewFileSection(file, turnId) {
+    var path = file.path || '';
+    var operation = file.operation || 'modify';
+    var additions = file.additions || 0;
+    var deletions = file.deletions || 0;
+
+    var iconText = 'M';
+    var iconClass = 'diff-file-icon diff-file-icon-modify';
+    if (operation === 'create') { iconText = 'C'; iconClass = 'diff-file-icon diff-file-icon-create'; }
+    else if (operation === 'delete') { iconText = 'D'; iconClass = 'diff-file-icon diff-file-icon-delete'; }
+
+    var statsText = '+' + additions + ' -' + deletions;
+    if (operation === 'create') statsText = '+' + additions;
+    if (operation === 'delete') statsText = '-' + deletions;
+    var opLabel = operation === 'create' ? '새 파일' : operation === 'delete' ? '삭제' : '수정';
+
+    // V2 후속: 패널에서는 diff 텍스트를 노출하지 않는다 (에디터 inline diff로 표시).
+    // 파일 경로 클릭 시 에디터가 열리고 inline diff 마커가 부착된다.
+    var html = '<div class="diff-file-section">';
+    html += '<div class="diff-file-header">';
+    html += '<span class="' + iconClass + '" title="' + opLabel + '">' + iconText + '</span> ';
+    html += '<span class="diff-file-path diff-file-clickable turn-review-open-file"'
+          + ' title="파일 열기 (에디터에서 inline diff 확인): ' + escapeHtml(path) + '"'
+          + ' data-turn-id="' + escapeHtml(turnId || '') + '"'
+          + ' data-path="' + escapeHtml(path) + '">'
+          + escapeHtml(path) + '</span> ';
+    html += '<span class="diff-file-stats" title="추가: ' + additions + '줄, 삭제: ' + deletions + '줄">' + statsText + '</span>';
+    if (file.conflictReason) {
+        html += '<span class="turn-review-conflict-reason" title="conflict reason">' + escapeHtml(file.conflictReason) + '</span>';
+    }
+    html += '</div>';
+    html += '</div>';
+    return html;
+}
+
+document.addEventListener('click', function(e) {
+    var el = e.target;
+    while (el && el !== document) {
+        if (el.classList && el.classList.contains('turn-review-open-file')) {
+            e.preventDefault();
+            e.stopPropagation();
+            var turnId = el.getAttribute('data-turn-id') || '';
+            var path = el.getAttribute('data-path') || '';
+            try {
+                davisTurnReviewOpenFile(turnId, path);
+            } catch (err) {
+                console.error('turn review open file failed:', err);
+            }
+            return;
+        }
+        el = el.parentNode;
+    }
+});
+
+function turnReviewStatusLabel(status, isFinalized) {
+    var base;
+    switch (status) {
+        case 'IN_PROGRESS': base = '진행 중'; break;
+        case 'PENDING_DECISION': base = '결정 대기'; break;
+        case 'PENDING_USER_ACK': base = '결정 대기'; break;
+        case 'USER_ACKED': base = '적용됨'; break;
+        case 'ACCEPTING': base = '적용 중...'; break;
+        case 'ACCEPTED': base = '적용됨'; break;
+        case 'REJECTING': base = '거부 중...'; break;
+        case 'REJECTED': base = '거부됨'; break;
+        case 'ACCEPT_CONFLICT': base = '적용 충돌'; break;
+        case 'RESTORE_CONFLICT': base = '복원 충돌'; break;
+        case 'MANUAL_RESOLUTION_PENDING': base = '수동 해결 대기'; break;
+        case 'RESOLVED_MANUALLY': base = '수동 해결됨'; break;
+        case 'FAILED': base = '실패'; break;
+        default: base = status || ''; break;
+    }
+    if (!isFinalized && (status === 'ACCEPTED' || status === 'REJECTED')) {
+        return base + ' (다음 턴 시 확정)';
+    }
+    return base;
 }

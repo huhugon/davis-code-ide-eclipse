@@ -904,8 +904,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             // Diff Engine 메시지 직접 라우팅
             if (MessageKind.DIFF.equals(wsMessage.getKind())) {
+                logger.warn("[DC-603-IDE] websocket diff route: action={} replyTo={} streamId={} hasController={}",
+                    wsMessage.getAction(), wsMessage.getReplyTo(), wsMessage.getStreamId(), diffController != null);
                 if (diffController != null) {
                     diffController.handleMessage(wsMessage);
+                } else {
+                    logger.warn("[DC-603-IDE] websocket diff route dropped: no DiffController action={}",
+                        wsMessage.getAction());
                 }
                 return;
             }
