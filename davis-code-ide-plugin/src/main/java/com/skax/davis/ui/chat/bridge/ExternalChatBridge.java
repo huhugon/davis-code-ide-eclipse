@@ -8,6 +8,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.ui.PlatformUI;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent.Phase;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatRequest;
@@ -88,6 +90,10 @@ public final class ExternalChatBridge {
 	// 테스트 / headless 환경에서 null 가능.
 	private volatile EventPublisher publisher;
 	private volatile boolean publisherResolved;
+
+	// 외부 OSGi 번들이 davis-code 패키지를 import 하지 않고도 결과를 받을 수 있도록,
+	// IEventBroker property 페이로드는 JSON 문자열로 직렬화한다 (spec §4.1).
+	private final ObjectMapper mapper = new ObjectMapper();
 
 	private ExternalChatBridge() {
 	}
@@ -273,14 +279,17 @@ public final class ExternalChatBridge {
 		if (pub == null) {
 			return;
 		}
-		// spec §4.1 토픽 테이블 — property keys: requestId, phase, agentTask.
-		// IEventBroker.post(topic, Map) 는 Map entry 를 OSGi Event property 로 자동 분해한다.
-		// 외부 구독자는 event.getProperty("requestId") / "phase" / "agentTask" 로 조회.
+		// spec §4.1 토픽 테이블 — property keys: requestId(String), phase(String),
+		// agentTask(String, JSON). agentTask 를 JSON 문자열로 직렬화해 외부 번들이
+		// davis-code 의 AgentTask 타입에 의존하지 않고도 역직렬화 가능하게 한다.
 		Map<String, Object> props = new HashMap<>();
 		props.put(PROPERTY_REQUEST_ID, requestId);
 		props.put(PROPERTY_PHASE, phase);
 		if (agentTask != null) {
-			props.put(PROPERTY_AGENT_TASK, agentTask);
+			String agentTaskJson = serializeOrNull(agentTask, "agentTask");
+			if (agentTaskJson != null) {
+				props.put(PROPERTY_AGENT_TASK, agentTaskJson);
+			}
 		}
 		pub.post(TOPIC_LIFECYCLE, props);
 	}
@@ -290,11 +299,29 @@ public final class ExternalChatBridge {
 		if (pub == null) {
 			return;
 		}
-		// spec §4.1 토픽 테이블 — property keys: requestId, result.
+		// spec §4.1 토픽 테이블 — property keys: requestId(String), result(String, JSON).
+		// ExternalChatResult 객체 전체를 JSON 문자열로 직렬화 — 외부 번들이 자체 DTO 로
+		// 역직렬화 가능 (OSGi 클래스로더 분리·Export-Package 강결합 회피).
+		String resultJson = serializeOrNull(result, "result");
+		if (resultJson == null) {
+			return;
+		}
 		Map<String, Object> props = new HashMap<>();
 		props.put(PROPERTY_REQUEST_ID, result.getRequestId());
-		props.put(PROPERTY_RESULT, result);
+		props.put(PROPERTY_RESULT, resultJson);
 		pub.post(TOPIC_RESPONSE, props);
+	}
+
+	private String serializeOrNull(Object value, String fieldName) {
+		try {
+			return mapper.writeValueAsString(value);
+		} catch (JsonProcessingException e) {
+			if (logger != null) {
+				logger.warn("Failed to serialize {} for external broker — dropping property: {}",
+					fieldName, e.getMessage());
+			}
+			return null;
+		}
 	}
 
 	private EventPublisher getPublisher() {

@@ -1,6 +1,7 @@
 package com.skax.davis.ui.chat.bridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -15,12 +16,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent.Phase;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatRequest;
-import com.skax.davis.ui.chat.protocol.external.ExternalChatResult;
 
 class ExternalChatBridgeTest {
+
+	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	private RecordingPublisher publisher;
 	private ExternalChatBridge bridge;
@@ -80,7 +83,7 @@ class ExternalChatBridgeTest {
 
 	@Test
 	@DisplayName("notifyStreamEnd 는 done lifecycle + ok response 발행 후 컨텍스트 정리")
-	void streamEnd_publishesDoneAndResponse() {
+	void streamEnd_publishesDoneAndResponse() throws Exception {
 		ExternalChatRequest req = newMinimalRequest("p");
 		String requestId = bridge.registerRequest(req, "tab-99");
 		bridge.bindInternalReqId(requestId, "internal-9");
@@ -97,13 +100,15 @@ class ExternalChatBridgeTest {
 		assertEquals(ExternalChatBridge.TOPIC_RESPONSE, publisher.events.get(1).topic);
 		Map<String, Object> respProps = asProps(publisher.events.get(1).data);
 		assertEquals(requestId, respProps.get(ExternalChatBridge.PROPERTY_REQUEST_ID));
-		ExternalChatResult result = (ExternalChatResult) respProps.get(ExternalChatBridge.PROPERTY_RESULT);
-		assertNotNull(result);
-		assertEquals(requestId, result.getRequestId());
-		assertEquals("ok", result.getStatus());
-		assertEquals("최종 응답 본문", result.getContent());
-		assertEquals("tab-99", result.getTabId());
-		assertNotNull(result.getDurationMs());
+		Map<String, Object> result = parseResult(respProps);
+		assertEquals(requestId, result.get("requestId"));
+		assertEquals("ok", result.get("status"));
+		assertEquals("최종 응답 본문", result.get("content"));
+		assertEquals("tab-99", result.get("tabId"));
+		assertNotNull(result.get("durationMs"));
+		// SP#18 단건 시나리오 — appliedDiffs/proposedDiffs/failedDiffs/partial 은
+		// 미구현 (DC-614 Headless Auto-Apply 후속). NON_NULL 직렬화 정책으로 페이로드에서 제거됨.
+		assertUnfilledDiffFields(result);
 
 		// 컨텍스트 정리 검증 — 동일 internalReqId 재호출은 silent skip
 		publisher.events.clear();
@@ -113,7 +118,7 @@ class ExternalChatBridgeTest {
 
 	@Test
 	@DisplayName("notifyError 는 error lifecycle + error response 발행 + 부분 content 보존")
-	void error_publishesErrorAndPartial() {
+	void error_publishesErrorAndPartial() throws Exception {
 		ExternalChatRequest req = newMinimalRequest("p");
 		String requestId = bridge.registerRequest(req, null);
 		bridge.bindInternalReqId(requestId, "internal-err");
@@ -125,16 +130,16 @@ class ExternalChatBridgeTest {
 		assertEquals(Phase.ERROR,
 			asProps(publisher.events.get(0).data).get(ExternalChatBridge.PROPERTY_PHASE));
 
-		ExternalChatResult result = (ExternalChatResult)
-			asProps(publisher.events.get(1).data).get(ExternalChatBridge.PROPERTY_RESULT);
-		assertEquals("error", result.getStatus());
-		assertEquals("LLM timeout", result.getError());
-		assertEquals("partial...", result.getContent());
+		Map<String, Object> result = parseResult(asProps(publisher.events.get(1).data));
+		assertEquals("error", result.get("status"));
+		assertEquals("LLM timeout", result.get("error"));
+		assertEquals("partial...", result.get("content"));
+		assertUnfilledDiffFields(result);
 	}
 
 	@Test
 	@DisplayName("notifyCancelled 는 cancelled lifecycle + cancelled response")
-	void cancelled_publishesCancelled() {
+	void cancelled_publishesCancelled() throws Exception {
 		ExternalChatRequest req = newMinimalRequest("p");
 		String requestId = bridge.registerRequest(req, null);
 		bridge.bindInternalReqId(requestId, "internal-cancel");
@@ -144,14 +149,14 @@ class ExternalChatBridgeTest {
 
 		assertEquals(Phase.CANCELLED,
 			asProps(publisher.events.get(0).data).get(ExternalChatBridge.PROPERTY_PHASE));
-		ExternalChatResult result = (ExternalChatResult)
-			asProps(publisher.events.get(1).data).get(ExternalChatBridge.PROPERTY_RESULT);
-		assertEquals("cancelled", result.getStatus());
+		Map<String, Object> result = parseResult(asProps(publisher.events.get(1).data));
+		assertEquals("cancelled", result.get("status"));
+		assertUnfilledDiffFields(result);
 	}
 
 	@Test
 	@DisplayName("abortRequest — internalReqId 매핑 전 ChatView 부재 시 즉시 error 발행")
-	void abortRequest_withoutMapping() {
+	void abortRequest_withoutMapping() throws Exception {
 		ExternalChatRequest req = newMinimalRequest("p");
 		String requestId = bridge.registerRequest(req, null);
 		publisher.events.clear();
@@ -161,15 +166,15 @@ class ExternalChatBridgeTest {
 		assertEquals(2, publisher.events.size());
 		assertEquals(Phase.ERROR,
 			asProps(publisher.events.get(0).data).get(ExternalChatBridge.PROPERTY_PHASE));
-		ExternalChatResult result = (ExternalChatResult)
-			asProps(publisher.events.get(1).data).get(ExternalChatBridge.PROPERTY_RESULT);
-		assertEquals("error", result.getStatus());
-		assertEquals("chat_view_unavailable", result.getError());
+		Map<String, Object> result = parseResult(asProps(publisher.events.get(1).data));
+		assertEquals("error", result.get("status"));
+		assertEquals("chat_view_unavailable", result.get("error"));
+		assertUnfilledDiffFields(result);
 	}
 
 	@Test
-	@DisplayName("agent_task lifecycle 은 phase + agentTask payload 포함")
-	void agentTaskStart_publishesAgentTask() {
+	@DisplayName("agent_task lifecycle 은 phase + agentTask JSON 문자열 페이로드 포함")
+	void agentTaskStart_publishesAgentTask() throws Exception {
 		ExternalChatRequest req = newMinimalRequest("p");
 		String requestId = bridge.registerRequest(req, null);
 		bridge.bindInternalReqId(requestId, "internal-agent");
@@ -179,12 +184,16 @@ class ExternalChatBridgeTest {
 
 		Map<String, Object> props = asProps(publisher.events.get(0).data);
 		assertEquals(Phase.AGENT_TASK_START, props.get(ExternalChatBridge.PROPERTY_PHASE));
-		ExternalChatLifecycleEvent.AgentTask agentTask =
-			(ExternalChatLifecycleEvent.AgentTask) props.get(ExternalChatBridge.PROPERTY_AGENT_TASK);
-		assertNotNull(agentTask);
-		assertEquals("task-1", agentTask.getTaskId());
-		assertEquals(Integer.valueOf(3), agentTask.getCurrent());
-		assertEquals(Integer.valueOf(10), agentTask.getTotal());
+		// spec §4.1 — agentTask 는 String (JSON) 으로 발행. 외부 번들이 davis-code 타입
+		// 의존 없이 Map<String,Object> 또는 자체 DTO 로 역직렬화한다.
+		Object rawAgentTask = props.get(ExternalChatBridge.PROPERTY_AGENT_TASK);
+		assertInstanceOf(String.class, rawAgentTask,
+			"agentTask property 는 JSON 문자열이어야 한다 (OSGi 클래스로더 분리)");
+		Map<String, Object> agentTask =
+			MAPPER.readValue((String) rawAgentTask, new TypeReference<Map<String, Object>>() {});
+		assertEquals("task-1", agentTask.get("taskId"));
+		assertEquals(3, agentTask.get("current"));
+		assertEquals(10, agentTask.get("total"));
 	}
 
 	@Test
@@ -197,6 +206,40 @@ class ExternalChatBridgeTest {
 	private static Map<String, Object> asProps(Object data) {
 		assertTrue(data instanceof Map, "spec §4.1 — IEventBroker payload는 property Map 이어야 한다");
 		return (Map<String, Object>) data;
+	}
+
+	/**
+	 * spec §4.1 — response property "result" 는 JSON 문자열로 발행된다.
+	 * 외부 번들은 davis-code 의 {@code ExternalChatResult} 타입에 의존하지 않고
+	 * 자체 DTO 또는 {@code Map<String, Object>} 로 역직렬화한다. 본 테스트는
+	 * 외부 플러그인의 가장 간단한 수신 패턴(Map)을 그대로 모방해 OSGi 클래스로더
+	 * 분리에 안전한지 검증한다.
+	 */
+	private static Map<String, Object> parseResult(Map<String, Object> respProps) throws Exception {
+		Object raw = respProps.get(ExternalChatBridge.PROPERTY_RESULT);
+		assertInstanceOf(String.class, raw,
+			"result property 는 JSON 문자열이어야 한다 (OSGi 클래스로더 분리)");
+		return MAPPER.readValue((String) raw, new TypeReference<Map<String, Object>>() {});
+	}
+
+	/**
+	 * SP#18 단건 시나리오에서 미구현인 4개 필드의 회귀 가드.
+	 * NON_NULL 직렬화 정책으로 페이로드에서 제거되어야 한다 (외부 플러그인이
+	 * "곧 채워질 것" 으로 잘못 기대하지 않도록 가이드 정합성 유지).
+	 *
+	 * <p>DC-614 (Headless Auto-Apply) 머지 후 본 가드가 깨지면, 가이드
+	 * (`docs/conventions/eclipse-external-plugin-example.md`) MyChatResult DTO 의
+	 * 4개 필드 주석을 함께 갱신할 것.</p>
+	 */
+	private static void assertUnfilledDiffFields(Map<String, Object> result) {
+		assertNull(result.get("appliedDiffs"),
+			"SP#18 단건 시나리오 — appliedDiffs 미구현 (DC-614 후속). 채워지기 시작했다면 가이드 갱신 필요");
+		assertNull(result.get("proposedDiffs"),
+			"SP#18 단건 시나리오 — proposedDiffs 미구현 (reviewMode='external'은 DC-614 후속)");
+		assertNull(result.get("failedDiffs"),
+			"SP#18 단건 시나리오 — failedDiffs 미구현 (diff 처리 경로 없음)");
+		assertNull(result.get("partial"),
+			"SP#18 단건 시나리오 — partial 미구현 (.partial(...) 호출 없음)");
 	}
 
 	private ExternalChatRequest newMinimalRequest(String prompt) {
