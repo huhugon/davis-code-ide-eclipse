@@ -585,6 +585,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // 직후 send 한 번에 한해 chat_request 페이로드의 autoApplyCodeDiff=true 로 전달된다.
     // send 후 즉시 false 로 리셋되므로 다음 chat 은 인터랙티브 모드(false) 로 복원.
     private volatile boolean nextAutoApplyCodeDiff = false;
+    // DC-614.c: reviewMode 단발 플래그. 외부 IDE 가 reviewMode='external' 로 호출하면 직후 send 한 번에
+    // 한해 chat_request 페이로드에 reviewMode=external 이 포함된다. send 후 null 로 리셋된다 (default inline).
+    private volatile String nextReviewMode = null;
 
     public void setChatMode(String mode) {
         this.chatMode = mode;
@@ -601,6 +604,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      */
     public void setNextAutoApplyCodeDiff(boolean autoApplyCodeDiff) {
         this.nextAutoApplyCodeDiff = autoApplyCodeDiff;
+    }
+
+    /**
+     * DC-614.c: 다음 send 1회에 한해 chat_request 페이로드에 reviewMode 를 포함시킨다.
+     * 외부 IDE 가 reviewMode='external' 로 자체 diff view 를 사용할 때 호출. send 후 null 로 리셋.
+     */
+    public void setNextReviewMode(String reviewMode) {
+        this.nextReviewMode = reviewMode;
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
@@ -651,6 +662,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             chatRequest.getData().put("autoApplyCodeDiff", true);
         }
         this.nextAutoApplyCodeDiff = false;
+
+        // DC-614.c: reviewMode 단발 전달 (외부 IDE 자체 diff view).
+        // Runtime ChatData.review_mode 는 현재 미사용이지만 외부 IDE 가 보낸 reviewMode 를
+        // Runtime 에 그대로 echo 하면 ChatRequest extra fields 로 silent ignore 된다 (Pydantic 기본).
+        // Eclipse 측에서는 ExternalChatBridge.isReviewModeExternal(internalReqId) 로 ChatView inline 분기.
+        if (chatRequest.getData() != null && this.nextReviewMode != null) {
+            chatRequest.getData().put("reviewMode", this.nextReviewMode);
+        }
+        this.nextReviewMode = null;
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)

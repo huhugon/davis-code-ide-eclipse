@@ -1822,21 +1822,44 @@ public class ChatContentView implements
 	 * @return websocket 측 internalReqId, 송신 실패 시 null
 	 */
 	public String handleSendMessageFromExternal(String message, String externalRequestId) {
-		return handleSendMessageFromExternal(message, externalRequestId, false);
+		return handleSendMessageFromExternal(message, externalRequestId, false, null);
 	}
 
 	/**
-	 * DC-614.f: autoApplyCodeDiff 인자를 받는 오버로드. 외부 IDE 플러그인이 헤드리스 자동 적용 모드를
-	 * 요청할 때 사용한다. autoApplyCodeDiff=false 는 기존 인터랙티브 흐름과 동일.
+	 * DC-614.f: autoApplyCodeDiff 인자를 받는 오버로드. 하위 호환을 위해 유지하며 내부는 4-인자 풀세트로 위임.
+	 * @deprecated DC-614.c reviewMode 인자 포함 오버로드 사용 권장.
 	 */
+	@Deprecated
 	public String handleSendMessageFromExternal(String message, String externalRequestId, boolean autoApplyCodeDiff) {
-		if (this.websocketManager != null && autoApplyCodeDiff) {
-			this.websocketManager.setNextAutoApplyCodeDiff(true);
+		return handleSendMessageFromExternal(message, externalRequestId, autoApplyCodeDiff, null);
+	}
+
+	/**
+	 * DC-614.c: reviewMode 인자도 받는 풀세트 오버로드. 외부 IDE 플러그인이 자체 diff/after-source view 를
+	 * 제공하는 경우 reviewMode='external' 로 호출하면 davis-code Eclipse ChatView 의 inline diff render 가
+	 * 생략되고 외부 IDE 에 ProposedDiff 가 발행된다.
+	 */
+	public String handleSendMessageFromExternal(String message, String externalRequestId,
+			boolean autoApplyCodeDiff, String reviewMode) {
+		if (this.websocketManager != null) {
+			if (autoApplyCodeDiff) {
+				this.websocketManager.setNextAutoApplyCodeDiff(true);
+			}
+			if (reviewMode != null) {
+				this.websocketManager.setNextReviewMode(reviewMode);
+			}
 		}
 		String internalReqId = handleSendMessage(message);
-		if (internalReqId != null && externalRequestId != null) {
-			com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
-				.bindInternalReqId(externalRequestId, internalReqId);
+		if (internalReqId != null) {
+			// DC-614.b/c: DiffController 가 onTurnChanges 시점에 외부 IDE bound 라는 사실을
+			// 빠르게 인지하도록 internalReqId 를 setter 로 전달한다.
+			if (this.diffController != null) {
+				this.diffController.setCurrentExternalBinding(internalReqId);
+			}
+			if (externalRequestId != null) {
+				com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+					.bindInternalReqId(externalRequestId, internalReqId);
+			}
 		}
 		return internalReqId;
 	}

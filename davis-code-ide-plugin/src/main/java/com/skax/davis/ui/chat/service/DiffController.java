@@ -1640,6 +1640,17 @@ public class DiffController implements DiffEngineListener {
         publishRollbackCheckpoints(false);
     }
 
+    /**
+     * DC-614.b/c: 외부 IDE bound chat 시작 시 ChatContentView 가 호출하여 internalReqId 를 설정한다.
+     * onTurnChanges 처리 시점에 ExternalChatBridge.cacheTurnFiles 호출 + reviewMode='external' 분기에 사용.
+     * 다음 chat 시작 시 ChatContentView 가 reset 또는 갱신한다.
+     */
+    public void setCurrentExternalBinding(String internalReqId) {
+        this.currentExternalReqId = internalReqId;
+    }
+
+    private volatile String currentExternalReqId;
+
     @Override
     public void onTurnChanges(TurnReview review) {
         if (review == null) return;
@@ -1651,10 +1662,32 @@ public class DiffController implements DiffEngineListener {
             review.getTurnId(), review.getStatus(), review.isFinalized(),
             review.getFiles().size(), review.getActions());
         for (com.skax.davis.ui.diff.model.TurnFileChange f : review.getFilesUnmodifiable()) {
-            logger.warn("[DC-603-IDE] turn_changes file: turn={} path={} op={} +{} -{} diffLen={} originalPresent={} originalTruncated={}",
+            logger.warn("[DC-603-IDE] turn_changes file: turn={} path={} op={} +{} -{} diffLen={} originalPresent={} originalTruncated={} afterPresent={} diffId={}",
                 review.getTurnId(), f.getPath(), f.getOperation(), f.getAdditions(), f.getDeletions(),
                 f.getDiffText() != null ? f.getDiffText().length() : -1,
-                f.getOriginalContent() != null, f.isOriginalTruncated());
+                f.getOriginalContent() != null, f.isOriginalTruncated(),
+                f.getAfterContent() != null, f.getDiffId());
+        }
+
+        // DC-614.b/c: 외부 IDE bound 라면 visible_changes 를 ExternalChatBridge 에 캐시한다.
+        // notifyStreamEnd 시점에 ExternalChatResult.appliedDiffs (auto-apply) 또는
+        // proposedDiffs (external) 를 이 캐시로 채운다.
+        String externalReqId = this.currentExternalReqId;
+        if (externalReqId != null) {
+            com.skax.davis.ui.chat.bridge.ExternalChatBridge bridge =
+                com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance();
+            if (bridge.isExternalBound(externalReqId)) {
+                bridge.cacheTurnFiles(externalReqId, review.getFiles());
+
+                // DC-614.c: reviewMode='external' 이면 ChatView inline diff render 생략.
+                // 외부 IDE 가 자체 diff/after-source view 로 사용자 결정을 받는다.
+                if (bridge.isReviewModeExternal(externalReqId)) {
+                    logger.info("[DC-614.c] reviewMode=external — skip inline render, defer to external IDE: turn={}",
+                        review.getTurnId());
+                    publishRollbackCheckpoints("IN_PROGRESS".equals(review.getStatus()));
+                    return;
+                }
+            }
         }
 
         renderTurnReviewPanel(review);

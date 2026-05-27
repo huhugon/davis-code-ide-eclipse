@@ -26,6 +26,14 @@ public class TurnFileChange {
     private String originalContent;
     /** 원본이 크기 한도(256KiB)를 넘어 잘렸으면 true. */
     private boolean originalTruncated;
+    /** DC-614.c: V2 Direct Write 결과 (변경 후 컨텐츠, UTF-8). 외부 IDE 자체 diff view 렌더링에 사용. delete 시 null. */
+    private String afterContent;
+    /** DC-614.c: afterContent의 SHA256 hex digest (무결성 검증용). */
+    private String afterHash;
+    /** DC-614.c: afterContent가 크기 한도(256KiB)를 넘어 잘렸으면 true. */
+    private boolean afterTruncated;
+    /** DC-614.c: 외부 IDE가 후속 applyProposedDiff 호출 시 참조하는 안정적 diff 식별자 (turn_id+path 기반). */
+    private String diffId;
 
     public TurnFileChange() {}
 
@@ -55,4 +63,17 @@ public class TurnFileChange {
 
     public String getConflictReason() { return conflictReason; }
     public void setConflictReason(String conflictReason) { this.conflictReason = conflictReason; }
+
+    // DC-614.c: 외부 IDE reviewMode='external' 지원 필드들
+    public String getAfterContent() { return afterContent; }
+    public void setAfterContent(String afterContent) { this.afterContent = afterContent; }
+
+    public String getAfterHash() { return afterHash; }
+    public void setAfterHash(String afterHash) { this.afterHash = afterHash; }
+
+    public boolean isAfterTruncated() { return afterTruncated; }
+    public void setAfterTruncated(boolean afterTruncated) { this.afterTruncated = afterTruncated; }
+
+    public String getDiffId() { return diffId; }
+    public void setDiffId(String diffId) { this.diffId = diffId; }
 }

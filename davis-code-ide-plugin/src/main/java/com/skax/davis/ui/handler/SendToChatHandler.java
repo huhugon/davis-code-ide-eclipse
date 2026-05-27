@@ -130,14 +130,12 @@ public class SendToChatHandler extends AbstractHandler {
 		// 자동 finalize 모드로 전환한다. 안전망(Path Lock / Dirty Editor Guard / hash 검증 /
 		// Tier0 syntax)은 Runtime finalize_pending 내부에서 그대로 유지.
 
-		// SP#18 스코프 외 — reviewMode='external' 는 DiffEngine 통합 (SP#19+) 작업.
-		// 현 단계는 ChatView 내장 검토 (reviewMode='inline' 또는 생략) 만 지원.
-		if ("external".equals(request.getReviewMode())) {
-			ExternalChatBridge bridge = ExternalChatBridge.getInstance();
-			String requestId = bridge.registerRequest(request, null);
-			bridge.abortRequest(requestId, ERROR_REVIEW_MODE_EXTERNAL_NOT_SUPPORTED);
-			return requestId;
-		}
+		// DC-614.c: reviewMode='external' 게이트 해제. 외부 IDE 가 자체 diff/after-source view 로
+		// 사용자 결정을 받는 경우 ChatView inline render 를 생략하고 ExternalChatResult.proposedDiffs
+		// 로 변경 제안을 1회 발행한다. ChatContentView → ChatWebSocketManager → chat_request
+		// 페이로드 (reviewMode=external) → DiffController inline skip → ExternalChatBridge
+		// notifyStreamEnd 시 proposedDiffs 채움 통합 흐름.
+		// 상수 ERROR_REVIEW_MODE_EXTERNAL_NOT_SUPPORTED 는 외부 호환 위해 유지 (사용 없음).
 
 		ChatContentView contentView = activateChatViewAndGetActive(request.getTargetTabOrDefault());
 		if (contentView == null) {
@@ -159,12 +157,15 @@ public class SendToChatHandler extends AbstractHandler {
 		// 단건 §5.1 — UI 스레드에서 prompt 입력 + autoSubmit 흐름 트리거.
 		// autoSubmit=false 는 위에서 abort 됐으므로 여기서는 항상 autoSubmit=true.
 		// DC-614.f: autoApplyCodeDiff 를 ChatContentView 로 전달 → chat_request 페이로드에 포함.
+		// DC-614.c: reviewMode 를 함께 전달 → external 모드면 ChatView inline 생략 + proposedDiffs 발행.
 		final String composedPrompt = composePrompt(request);
 		final boolean autoApplyCodeDiff = request.isAutoApplyCodeDiffOrDefault();
+		final String reviewMode = request.getReviewMode();
 		Display display = Display.getDefault();
 		display.asyncExec(() -> {
 			try {
-				String internalReqId = contentView.handleSendMessageFromExternal(composedPrompt, requestId, autoApplyCodeDiff);
+				String internalReqId = contentView.handleSendMessageFromExternal(
+						composedPrompt, requestId, autoApplyCodeDiff, reviewMode);
 				if (internalReqId == null) {
 					// websocketManager 부재 / message blank 등으로 송신 실패. spec §6.1
 					// "최종 결과 1회 발행" 보장 위해 즉시 error 발행.

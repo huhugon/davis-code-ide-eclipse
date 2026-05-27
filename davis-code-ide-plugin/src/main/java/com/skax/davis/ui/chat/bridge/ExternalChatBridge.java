@@ -14,6 +14,7 @@ import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent.Phase;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatRequest;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatResult;
+import com.skax.davis.ui.chat.protocol.external.ProposedDiff;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -180,7 +181,42 @@ public final class ExternalChatBridge {
 	}
 
 	/**
+	 * DC-614.b/c: turn_changes 메시지 수신 시 DiffController가 호출하여 visible_changes 를 캐시한다.
+	 * notifyStreamEnd 시 외부 IDE 가 받는 ExternalChatResult.appliedDiffs / proposedDiffs 를 이 캐시로 채운다.
+	 * 외부 IDE bound 가 아닌 internalReqId 는 silent ignore 된다.
+	 */
+	public void cacheTurnFiles(String internalReqId,
+			java.util.List<com.skax.davis.ui.diff.model.TurnFileChange> files) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return;
+		}
+		ctx.cachedTurnFiles = files;
+	}
+
+	/**
+	 * DC-614.c: DiffController 가 reviewMode='external' 외부 bound 여부를 빠르게 확인.
+	 * true 면 ChatView inline diff render 를 생략하고 외부 IDE 에 위임한다.
+	 */
+	public boolean isReviewModeExternal(String internalReqId) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		return ctx != null && "external".equals(ctx.request.getReviewMode());
+	}
+
+	/**
+	 * DC-614.b/c: internalReqId 가 외부 IDE bound 인지 빠르게 확인. DiffController 가
+	 * turn_changes 처리 시점에 외부 IDE 결과 발행 경로로 분기할지 판단할 때 사용.
+	 */
+	public boolean isExternalBound(String internalReqId) {
+		return internalReqId != null && byInternalReqId.containsKey(internalReqId);
+	}
+
+	/**
 	 * STREAM_END 시점 호출. 누적된 응답 본문과 함께 done 을 발행한 뒤 컨텍스트 정리.
+	 *
+	 * <p>DC-614.b/c: ctx.cachedTurnFiles 와 ctx.request 의 autoApplyCodeDiff / reviewMode 에 따라
+	 * ExternalChatResult.appliedDiffs (auto-apply) 또는 proposedDiffs (external) 를 채운다.
+	 * inline 모드(default) 는 두 필드 모두 null (spec §5.1).</p>
 	 */
 	public void notifyStreamEnd(String internalReqId, String content) {
 		RequestContext ctx = byInternalReqId.get(internalReqId);
@@ -188,16 +224,80 @@ public final class ExternalChatBridge {
 			return;
 		}
 		long durationMs = System.currentTimeMillis() - ctx.startedAtMs;
-		ExternalChatResult result = ExternalChatResult.builder()
+		ExternalChatResult.Builder builder = ExternalChatResult.builder()
 				.requestId(ctx.requestId)
 				.tabId(ctx.tabId)
 				.status("ok")
 				.content(content == null ? "" : content)
-				.durationMs(durationMs)
-				.build();
+				.durationMs(durationMs);
+		fillResultDiffsIfApplicable(ctx, builder);
 		publishLifecycle(ctx.requestId, Phase.DONE, null);
-		publishResponse(result);
+		publishResponse(builder.build());
 		completeRequest(ctx);
+	}
+
+	/**
+	 * DC-614.b/c: ctx.cachedTurnFiles 가 있고 모드(autoApply / external) 가 설정되어 있으면
+	 * ExternalChatResult.Builder 에 appliedDiffs / proposedDiffs 를 채운다.
+	 *
+	 * <p>spec §3.2:
+	 * <ul>
+	 *   <li>auto-apply 모드: appliedDiffs (path/changeKind/hunks 만, afterContent 없음)</li>
+	 *   <li>external 모드: proposedDiffs (path/changeKind/hunks/beforeContent/afterContent/afterHash/diffId/truncated)</li>
+	 *   <li>inline 모드(default): 채우지 않음 (spec §5.1)</li>
+	 * </ul>
+	 * </p>
+	 */
+	private void fillResultDiffsIfApplicable(RequestContext ctx, ExternalChatResult.Builder builder) {
+		java.util.List<com.skax.davis.ui.diff.model.TurnFileChange> files = ctx.cachedTurnFiles;
+		if (files == null || files.isEmpty()) {
+			return;
+		}
+		if (ctx.request.isAutoApplyCodeDiffOrDefault()) {
+			java.util.List<ExternalChatResult.DiffSummary> applied = new java.util.ArrayList<>(files.size());
+			for (com.skax.davis.ui.diff.model.TurnFileChange f : files) {
+				applied.add(new ExternalChatResult.DiffSummary(
+						f.getPath(), f.getOperation(), countHunksFromDiffText(f.getDiffText())));
+			}
+			builder.appliedDiffs(applied);
+			return;
+		}
+		if ("external".equals(ctx.request.getReviewMode())) {
+			java.util.List<ProposedDiff> proposed = new java.util.ArrayList<>(files.size());
+			for (com.skax.davis.ui.diff.model.TurnFileChange f : files) {
+				proposed.add(ProposedDiff.builder()
+						.path(f.getPath())
+						.changeKind(f.getOperation())
+						.hunks(countHunksFromDiffText(f.getDiffText()))
+						.diffId(f.getDiffId())
+						.beforeContent(f.getOriginalContent())
+						.afterContent(f.getAfterContent())
+						.afterHash(f.getAfterHash())
+						.unifiedDiff(f.getDiffText())
+						.truncated(f.isOriginalTruncated() || f.isAfterTruncated() ? Boolean.TRUE : null)
+						.build());
+			}
+			builder.proposedDiffs(proposed);
+		}
+		// inline 모드: 두 필드 모두 null (spec §5.1)
+	}
+
+	/** unified diff text 에서 hunk(@@) 카운트. text 가 null/빈 문자열이면 0 또는 1 (operation 에 따라). */
+	private static Integer countHunksFromDiffText(String diffText) {
+		if (diffText == null || diffText.isEmpty()) {
+			return 0;
+		}
+		int count = 0;
+		int idx = 0;
+		while ((idx = diffText.indexOf("\n@@", idx)) >= 0) {
+			count++;
+			idx += 3;
+		}
+		// 첫 줄이 @@ 로 시작할 수도 있음
+		if (diffText.startsWith("@@")) {
+			count++;
+		}
+		return count;
 	}
 
 	/**
@@ -376,6 +476,10 @@ public final class ExternalChatBridge {
 		final String tabId;
 		final long startedAtMs;
 		volatile String internalReqId;
+		// DC-614.b/c: turn_changes 메시지 도착 시 visible_changes 정보를 캐시한다.
+		// notifyStreamEnd 시 외부 IDE가 받는 ExternalChatResult.appliedDiffs / proposedDiffs를
+		// 이 캐시로 채운다 (autoApplyCodeDiff=true → appliedDiffs, reviewMode=external → proposedDiffs).
+		volatile java.util.List<com.skax.davis.ui.diff.model.TurnFileChange> cachedTurnFiles;
 
 		RequestContext(String requestId, ExternalChatRequest request, String tabId, long startedAtMs) {
 			this.requestId = requestId;
