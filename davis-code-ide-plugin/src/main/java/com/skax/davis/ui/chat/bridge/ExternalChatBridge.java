@@ -120,6 +120,20 @@ public final class ExternalChatBridge {
 	}
 
 	/**
+	 * spec §6.2 동시 외부 요청 가드용 검사. 현재 PENDING 또는 STREAMING 상태인 외부
+	 * 요청이 하나라도 있으면 true.
+	 *
+	 * <p>SendToChatHandler 는 registerRequest 직전에 본 메서드로 검사하고 true 면
+	 * `chat_busy` 로 거절한다. abort / complete 시 {@link #completeRequest} 가
+	 * byRequestId 인덱스를 정리하므로 본 검사는 항상 활성 요청만 반영한다.</p>
+	 *
+	 * @return 활성 외부 요청 존재 시 true
+	 */
+	public boolean hasActiveRequest() {
+		return !byRequestId.isEmpty();
+	}
+
+	/**
 	 * ChatContentView 가 chat_request 를 발신한 직후 internalReqId 매핑을 등록한다.
 	 *
 	 * @param requestId {@link #registerRequest} 가 발급한 외부 requestId

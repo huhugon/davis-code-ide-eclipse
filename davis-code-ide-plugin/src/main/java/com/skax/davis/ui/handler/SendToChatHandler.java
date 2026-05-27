@@ -65,6 +65,9 @@ public class SendToChatHandler extends AbstractHandler {
 	static final String ERROR_AUTO_APPLY_NOT_SUPPORTED = "auto_apply_not_supported";
 	static final String ERROR_REVIEW_MODE_EXTERNAL_NOT_SUPPORTED = "review_mode_external_not_supported";
 	static final String ERROR_SEND_FAILED = "send_failed";
+	// spec §6.2 busy 가드
+	static final String ERROR_CHAT_BUSY = "chat_busy";
+	static final String ERROR_PROMPT_INPUT_BUSY = "prompt_input_busy";
 
 	// DavisLogger 는 OSGi Platform.getLog() 의존이라 unit test 환경에서 static initializer
 	// 실패. nullable 로 두고 호출부는 null 체크.
@@ -148,6 +151,25 @@ public class SendToChatHandler extends AbstractHandler {
 		// HIGH-5: tabId = ChatContentView.csid (안정적 탭 식별자)
 		String tabId = contentView.getCsid();
 		ExternalChatBridge bridge = ExternalChatBridge.getInstance();
+
+		// spec §6.2 busy 가드 — UI thread 에서 isProcessingMessage / inputArea 상태 검사.
+		// 진행 중 응답이 있거나 사용자가 입력란을 점유 중이면 즉시 거절. 외부 플러그인이
+		// 자동 재시도하지 않게 한다 (사용자 데이터 손실 방지).
+		String busyError = checkBusyOnUiThread(contentView);
+		if (busyError != null) {
+			String requestId = bridge.registerRequest(request, tabId);
+			bridge.abortRequest(requestId, busyError);
+			return requestId;
+		}
+
+		// spec §6.2 동시 외부 요청 가드 — 다른 외부 요청이 PENDING/STREAMING 상태면 거절.
+		// stream end 결과 섞임 방지. 외부 플러그인이 직렬화 책임 명시.
+		if (bridge.hasActiveRequest()) {
+			String requestId = bridge.registerRequest(request, tabId);
+			bridge.abortRequest(requestId, ERROR_CHAT_BUSY);
+			return requestId;
+		}
+
 		String requestId = bridge.registerRequest(request, tabId);
 
 		// HIGH-6: selection.file 을 resourcePaths 에 자동 추가 (외부 플러그인 편의)
@@ -213,6 +235,32 @@ public class SendToChatHandler extends AbstractHandler {
 			sb.append("\n```\n").append(sel.getText()).append("\n```");
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * spec §6.2 — UI thread 에서 isProcessingMessage / inputArea 텍스트 검사.
+	 *
+	 * <p>UI thread 외부에서 호출돼도 안전하도록 {@link Display#syncExec} 로 검사 실행.
+	 * Handler 자체가 UI thread 에서 호출되는 경우 cycle 없이 즉시 실행된다.</p>
+	 *
+	 * @return chat_busy / prompt_input_busy / null. busy 가 아니면 null.
+	 */
+	private String checkBusyOnUiThread(ChatContentView contentView) {
+		final String[] result = new String[1];
+		Runnable check = () -> {
+			if (contentView.isChatBusy()) {
+				result[0] = ERROR_CHAT_BUSY;
+			} else if (contentView.isPromptInputBusy()) {
+				result[0] = ERROR_PROMPT_INPUT_BUSY;
+			}
+		};
+		Display display = Display.getDefault();
+		if (display.getThread() == Thread.currentThread()) {
+			check.run();
+		} else {
+			display.syncExec(check);
+		}
+		return result[0];
 	}
 
 	private ChatContentView activateChatViewAndGetActive(String targetTab) {

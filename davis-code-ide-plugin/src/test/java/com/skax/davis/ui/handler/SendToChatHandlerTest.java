@@ -98,6 +98,8 @@ class SendToChatHandlerTest {
 			SendToChatHandler.ERROR_AUTO_APPLY_NOT_SUPPORTED,
 			SendToChatHandler.ERROR_REVIEW_MODE_EXTERNAL_NOT_SUPPORTED,
 			SendToChatHandler.ERROR_SEND_FAILED,
+			SendToChatHandler.ERROR_CHAT_BUSY,
+			SendToChatHandler.ERROR_PROMPT_INPUT_BUSY,
 		};
 		for (String code : codes) {
 			assertNotNull(code);
@@ -121,9 +123,19 @@ class SendToChatHandlerTest {
 			SendToChatHandler.ERROR_AUTO_APPLY_NOT_SUPPORTED,
 			SendToChatHandler.ERROR_REVIEW_MODE_EXTERNAL_NOT_SUPPORTED,
 			SendToChatHandler.ERROR_SEND_FAILED,
+			SendToChatHandler.ERROR_CHAT_BUSY,
+			SendToChatHandler.ERROR_PROMPT_INPUT_BUSY,
 		};
 		java.util.Set<String> set = new java.util.HashSet<>(java.util.Arrays.asList(codes));
 		assertEquals(codes.length, set.size(), "error code 중복: " + java.util.Arrays.toString(codes));
+	}
+
+	@Test
+	@DisplayName("spec §6.2 busy 가드 — 신규 코드 값은 spec 표기 그대로")
+	void errorCode_busy_specValues() {
+		// 외부 IDE 플러그인이 machine-readable 매칭에 사용. 값이 바뀌면 외부 호환 깨짐.
+		assertEquals("chat_busy", SendToChatHandler.ERROR_CHAT_BUSY);
+		assertEquals("prompt_input_busy", SendToChatHandler.ERROR_PROMPT_INPUT_BUSY);
 	}
 
 	// === Command/parameter 상수 ===

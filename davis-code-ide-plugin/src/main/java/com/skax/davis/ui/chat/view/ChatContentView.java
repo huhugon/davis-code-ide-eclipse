@@ -1726,6 +1726,40 @@ public class ChatContentView implements
 	// These methods are now handled by ChatViewHtmlLoader
 
 	/**
+	 * 외부 IDE 호출 가드용 — 직전 채팅 응답이 아직 stream 종료되지 않았는지 반환.
+	 *
+	 * <p>spec §6.2 busy 가드 정책. SendToChatHandler 가 autoSubmit=true 분기에서
+	 * 본 값이 true 면 `chat_busy` 로 abort 한다.</p>
+	 *
+	 * <p>UI thread 에서 호출해야 한다 (handleSendMessage 본문이 동일 thread 에서
+	 * isProcessingMessage 를 true/false 토글하므로).</p>
+	 *
+	 * @return 채팅 응답 진행 중이면 true
+	 */
+	public boolean isChatBusy() {
+		return this.isProcessingMessage;
+	}
+
+	/**
+	 * 외부 IDE 호출 가드용 — 사용자가 입력란에 prompt 를 작성 중인지 반환.
+	 *
+	 * <p>spec §6.2 busy 가드 정책. SendToChatHandler 가 autoSubmit=true 분기에서
+	 * 본 값이 true 면 `prompt_input_busy` 로 abort 한다 — 외부 IDE 호출로
+	 * 사용자가 작성 중인 텍스트를 덮어쓰지 않게 한다.</p>
+	 *
+	 * <p>UI thread 에서만 호출 가능 (SWT widget access).</p>
+	 *
+	 * @return 입력란에 비어있지 않은 텍스트가 있으면 true. inputArea 가 dispose 됐거나 null 이면 false.
+	 */
+	public boolean isPromptInputBusy() {
+		if (this.inputArea == null || this.inputArea.isDisposed()) {
+			return false;
+		}
+		String text = this.inputArea.getText();
+		return text != null && !text.trim().isEmpty();
+	}
+
+	/**
 	 * Backward-compat 진입점 — 기존 SendMessageFunction 등 void 시그니처 호출자를 위해
 	 * void overload 를 보존한다 (DC-665 codex review HIGH-8). 새 code 는
 	 * {@link #handleSendMessage(String)} String 반환 버전을 사용한다.

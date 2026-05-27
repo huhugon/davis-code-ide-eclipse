@@ -202,6 +202,37 @@ class ExternalChatBridgeTest {
 		assertSame(ExternalChatBridge.getInstance(), ExternalChatBridge.getInstance());
 	}
 
+	// === spec §6.2 동시 외부 요청 가드 ===
+
+	@Test
+	@DisplayName("hasActiveRequest — register 전에는 false, register 후 true, abort 후 false")
+	void hasActiveRequest_lifecycle() {
+		assertTrue(!bridge.hasActiveRequest(), "초기 상태는 비어있다");
+
+		ExternalChatRequest req = newMinimalRequest("p");
+		String requestId = bridge.registerRequest(req, null);
+		assertTrue(bridge.hasActiveRequest(),
+			"register 직후(PENDING)에는 활성 요청 존재");
+
+		bridge.abortRequest(requestId, "chat_view_unavailable");
+		assertTrue(!bridge.hasActiveRequest(),
+			"abort 후 completeRequest 가 byRequestId 정리 → 비어있어야 한다");
+	}
+
+	@Test
+	@DisplayName("hasActiveRequest — bindInternalReqId 단계(STREAMING)에서도 true")
+	void hasActiveRequest_duringStreaming() {
+		ExternalChatRequest req = newMinimalRequest("p");
+		String requestId = bridge.registerRequest(req, null);
+		bridge.bindInternalReqId(requestId, "internal-stream");
+
+		assertTrue(bridge.hasActiveRequest(),
+			"PENDING → STREAMING 전이 후에도 활성 요청으로 카운트되어야 동시 요청 거절 가능");
+
+		bridge.abortRequest(requestId, "test_cleanup");
+		assertTrue(!bridge.hasActiveRequest());
+	}
+
 	@SuppressWarnings("unchecked")
 	private static Map<String, Object> asProps(Object data) {
 		assertTrue(data instanceof Map, "spec §4.1 — IEventBroker payload는 property Map 이어야 한다");
