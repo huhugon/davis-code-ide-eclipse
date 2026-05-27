@@ -87,12 +87,17 @@ public class BrowserFunctionRegistry {
 		new GetUpdateInfoFunction(browser, "davisGetUpdateInfo");
 		new StartUpdateFunction(browser, "davisStartUpdate", view);
 
-		// Diff Engine functions
+		// Diff Engine V1 functions (deprecated, V1 페이로드 호환용) — DC-603
 		new DiffAcceptHunkFunction(browser, "davisDiffAcceptHunk", view);
 		new DiffRejectHunkFunction(browser, "davisDiffRejectHunk", view);
 		new DiffApplyAllFunction(browser, "davisDiffApplyAll", view);
 		new DiffCancelFunction(browser, "davisDiffCancel", view);
 		new DiffOpenFileFunction(browser, "davisDiffOpenFile", view);
+
+		// Diff Engine V2 functions (DC-603 turn-level Accept/Reject)
+		new DiffTurnDecideFunction(browser, "davisDiffTurnDecide", view);
+		new DiffRewindToTurnFunction(browser, "davisDiffRewindToTurn", view);
+		new TurnReviewOpenFileFunction(browser, "davisTurnReviewOpenFile", view);
 
 		// HIL user_answer (ask_user interrupt response)
 		new UserAnswerFunction(browser, "davisUserAnswer", view);

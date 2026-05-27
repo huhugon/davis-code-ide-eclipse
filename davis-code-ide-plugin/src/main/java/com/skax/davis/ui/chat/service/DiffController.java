@@ -1,6 +1,7 @@
 package com.skax.davis.ui.chat.service;
 
 import java.io.ByteArrayInputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -22,12 +23,15 @@ import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.editor.DiffEditorManager;
+import com.skax.davis.ui.chat.protocol.DiffAction;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.diff.model.ApplyFileContentNotification;
 import com.skax.davis.ui.diff.model.ChangeInfo;
 import com.skax.davis.ui.diff.model.ChangeSetInfo;
+import com.skax.davis.ui.diff.model.CheckpointInfo;
 import com.skax.davis.ui.diff.model.FileDiffInfo;
 import com.skax.davis.ui.diff.model.HunkInfo;
+import com.skax.davis.ui.diff.model.TurnReview;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
@@ -47,6 +51,7 @@ public class DiffController implements DiffEngineListener {
 
     private final DiffEngineClient client;
     private final Browser browser;  // chatview.js 호출용
+    private final Display display;
     // IDocumentUndoListener(Undo만 감지)로 변경 여지 있음..20260403
     private final Map<String, IDocumentListener> documentListeners = new HashMap<>();
     // AI 응답이 새로 만든 폴더 경로를 컨트롤러 전역으로 누적 추적한다.
@@ -66,6 +71,18 @@ public class DiffController implements DiffEngineListener {
     private DiffEditorManager editorManager;
     private ChangeSetInfo mergedChangeSet;  // 여러 ChangeSet 알림을 누적 병합
 
+    // Diff Engine V2 (DC-603): 현재 활성 turn review.
+    // V1 mergedChangeSet과 별도로 관리되며, V2 페이로드가 도착하면 활성화된다.
+    // V2 흐름에서는 IDE가 디스크에 write/restore 하지 않고 reload/refresh만 한다.
+    private volatile TurnReview activeTurnReview;
+    private String activeTurnId;
+    private String activeChatId;
+    private String activeWorkspaceId;
+    // V2 후속 (DC-603): 활성 turn에 대응하는 inline diff 시각화 manager. turn finalize 시 detach.
+    private com.skax.davis.ui.chat.editor.v2.TurnInlineDiffManager activeTurnInlineDiff;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private volatile List<CheckpointInfo> lastCheckpoints = java.util.Collections.emptyList();
+
     // ──────────────────────────────────────────────
     //  내부 클래스
     // ──────────────────────────────────────────────
@@ -77,6 +94,7 @@ public class DiffController implements DiffEngineListener {
     public DiffController(ChatWebSocketManager wsManager, Browser browser) {
         this.client = new DiffEngineClient(wsManager);
         this.browser = browser;
+        this.display = browser != null ? browser.getDisplay() : Display.getDefault();
         this.client.addListener(this);
     }
 
@@ -517,8 +535,15 @@ public class DiffController implements DiffEngineListener {
      * 파일 Accept. chatPanelStatus로 채팅 패널 표시를 제어한다.
      * @param fileId 대상 파일 ID
      * @param chatPanelStatus "accept" (채팅 ✓ 클릭) 또는 "disabled" (에디터/navBar 결정)
+     *
+     * <p>V1 legacy — DC-603 IDE V2 migration이 완료된 후 제거 예정.
+     * V2 turn review가 활성 상태이면 no-op (Runtime이 디스크를 직접 다루므로).</p>
      */
     public void handleFileAccept(String fileId, String chatPanelStatus) {
+        if (isV2Active()) {
+            logger.debug("[DiffCtrl] handleFileAccept ignored: V2 turn active");
+            return;
+        }
         if (editorManager == null) return;
 
         // 파일 삭제 패턴 (delete≥1, insert=0) → 파일 삭제 + 에디터 닫기
@@ -562,8 +587,15 @@ public class DiffController implements DiffEngineListener {
      * 파일 Reject. chatPanelStatus로 채팅 패널 표시를 제어한다.
      * @param fileId 대상 파일 ID
      * @param chatPanelStatus "reject" (채팅 ✗ 클릭) 또는 "disabled" (에디터/navBar 결정)
+     *
+     * <p>V1 legacy — DC-603 IDE V2 migration이 완료된 후 제거 예정.
+     * V2 turn review가 활성 상태이면 no-op.</p>
      */
     public void handleFileReject(String fileId, String chatPanelStatus) {
+        if (isV2Active()) {
+            logger.debug("[DiffCtrl] handleFileReject ignored: V2 turn active");
+            return;
+        }
         if (editorManager == null) return;
 
         // 신규 파일(create) Reject → 파일 삭제 + 에디터 닫기
@@ -809,6 +841,7 @@ public class DiffController implements DiffEngineListener {
             editorManager.detachAll();
             editorManager = null;
         }
+        resetV2TurnReviewSession();
         unregisterDocumentListeners();
         activeChangeSetId = null;
         mergedChangeSet = null;
@@ -830,7 +863,13 @@ public class DiffController implements DiffEngineListener {
      * @return true: 정리할 pending diff가 있었음, false: 없었음
      */
     public boolean discardPendingDiffs() {
-        if (mergedChangeSet == null && editorManager == null) return false;
+        if (mergedChangeSet == null && editorManager == null) {
+            boolean hadV2 = activeTurnReview != null || activeTurnInlineDiff != null;
+            if (hadV2) {
+                resetV2TurnReviewSession();
+            }
+            return hadV2;
+        }
 
         boolean hadPending = false;
 
@@ -1404,8 +1443,14 @@ public class DiffController implements DiffEngineListener {
      * @param fileId 대상 파일 ID
      * @param hunkId 대상 Hunk ID
      * @param action "accept" 또는 "reject"
+     *
+     * <p>V1 legacy — DC-603. V2 turn review가 활성 상태이면 no-op (hunk 단위 결정 UI 자체가 제거됨).</p>
      */
     public void handleHunkDecide(String changeSetId, String fileId, String hunkId, String action) {
+        if (isV2Active()) {
+            logger.debug("[DiffCtrl] handleHunkDecide ignored: V2 turn active");
+            return;
+        }
         client.decideHunk(fileId, hunkId, action).thenAccept(result -> {
             Display.getDefault().asyncExec(new Runnable() {
                 @Override
@@ -1427,8 +1472,16 @@ public class DiffController implements DiffEngineListener {
     /**
      * autoApply=true일 때 STREAM_END 시점에 호출.
      * pending hunk가 있으면 전체 적용한다.
+     *
+     * <p>V1 legacy — DC-603. V2 turn review가 활성 상태이면 no-op. V2에서는
+     * Runtime이 PENDING_DECISION 시점에 디스크 write를 끝낸 상태이며,
+     * 사용자가 turn-level Accept/Reject로만 결정한다 (auto-apply 의미 제거됨).</p>
      */
     public void applyAllIfAutoApply() {
+        if (isV2Active()) {
+            logger.debug("[DiffCtrl] applyAllIfAutoApply ignored: V2 turn active");
+            return;
+        }
         if (!DavisPreferenceUtil.isDiffAutoApply()) return;
         if (mergedChangeSet == null) return;
         handleApplyAll(mergedChangeSet.getId());
@@ -1438,8 +1491,14 @@ public class DiffController implements DiffEngineListener {
      * ChangeSet의 모든 변경 사항을 워크스페이스에 적용한다.
      *
      * @param changeSetId 적용할 ChangeSet ID
+     *
+     * <p>V1 legacy — DC-603. V2 turn review가 활성 상태이면 no-op.</p>
      */
     public void handleApplyAll(String changeSetId) {
+        if (isV2Active()) {
+            logger.debug("[DiffCtrl] handleApplyAll ignored: V2 turn active");
+            return;
+        }
         unregisterDocumentListeners();
 
         if (mergedChangeSet != null) {
@@ -1477,8 +1536,14 @@ public class DiffController implements DiffEngineListener {
      * Diff 패널을 취소하고 닫는다.
      *
      * @param changeSetId 취소할 ChangeSet ID
+     *
+     * <p>V1 legacy — DC-603. V2 turn review가 활성 상태이면 no-op.</p>
      */
     public void handleCancel(String changeSetId) {
+        if (isV2Active()) {
+            logger.debug("[DiffCtrl] handleCancel ignored: V2 turn active");
+            return;
+        }
         unregisterDocumentListeners();
 
         if (mergedChangeSet != null) {
@@ -1528,11 +1593,768 @@ public class DiffController implements DiffEngineListener {
             editorManager.detachAll();
             editorManager = null;
         }
+        resetV2TurnReviewSession();
         unregisterDocumentListeners();
         client.dispose();
         activeChangeSetId = null;
         mergedChangeSet = null;
         // DC-602: 추적 중인 폴더 경로를 초기화해 컨트롤러 재사용/장기 세션 시 누적을 방지.
         aiCreatedFolders.clear();
+    }
+
+    // ──────────────────────────────────────────────
+    //  Diff Engine V2 (DC-603) — Turn Review Surface
+    // ──────────────────────────────────────────────
+    //
+    // V2에서 Runtime은 디스크에 직접 write/restore를 완료한 상태로 IDE에 알린다.
+    // IDE는 다음만 담당한다:
+    //   1) TurnReviewPanel 렌더링 (preview + footer 턴 단위 버튼)
+    //   2) affected file을 IFile.refreshLocal로 reload — 디스크 → editor buffer 동기화
+    //   3) 사용자 선택을 turn/decide로 Runtime에 전달
+    //
+    // V2 경로에서는 document.set / IFile.setContents / IFile.delete / IFile.create 호출 금지.
+    // V1 경로 (V1 페이로드 도착 시)는 그대로 유지된다.
+
+    /**
+     * Diff Engine V2 (DC-603): 현재 V2 turn review가 활성 상태인지 검사.
+     *
+     * <p>true 반환 시 V1 경로 메서드 ({@link #handleFileAccept}, {@link #handleFileReject},
+     * {@link #handleApplyAll}, {@link #handleCancel}, {@link #handleHunkDecide},
+     * {@link #applyAllIfAutoApply})는 모두 no-op이 되어야 한다. V2 흐름에서 IDE는
+     * Turn Review Surface 역할만 하며 디스크 write/restore를 직접 수행하지 않는다.</p>
+     */
+    private boolean isV2Active() {
+        return activeTurnReview != null;
+    }
+
+    private void resetV2TurnReviewSession() {
+        if (activeTurnInlineDiff != null) {
+            activeTurnInlineDiff.detachAll();
+            activeTurnInlineDiff = null;
+        }
+        activeTurnReview = null;
+        activeTurnId = null;
+        activeChatId = null;
+        activeWorkspaceId = null;
+        lastCheckpoints = java.util.Collections.emptyList();
+        publishRollbackCheckpoints(false);
+    }
+
+    /**
+     * DC-614.b/c: 외부 IDE bound chat 시작 시 ChatContentView 가 호출하여 internalReqId 를 설정한다.
+     * onTurnChanges 처리 시점에 ExternalChatBridge.cacheTurnFiles 호출 + reviewMode='external' 분기에 사용.
+     * 다음 chat 시작 시 ChatContentView 가 reset 또는 갱신한다.
+     */
+    public void setCurrentExternalBinding(String internalReqId) {
+        this.currentExternalReqId = internalReqId;
+    }
+
+    private volatile String currentExternalReqId;
+
+    @Override
+    public void onTurnChanges(TurnReview review) {
+        if (review == null) return;
+        activeTurnReview = review;
+        activeTurnId = review.getTurnId();
+        activeChatId = review.getChatId();
+        activeWorkspaceId = review.getWorkspaceId();
+        logger.warn("[DC-603-IDE] turn_changes received: turn={} status={} finalized={} files={} actions={}",
+            review.getTurnId(), review.getStatus(), review.isFinalized(),
+            review.getFiles().size(), review.getActions());
+        for (com.skax.davis.ui.diff.model.TurnFileChange f : review.getFilesUnmodifiable()) {
+            logger.warn("[DC-603-IDE] turn_changes file: turn={} path={} op={} +{} -{} diffLen={} originalPresent={} originalTruncated={} afterPresent={} diffId={}",
+                review.getTurnId(), f.getPath(), f.getOperation(), f.getAdditions(), f.getDeletions(),
+                f.getDiffText() != null ? f.getDiffText().length() : -1,
+                f.getOriginalContent() != null, f.isOriginalTruncated(),
+                f.getAfterContent() != null, f.getDiffId());
+        }
+
+        // DC-614.b/c: 외부 IDE bound 라면 visible_changes 를 ExternalChatBridge 에 캐시한다.
+        // notifyStreamEnd 시점에 ExternalChatResult.appliedDiffs (auto-apply) 또는
+        // proposedDiffs (external) 를 이 캐시로 채운다.
+        String externalReqId = this.currentExternalReqId;
+        if (externalReqId != null) {
+            com.skax.davis.ui.chat.bridge.ExternalChatBridge bridge =
+                com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance();
+            if (bridge.isExternalBound(externalReqId)) {
+                bridge.cacheTurnFiles(externalReqId, review.getFiles());
+
+                // DC-614.c: reviewMode='external' 이면 ChatView inline diff render 생략.
+                // 외부 IDE 가 자체 diff/after-source view 로 사용자 결정을 받는다.
+                if (bridge.isReviewModeExternal(externalReqId)) {
+                    logger.info("[DC-614.c] reviewMode=external — skip inline render, defer to external IDE: turn={}",
+                        review.getTurnId());
+                    publishRollbackCheckpoints("IN_PROGRESS".equals(review.getStatus()));
+                    return;
+                }
+            }
+        }
+
+        renderTurnReviewPanel(review);
+        publishRollbackCheckpoints(review != null && "IN_PROGRESS".equals(review.getStatus()));
+        refreshAffectedFiles(review, new Runnable() {
+            @Override
+            public void run() {
+                if (activeTurnReview != null
+                        && review.getTurnId() != null
+                        && review.getTurnId().equals(activeTurnReview.getTurnId())) {
+                    attachInlineDiffsForReview(review);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onTurnStatus(TurnReview review) {
+        if (review == null) return;
+        // status notification은 files를 동봉하지 않을 수 있다. 활성 review의 status만 갱신.
+        if (activeTurnReview != null
+                && review.getTurnId() != null
+                && review.getTurnId().equals(activeTurnReview.getTurnId())) {
+            activeTurnReview.setStatus(review.getStatus());
+            if (review.getCommitSha() != null) activeTurnReview.setCommitSha(review.getCommitSha());
+            if (review.getResolution() != null) activeTurnReview.setResolution(review.getResolution());
+            activeTurnReview.setFinalized(review.isFinalized());
+            activeTurnReview.setDecisionCount(review.getDecisionCount());
+            if (review.getActions() != null && !review.getActions().isEmpty()) {
+                activeTurnReview.setActions(review.getActions());
+            }
+            if (review.getFiles() != null && !review.getFiles().isEmpty()) {
+                activeTurnReview.setFiles(review.getFiles());
+            }
+        }
+        logger.debug("[DiffCtrl] onTurnStatus: turnId={}, status={}", review.getTurnId(), review.getStatus());
+        logger.info("[DC-603-IDE] turn_status received: turn={} status={} finalized={} decisionCount={} actions={} files={}",
+            review.getTurnId(), review.getStatus(), review.isFinalized(), review.getDecisionCount(),
+            review.getActions(), review.getFiles() != null ? review.getFiles().size() : -1);
+        updateTurnReviewStatusInPanel(activeTurnReview != null ? activeTurnReview : review);
+        publishRollbackCheckpoints("IN_PROGRESS".equals(review.getStatus()));
+
+        // 종료 상태로 진입했을 때 다시 한번 디스크 → 에디터 동기화.
+        // Reject 후 Runtime이 snapshot으로 복원한 상태를 IDE 에디터가 따라가야 한다.
+        if (review.isTerminal() || "RESOLVED_MANUALLY".equals(review.getStatus())) {
+            refreshAffectedFiles(activeTurnReview != null ? activeTurnReview : review);
+        }
+        if (review.isFinalized()) {
+            refreshCheckpoints();
+        }
+
+        // inline diff visibility는 결정 상태에 따라 토글한다:
+        //  - is_finalized=true → 항상 detach (확정됨, 더 이상 변경 없음)
+        //  - status=REJECTED → detach (디스크가 original로 복원됐으므로 highlight 무의미)
+        //  - status=PENDING_DECISION / ACCEPTED → attach (디스크 = agent 상태이므로 표시)
+        TurnReview cur = activeTurnReview != null ? activeTurnReview : review;
+        if (cur != null) {
+            String st = cur.getStatus();
+            boolean shouldHide = cur.isFinalized()
+                || "ACCEPTED".equals(st)
+                || "ACCEPTING".equals(st)
+                || "REJECTED".equals(st)
+                || "REJECTING".equals(st);
+            logger.info("[DC-603-IDE] inline visibility: turn={} status={} finalized={} shouldHide={} hasManager={} files={}",
+                cur.getTurnId(), st, cur.isFinalized(), shouldHide, activeTurnInlineDiff != null,
+                cur.getFiles() != null ? cur.getFiles().size() : -1);
+            if (shouldHide) {
+                detachActiveTurnInlineDiff();
+            } else if (("PENDING_DECISION".equals(st) || "PENDING_USER_ACK".equals(st))
+                       && cur.getFiles() != null && !cur.getFiles().isEmpty()) {
+                // 디스크 reload 끝난 후 reattach. refreshAffectedFiles가 비동기로 IFile.refreshLocal
+                // 호출 → editor reload는 SWT 이벤트 후. timerExec로 살짝 미룬다.
+                final TurnReview snapshot = cur;
+                Display.getDefault().timerExec(200, new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            if (activeTurnReview == null
+                                || !snapshot.getTurnId().equals(activeTurnReview.getTurnId())) {
+                                return;
+                            }
+                            if (activeTurnInlineDiff == null
+                                || !snapshot.getTurnId().equals(activeTurnInlineDiff.getTurnId())) {
+                                if (activeTurnInlineDiff != null) activeTurnInlineDiff.detachAll();
+                                activeTurnInlineDiff = new com.skax.davis.ui.chat.editor.v2.TurnInlineDiffManager(snapshot.getTurnId());
+                            }
+                            activeTurnInlineDiff.attachAll(snapshot);
+                        } catch (Exception e) {
+                            logger.warn("[DiffCtrl] V2 inline diff reattach 실패: {}", e.getMessage());
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    /**
+     * ADR-0002 — chat/rewound broadcast 수신 핸들러.
+     *
+     * <p>Runtime이 chat/rewind를 처리한 뒤 같은 workspace 모든 세션 (호출자 포함)에
+     * broadcast하는 notification. IDE는 다음을 수행한다:</p>
+     * <ul>
+     *   <li>활성 TurnReview를 닫고 inline diff detach</li>
+     *   <li>filesRestored 절대 경로들을 Project Explorer + 에디터 refresh</li>
+     *   <li>JS 측에 chat history rewind 알림 (target_turn_id 이후 메시지 UI 제거)</li>
+     * </ul>
+     *
+     * <p>호출자 자신도 broadcast 대상이므로 RPC 응답과 본 콜백이 모두 도착할 수 있다.
+     * idempotent하게 처리되어야 한다.</p>
+     */
+    @Override
+    public void onChatRewound(com.skax.davis.ui.diff.model.ChatRewoundNotification notif) {
+        if (notif == null) return;
+        logger.warn("[ADR-0002-IDE] onChatRewound: target={} chat={} restoredFiles={} removedMsg={}",
+            notif.getTargetTurnId(), notif.getChatId(),
+            notif.getFilesRestored() != null ? notif.getFilesRestored().size() : 0,
+            notif.getRewoundMessageCount());
+
+        // 활성 turn이 rewind 대상이거나 그 이후 turn이면 inline diff/패널 정리.
+        if (activeTurnReview != null
+                && notif.getChatId() != null
+                && notif.getChatId().equals(activeChatId)) {
+            detachActiveTurnInlineDiff();
+            activeTurnReview = null;
+            activeTurnId = null;
+        }
+
+        // 복원된 파일들을 IFile.refreshLocal로 Eclipse 리소스 동기화.
+        if (notif.getFilesRestored() != null && !notif.getFilesRestored().isEmpty()) {
+            final java.util.List<String> paths = notif.getFilesRestored();
+            display.asyncExec(new Runnable() {
+                @Override
+                public void run() {
+                    for (String abs : paths) {
+                        try {
+                            org.eclipse.core.resources.IFile f = resolveWorkspaceFile(abs);
+                            if (f != null) {
+                                f.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ZERO, null);
+                            } else {
+                                // 파일이 사라진 경우 부모 디렉토리 refresh.
+                                org.eclipse.core.runtime.IPath p = new org.eclipse.core.runtime.Path(abs).removeLastSegments(1);
+                                org.eclipse.core.resources.IContainer parent =
+                                    org.eclipse.core.resources.ResourcesPlugin.getWorkspace()
+                                        .getRoot().getContainerForLocation(p);
+                                if (parent != null) {
+                                    parent.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ONE, null);
+                                }
+                            }
+                        } catch (Exception e) {
+                            logger.warn("[ADR-0002-IDE] refresh failed: {}: {}", abs, e.getMessage());
+                        }
+                    }
+                }
+            });
+        }
+
+        // JS 측 history rewind 통보. ChatContentView가 BrowserFunction을 통해 수신.
+        notifyChatHistoryRewind(notif);
+        refreshCheckpoints();
+    }
+
+    /**
+     * JS chatview에 history rewind 이벤트를 전달한다. webview의 davisChatRewound() 함수가
+     * target_turn_id 이후 메시지를 DOM에서 제거한다.
+     */
+    protected void notifyChatHistoryRewind(com.skax.davis.ui.diff.model.ChatRewoundNotification notif) {
+        if (notif == null || browser == null) return;
+        final String chatId = notif.getChatId() != null ? notif.getChatId() : "";
+        final String targetTurnId = notif.getTargetTurnId() != null ? notif.getTargetTurnId() : "";
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (browser == null || browser.isDisposed()) return;
+                    String js = "if (typeof davisChatRewound === 'function') {"
+                        + " davisChatRewound('" + jsEscape(chatId) + "', '" + jsEscape(targetTurnId) + "'); }";
+                    browser.execute(js);
+                } catch (Exception e) {
+                    logger.warn("[ADR-0002-IDE] davisChatRewound dispatch failed: {}", e.getMessage());
+                }
+            }
+        });
+    }
+
+    private static String jsEscape(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("'", "\\'");
+    }
+
+    /**
+     * 사용자가 V2 turn-level 버튼을 누른 직후 호출.
+     *
+     * <p>ADR-0002 — turn/decide RPC는 폐기됨. action 별로 신규 RPC에 매핑:</p>
+     * <ul>
+     *   <li>{@code accept} → {@code turn/ack} (USER_ACKED 등가)</li>
+     *   <li>{@code reject} / {@code accept_current} / {@code mark_resolved} → {@code chat/rewind}
+     *       (target=현 turn) — disk를 turn 시작 직전으로 복원하고 대화 history를 잘라낸다</li>
+     * </ul>
+     */
+    public void handleTurnDecide(String turnId, String action) {
+        if (turnId == null || action == null) return;
+        TurnReview review = activeTurnReview;
+        if (review == null || !turnId.equals(review.getTurnId())) {
+            logger.warn("[DiffCtrl] handleTurnDecide ignored: turnId mismatch (active={}, requested={})",
+                review != null ? review.getTurnId() : null, turnId);
+            return;
+        }
+        String workspaceId = activeWorkspaceId;
+        if (workspaceId == null) {
+            workspaceId = review.getWorkspaceId();
+        }
+        String chatId = activeChatId != null ? activeChatId : review.getChatId();
+
+        // ADR-0002 라우팅:
+        //   accept   → turn/ack (USER_ACKED 등가 finalize)
+        //   reject   → turn/reject (Soft Reject: 디스크만 원복, 대화 유지)
+        //   accept_current / mark_resolved → chat/rewind (충돌 시점 직전으로 복원)
+        if (DiffAction.DECISION_ACCEPT.equals(action)) {
+            logger.info("[ADR-0002-IDE] turn/ack send: workspace={} chat={} turn={}",
+                workspaceId, chatId, turnId);
+            client.ackTurn(workspaceId, chatId, turnId).thenAccept(result -> {
+                String status = getStringValue(result, "status");
+                logger.info("[ADR-0002-IDE] turn/ack result: turn={} status={}", turnId, status);
+                detachActiveTurnInlineDiff();
+            }).exceptionally(ex -> {
+                logger.error("[ADR-0002-IDE] turn/ack failed: {}", ex.getMessage());
+                return null;
+            });
+            return;
+        }
+
+        if (DiffAction.DECISION_REJECT.equals(action)) {
+            final String wsId = workspaceId;
+            final String cId = chatId;
+            logger.info("[ADR-0002-IDE] turn/reject send (soft): workspace={} chat={} turn={}",
+                wsId, cId, turnId);
+            client.rejectTurn(wsId, cId, turnId).thenAccept(result -> {
+                Boolean ok = (Boolean) result.get("ok");
+                String error = getStringValue(result, "error");
+                if (Boolean.FALSE.equals(ok)) {
+                    logger.warn("[ADR-0002-IDE] turn/reject rejected: turn={} error={}", turnId, error);
+                    return;
+                }
+                logger.info("[ADR-0002-IDE] turn/reject ok: turn={} restoredFiles={} toolMessagesPatched={}",
+                    turnId, result.get("filesRestored"), result.get("toolMessagesPatched"));
+                // 디스크가 원복됐으므로 외부 편집된 파일 IFile.refreshLocal 필요.
+                Object filesObj = result.get("filesRestored");
+                if (filesObj instanceof java.util.List) {
+                    for (Object f : (java.util.List<?>) filesObj) {
+                        if (f instanceof String) {
+                            refreshLocalFile((String) f);
+                        }
+                    }
+                }
+                // 인라인 diff 카드만 떼고 activeTurnReview 는 유지한다.
+                // post-ack-reject-flip: provisional REJECTED 후에도 같은 turn 에
+                // turn/ack 재호출이 가능해야 하므로 active 참조를 비우면 안 된다.
+                // 다음 turn 시작 시점에 Runtime 의 _finalize_prior_pending_turns 가
+                // notification 으로 finalize 알리고 IDE 가 그 시점에 active 를 정리한다.
+                detachActiveTurnInlineDiff();
+            }).exceptionally(ex -> {
+                logger.error("[ADR-0002-IDE] turn/reject failed: {}", ex.getMessage());
+                return null;
+            });
+            return;
+        }
+
+        // accept_current / mark_resolved → 기존 chat/rewind 흐름.
+        logger.info("[ADR-0002-IDE] chat/rewind send: workspace={} chat={} target={} (via action={})",
+            workspaceId, chatId, turnId, action);
+        rewindToTurn(workspaceId, chatId, turnId);
+    }
+
+    /**
+     * ADR-0002 — chat/rewind 호출. reject 버튼 또는 이전 turn의 rollback 아이콘에서 사용.
+     * 응답 + chat/rewound notification 둘 다 도달하지만 notification 핸들러에서 idempotent
+     * UI 업데이트를 수행하므로 응답은 실패 로깅만 한다.
+     */
+    public void rewindToTurn(String workspaceId, String chatId, String targetTurnId) {
+        client.rewindChat(workspaceId, chatId, targetTurnId).thenAccept(result -> {
+            Boolean ok = (Boolean) result.get("ok");
+            String error = getStringValue(result, "error");
+            if (Boolean.FALSE.equals(ok)) {
+                logger.warn("[ADR-0002-IDE] chat/rewind rejected: target={} error={}", targetTurnId, error);
+            } else {
+                logger.info("[ADR-0002-IDE] chat/rewind ok: target={} restoredFiles={}",
+                    targetTurnId, result.get("filesRestored"));
+            }
+        }).exceptionally(ex -> {
+            logger.error("[ADR-0002-IDE] chat/rewind failed: {}", ex.getMessage());
+            return null;
+        });
+    }
+
+    /**
+     * ADR-0002 — previous-turn rollback icon entry point.
+     * Unlike handleTurnDecide(), this is allowed to target any checkpointed turn,
+     * not just the active pending TurnReview.
+     */
+    public void rewindCheckpointTurn(String targetTurnId) {
+        if (targetTurnId == null || targetTurnId.isEmpty()) return;
+        String workspaceId = activeWorkspaceId;
+        String chatId = activeChatId;
+        if ((workspaceId == null || chatId == null) && activeTurnReview != null) {
+            if (workspaceId == null) workspaceId = activeTurnReview.getWorkspaceId();
+            if (chatId == null) chatId = activeTurnReview.getChatId();
+        }
+        if (workspaceId == null || workspaceId.isEmpty() || chatId == null || chatId.isEmpty()) {
+            logger.warn("[ADR-0002-IDE] checkpoint rewind ignored: missing workspace/chat (target={})",
+                targetTurnId);
+            return;
+        }
+        rewindToTurn(workspaceId, chatId, targetTurnId);
+    }
+
+    private void refreshCheckpoints() {
+        String workspaceId = activeWorkspaceId;
+        String chatId = activeChatId;
+        if ((workspaceId == null || chatId == null) && activeTurnReview != null) {
+            if (workspaceId == null) workspaceId = activeTurnReview.getWorkspaceId();
+            if (chatId == null) chatId = activeTurnReview.getChatId();
+        }
+        if (workspaceId == null || workspaceId.isEmpty() || chatId == null || chatId.isEmpty()) {
+            return;
+        }
+        final boolean inProgress = activeTurnReview != null
+            && "IN_PROGRESS".equals(activeTurnReview.getStatus());
+        client.listCheckpoints(workspaceId, chatId, 10).thenAccept(checkpoints -> {
+            lastCheckpoints = checkpoints != null
+                ? checkpoints
+                : java.util.Collections.emptyList();
+            publishRollbackCheckpoints(inProgress);
+        }).exceptionally(ex -> {
+            logger.warn("[ADR-0002-IDE] chat/list_checkpoints failed: {}", ex.getMessage());
+            return null;
+        });
+    }
+
+    private void publishRollbackCheckpoints(boolean inProgress) {
+        if (browser == null) return;
+        final List<CheckpointInfo> snapshot = lastCheckpoints != null
+            ? new ArrayList<>(lastCheckpoints)
+            : java.util.Collections.emptyList();
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (browser == null || browser.isDisposed()) return;
+                    String json = objectMapper.writeValueAsString(snapshot);
+                    String jsString = objectMapper.writeValueAsString(json);
+                    browser.execute("if (typeof updateRollbackCheckpoints === 'function') {"
+                        + " updateRollbackCheckpoints(" + jsString + ", " + inProgress + "); }");
+                } catch (Exception e) {
+                    logger.warn("[ADR-0002-IDE] updateRollbackCheckpoints failed: {}", e.getMessage());
+                }
+            }
+        });
+    }
+
+    /**
+     * 절대 경로 한 개를 Eclipse 워크스페이스 리소스로 refresh.
+     * onChatRewound 의 batch refresh 로직과 동일한 패턴 (파일 사라진 경우 부모 dir refresh).
+     * UI thread 에서 비동기 실행한다.
+     */
+    private void refreshLocalFile(String absPath) {
+        if (absPath == null || absPath.isEmpty()) return;
+        final String path = absPath;
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    org.eclipse.core.resources.IFile f = resolveWorkspaceFile(path);
+                    if (f != null) {
+                        f.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ZERO, null);
+                    } else {
+                        org.eclipse.core.runtime.IPath p =
+                            new org.eclipse.core.runtime.Path(path).removeLastSegments(1);
+                        org.eclipse.core.resources.IContainer parent =
+                            org.eclipse.core.resources.ResourcesPlugin.getWorkspace()
+                                .getRoot().getContainerForLocation(p);
+                        if (parent != null) {
+                            parent.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ONE, null);
+                        }
+                    }
+                } catch (Exception e) {
+                    logger.warn("[ADR-0002-IDE] refresh failed: {}: {}", path, e.getMessage());
+                }
+            }
+        });
+    }
+
+    private String getStringValue(Map<String, Object> data, String key) {
+        if (data == null) return null;
+        Object value = data.get(key);
+        return value != null ? String.valueOf(value) : null;
+    }
+
+    private void detachActiveTurnInlineDiff() {
+        if (activeTurnInlineDiff != null) {
+            logger.info("[DC-603-IDE] inline detach: turn={} attachedPaths={}",
+                activeTurnInlineDiff.getTurnId(), activeTurnInlineDiff.getAttachedPaths());
+            activeTurnInlineDiff.detachAll();
+            activeTurnInlineDiff = null;
+        } else {
+            logger.info("[DC-603-IDE] inline detach skipped: no active manager");
+        }
+    }
+
+    /**
+     * Turn Review Panel에서 파일 클릭 시 호출. Runtime이 이미 디스크에 write 했으므로
+     * IDE는 IFile.refreshLocal 후 editor를 활성화만 한다 — 절대 디스크/document에 쓰지 않는다.
+     */
+    public void openTurnReviewFile(String turnId, String absolutePath) {
+        if (absolutePath == null || absolutePath.isEmpty()) return;
+        logger.info("[DC-603-IDE] openTurnReviewFile requested: turn={} path={}", turnId, absolutePath);
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    org.eclipse.core.resources.IFile file = resolveWorkspaceFile(absolutePath);
+                    if (file == null || !file.exists()) {
+                        logger.warn("[DC-603-IDE] openTurnReviewFile unresolved: turn={} path={} file={} exists={}",
+                            turnId, absolutePath, file, file != null && file.exists());
+                        return;
+                    }
+                    logger.info("[DC-603-IDE] openTurnReviewFile resolved: turn={} path={} workspacePath={} location={}",
+                        turnId, absolutePath, file.getFullPath(), file.getLocation());
+                    // 디스크 내용을 workspace 인덱스로 동기화 (Runtime이 외부에서 쓴 파일).
+                    try {
+                        file.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ZERO, null);
+                        logger.info("[DC-603-IDE] openTurnReviewFile refresh ok: turn={} path={}", turnId, absolutePath);
+                    } catch (Exception e) {
+                        logger.warn("[DC-603-IDE] openTurnReviewFile refresh failed: turn={} path={} err={}",
+                            turnId, absolutePath, e.getMessage());
+                    }
+                    IWorkbenchPage page = PlatformUI.getWorkbench()
+                        .getActiveWorkbenchWindow().getActivePage();
+                    if (page != null) {
+                        org.eclipse.ui.IEditorPart part = IDE.openEditor(page, file);
+                        // V2 inline diff 부착 (열림 직후): turn이 활성이고 파일이 review에 포함되면.
+                        attachInlineDiffForOpenedFile(part, absolutePath);
+                    }
+                } catch (Exception e) {
+                    logger.error("[DiffCtrl] openTurnReviewFile failed for {}: {}", absolutePath, e.getMessage());
+                }
+            }
+        });
+    }
+
+    private org.eclipse.core.resources.IFile resolveWorkspaceFile(String path) {
+        if (path == null || path.isEmpty()) return null;
+        org.eclipse.core.resources.IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
+        org.eclipse.core.runtime.IPath ipath = org.eclipse.core.runtime.Path.fromOSString(path);
+        try {
+            if (ipath.isAbsolute()) {
+                org.eclipse.core.resources.IFile file = root.getFileForLocation(ipath);
+                if (file != null) return file;
+                URI uri = ipath.toFile().toURI();
+                org.eclipse.core.resources.IFile[] matches = root.findFilesForLocationURI(uri);
+                if (matches != null && matches.length > 0) return matches[0];
+            }
+            try {
+                org.eclipse.core.resources.IFile file = root.getFile(ipath);
+                if (file != null) return file;
+            } catch (Exception ignored) {
+                // absolute filesystem paths are not valid workspace-relative paths.
+            }
+        } catch (Exception e) {
+            logger.debug("[DC-603-IDE] resolveWorkspaceFile failed for {}: {}", path, e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * V2 후속 (DC-603): inline diff를 표시해야 하는 상태인지 판정.
+     *
+     * <p>표시 조건: review가 null이 아니고 finalized=false이며 status가 PENDING_DECISION.
+     * ACCEPTED/REJECTED/진행/conflict 상태는 사용자가 결정을 내렸거나 디스크 상태가 바뀌는 중이므로
+     * highlight를 비활성한다.</p>
+     */
+    private boolean shouldShowInlineDiff(TurnReview review) {
+        if (review == null) return false;
+        if (review.isFinalized()) return false;
+        String st = review.getStatus();
+        return "PENDING_DECISION".equals(st);
+    }
+
+    /**
+     * V2 후속 (DC-603): turn review 활성 + 파일이 review에 포함된 경우, 열린 ITextEditor에
+     * inline diff 시각화를 부착한다. activeTurnReview가 없거나 파일이 review 외이면 no-op.
+     */
+    private void attachInlineDiffForOpenedFile(org.eclipse.ui.IEditorPart part, String absolutePath) {
+        TurnReview review = activeTurnReview;
+        if (!shouldShowInlineDiff(review)) {
+            logger.info("[DC-603-IDE] inline attach opened skip: path={} reason=status reviewStatus={} finalized={}",
+                absolutePath, review != null ? review.getStatus() : null, review != null && review.isFinalized());
+            return;
+        }
+        if (!(part instanceof org.eclipse.ui.texteditor.ITextEditor)) {
+            logger.info("[DC-603-IDE] inline attach opened skip: path={} reason=notTextEditor part={}",
+                absolutePath, part != null ? part.getClass().getName() : null);
+            return;
+        }
+        com.skax.davis.ui.diff.model.TurnFileChange match = null;
+        for (com.skax.davis.ui.diff.model.TurnFileChange f : review.getFilesUnmodifiable()) {
+            if (absolutePath.equals(f.getPath())) { match = f; break; }
+        }
+        if (match == null) {
+            logger.info("[DC-603-IDE] inline attach opened skip: turn={} path={} reason=noMatchingFile",
+                review.getTurnId(), absolutePath);
+            return;
+        }
+        try {
+            if (activeTurnInlineDiff == null
+                    || !review.getTurnId().equals(activeTurnInlineDiff.getTurnId())) {
+                if (activeTurnInlineDiff != null) activeTurnInlineDiff.detachAll();
+                activeTurnInlineDiff = new com.skax.davis.ui.chat.editor.v2.TurnInlineDiffManager(review.getTurnId());
+            }
+            logger.info("[DC-603-IDE] inline attach opened: turn={} path={}", review.getTurnId(), absolutePath);
+            activeTurnInlineDiff.attach((org.eclipse.ui.texteditor.ITextEditor) part, match);
+        } catch (Exception e) {
+            logger.warn("[DiffCtrl] V2 inline diff attach 실패: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * V2 후속 (DC-603): turn_changes 도착 시 review의 모든 파일 중 이미 열려 있는
+     * editor에 inline diff를 부착한다. 닫혀 있는 파일은 deferred attach로 처리된다.
+     */
+    private void attachInlineDiffsForReview(TurnReview review) {
+        if (!shouldShowInlineDiff(review)) {
+            logger.info("[DC-603-IDE] inline attachAll skip: turn={} status={} finalized={}",
+                review != null ? review.getTurnId() : null, review != null ? review.getStatus() : null,
+                review != null && review.isFinalized());
+            return;
+        }
+        logger.info("[DC-603-IDE] inline attachAll schedule: turn={} files={}",
+            review.getTurnId(), review.getFiles() != null ? review.getFiles().size() : -1);
+        display.asyncExec(() -> {
+            try {
+                if (activeTurnInlineDiff == null
+                        || !review.getTurnId().equals(activeTurnInlineDiff.getTurnId())) {
+                    if (activeTurnInlineDiff != null) activeTurnInlineDiff.detachAll();
+                    activeTurnInlineDiff = new com.skax.davis.ui.chat.editor.v2.TurnInlineDiffManager(review.getTurnId());
+                }
+                activeTurnInlineDiff.attachAll(review);
+                logger.info("[DC-603-IDE] inline attachAll invoked: turn={} attachedPaths={}",
+                    review.getTurnId(), activeTurnInlineDiff.getAttachedPaths());
+            } catch (Exception e) {
+                logger.warn("[DiffCtrl] V2 inline diff attachAll 실패: {}", e.getMessage());
+            }
+        });
+    }
+
+    private void renderTurnReviewPanel(TurnReview review) {
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (browser == null || browser.isDisposed()) return;
+                    String json = objectMapper.writeValueAsString(review);
+                    String jsString = objectMapper.writeValueAsString(json);
+                    boolean ok = browser.execute("renderTurnReview(" + jsString + ")");
+                    logger.warn("[DC-603-IDE] renderTurnReview execute: turn={} status={} files={} ok={} browserDisposed={}",
+                        review.getTurnId(), review.getStatus(),
+                        review.getFiles() != null ? review.getFiles().size() : -1,
+                        ok, browser.isDisposed());
+                } catch (Exception e) {
+                    logger.error("[DiffCtrl] renderTurnReviewPanel failed: {}", e.getMessage());
+                }
+            }
+        });
+    }
+
+    private void updateTurnReviewStatusInPanel(TurnReview review) {
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (browser == null || browser.isDisposed()) return;
+                    String json = objectMapper.writeValueAsString(review);
+                    String jsString = objectMapper.writeValueAsString(json);
+                    boolean ok = browser.execute("updateTurnReviewStatus(" + jsString + ")");
+                    logger.warn("[DC-603-IDE] updateTurnReviewStatus execute: turn={} status={} files={} ok={} browserDisposed={}",
+                        review.getTurnId(), review.getStatus(),
+                        review.getFiles() != null ? review.getFiles().size() : -1,
+                        ok, browser.isDisposed());
+                } catch (Exception e) {
+                    logger.error("[DiffCtrl] updateTurnReviewStatusInPanel failed: {}", e.getMessage());
+                }
+            }
+        });
+    }
+
+    /**
+     * Runtime이 디스크에 write를 마쳤다고 알린 파일들을 workspace에 동기화한다.
+     * editor가 열려 있으면 자동으로 reload prompt가 뜨거나 (수정 안 됨이면) 새 내용으로 갱신된다.
+     */
+    private void refreshAffectedFiles(TurnReview review) {
+        refreshAffectedFiles(review, null);
+    }
+
+    private void refreshAffectedFiles(TurnReview review, Runnable afterRefresh) {
+        if (review == null || review.getFiles() == null || review.getFiles().isEmpty()) return;
+        final java.util.List<String> paths = new java.util.ArrayList<>();
+        for (com.skax.davis.ui.diff.model.TurnFileChange f : review.getFiles()) {
+            if (f.getPath() != null) paths.add(f.getPath());
+        }
+        if (paths.isEmpty()) return;
+        final String turnIdForLog = review.getTurnId();
+        logger.info("[DC-603-IDE] refreshAffectedFiles schedule: turn={} paths={} afterRefresh={}",
+            turnIdForLog, paths.size(), afterRefresh != null);
+
+        // UI thread + workspace lock — refreshLocal은 cancel 가능한 짧은 작업이므로 Job으로 빼지 않아도 안전하지만,
+        // 다수 파일을 한번에 동기화하는 경우를 대비해 background Job으로 처리.
+        org.eclipse.core.runtime.jobs.Job job = new org.eclipse.core.runtime.jobs.Job("AXGentic: refresh turn-affected files") {
+            @Override
+            protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
+                logger.info("[DC-603-IDE] refreshAffectedFiles start: turn={} thread={} paths={}",
+                    turnIdForLog, Thread.currentThread().getName(), paths.size());
+                for (String path : paths) {
+                    try {
+                        // path가 workspace 절대 경로일 수도, IDE 상대 경로일 수도 있어 양쪽을 시도.
+                        org.eclipse.core.resources.IFile file = resolveWorkspaceFile(path);
+                        if (file != null) {
+                            logger.info("[DC-603-IDE] refresh path resolved: turn={} path={} workspacePath={} exists={} location={}",
+                                turnIdForLog, path, file.getFullPath(), file.exists(), file.getLocation());
+                            // 파일이 새로 생기거나 삭제됐을 수 있으므로 부모 컨테이너부터 깊이 1로 refresh.
+                            try {
+                                if (file.getParent() != null) {
+                                    file.getParent().refreshLocal(
+                                        org.eclipse.core.resources.IResource.DEPTH_ONE, monitor);
+                                } else {
+                                    file.refreshLocal(
+                                        org.eclipse.core.resources.IResource.DEPTH_ZERO, monitor);
+                                }
+                                logger.info("[DC-603-IDE] refresh path ok: turn={} path={}", turnIdForLog, path);
+                            } catch (Exception e) {
+                                logger.warn("[DC-603-IDE] refresh path failed: turn={} path={} err={}",
+                                    turnIdForLog, path, e.getMessage());
+                            }
+                        } else {
+                            logger.warn("[DC-603-IDE] refresh path unresolved: turn={} path={}", turnIdForLog, path);
+                        }
+                    } catch (Exception e) {
+                        logger.warn("[DC-603-IDE] refresh path unexpected error: turn={} path={} err={}",
+                            turnIdForLog, path, e.getMessage());
+                    }
+                }
+                if (afterRefresh != null && display != null && !display.isDisposed()) {
+                    logger.info("[DC-603-IDE] refreshAffectedFiles schedule afterRefresh: turn={} displayDisposed={}",
+                        turnIdForLog, display.isDisposed());
+                    display.asyncExec(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!display.isDisposed()) {
+                                display.timerExec(200, afterRefresh);
+                            }
+                        }
+                    });
+                }
+                logger.info("[DC-603-IDE] refreshAffectedFiles done: turn={}", turnIdForLog);
+                return org.eclipse.core.runtime.Status.OK_STATUS;
+            }
+        };
+        job.setRule(ResourcesPlugin.getWorkspace().getRoot());
+        job.setSystem(true);
+        job.schedule();
     }
 }

@@ -535,6 +535,103 @@ public class MessageFactory {
             .build();
     }
 
+    /**
+     * Diff Engine V2 (DC-603): 턴 단위 결정 요청 메시지를 만든다.
+     *
+     * <p>action은 rpc-contract §2.2의 enum 중 하나:
+     * {@code accept}, {@code reject}, {@code accept_current}, {@code mark_resolved}.</p>
+     *
+     * <p>workspaceId / chatId / turnId는 모두 필수. 현재 상태에서 허용되지 않는
+     * action을 보내면 Runtime은 {@code invalid_action} 에러를 반환한다 (rpc-contract §5).</p>
+     */
+    public static WebSocketMessage createTurnDecide(String workspaceId, String chatId, String turnId, String action) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.TURN_DECIDE)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("workspaceId", workspaceId)
+            .addData("turnId", turnId)
+            .addData("action", action);
+        if (chatId != null) {
+            builder.chatId(chatId).addData("chatId", chatId);
+        }
+        return builder.build();
+    }
+
+    /**
+     * ADR-0002 — turn/ack 메시지 빌드.
+     * 사용자가 마지막 turn에서 "accept" 클릭 시 호출. 해당 turn을 USER_ACKED 등가
+     * 상태로 명시 확정한다. (Runtime은 legacy enum에선 ACCEPTED + finalize_and_clear로 매핑.)
+     */
+    public static WebSocketMessage createTurnAck(String workspaceId, String chatId, String turnId) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.TURN_ACK)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("workspaceId", workspaceId)
+            .addData("turnId", turnId);
+        if (chatId != null) {
+            builder.chatId(chatId).addData("chatId", chatId);
+        }
+        return builder.build();
+    }
+
+    /**
+     * ADR-0002 — turn/reject 메시지 빌드 (Soft Reject).
+     * 사용자가 마지막 turn에서 "reject" 클릭 시 호출. 디스크만 pre-edit 상태로 원복하고
+     * 대화/LangGraph state는 유지한다. Runtime은 해당 turn의 code_diff ToolMessage
+     * content를 거부 통지로 in-place 교체하여 LLM이 다음 응답에서 stale baseline으로
+     * 진행하지 않도록 한다. chat/rewind 와 달리 대화 메시지가 사라지지 않으므로
+     * 사용자가 후속 메시지로 피드백을 줄 수 있다.
+     */
+    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.TURN_REJECT)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("workspaceId", workspaceId)
+            .addData("turnId", turnId);
+        if (chatId != null) {
+            builder.chatId(chatId).addData("chatId", chatId);
+        }
+        return builder.build();
+    }
+
+    /**
+     * ADR-0002 — chat/list_checkpoints 메시지 빌드.
+     * chat의 lifecycle:post commit 목록을 신규→과거 순서로 limit개까지 조회.
+     */
+    public static WebSocketMessage createChatListCheckpoints(String workspaceId, String chatId, int limit) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.CHAT_LIST_CHECKPOINTS)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("workspaceId", workspaceId)
+            .addData("limit", limit);
+        if (chatId != null) {
+            builder.chatId(chatId).addData("chatId", chatId);
+        }
+        return builder.build();
+    }
+
+    /**
+     * ADR-0002 — chat/rewind 메시지 빌드.
+     * target_turn_id 직전 상태로 disk + conversation history를 복원한다.
+     * Runtime은 응답 후 chat/rewound notification을 같은 workspace 모든 세션에 broadcast.
+     */
+    public static WebSocketMessage createChatRewind(String workspaceId, String chatId, String targetTurnId) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.CHAT_REWIND)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("workspaceId", workspaceId)
+            .addData("targetTurnId", targetTurnId);
+        if (chatId != null) {
+            builder.chatId(chatId).addData("chatId", chatId);
+        }
+        return builder.build();
+    }
+
     // Exception classes
     public static class MessageParseException extends RuntimeException {
 		public MessageParseException(String message, Throwable cause) {

@@ -11,7 +11,8 @@ import com.skax.davis.ui.logger.LoggerFactory;
  * DC-631: BrowserFunction called from chatview.js when the user submits an
  * answer to a HIL (ask_user) question.
  *
- * JS call signature:  davisUserAnswer(questionId, answer)
+ * JS call signature:  davisUserAnswer(questionId, answer, chatId, jsTurnReqId)
+ *   jsTurnReqId: original chat_request reqId from inbound user_question message (for resume correlation)
  *
  * Forwards the answer to ChatWebSocketManager which sends
  * {kind:"chat", action:"user_answer", data:{questionId, answer}} to the Runtime.
@@ -35,14 +36,16 @@ public class UserAnswerFunction extends BrowserFunction {
         String questionId = arguments[0] != null ? arguments[0].toString() : null;
         String answer     = arguments[1] != null ? arguments[1].toString() : "";
         String chatId     = arguments.length > 2 && arguments[2] != null ? arguments[2].toString() : "";
+        String jsTurnReqId = arguments.length > 3 && arguments[3] != null ? arguments[3].toString() : "";
 
         if (questionId == null || questionId.isEmpty()) {
             logger.warn("davisUserAnswer: questionId is null or empty");
             return null;
         }
 
-        logger.debug("HIL answer received — questionId={} chatId={}", questionId, chatId);
-        chatView.getWebSocketManager().sendUserAnswer(questionId, answer, chatId);
+        logger.debug("HIL answer received — questionId={} chatId={} jsTurnReqId={}", questionId, chatId, jsTurnReqId);
+        String turnReqId = !jsTurnReqId.isEmpty() ? jsTurnReqId : null;
+        chatView.getWebSocketManager().sendUserAnswer(questionId, answer, chatId, turnReqId);
         return null;
     }
 }

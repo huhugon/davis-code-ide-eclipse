@@ -8,10 +8,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.ui.PlatformUI;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent.Phase;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatRequest;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatResult;
+import com.skax.davis.ui.chat.protocol.external.ProposedDiff;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -89,6 +92,10 @@ public final class ExternalChatBridge {
 	private volatile EventPublisher publisher;
 	private volatile boolean publisherResolved;
 
+	// 외부 OSGi 번들이 davis-code 패키지를 import 하지 않고도 결과를 받을 수 있도록,
+	// IEventBroker property 페이로드는 JSON 문자열로 직렬화한다 (spec §4.1).
+	private final ObjectMapper mapper = new ObjectMapper();
+
 	private ExternalChatBridge() {
 	}
 
@@ -110,6 +117,20 @@ public final class ExternalChatBridge {
 				requestId, request.getCallerTag());
 		}
 		return requestId;
+	}
+
+	/**
+	 * spec §6.2 동시 외부 요청 가드용 검사. 현재 PENDING 또는 STREAMING 상태인 외부
+	 * 요청이 하나라도 있으면 true.
+	 *
+	 * <p>SendToChatHandler 는 registerRequest 직전에 본 메서드로 검사하고 true 면
+	 * `chat_busy` 로 거절한다. abort / complete 시 {@link #completeRequest} 가
+	 * byRequestId 인덱스를 정리하므로 본 검사는 항상 활성 요청만 반영한다.</p>
+	 *
+	 * @return 활성 외부 요청 존재 시 true
+	 */
+	public boolean hasActiveRequest() {
+		return !byRequestId.isEmpty();
 	}
 
 	/**
@@ -174,7 +195,42 @@ public final class ExternalChatBridge {
 	}
 
 	/**
+	 * DC-614.b/c: turn_changes 메시지 수신 시 DiffController가 호출하여 visible_changes 를 캐시한다.
+	 * notifyStreamEnd 시 외부 IDE 가 받는 ExternalChatResult.appliedDiffs / proposedDiffs 를 이 캐시로 채운다.
+	 * 외부 IDE bound 가 아닌 internalReqId 는 silent ignore 된다.
+	 */
+	public void cacheTurnFiles(String internalReqId,
+			java.util.List<com.skax.davis.ui.diff.model.TurnFileChange> files) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return;
+		}
+		ctx.cachedTurnFiles = files;
+	}
+
+	/**
+	 * DC-614.c: DiffController 가 reviewMode='external' 외부 bound 여부를 빠르게 확인.
+	 * true 면 ChatView inline diff render 를 생략하고 외부 IDE 에 위임한다.
+	 */
+	public boolean isReviewModeExternal(String internalReqId) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		return ctx != null && "external".equals(ctx.request.getReviewMode());
+	}
+
+	/**
+	 * DC-614.b/c: internalReqId 가 외부 IDE bound 인지 빠르게 확인. DiffController 가
+	 * turn_changes 처리 시점에 외부 IDE 결과 발행 경로로 분기할지 판단할 때 사용.
+	 */
+	public boolean isExternalBound(String internalReqId) {
+		return internalReqId != null && byInternalReqId.containsKey(internalReqId);
+	}
+
+	/**
 	 * STREAM_END 시점 호출. 누적된 응답 본문과 함께 done 을 발행한 뒤 컨텍스트 정리.
+	 *
+	 * <p>DC-614.b/c: ctx.cachedTurnFiles 와 ctx.request 의 autoApplyCodeDiff / reviewMode 에 따라
+	 * ExternalChatResult.appliedDiffs (auto-apply) 또는 proposedDiffs (external) 를 채운다.
+	 * inline 모드(default) 는 두 필드 모두 null (spec §5.1).</p>
 	 */
 	public void notifyStreamEnd(String internalReqId, String content) {
 		RequestContext ctx = byInternalReqId.get(internalReqId);
@@ -182,16 +238,80 @@ public final class ExternalChatBridge {
 			return;
 		}
 		long durationMs = System.currentTimeMillis() - ctx.startedAtMs;
-		ExternalChatResult result = ExternalChatResult.builder()
+		ExternalChatResult.Builder builder = ExternalChatResult.builder()
 				.requestId(ctx.requestId)
 				.tabId(ctx.tabId)
 				.status("ok")
 				.content(content == null ? "" : content)
-				.durationMs(durationMs)
-				.build();
+				.durationMs(durationMs);
+		fillResultDiffsIfApplicable(ctx, builder);
 		publishLifecycle(ctx.requestId, Phase.DONE, null);
-		publishResponse(result);
+		publishResponse(builder.build());
 		completeRequest(ctx);
+	}
+
+	/**
+	 * DC-614.b/c: ctx.cachedTurnFiles 가 있고 모드(autoApply / external) 가 설정되어 있으면
+	 * ExternalChatResult.Builder 에 appliedDiffs / proposedDiffs 를 채운다.
+	 *
+	 * <p>spec §3.2:
+	 * <ul>
+	 *   <li>auto-apply 모드: appliedDiffs (path/changeKind/hunks 만, afterContent 없음)</li>
+	 *   <li>external 모드: proposedDiffs (path/changeKind/hunks/beforeContent/afterContent/afterHash/diffId/truncated)</li>
+	 *   <li>inline 모드(default): 채우지 않음 (spec §5.1)</li>
+	 * </ul>
+	 * </p>
+	 */
+	private void fillResultDiffsIfApplicable(RequestContext ctx, ExternalChatResult.Builder builder) {
+		java.util.List<com.skax.davis.ui.diff.model.TurnFileChange> files = ctx.cachedTurnFiles;
+		if (files == null || files.isEmpty()) {
+			return;
+		}
+		if (ctx.request.isAutoApplyCodeDiffOrDefault()) {
+			java.util.List<ExternalChatResult.DiffSummary> applied = new java.util.ArrayList<>(files.size());
+			for (com.skax.davis.ui.diff.model.TurnFileChange f : files) {
+				applied.add(new ExternalChatResult.DiffSummary(
+						f.getPath(), f.getOperation(), countHunksFromDiffText(f.getDiffText())));
+			}
+			builder.appliedDiffs(applied);
+			return;
+		}
+		if ("external".equals(ctx.request.getReviewMode())) {
+			java.util.List<ProposedDiff> proposed = new java.util.ArrayList<>(files.size());
+			for (com.skax.davis.ui.diff.model.TurnFileChange f : files) {
+				proposed.add(ProposedDiff.builder()
+						.path(f.getPath())
+						.changeKind(f.getOperation())
+						.hunks(countHunksFromDiffText(f.getDiffText()))
+						.diffId(f.getDiffId())
+						.beforeContent(f.getOriginalContent())
+						.afterContent(f.getAfterContent())
+						.afterHash(f.getAfterHash())
+						.unifiedDiff(f.getDiffText())
+						.truncated(f.isOriginalTruncated() || f.isAfterTruncated() ? Boolean.TRUE : null)
+						.build());
+			}
+			builder.proposedDiffs(proposed);
+		}
+		// inline 모드: 두 필드 모두 null (spec §5.1)
+	}
+
+	/** unified diff text 에서 hunk(@@) 카운트. text 가 null/빈 문자열이면 0 또는 1 (operation 에 따라). */
+	private static Integer countHunksFromDiffText(String diffText) {
+		if (diffText == null || diffText.isEmpty()) {
+			return 0;
+		}
+		int count = 0;
+		int idx = 0;
+		while ((idx = diffText.indexOf("\n@@", idx)) >= 0) {
+			count++;
+			idx += 3;
+		}
+		// 첫 줄이 @@ 로 시작할 수도 있음
+		if (diffText.startsWith("@@")) {
+			count++;
+		}
+		return count;
 	}
 
 	/**
@@ -273,14 +393,17 @@ public final class ExternalChatBridge {
 		if (pub == null) {
 			return;
 		}
-		// spec §4.1 토픽 테이블 — property keys: requestId, phase, agentTask.
-		// IEventBroker.post(topic, Map) 는 Map entry 를 OSGi Event property 로 자동 분해한다.
-		// 외부 구독자는 event.getProperty("requestId") / "phase" / "agentTask" 로 조회.
+		// spec §4.1 토픽 테이블 — property keys: requestId(String), phase(String),
+		// agentTask(String, JSON). agentTask 를 JSON 문자열로 직렬화해 외부 번들이
+		// davis-code 의 AgentTask 타입에 의존하지 않고도 역직렬화 가능하게 한다.
 		Map<String, Object> props = new HashMap<>();
 		props.put(PROPERTY_REQUEST_ID, requestId);
 		props.put(PROPERTY_PHASE, phase);
 		if (agentTask != null) {
-			props.put(PROPERTY_AGENT_TASK, agentTask);
+			String agentTaskJson = serializeOrNull(agentTask, "agentTask");
+			if (agentTaskJson != null) {
+				props.put(PROPERTY_AGENT_TASK, agentTaskJson);
+			}
 		}
 		pub.post(TOPIC_LIFECYCLE, props);
 	}
@@ -290,11 +413,29 @@ public final class ExternalChatBridge {
 		if (pub == null) {
 			return;
 		}
-		// spec §4.1 토픽 테이블 — property keys: requestId, result.
+		// spec §4.1 토픽 테이블 — property keys: requestId(String), result(String, JSON).
+		// ExternalChatResult 객체 전체를 JSON 문자열로 직렬화 — 외부 번들이 자체 DTO 로
+		// 역직렬화 가능 (OSGi 클래스로더 분리·Export-Package 강결합 회피).
+		String resultJson = serializeOrNull(result, "result");
+		if (resultJson == null) {
+			return;
+		}
 		Map<String, Object> props = new HashMap<>();
 		props.put(PROPERTY_REQUEST_ID, result.getRequestId());
-		props.put(PROPERTY_RESULT, result);
+		props.put(PROPERTY_RESULT, resultJson);
 		pub.post(TOPIC_RESPONSE, props);
+	}
+
+	private String serializeOrNull(Object value, String fieldName) {
+		try {
+			return mapper.writeValueAsString(value);
+		} catch (JsonProcessingException e) {
+			if (logger != null) {
+				logger.warn("Failed to serialize {} for external broker — dropping property: {}",
+					fieldName, e.getMessage());
+			}
+			return null;
+		}
 	}
 
 	private EventPublisher getPublisher() {
@@ -349,6 +490,10 @@ public final class ExternalChatBridge {
 		final String tabId;
 		final long startedAtMs;
 		volatile String internalReqId;
+		// DC-614.b/c: turn_changes 메시지 도착 시 visible_changes 정보를 캐시한다.
+		// notifyStreamEnd 시 외부 IDE가 받는 ExternalChatResult.appliedDiffs / proposedDiffs를
+		// 이 캐시로 채운다 (autoApplyCodeDiff=true → appliedDiffs, reviewMode=external → proposedDiffs).
+		volatile java.util.List<com.skax.davis.ui.diff.model.TurnFileChange> cachedTurnFiles;
 
 		RequestContext(String requestId, ExternalChatRequest request, String tabId, long startedAtMs) {
 			this.requestId = requestId;

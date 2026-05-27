@@ -55,12 +55,23 @@ public class CancelStreamFunction extends BrowserFunction {
 			}
 		}, "StreamCancel").start();
 
-		// UI 처리(버튼 숨기기 등)는 Display 스레드에서
+		// UI 처리(버튼 숨기기 등)는 Display 스레드에서.
+		// 본 PR의 핵심 목적이 "예외 경로에서도 입력 복구 보장"(DC-773)이므로, UI 정리 단계와
+		// 입력 복구 단계를 각각 독립된 try로 감싸 cancelCurrentStreamUI 실패에도 finalize가
+		// 반드시 실행되도록 한다.
 		Display.getDefault().asyncExec(() -> {
 			try {
 				chatView.getChatViewFacade().cancelCurrentStreamUI();
 			} catch (Exception e) {
 				logger.error("Error updating cancel UI", e);
+			}
+			try {
+				// 입력 상태를 즉시 복구한다. cancelCurrentStreamUI는 cancel 버튼/streamId 정리만 하고
+				// 입력 활성화를 다루지 않는다. 서버 STREAM_END ACK를 기다리면 chat-input이 disabled로
+				// 남아 사용자가 채팅뷰를 재오픈해야 하는 회귀를 유발한다(DC-773).
+				chatView.onStreamCancelledFinalize();
+			} catch (Exception e) {
+				logger.error("Error finalizing cancel state", e);
 			}
 		});
 		return null;

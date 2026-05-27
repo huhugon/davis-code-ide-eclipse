@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -95,6 +96,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private String pendingMessage = null;
     private boolean autoReconnectOnSend = true;
     private boolean isManualRetry = false;
+
+    // DC-744: License Key 미설정 안내 다이얼로그 중첩 방지 가드.
+    // connect()가 짧은 간격으로 여러 번 호출되어도(여러 ChatView 탭, 자동 업데이트
+    // 후 reconnect, 폴링 등) 다이얼로그는 세션당 한 번만 띄운다.
+    // 사용자가 라이선스 키를 입력하면 propertyChange에서 false로 리셋하여
+    // 이후 키가 다시 비워지는 경우 한 번 더 안내한다.
+    private static final AtomicBoolean licenseDialogShownInSession = new AtomicBoolean(false);
 
     // Chat history manager
     private IChatHistoryManager historyManager = null;
@@ -206,6 +214,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 			// Check if License key is configured before attempting connection
 	        String licenseKey = DavisPreferenceUtil.getLicenseKey();
 	        if (licenseKey == null || licenseKey.trim().isEmpty()) {
+	            // DC-744: 다이얼로그 중첩 방지 — 이미 띄운 적이 있으면 추가 호출은 skip.
+	            // 라이선스 키 변경(propertyChange)에서 flag를 false로 리셋한다.
+	            if (!licenseDialogShownInSession.compareAndSet(false, true)) {
+	                logger.debug("License key not configured; dialog already shown in this session, skipping duplicate");
+	                return false;
+	            }
 	            logger.warn("License key is not configured. Showing message dialog...");
 
 	            // Show message dialog and open settings on UI thread
@@ -567,6 +581,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // Chat mode (quick/edit/agent) - set by plugin before sending
     private volatile String chatMode = "quick";
     private volatile String editMode = "ask";
+    // DC-614.f: 헤드리스 자동 적용 모드. 외부 IDE 플러그인이 SendToChat 으로 turn 단위로 set 한 뒤
+    // 직후 send 한 번에 한해 chat_request 페이로드의 autoApplyCodeDiff=true 로 전달된다.
+    // send 후 즉시 false 로 리셋되므로 다음 chat 은 인터랙티브 모드(false) 로 복원.
+    private volatile boolean nextAutoApplyCodeDiff = false;
+    // DC-614.c: reviewMode 단발 플래그. 외부 IDE 가 reviewMode='external' 로 호출하면 직후 send 한 번에
+    // 한해 chat_request 페이로드에 reviewMode=external 이 포함된다. send 후 null 로 리셋된다 (default inline).
+    private volatile String nextReviewMode = null;
 
     public void setChatMode(String mode) {
         this.chatMode = mode;
@@ -574,6 +595,23 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public void setEditMode(String mode) {
         this.editMode = mode;
+    }
+
+    /**
+     * DC-614.f: 다음 send 1회에 한해 chat_request 페이로드에 autoApplyCodeDiff=true 를 포함시킨다.
+     * 외부 IDE 플러그인이 SendToChat 흐름에서 호출. 인터랙티브 chat 사용자는 호출하지 않으며
+     * 기본 false 가 유지된다. send 후 자동 false 리셋.
+     */
+    public void setNextAutoApplyCodeDiff(boolean autoApplyCodeDiff) {
+        this.nextAutoApplyCodeDiff = autoApplyCodeDiff;
+    }
+
+    /**
+     * DC-614.c: 다음 send 1회에 한해 chat_request 페이로드에 reviewMode 를 포함시킨다.
+     * 외부 IDE 가 reviewMode='external' 로 자체 diff view 를 사용할 때 호출. send 후 null 로 리셋.
+     */
+    public void setNextReviewMode(String reviewMode) {
+        this.nextReviewMode = reviewMode;
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
@@ -615,6 +653,24 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         if (chatRequest.getData() != null && this.editMode != null) {
             chatRequest.getData().put("editMode", this.editMode);
         }
+
+        // DC-614.f: autoApplyCodeDiff 단발 전달 (헤드리스 자동 적용 모드).
+        // Runtime ChatData.auto_apply_code_diff (alias: autoApplyCodeDiff) 로 매핑되어
+        // stream end 시점에 PENDING_DECISION 발행 없이 자동 finalize 된다.
+        // 다음 chat 이 다시 인터랙티브 모드로 돌아오도록 send 직후 false 로 리셋한다.
+        if (chatRequest.getData() != null && this.nextAutoApplyCodeDiff) {
+            chatRequest.getData().put("autoApplyCodeDiff", true);
+        }
+        this.nextAutoApplyCodeDiff = false;
+
+        // DC-614.c: reviewMode 단발 전달 (외부 IDE 자체 diff view).
+        // Runtime ChatData.review_mode 는 현재 미사용이지만 외부 IDE 가 보낸 reviewMode 를
+        // Runtime 에 그대로 echo 하면 ChatRequest extra fields 로 silent ignore 된다 (Pydantic 기본).
+        // Eclipse 측에서는 ExternalChatBridge.isReviewModeExternal(internalReqId) 로 ChatView inline 분기.
+        if (chatRequest.getData() != null && this.nextReviewMode != null) {
+            chatRequest.getData().put("reviewMode", this.nextReviewMode);
+        }
+        this.nextReviewMode = null;
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
@@ -706,35 +762,35 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         interruptManager.clearSessionAutoApprove();
     }
 
-    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId) {
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId) {
         WebSocketMessage msg = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
-                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
                 .chatId(chatId != null ? chatId : chatSessionId)
                 .addData("requestId", requestId)
                 .addData("approved", approved)
                 .addData("comment", comment != null ? comment : "")
                 .build();
         sendMessageDirect(MessageFactory.serialize(msg));
-        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} chatId={}", requestId, approved, chatId);
+        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} chatId={} reqId(turn)={}", requestId, approved, chatId, turnReqId);
     }
 
     /**
      * DC-631: Sends user_answer to Runtime for HIL (ask_user) resume.
      */
-    public void sendUserAnswer(String questionId, String answer, String chatId) {
+    public void sendUserAnswer(String questionId, String answer, String chatId, String turnReqId) {
         String resolvedChatId = (chatId != null && !chatId.isEmpty()) ? chatId : chatSessionId;
         WebSocketMessage msg = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.USER_ANSWER)
-                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
                 .chatId(resolvedChatId)
                 .addData("questionId", questionId)
                 .addData("answer", answer != null ? answer : "")
                 .build();
         sendMessageDirect(MessageFactory.serialize(msg));
-        logger.debug("DC-631 user_answer sent — questionId={} chatId={}", questionId, resolvedChatId);
+        logger.debug("DC-631 user_answer sent — questionId={} chatId={} jsTurnReqId={} reqId(turn)={}", questionId, resolvedChatId, turnReqId, msg.getReqId());
     }
 
     private void sendMessageDirect(String rawMessage) {
@@ -890,8 +946,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             // Diff Engine 메시지 직접 라우팅
             if (MessageKind.DIFF.equals(wsMessage.getKind())) {
+                logger.warn("[DC-603-IDE] websocket diff route: action={} replyTo={} streamId={} hasController={}",
+                    wsMessage.getAction(), wsMessage.getReplyTo(), wsMessage.getStreamId(), diffController != null);
                 if (diffController != null) {
                     diffController.handleMessage(wsMessage);
+                } else {
+                    logger.warn("[DC-603-IDE] websocket diff route dropped: no DiffController action={}",
+                        wsMessage.getAction());
                 }
                 return;
             }
@@ -1679,6 +1740,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             }
         } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
             // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
+            // DC-744: 키 변경 시 다이얼로그 가드 리셋 — 키가 다시 비워지는 경우 한 번 더 안내 가능.
+            licenseDialogShownInSession.set(false);
             logger.debug("[ChatWebSocketManager] License key changed, resetting chat session then reconnecting (csid={})", csid);
             org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("AXGentic License Key Reconnect") {
                 @Override

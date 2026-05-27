@@ -11,9 +11,10 @@ import com.skax.davis.ui.logger.LoggerFactory;
  * DC-631: BrowserFunction called from chatview.js when the user approves or
  * denies a tool execution request shown in the chat panel.
  *
- * JS call signature: davisToolApprovalResponse(requestId, approved, chatId, toolName, sessionAutoApprove)
+ * JS call signature: davisToolApprovalResponse(requestId, approved, chatId, toolName, sessionAutoApprove, jsTurnReqId)
  *   approved:           "true" | "false" (string from JS)
  *   sessionAutoApprove: "true" | "false" — 체크박스 선택 시 true
+ *   jsTurnReqId:        original chat_request reqId from inbound message (for resume correlation)
  *
  * Cancels the safety-net timeout and sends tool_approval_response to Runtime.
  */
@@ -39,14 +40,15 @@ public class ToolApprovalResponseFunction extends BrowserFunction {
         String toolName        = arguments.length > 3 && arguments[3] != null ? arguments[3].toString() : "";
         boolean sessionApprove = arguments.length > 4 && Boolean.parseBoolean(
                 arguments[4] != null ? arguments[4].toString() : "false");
+        String jsTurnReqId     = arguments.length > 5 && arguments[5] != null ? arguments[5].toString() : "";
 
         if (requestId == null || requestId.isEmpty()) {
             logger.warn("davisToolApprovalResponse: requestId is null or empty");
             return null;
         }
 
-        logger.debug("tool_approval response — requestId={} approved={} sessionApprove={} chatId={}",
-                requestId, approved, sessionApprove, chatId);
+        logger.debug("tool_approval response — requestId={} approved={} sessionApprove={} chatId={} jsTurnReqId={}",
+                requestId, approved, sessionApprove, chatId, jsTurnReqId);
 
         chatView.getWebSocketManager().cancelToolApprovalTimeout(requestId);
 
@@ -55,7 +57,8 @@ public class ToolApprovalResponseFunction extends BrowserFunction {
         }
 
         String comment = approved ? "사용자 승인" : "사용자 거부";
-        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId);
+        String turnReqId = !jsTurnReqId.isEmpty() ? jsTurnReqId : null;
+        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId);
         return null;
     }
 }
