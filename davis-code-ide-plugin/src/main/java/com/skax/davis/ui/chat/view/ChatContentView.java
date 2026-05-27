@@ -1813,11 +1813,26 @@ public class ChatContentView implements
 	 * <p>spec §3, §4.1 — autoSubmit / autoApplyCodeDiff / reviewMode 의 의미는
 	 * 호출자(SendToChatHandler) 가 사전 처리한 뒤 본 메서드는 단순 송신만 담당한다.</p>
 	 *
+	 * <p>DC-614.f: autoApplyCodeDiff=true 인 경우 ChatWebSocketManager 에 단발 플래그를 set 하여
+	 * 직후 chat_request 페이로드에 autoApplyCodeDiff=true 가 포함되도록 한다. Runtime 측에서는
+	 * stream end 시점에 PENDING_DECISION 발행 없이 자동 finalize 한다.</p>
+	 *
 	 * @param message 사용자 prompt
 	 * @param externalRequestId ExternalChatBridge.registerRequest 가 발급한 requestId
 	 * @return websocket 측 internalReqId, 송신 실패 시 null
 	 */
 	public String handleSendMessageFromExternal(String message, String externalRequestId) {
+		return handleSendMessageFromExternal(message, externalRequestId, false);
+	}
+
+	/**
+	 * DC-614.f: autoApplyCodeDiff 인자를 받는 오버로드. 외부 IDE 플러그인이 헤드리스 자동 적용 모드를
+	 * 요청할 때 사용한다. autoApplyCodeDiff=false 는 기존 인터랙티브 흐름과 동일.
+	 */
+	public String handleSendMessageFromExternal(String message, String externalRequestId, boolean autoApplyCodeDiff) {
+		if (this.websocketManager != null && autoApplyCodeDiff) {
+			this.websocketManager.setNextAutoApplyCodeDiff(true);
+		}
 		String internalReqId = handleSendMessage(message);
 		if (internalReqId != null && externalRequestId != null) {
 			com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()

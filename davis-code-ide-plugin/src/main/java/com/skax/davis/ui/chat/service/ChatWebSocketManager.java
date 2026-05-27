@@ -581,6 +581,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // Chat mode (quick/edit/agent) - set by plugin before sending
     private volatile String chatMode = "quick";
     private volatile String editMode = "ask";
+    // DC-614.f: 헤드리스 자동 적용 모드. 외부 IDE 플러그인이 SendToChat 으로 turn 단위로 set 한 뒤
+    // 직후 send 한 번에 한해 chat_request 페이로드의 autoApplyCodeDiff=true 로 전달된다.
+    // send 후 즉시 false 로 리셋되므로 다음 chat 은 인터랙티브 모드(false) 로 복원.
+    private volatile boolean nextAutoApplyCodeDiff = false;
 
     public void setChatMode(String mode) {
         this.chatMode = mode;
@@ -588,6 +592,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public void setEditMode(String mode) {
         this.editMode = mode;
+    }
+
+    /**
+     * DC-614.f: 다음 send 1회에 한해 chat_request 페이로드에 autoApplyCodeDiff=true 를 포함시킨다.
+     * 외부 IDE 플러그인이 SendToChat 흐름에서 호출. 인터랙티브 chat 사용자는 호출하지 않으며
+     * 기본 false 가 유지된다. send 후 자동 false 리셋.
+     */
+    public void setNextAutoApplyCodeDiff(boolean autoApplyCodeDiff) {
+        this.nextAutoApplyCodeDiff = autoApplyCodeDiff;
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
@@ -629,6 +642,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         if (chatRequest.getData() != null && this.editMode != null) {
             chatRequest.getData().put("editMode", this.editMode);
         }
+
+        // DC-614.f: autoApplyCodeDiff 단발 전달 (헤드리스 자동 적용 모드).
+        // Runtime ChatData.auto_apply_code_diff (alias: autoApplyCodeDiff) 로 매핑되어
+        // stream end 시점에 PENDING_DECISION 발행 없이 자동 finalize 된다.
+        // 다음 chat 이 다시 인터랙티브 모드로 돌아오도록 send 직후 false 로 리셋한다.
+        if (chatRequest.getData() != null && this.nextAutoApplyCodeDiff) {
+            chatRequest.getData().put("autoApplyCodeDiff", true);
+        }
+        this.nextAutoApplyCodeDiff = false;
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)

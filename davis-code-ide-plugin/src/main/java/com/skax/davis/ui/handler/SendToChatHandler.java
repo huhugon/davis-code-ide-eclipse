@@ -124,14 +124,11 @@ public class SendToChatHandler extends AbstractHandler {
 			return requestId;
 		}
 
-		// SP#18 스코프 외 — autoApplyCodeDiff=true 는 DC-614 (Headless Auto-Apply) 작업
-		// 머지 후 정식 지원. 현 단계는 abort 처리해서 외부 플러그인이 silent 미작동에 빠지지 않게 한다.
-		if (request.isAutoApplyCodeDiffOrDefault()) {
-			ExternalChatBridge bridge = ExternalChatBridge.getInstance();
-			String requestId = bridge.registerRequest(request, null);
-			bridge.abortRequest(requestId, ERROR_AUTO_APPLY_NOT_SUPPORTED);
-			return requestId;
-		}
+		// DC-614.f: autoApplyCodeDiff=true 게이트 해제 (DC-614 Runtime PR #309 머지로 인프라 진입).
+		// ChatContentView.handleSendMessageFromExternal(.., autoApplyCodeDiff) 로 전달되어
+		// chat_request 페이로드의 autoApplyCodeDiff=true 가 Runtime 측 stream end 분기를
+		// 자동 finalize 모드로 전환한다. 안전망(Path Lock / Dirty Editor Guard / hash 검증 /
+		// Tier0 syntax)은 Runtime finalize_pending 내부에서 그대로 유지.
 
 		// SP#18 스코프 외 — reviewMode='external' 는 DiffEngine 통합 (SP#19+) 작업.
 		// 현 단계는 ChatView 내장 검토 (reviewMode='inline' 또는 생략) 만 지원.
@@ -161,11 +158,13 @@ public class SendToChatHandler extends AbstractHandler {
 
 		// 단건 §5.1 — UI 스레드에서 prompt 입력 + autoSubmit 흐름 트리거.
 		// autoSubmit=false 는 위에서 abort 됐으므로 여기서는 항상 autoSubmit=true.
+		// DC-614.f: autoApplyCodeDiff 를 ChatContentView 로 전달 → chat_request 페이로드에 포함.
 		final String composedPrompt = composePrompt(request);
+		final boolean autoApplyCodeDiff = request.isAutoApplyCodeDiffOrDefault();
 		Display display = Display.getDefault();
 		display.asyncExec(() -> {
 			try {
-				String internalReqId = contentView.handleSendMessageFromExternal(composedPrompt, requestId);
+				String internalReqId = contentView.handleSendMessageFromExternal(composedPrompt, requestId, autoApplyCodeDiff);
 				if (internalReqId == null) {
 					// websocketManager 부재 / message blank 등으로 송신 실패. spec §6.1
 					// "최종 결과 1회 발행" 보장 위해 즉시 error 발행.
