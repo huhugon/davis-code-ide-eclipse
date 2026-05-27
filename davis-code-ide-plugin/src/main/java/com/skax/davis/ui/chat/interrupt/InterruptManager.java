@@ -90,6 +90,8 @@ public class InterruptManager {
     public boolean scheduleTimeout(WebSocketMessage msg) {
         String chatId    = msg.getChatId();
         String requestId = getStringData(msg, "requestId");
+        String turnReqId = msg.getReplyTo() != null ? msg.getReplyTo() : "";
+        
         if (requestId == null || requestId.isEmpty()) {
             logger.warn("tool_approval_request missing requestId — timeout not scheduled");
             return false;
@@ -104,14 +106,14 @@ public class InterruptManager {
         // 세션 자동 승인 도구인지 먼저 확인
         if (toolName != null && sessionAutoApproveTools.contains(toolName)) {
             logger.info("tool_approval id={} tool={} — 세션 자동 승인 적용", requestId, toolName);
-            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인", chatId);
+            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인", chatId, turnReqId);
             return false;  // 위젯 표시 불필요
         }
 
         ScheduledFuture<?> timeoutFuture = timeoutScheduler.schedule(() -> {
             if (pendingTimeouts.remove(requestId) != null) {
                 logger.info("tool_approval id={} safety-net timeout — auto-denying", requestId);
-                wsManager.sendToolApprovalResponse(requestId, false, "자동 거부 (타임아웃)", chatId);
+                wsManager.sendToolApprovalResponse(requestId, false, "자동 거부 (타임아웃)", chatId, turnReqId);
             }
         }, SAFETY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         pendingTimeouts.put(requestId, timeoutFuture);

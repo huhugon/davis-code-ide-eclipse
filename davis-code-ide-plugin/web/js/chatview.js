@@ -222,6 +222,14 @@ function mountDavisProgress(container, opts) {
 // HIL(approval/user_question) 응답 대기 동안 davis-progress 유지를 위한 플래그.
 // showUserQuestion / showApprovalModal 진입 시 true, dismiss 시 false.
 window.__davisHilActive = false;
+// 스트림 활성 여부 — STREAM_END 이후 늦은 tool_result가 indicator를 다시 띄우지 않도록.
+window.__davisStreamActive = false;
+
+function isHilUiOpen() {
+    return !!(document.getElementById('hil-question-widget')
+        || document.getElementById('tool-approval-overlay')
+        || document.getElementById('tool-approval-widget'));
+}
 // HIL 진입 직전 mode 보존 — leave 후 시각 일관성 유지를 위해. idle/null이면 'tool-use' 폴백.
 var __davisModeBeforeHil = null;
 
@@ -229,7 +237,8 @@ var __davisModeBeforeHil = null;
 window.davisSetMode = function(mode) {
     // HIL 대기 중에는 'idle' 무시 — STREAM_END가 도착해도 indicator 유지.
     // 직전 mode가 있으면 그것을 보존 (예: 'responding'/'tool-use'), 없으면 'tool-use' 폴백.
-    if (mode === 'idle' && window.__davisHilActive) {
+    // HIL 위젯이 실제로 열려 있을 때만 보류 (플래그만 남은 경우 STREAM_END에서 정리 가능).
+    if (mode === 'idle' && window.__davisHilActive && isHilUiOpen()) {
         var keep = (__davisModeBeforeHil && __davisModeBeforeHil !== 'idle')
             ? __davisModeBeforeHil
             : 'tool-use';
@@ -276,6 +285,18 @@ window.davisHilEnter = function() {
 window.davisHilLeave = function() {
     window.__davisHilActive = false;
     __davisModeBeforeHil = null;
+};
+
+window.davisOnStreamStart = function(messageId) {
+    window.__davisStreamActive = true;
+    if (messageId) {
+        _currentStreamingMessageId = messageId;
+    }
+};
+
+window.davisOnStreamEnd = function(messageId) {
+    window.__davisStreamActive = false;
+    finalizeMessageStreamingUi(messageId);
 };
 
 // Performance optimization variables
@@ -700,6 +721,17 @@ function showChatInterface() {
 
 function appendMessage(messageId, role, streamId) {
     var content = document.getElementById('content');
+    if (!content) return;
+
+    // HIL resume: 동일 턴 reqId로 STREAM_START가 다시 오면 기존 AI 버블 재사용 (빈 블록 방지)
+    if (role === 'assistant') {
+        var existing = document.getElementById('message-' + messageId);
+        if (existing) {
+            resumeAssistantMessage(existing, messageId, streamId);
+            return;
+        }
+    }
+
     var cssClass = role === 'user' ? 'chat-bubble me' : 'chat-bubble you';
 
     var messageDiv = document.createElement('div');
@@ -730,6 +762,30 @@ function appendMessage(messageId, role, streamId) {
     }
 
     content.appendChild(messageDiv);
+    smoothScrollToBottom();
+}
+
+/**
+ * HIL interrupt 후 동일 턴 STREAM_START(resume) 시 기존 AI 메시지 버블에 스트리밍 재개.
+ */
+function resumeAssistantMessage(messageDiv, messageId, streamId) {
+    if (streamId) {
+        messageDiv.setAttribute('data-stream-id', streamId);
+    }
+    var hasBody = messageDiv.querySelector(
+        '.text-block, .taz-area, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .message-content'
+    );
+    if (hasBody) {
+        messageDiv.classList.remove('ai-message-empty');
+    } else {
+        messageDiv.classList.add('ai-message-empty');
+    }
+    removePendingDavisingIndicator();
+    showDavisingIndicator(messageDiv);
+    _currentStreamingMessageId = messageId;
+    if (typeof window.davisOnStreamStart === 'function') {
+        window.davisOnStreamStart(messageId);
+    }
     smoothScrollToBottom();
 }
 
@@ -884,6 +940,14 @@ function updateMessageContent(messageId, htmlContent) {
 function updateMessageContentLegacy(messageId, htmlContent) {
     var messageElement = document.getElementById('message-' + messageId);
     if (messageElement) {
+        // HIL resume: STREAM_START 직후 빈 htmlContent로 기존 턴 본문을 지우지 않음
+        var isEmptyHtml = !htmlContent || htmlContent.replace(/<[^>]+>/g, '').trim().length === 0;
+        if (isEmptyHtml && messageElement.querySelector(
+            '.text-block, .taz-area, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container'
+        )) {
+            return;
+        }
+
         // Extract activity zone (new style) if present
         var activityZone = messageElement.querySelector('.tool-activity-zone');
         if (activityZone) {
@@ -4396,13 +4460,62 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
         }
     }
 
-    // Show "Davising..." at bottom after tool completes
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
     if (messageElement) {
-        showDavisingIndicator(messageElement);
+        moveCurrentToolToExpanded(messageElement);
+        removeDavisingIndicator(messageElement);
+        // 스트림이 이미 끝난 뒤 도착한 tool_result는 progress를 다시 띄우지 않음
+        if (window.__davisStreamActive) {
+            if (typeof window.davisSetMode === 'function') {
+                window.davisSetMode('responding');
+            }
+            if (typeof window.davisSetHint === 'function') {
+                window.davisSetHint(null);
+            }
+        }
     }
 
     debouncedScroll();
+}
+
+function moveCurrentToolToExpanded(messageElement) {
+    if (!messageElement) return;
+    var toolArea = messageElement.querySelector('.taz-area');
+    if (!toolArea) return;
+    var currentDiv = toolArea.querySelector('.taz-current');
+    var expandedDiv = toolArea.querySelector('.taz-expanded');
+    var currentItem = currentDiv ? currentDiv.querySelector('.taz-item') : null;
+    if (currentItem && expandedDiv) {
+        currentItem.classList.remove('taz-running');
+        if (!currentItem.classList.contains('taz-done') && !currentItem.classList.contains('taz-error')) {
+            currentItem.classList.add('taz-done');
+        }
+        var dot = currentItem.querySelector('.taz-dot');
+        if (dot && dot.classList.contains('taz-dot-running')) {
+            dot.className = 'taz-dot taz-dot-success';
+        }
+        var details = currentItem.querySelector('.taz-details');
+        if (details) details.style.display = 'none';
+        expandedDiv.appendChild(currentItem);
+    }
+    if (currentDiv) currentDiv.innerHTML = '';
+    updateTazCounter(toolArea);
+}
+
+function finalizeMessageStreamingUi(messageId) {
+    onResponseComplete(messageId);
+    if (!isHilUiOpen()) {
+        if (typeof window.davisSetMode === 'function') {
+            window.davisSetMode('idle');
+        }
+        if (typeof window.davisSetHint === 'function') {
+            window.davisSetHint(null);
+        }
+        if (window.__davisHilActive) {
+            window.__davisHilActive = false;
+            __davisModeBeforeHil = null;
+        }
+    }
 }
 
 // ========== Message Streaming Indicator ==========
@@ -4426,24 +4539,7 @@ function hideMessageStreamingIndicator(messageId) {
     var els = messageElement.querySelectorAll('.message-streaming-indicator, .response-loading');
     Array.prototype.slice.call(els).forEach(function(el) { el.remove(); });
 
-    // Move current tool to completed
-    var toolArea = messageElement.querySelector('.taz-area');
-    if (toolArea) {
-        var currentDiv = toolArea.querySelector('.taz-current');
-        var expandedDiv = toolArea.querySelector('.taz-expanded');
-        var currentItem = currentDiv ? currentDiv.querySelector('.taz-item') : null;
-        if (currentItem && expandedDiv) {
-            currentItem.classList.remove('taz-running');
-            currentItem.classList.add('taz-done');
-            var dot = currentItem.querySelector('.taz-dot');
-            if (dot && dot.classList.contains('taz-dot-running')) dot.className = 'taz-dot taz-dot-success';
-            var details = currentItem.querySelector('.taz-details');
-            if (details) details.style.display = 'none';
-            expandedDiv.appendChild(currentItem);
-        }
-        if (currentDiv) currentDiv.innerHTML = '';
-        updateTazCounter(toolArea);
-    }
+    moveCurrentToolToExpanded(messageElement);
 }
 
 /**
@@ -7906,7 +8002,7 @@ var _hilCountdownTimer = null;
  * Show a HIL question widget at the bottom of the chat area.
  * Design: header(확인 필요 | countdown) + question + options or textarea + footer
  */
-function showUserQuestion(questionId, question, options, chatId) {
+function showUserQuestion(questionId, question, options, chatId, turnReqId) {
     dismissUserQuestion();
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
 
@@ -7918,6 +8014,7 @@ function showUserQuestion(questionId, question, options, chatId) {
     widget.className = 'hil-question-widget';
     widget.setAttribute('data-question-id', questionId);
     widget.setAttribute('data-chat-id', chatId || '');
+    widget.setAttribute('data-turn-req-id', turnReqId || '');
 
     // ── 헤더: 확인 필요 | 30s ────────────────────────────────
     var header = document.createElement('div');
@@ -8039,9 +8136,10 @@ function dismissUserQuestion() {
 function submitUserAnswer(questionId, answer) {
     var widget = document.getElementById('hil-question-widget');
     var chatId = widget ? widget.getAttribute('data-chat-id') : '';
+    var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
     dismissUserQuestion();
     if (typeof davisUserAnswer === 'function') {
-        davisUserAnswer(questionId, answer || '', chatId || '');
+        davisUserAnswer(questionId, answer || '', chatId || '', turnReqId || '');
     }
 }
 
@@ -8051,7 +8149,7 @@ function submitUserAnswer(questionId, answer) {
 
 var _toolApprovalCountdownTimer = null;
 
-function showToolApproval(requestId, toolName, args, reason, chatId) {
+function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId) {
     dismissToolApproval();
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
     window.__davisHilActive = true;
@@ -8067,6 +8165,7 @@ function showToolApproval(requestId, toolName, args, reason, chatId) {
     widget.setAttribute('data-request-id', requestId);
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-tool-name', toolName || '');
+    widget.setAttribute('data-turn-req-id', turnReqId || '');
 
     // 헤더
     var header = document.createElement('div');
@@ -8184,11 +8283,12 @@ function submitToolApproval(requestId, approved) {
     var widget = document.getElementById('tool-approval-widget');
     var chatId   = widget ? widget.getAttribute('data-chat-id')   : '';
     var toolName = widget ? widget.getAttribute('data-tool-name') : '';
+    var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
     var autoCheck = document.getElementById('tool-approval-auto-check');
     var sessionAutoApprove = approved && autoCheck && autoCheck.checked;
     dismissToolApproval();
     if (typeof davisToolApprovalResponse === 'function') {
-        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', String(sessionAutoApprove));
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', String(sessionAutoApprove), turnReqId || '');
     }
 }
 

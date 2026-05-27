@@ -762,35 +762,35 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         interruptManager.clearSessionAutoApprove();
     }
 
-    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId) {
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId) {
         WebSocketMessage msg = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
-                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
                 .chatId(chatId != null ? chatId : chatSessionId)
                 .addData("requestId", requestId)
                 .addData("approved", approved)
                 .addData("comment", comment != null ? comment : "")
                 .build();
         sendMessageDirect(MessageFactory.serialize(msg));
-        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} chatId={}", requestId, approved, chatId);
+        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} chatId={} reqId(turn)={}", requestId, approved, chatId, turnReqId);
     }
 
     /**
      * DC-631: Sends user_answer to Runtime for HIL (ask_user) resume.
      */
-    public void sendUserAnswer(String questionId, String answer, String chatId) {
+    public void sendUserAnswer(String questionId, String answer, String chatId, String turnReqId) {
         String resolvedChatId = (chatId != null && !chatId.isEmpty()) ? chatId : chatSessionId;
         WebSocketMessage msg = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.USER_ANSWER)
-                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
                 .chatId(resolvedChatId)
                 .addData("questionId", questionId)
                 .addData("answer", answer != null ? answer : "")
                 .build();
         sendMessageDirect(MessageFactory.serialize(msg));
-        logger.debug("DC-631 user_answer sent — questionId={} chatId={}", questionId, resolvedChatId);
+        logger.debug("DC-631 user_answer sent — questionId={} chatId={} jsTurnReqId={} reqId(turn)={}", questionId, resolvedChatId, turnReqId, msg.getReqId());
     }
 
     private void sendMessageDirect(String rawMessage) {

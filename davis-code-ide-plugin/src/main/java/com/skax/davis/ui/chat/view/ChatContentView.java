@@ -203,6 +203,9 @@ public class ChatContentView implements
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
 
+	/** 현재 턴에 DOM에 렌더된 AI 메시지 id (예: req-xxx_ai). HIL resume STREAM_START 판별용. */
+	private String lastRenderedAiMessageId = null;
+
 	// DC-714: 첫 TEXT 청크 추적 (Runtime 신호용)
 	private volatile boolean firstTextChunk = true;
 
@@ -1809,6 +1812,7 @@ public class ChatContentView implements
 			// Using a temporary reqId that will be used for the actual websocket message
 			String tempReqId = PluginUniqueId.createReqId();
 			this.stateManager.setCurrentReqId(tempReqId);
+			this.lastRenderedAiMessageId = null;
 
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
@@ -2119,8 +2123,28 @@ public class ChatContentView implements
 		SwtUtils.invokeOnDisplayThread(() -> {
 			String escapedStreamId = streamId != null ? StringEscapeUtil.escapeJavaScript(streamId) : "";
 			this.browser.execute("appendMessage('" + messageId + "', 'assistant', '" + escapedStreamId + "');");
+			if (streamId != null && !streamId.isEmpty()) {
+				this.browser.execute("if (typeof window.davisOnStreamStart === 'function') window.davisOnStreamStart('" + messageId + "');");
+			}
 			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 		}, this.browser);
+	}
+
+	/** 툴 완료 시 progress hint 제거 + 인라인 툴 UI 갱신 (단일 JS 호출로 race 방지). */
+	private void executeToolEndInBrowser(String replyTo, String displayToolId, String result, boolean success) {
+		if (replyTo == null || displayToolId == null) {
+			return;
+		}
+		String msgId = replyTo + "_ai";
+		String toolEndScript = String.format(
+			"window.davisSetMode('responding'); window.davisSetHint(null); updateInlineToolResult('%s', '%s', '%s', %b);",
+			msgId,
+			StringEscapeUtil.escapeJavaScript(displayToolId),
+			StringEscapeUtil.escapeJavaScript(result != null ? result : ""),
+			success
+		);
+		logger.debug("🔄 Executing tool end script: {}", toolEndScript);
+		this.browser.execute(toolEndScript);
 	}
 
 	private void setInputEnabled(boolean enabled) {
@@ -2567,10 +2591,15 @@ public class ChatContentView implements
 				// Start new AI message and reset message buffer
 				String streamReplyTo = chatResponse.getReplyTo();
 				if (streamReplyTo != null) {
-					this.stateManager.clearCurrentAiMessage(); // Clear previous message
-					appendAiMessage(streamReplyTo + "_ai", "", chatResponse.getStreamId());
-					this.lastUpdateTime = 0; // Reset update time for immediate first update
-					this.lastConfirmedPosition = 0; // Reset confirmed position for incremental rendering
+					String aiMessageId = streamReplyTo + "_ai";
+					boolean isTurnStreamResume = aiMessageId.equals(this.lastRenderedAiMessageId);
+					this.stateManager.clearCurrentAiMessage();
+					appendAiMessage(aiMessageId, "", chatResponse.getStreamId());
+					this.lastRenderedAiMessageId = aiMessageId;
+					this.lastUpdateTime = 0;
+					if (!isTurnStreamResume) {
+						this.lastConfirmedPosition = 0;
+					}
 
 					// Store current streamId and replyTo for cancellation
 					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
@@ -2701,11 +2730,6 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.STREAM_END:
-				// DC-714: 스트림 종료 시 idle 모드로 복귀
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("window.davisSetMode('idle');");
-				}, this.browser);
-
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -2794,13 +2818,13 @@ public class ChatContentView implements
 								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
 								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 								this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
-								this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
+								this.browser.execute("if (typeof window.davisOnStreamEnd === 'function') window.davisOnStreamEnd('" + this.stateManager.getCurrentReqId() + "_ai'); else onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
 								this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
 							} else {
 								// Legacy 모드: 전체 최종 렌더링
 								String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
 								this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-								this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
+								this.browser.execute("if (typeof window.davisOnStreamEnd === 'function') window.davisOnStreamEnd('" + this.stateManager.getCurrentReqId() + "_ai'); else onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
 							}
 
 							// Per-message token usage (after final render so DOM is stable)
@@ -2821,6 +2845,11 @@ public class ChatContentView implements
 						}, this.browser);
 					} else {
 						SwtUtils.invokeOnDisplayThread(() -> {
+							// tool-only 등 AI 본문이 없어도 progress/툴 UI 정리
+							if (this.stateManager.getCurrentReqId() != null) {
+								String msgId = this.stateManager.getCurrentReqId() + "_ai";
+								this.browser.execute("if (typeof window.davisOnStreamEnd === 'function') window.davisOnStreamEnd('" + msgId + "'); else onResponseComplete('" + msgId + "');");
+							}
 							// Per-message token usage (even when no AI message content, e.g. tool-only responses)
 							if (fTotalTokens != null && this.stateManager.getCurrentReqId() != null) {
 								String msgId = this.stateManager.getCurrentReqId() + "_ai";
@@ -3042,11 +3071,6 @@ public class ChatContentView implements
 					// 입력바 위 thinking indicator는 채팅 버블 내 tool display와 중복되므로 생략.
 
 				} else if ("end".equalsIgnoreCase(status)) {
-					// DC-714: TOOL_CALL 종료 시 응답 모드로 복귀
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("window.davisSetMode('responding');");
-					}, this.browser);
-
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
 						(chatResponse.getMessage() != null ? chatResponse.getMessage() : "");
@@ -3085,16 +3109,10 @@ public class ChatContentView implements
 						final String finalResult = resultString;
 						final boolean finalSuccess = isSuccess;
 
+						final String finalStoredReplyTo = storedReplyTO;
+						final String finalDisplayToolId = displayToolId;
 						SwtUtils.invokeOnDisplayThread(() -> {
-							String toolEndScript = String.format(
-								"updateInlineToolResult('%s', '%s', '%s', %b);",
-								storedReplyTO + "_ai",
-								StringEscapeUtil.escapeJavaScript(displayToolId),
-								StringEscapeUtil.escapeJavaScript(finalResult),
-								finalSuccess
-							);
-							logger.debug("🔄 Executing tool end script: {}", toolEndScript);
-							this.browser.execute(toolEndScript);
+							executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
 						}, this.browser);
 
 						// Remove from tracking map
@@ -3115,17 +3133,11 @@ public class ChatContentView implements
 
 								final String finalResult = resultString;
 								final boolean finalSuccess = isSuccess;
+								final String finalStoredReplyTo = storedReplyTo;
+								final String finalDisplayToolId = displayToolId;
 
 								SwtUtils.invokeOnDisplayThread(() -> {
-									String toolEndScript = String.format(
-										"updateInlineToolResult('%s', '%s', '%s', %b);",
-										storedReplyTo + "_ai",
-										StringEscapeUtil.escapeJavaScript(displayToolId),
-										StringEscapeUtil.escapeJavaScript(finalResult),
-										finalSuccess
-									);
-									logger.debug("🔄 Executing tool end script (fallback): {}", toolEndScript);
-									this.browser.execute(toolEndScript);
+									executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
 								}, this.browser);
 
 								// Remove from tracking map
@@ -3133,6 +3145,16 @@ public class ChatContentView implements
 								found = true;
 								break;
 							}
+						}
+
+						if (!found && targetReplyTo != null) {
+							final String finalResult = resultString;
+							final boolean finalSuccess = isSuccess;
+							final String orphanReplyTo = targetReplyTo;
+							final String orphanToolId = toolCallId;
+							SwtUtils.invokeOnDisplayThread(() -> {
+								executeToolEndInBrowser(orphanReplyTo, orphanToolId, finalResult, finalSuccess);
+							}, this.browser);
 						}
 
 					}
@@ -4609,15 +4631,17 @@ public class ChatContentView implements
 
 		logger.info("DC-631 user_question — id={} question={} options={}", questionId, question, optionsJson);
 
+		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 		final String safeId      = StringEscapeUtil.escapeJavaScript(questionId);
 		final String safeQuestion = StringEscapeUtil.escapeJavaScript(question != null ? question : "");
 		final String safeOptions  = optionsJson;
 		final String safeChatId   = StringEscapeUtil.escapeJavaScript(
 				response.getChatId() != null ? response.getChatId() : "");
+		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
-				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "');";
+				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "', '" + safeTurnReqId + "');";
 				logger.info("DC-631 executing JS: {}", js);
 				this.browser.execute(js);
 			}
@@ -4657,18 +4681,20 @@ public class ChatContentView implements
 			}
 		}
 
+		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 		final String safeId       = StringEscapeUtil.escapeJavaScript(requestId);
 		final String safeToolName = StringEscapeUtil.escapeJavaScript(toolName);
 		final String safeReason   = StringEscapeUtil.escapeJavaScript(reason);
 		final String safeArgs     = argsJson;
 		final String safeChatId   = StringEscapeUtil.escapeJavaScript(chatId);
+		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 
 		logger.info("tool_approval_request — id={} toolName={}", requestId, toolName);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
-						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "');";
+						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "');";
 				this.browser.execute(js);
 			}
 		}, this.browser);
