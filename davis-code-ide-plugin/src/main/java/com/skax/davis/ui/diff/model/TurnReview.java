@@ -1,0 +1,141 @@
+package com.skax.davis.ui.diff.model;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Diff Engine V2 (DC-603): Runtime → IDE로 전달되는 턴 단위 변경 요약.
+ *
+ * <p>V2에서 Runtime은 디스크에 직접 쓰고 IDE는 Turn Review Surface 역할만 한다.
+ * IDE는 이 payload를 받아 파일 목록 + diff preview + footer turn-level 버튼
+ * (Accept / Reject / Accept current / Mark resolved)을 렌더링한다.</p>
+ *
+ * <p>rpc-contract §3.1 참조.</p>
+ */
+public class TurnReview {
+
+    private String workspaceId;
+    private String chatId;
+    private String turnId;
+    /** rpc-contract §2.1의 TurnTransaction 상태 enum 값 (예: PENDING_DECISION) */
+    private String status;
+    private int totalFiles;
+    private int totalAdditions;
+    private int totalDeletions;
+    private List<TurnFileChange> files = new ArrayList<>();
+    /** 현재 상태에서 사용자에게 허용되는 action 목록 (rpc-contract §4) */
+    private List<String> actions = new ArrayList<>();
+    /** Accept 후 Shadow Git commit SHA (status=ACCEPTED일 때만) */
+    private String commitSha;
+    /** "normal" | "accept_current" | "manual" — rpc-contract §2.4 */
+    private String resolution;
+    /** True이면 결정이 확정되어 더 이상 번복 불가 (다음 턴 시작 시 또는 conflict 해결 시 set). */
+    private boolean isFinalized;
+    /** 사용자가 Accept/Reject toggle한 횟수 (UI 안내용). */
+    private int decisionCount;
+
+    public TurnReview() {}
+
+    public String getWorkspaceId() { return workspaceId; }
+    public void setWorkspaceId(String workspaceId) { this.workspaceId = workspaceId; }
+
+    public String getChatId() { return chatId; }
+    public void setChatId(String chatId) { this.chatId = chatId; }
+
+    public String getTurnId() { return turnId; }
+    public void setTurnId(String turnId) { this.turnId = turnId; }
+
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+
+    public int getTotalFiles() { return totalFiles; }
+    public void setTotalFiles(int totalFiles) { this.totalFiles = totalFiles; }
+
+    public int getTotalAdditions() { return totalAdditions; }
+    public void setTotalAdditions(int totalAdditions) { this.totalAdditions = totalAdditions; }
+
+    public int getTotalDeletions() { return totalDeletions; }
+    public void setTotalDeletions(int totalDeletions) { this.totalDeletions = totalDeletions; }
+
+    public List<TurnFileChange> getFiles() { return files; }
+    public void setFiles(List<TurnFileChange> files) {
+        this.files = files != null ? files : new ArrayList<>();
+    }
+
+    public List<String> getActions() { return actions; }
+    public void setActions(List<String> actions) {
+        this.actions = actions != null ? actions : new ArrayList<>();
+    }
+
+    public String getCommitSha() { return commitSha; }
+    public void setCommitSha(String commitSha) { this.commitSha = commitSha; }
+
+    public String getResolution() { return resolution; }
+    public void setResolution(String resolution) { this.resolution = resolution; }
+
+    public boolean isFinalized() { return isFinalized; }
+    public void setFinalized(boolean finalized) { this.isFinalized = finalized; }
+
+    public int getDecisionCount() { return decisionCount; }
+    public void setDecisionCount(int decisionCount) { this.decisionCount = decisionCount; }
+
+    /**
+     * provisional 상태: ACCEPTED/REJECTED 진입 후 아직 확정되지 않아 toggle 가능한 상태.
+     */
+    public boolean isProvisional() {
+        return !isFinalized && ("ACCEPTED".equals(status) || "REJECTED".equals(status));
+    }
+
+    /**
+     * 주어진 action이 현재 상태에서 허용되는지 검사 (rpc-contract §4 매트릭스 클라이언트 측 가드).
+     */
+    public boolean allows(String action) {
+        if (action == null || actions == null) return false;
+        return actions.contains(action);
+    }
+
+    /**
+     * 종료 상태인지 (ACCEPTED / REJECTED / RESOLVED_MANUALLY).
+     */
+    public boolean isTerminal() {
+        return "ACCEPTED".equals(status)
+            || "USER_ACKED".equals(status)
+            || "REJECTED".equals(status)
+            || "RESOLVED_MANUALLY".equals(status);
+    }
+
+    public boolean isPendingDecision() {
+        // ADR-0002: PENDING_USER_ACK는 신규 모델, PENDING_DECISION은 legacy 호환.
+        return "PENDING_DECISION".equals(status) || "PENDING_USER_ACK".equals(status);
+    }
+
+    /**
+     * ADR-0002 — 마지막 turn (사용자 ACK 대기 중) 여부.
+     * 마지막 turn에만 prominent accept/reject 버튼 노출.
+     */
+    public boolean isPendingUserAck() {
+        return "PENDING_USER_ACK".equals(status);
+    }
+
+    /**
+     * ADR-0002 — 사용자가 명시적으로 ACK한 상태.
+     */
+    public boolean isUserAcked() {
+        return "USER_ACKED".equals(status);
+    }
+
+    public boolean isConflict() {
+        return "ACCEPT_CONFLICT".equals(status)
+            || "RESTORE_CONFLICT".equals(status);
+    }
+
+    public boolean isManualResolutionPending() {
+        return "MANUAL_RESOLUTION_PENDING".equals(status);
+    }
+
+    /** Unmodifiable view of {@link #files} for safe iteration. */
+    public List<TurnFileChange> getFilesUnmodifiable() {
+        return Collections.unmodifiableList(files);
+    }
+}

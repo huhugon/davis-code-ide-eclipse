@@ -1,12 +1,13 @@
-# DAVIS Code IDE Eclipse Plugin Project
+# AXGentic Code — Eclipse Plugin
 
-DAVIS Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하는 플러그인 프로젝트입니다. Eclipse RCP 개발 구조에 따라 Plugin, Feature, Update Site로 구성되어 있습니다.
+> [AXGentic Code](https://github.com/skccmygit/davis-code) 시스템의 Eclipse IDE 플러그인. Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공한다. Eclipse RCP 개발 구조에 따라 Plugin, Feature, Update Site로 구성된다.
+
+정식 명칭: **AXGentic Wire SW Engineering Code (AXGentic Code)**. 메타 리포: [`davis-code`](https://github.com/skccmygit/davis-code). 시스템 개요: [`ARCHITECTURE.md`](https://github.com/skccmygit/davis-code/blob/main/ARCHITECTURE.md).
 
 ## 📌 현재 버전
 
-- **Plugin Version**: `2.0.0.qualifier`
-- **Feature Version**: `2.0.0.qualifier`
-- **최종 업데이트**: 2025-11-11
+- **Plugin Version**: `3.2.0.qualifier`
+- **Feature Version**: `3.2.0.qualifier`
 - **최소 Eclipse 버전**: 2020-09 (4.17)
 
 ## 🎯 주요 기능 (사용자 관점)
@@ -308,11 +309,16 @@ davis-code-ide-update (Update Site)
 - **원격 배포**: 웹서버에 Update Site 전체 디렉터리 업로드
 - **사용자 설치**: `Help → Install New Software`에서 URL 추가
 
+## 📚 관련 문서
+
+- 메타 리포: [`davis-code`](https://github.com/skccmygit/davis-code)
+- 시스템 아키텍처: [`ARCHITECTURE.md`](https://github.com/skccmygit/davis-code/blob/main/ARCHITECTURE.md)
+- Git Flow: [`docs/conventions/git-flow.md`](https://github.com/skccmygit/davis-code/blob/main/docs/conventions/git-flow.md)
+- ADR: [`docs/design-docs/adr/`](https://github.com/skccmygit/davis-code/tree/main/docs/design-docs/adr)
+- 외부 IDE 통합 spec: [`docs/conventions/external-ide-integration.md`](https://github.com/skccmygit/davis-code/blob/main/docs/conventions/external-ide-integration.md)
+- 외부 Eclipse 플러그인 예제: [`docs/conventions/eclipse-external-plugin-example.md`](https://github.com/skccmygit/davis-code/blob/main/docs/conventions/eclipse-external-plugin-example.md)
+
 ## 📄 라이선스
 
-SKAX
-
-## 📞 문의
-
-DAVIS Code 개발팀
+SK AX 내부 자산. 정식 명칭: AXGentic Wire SW Engineering Code.
 

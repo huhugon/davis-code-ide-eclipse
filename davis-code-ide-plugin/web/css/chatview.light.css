@@ -3733,6 +3733,147 @@ kbd {
     border-top: 1px solid #d0d7de;
 }
 
+/* Diff Engine V2 (DC-603): turn-level footer는 표시한다. */
+.turn-review-panel .diff-panel-footer {
+    display: flex !important;
+    padding: 8px 12px;
+    text-align: right;
+    background: #f6f8fa;
+    border-top: 1px solid #d0d7de;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.turn-review-status {
+    display: inline-block;
+    padding: 2px 8px;
+    margin-left: 8px;
+    font-size: 11px;
+    border-radius: 10px;
+    background: #eaeef2;
+    color: #57606a;
+}
+.turn-review-status-pending_decision,
+.turn-review-status-pending_user_ack { background: rgba(210, 153, 34, 0.18); color: #9a6700; }
+.turn-review-status-in_progress      { background: rgba(9, 105, 218, 0.12); color: #0969da; }
+.turn-review-status-accepted,
+.turn-review-status-user_acked       { background: rgba(46, 160, 67, 0.18);  color: #1a7f37; }
+.turn-review-status-rejected,
+.turn-review-status-failed          { background: rgba(207, 34, 46, 0.12);  color: #cf222e; }
+.turn-review-status-accept_conflict,
+.turn-review-status-restore_conflict,
+.turn-review-status-manual_resolution_pending {
+    background: rgba(207, 122, 22, 0.18); color: #bc4c00;
+}
+.turn-review-status-resolved_manually { background: #eaeef2; color: #57606a; }
+
+.turn-review-status.is-provisional {
+    border: 1px dashed currentColor;
+    opacity: 0.85;
+}
+
+.turn-review-provisional-hint {
+    margin: 6px 12px;
+    padding: 6px 10px;
+    background: rgba(9, 105, 218, 0.08);
+    border-left: 3px solid #0969da;
+    color: #0969da;
+    font-size: 11px;
+    border-radius: 3px;
+}
+
+.diff-btn.is-current {
+    font-weight: 600;
+    box-shadow: inset 0 0 0 2px rgba(31, 35, 40, 0.18);
+    opacity: 1;
+    cursor: default;
+}
+.diff-btn.is-current[disabled] {
+    pointer-events: none;
+}
+
+.turn-review-conflict-banner {
+    margin: 8px 12px;
+    padding: 8px 10px;
+    background: rgba(207, 34, 46, 0.06);
+    border-left: 3px solid #cf222e;
+    color: #bc4c00;
+    font-size: 12px;
+    border-radius: 3px;
+}
+
+.turn-review-conflict-reason {
+    margin-left: 8px;
+    padding: 1px 6px;
+    font-size: 10px;
+    color: #cf222e;
+    background: rgba(207, 34, 46, 0.08);
+    border-radius: 3px;
+}
+
+.turn-review-diff-text {
+    margin: 4px 12px 8px;
+    padding: 8px 10px;
+    background: #f6f8fa;
+    color: #1f2328;
+    border: 1px solid #d0d7de;
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre;
+    overflow-x: auto;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.turn-review-result {
+    color: #57606a;
+    font-size: 12px;
+}
+
+.chat-bubble.has-turn-rollback,
+.turn-review-panel.has-turn-rollback {
+    position: relative;
+}
+
+.turn-rollback-button {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(31, 35, 40, 0.18);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.95);
+    color: #57606a;
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease, border-color 120ms ease, background 120ms ease;
+    z-index: 4;
+}
+
+.chat-bubble.has-turn-rollback:hover .turn-rollback-button,
+.turn-review-panel.has-turn-rollback:hover .turn-rollback-button,
+.turn-rollback-button:focus {
+    opacity: 1;
+}
+
+.turn-rollback-button:hover {
+    border-color: rgba(9, 105, 218, 0.55);
+    background: #f6f8fa;
+}
+
+.turn-rollback-button[disabled] {
+    cursor: not-allowed;
+    opacity: 0.35;
+}
+
 /* Mode Switch Prompt */
 .mode-switch-prompt {
     background: rgba(9, 105, 218, 0.06);
@@ -4226,4 +4367,519 @@ kbd {
 
 .code-diff-header .accordion-icon.collapsed {
     transform: rotate(-90deg);
+}
+
+/* ============================================================ */
+/* DC-631: HIL (Human-In-the-Loop) question widget              */
+/* ============================================================ */
+
+.hil-question-widget {
+    margin: 8px 8px 4px;
+    border: 1px solid #d0d7de;
+    border-radius: 10px;
+    background: #ffffff;
+    overflow: hidden;
+}
+
+.hil-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    border-bottom: 1px solid #d0d7de;
+    background: #f6f8fa;
+}
+
+.hil-header-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #57606a;
+    letter-spacing: 0.3px;
+}
+
+.hil-countdown {
+    font-size: 12px;
+    color: #6e7781;
+}
+
+.hil-question-text {
+    padding: 12px 12px 8px;
+    font-size: 13px;
+    color: #24292f;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.5;
+}
+
+.hil-option-list {
+    padding: 0 12px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hil-option-button {
+    width: 100%;
+    padding: 9px 12px;
+    font-size: 13px;
+    text-align: left;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #24292f;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background 0.1s, border-color 0.1s;
+}
+
+.hil-option-button:hover {
+    background: #f3f4f6;
+    border-color: #0969da;
+}
+
+.hil-textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0 0 8px;
+    padding: 9px 12px;
+    min-height: 80px;
+    font-size: 13px;
+    border: none;
+    border-top: 1px solid #d0d7de;
+    border-radius: 0;
+    background: #ffffff;
+    color: #24292f;
+    resize: vertical;
+    outline: none;
+    font-family: inherit;
+    line-height: 1.5;
+}
+
+.hil-textarea:focus {
+    background: #f6f8fa;
+}
+
+.hil-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 8px 12px;
+    border-top: 1px solid #d0d7de;
+}
+
+.hil-cancel-button {
+    padding: 6px 14px;
+    font-size: 12px;
+    font-family: inherit;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    background: transparent;
+    color: #57606a;
+    cursor: pointer;
+    transition: background 0.1s, color 0.1s;
+}
+
+.hil-cancel-button:hover {
+    background: #f3f4f6;
+    color: #24292f;
+}
+
+.hil-submit-button {
+    padding: 6px 14px;
+    font-size: 12px;
+    font-family: inherit;
+    border: none;
+    border-radius: 6px;
+    background: #0969da;
+    color: #fff;
+    cursor: pointer;
+    transition: opacity 0.1s;
+}
+
+.hil-submit-button:hover {
+    opacity: 0.85;
+}
+
+/* ========== Feedback Overlay (DC-650) ========== */
+
+.feedback-overlay-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.35);
+    z-index: 200;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+
+.feedback-overlay-panel {
+    width: 100%;
+    max-height: 92vh;
+    background: #f3f3f3;
+    border-top: 1px solid #d0d7de;
+    border-radius: 10px 10px 0 0;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.1);
+    overflow: hidden;
+}
+
+.feedback-overlay-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px 10px;
+    border-bottom: 1px solid #d0d7de;
+    background: #ececec;
+    flex-shrink: 0;
+}
+
+.feedback-overlay-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #1e1e1e;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.feedback-overlay-close {
+    background: none;
+    border: none;
+    color: #555555;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.1s, color 0.1s;
+}
+.feedback-overlay-close:hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: #1e1e1e;
+}
+
+.feedback-overlay-body {
+    padding: 14px 16px;
+    overflow-y: auto;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.feedback-type-buttons {
+    display: flex;
+    gap: 6px;
+}
+
+.feedback-type-btn {
+    padding: 4px 10px;
+    font-size: 11px;
+    font-family: inherit;
+    background: transparent;
+    color: #555555;
+    border: 1px solid rgba(0, 0, 0, 0.15);
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.1s, color 0.1s, border-color 0.1s;
+}
+.feedback-type-btn:hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: #1e1e1e;
+}
+.feedback-type-btn.-active {
+    background: #0969da;
+    color: #ffffff;
+    border-color: #0969da;
+    font-weight: 600;
+}
+
+.feedback-field textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 9px;
+    font-size: 12px;
+    font-family: inherit;
+    background: #ffffff;
+    color: #1e1e1e;
+    border: 1px solid rgba(0, 0, 0, 0.15);
+    border-radius: 4px;
+    outline: none;
+    resize: vertical;
+    min-height: 80px;
+}
+.feedback-field textarea:focus {
+    border-color: #0969da;
+}
+
+.feedback-attach-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.feedback-file-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-family: inherit;
+    background: transparent;
+    color: #555555;
+    border: 1px solid rgba(0, 0, 0, 0.15);
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.1s, color 0.1s;
+}
+.feedback-file-btn:hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: #1e1e1e;
+}
+
+.feedback-file-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 44px;
+    overflow-y: auto;
+    gap: 0;
+    scrollbar-width: thin;
+}
+
+.feedback-file-tag {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    flex-shrink: 0;
+    font-size: 11px;
+    color: #555555;
+}
+
+.feedback-file-tag-name {
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.feedback-file-remove {
+    background: none;
+    border: none;
+    color: #555555;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 2px;
+    flex-shrink: 0;
+    transition: color 0.1s;
+}
+.feedback-file-remove:hover {
+    color: #1e1e1e;
+}
+
+.feedback-env-info-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 4px;
+    color: #555555;
+}
+
+.feedback-env-info {
+    padding: 8px 10px;
+    background: rgba(0, 0, 0, 0.04);
+    border-left: 2px solid #aaaaaa;
+    border-radius: 0 4px 4px 0;
+    font-size: 11px;
+    color: #555555;
+    line-height: 1.6;
+}
+
+.feedback-overlay-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 10px 16px 14px;
+    border-top: 1px solid #d0d7de;
+    flex-shrink: 0;
+}
+
+.feedback-submit-error {
+    flex: 1;
+    font-size: 11px;
+    color: #d1242f;
+}
+
+.feedback-btn-cancel {
+    padding: 5px 14px;
+    font-size: 12px;
+    font-family: inherit;
+    background: transparent;
+    color: #555555;
+    border: 1px solid rgba(0, 0, 0, 0.15);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.1s, color 0.1s;
+}
+.feedback-btn-cancel:hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: #1e1e1e;
+}
+
+.feedback-btn-submit {
+    padding: 5px 18px;
+    font-size: 12px;
+    font-weight: 600;
+    font-family: inherit;
+    background: #0969da;
+    color: #ffffff;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 0.1s;
+}
+.feedback-btn-submit:hover:not(:disabled) {
+    background: #0550ae;
+}
+.feedback-btn-submit:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.feedback-success {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 32px 0 24px;
+    gap: 10px;
+    color: #1e1e1e;
+}
+.feedback-success-icon {
+    color: #1a7f37;
+}
+.feedback-success-text {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.msg-token-feedback-btn {
+    background: none;
+    border: none;
+    color: #57606a;
+    cursor: pointer;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    opacity: 0.6;
+    vertical-align: middle;
+}
+.msg-token-feedback-btn:hover {
+    opacity: 1;
+    color: #24292f;
+}
+
+.notify-feedback-row {
+    margin-top: 6px;
+}
+.notify-feedback-btn {
+    font-size: 11px;
+    padding: 3px 10px;
+    background: transparent;
+    color: #555555;
+    border: 1px solid rgba(0, 0, 0, 0.15);
+    border-radius: 4px;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background 0.1s, color 0.1s;
+}
+.notify-feedback-btn:hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: #1e1e1e;
+}
+
+/* ===== Tool Approval Modal (DC-631) ===== */
+
+.tool-approval-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 16px;
+}
+
+.tool-approval-widget {
+    width: 100%;
+    max-width: 480px;
+    border: 1px solid #d0d7de;
+    border-radius: 16px;
+    background: #ffffff;
+    overflow: hidden;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+}
+
+.tool-approval-row {
+    padding: 6px 12px;
+    border-bottom: 1px solid #eaecef;
+}
+
+.tool-approval-label {
+    font-size: 11px;
+    color: #656d76;
+    margin-bottom: 2px;
+}
+
+.tool-approval-value {
+    font-size: 13px;
+    color: #24292f;
+}
+
+.tool-approval-toolname {
+    font-weight: 600;
+}
+
+.tool-approval-args {
+    font-size: 12px;
+    font-family: monospace;
+    color: #24292f;
+    background: #f6f8fa;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    padding: 8px;
+    margin: 4px 0 0;
+    max-height: 120px;
+    overflow-y: auto;
+    white-space: pre;
+}
+
+.tool-approval-auto-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-bottom: 1px solid #eaecef;
+}
+
+.tool-approval-auto-check {
+    margin: 0;
+    cursor: pointer;
+    accent-color: #1a7f37;
+}
+
+.tool-approval-auto-label {
+    font-size: 12px;
+    color: #57606a;
+    cursor: pointer;
 }

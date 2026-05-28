@@ -203,6 +203,9 @@ public class ChatContentView implements
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
 
+	/** 현재 턴에 DOM에 렌더된 AI 메시지 id (예: req-xxx_ai). HIL resume STREAM_START 판별용. */
+	private String lastRenderedAiMessageId = null;
+
 	// DC-714: 첫 TEXT 청크 추적 (Runtime 신호용)
 	private volatile boolean firstTextChunk = true;
 
@@ -1726,6 +1729,40 @@ public class ChatContentView implements
 	// These methods are now handled by ChatViewHtmlLoader
 
 	/**
+	 * 외부 IDE 호출 가드용 — 직전 채팅 응답이 아직 stream 종료되지 않았는지 반환.
+	 *
+	 * <p>spec §6.2 busy 가드 정책. SendToChatHandler 가 autoSubmit=true 분기에서
+	 * 본 값이 true 면 `chat_busy` 로 abort 한다.</p>
+	 *
+	 * <p>UI thread 에서 호출해야 한다 (handleSendMessage 본문이 동일 thread 에서
+	 * isProcessingMessage 를 true/false 토글하므로).</p>
+	 *
+	 * @return 채팅 응답 진행 중이면 true
+	 */
+	public boolean isChatBusy() {
+		return this.isProcessingMessage;
+	}
+
+	/**
+	 * 외부 IDE 호출 가드용 — 사용자가 입력란에 prompt 를 작성 중인지 반환.
+	 *
+	 * <p>spec §6.2 busy 가드 정책. SendToChatHandler 가 autoSubmit=true 분기에서
+	 * 본 값이 true 면 `prompt_input_busy` 로 abort 한다 — 외부 IDE 호출로
+	 * 사용자가 작성 중인 텍스트를 덮어쓰지 않게 한다.</p>
+	 *
+	 * <p>UI thread 에서만 호출 가능 (SWT widget access).</p>
+	 *
+	 * @return 입력란에 비어있지 않은 텍스트가 있으면 true. inputArea 가 dispose 됐거나 null 이면 false.
+	 */
+	public boolean isPromptInputBusy() {
+		if (this.inputArea == null || this.inputArea.isDisposed()) {
+			return false;
+		}
+		String text = this.inputArea.getText();
+		return text != null && !text.trim().isEmpty();
+	}
+
+	/**
 	 * Backward-compat 진입점 — 기존 SendMessageFunction 등 void 시그니처 호출자를 위해
 	 * void overload 를 보존한다 (DC-665 codex review HIGH-8). 새 code 는
 	 * {@link #handleSendMessage(String)} String 반환 버전을 사용한다.
@@ -1775,6 +1812,7 @@ public class ChatContentView implements
 			// Using a temporary reqId that will be used for the actual websocket message
 			String tempReqId = PluginUniqueId.createReqId();
 			this.stateManager.setCurrentReqId(tempReqId);
+			this.lastRenderedAiMessageId = null;
 
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
@@ -1813,15 +1851,53 @@ public class ChatContentView implements
 	 * <p>spec §3, §4.1 — autoSubmit / autoApplyCodeDiff / reviewMode 의 의미는
 	 * 호출자(SendToChatHandler) 가 사전 처리한 뒤 본 메서드는 단순 송신만 담당한다.</p>
 	 *
+	 * <p>DC-614.f: autoApplyCodeDiff=true 인 경우 ChatWebSocketManager 에 단발 플래그를 set 하여
+	 * 직후 chat_request 페이로드에 autoApplyCodeDiff=true 가 포함되도록 한다. Runtime 측에서는
+	 * stream end 시점에 PENDING_DECISION 발행 없이 자동 finalize 한다.</p>
+	 *
 	 * @param message 사용자 prompt
 	 * @param externalRequestId ExternalChatBridge.registerRequest 가 발급한 requestId
 	 * @return websocket 측 internalReqId, 송신 실패 시 null
 	 */
 	public String handleSendMessageFromExternal(String message, String externalRequestId) {
+		return handleSendMessageFromExternal(message, externalRequestId, false, null);
+	}
+
+	/**
+	 * DC-614.f: autoApplyCodeDiff 인자를 받는 오버로드. 하위 호환을 위해 유지하며 내부는 4-인자 풀세트로 위임.
+	 * @deprecated DC-614.c reviewMode 인자 포함 오버로드 사용 권장.
+	 */
+	@Deprecated
+	public String handleSendMessageFromExternal(String message, String externalRequestId, boolean autoApplyCodeDiff) {
+		return handleSendMessageFromExternal(message, externalRequestId, autoApplyCodeDiff, null);
+	}
+
+	/**
+	 * DC-614.c: reviewMode 인자도 받는 풀세트 오버로드. 외부 IDE 플러그인이 자체 diff/after-source view 를
+	 * 제공하는 경우 reviewMode='external' 로 호출하면 davis-code Eclipse ChatView 의 inline diff render 가
+	 * 생략되고 외부 IDE 에 ProposedDiff 가 발행된다.
+	 */
+	public String handleSendMessageFromExternal(String message, String externalRequestId,
+			boolean autoApplyCodeDiff, String reviewMode) {
+		if (this.websocketManager != null) {
+			if (autoApplyCodeDiff) {
+				this.websocketManager.setNextAutoApplyCodeDiff(true);
+			}
+			if (reviewMode != null) {
+				this.websocketManager.setNextReviewMode(reviewMode);
+			}
+		}
 		String internalReqId = handleSendMessage(message);
-		if (internalReqId != null && externalRequestId != null) {
-			com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
-				.bindInternalReqId(externalRequestId, internalReqId);
+		if (internalReqId != null) {
+			// DC-614.b/c: DiffController 가 onTurnChanges 시점에 외부 IDE bound 라는 사실을
+			// 빠르게 인지하도록 internalReqId 를 setter 로 전달한다.
+			if (this.diffController != null) {
+				this.diffController.setCurrentExternalBinding(internalReqId);
+			}
+			if (externalRequestId != null) {
+				com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+					.bindInternalReqId(externalRequestId, internalReqId);
+			}
 		}
 		return internalReqId;
 	}
@@ -1970,6 +2046,35 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * Diff Engine V2 (DC-603): JS turn-level Accept/Reject 버튼 콜백.
+	 * action: accept / reject / accept_current / mark_resolved
+	 */
+	public void onDiffTurnDecide(String turnId, String action) {
+		if (diffController != null) {
+			diffController.handleTurnDecide(turnId, action);
+		}
+	}
+
+	/**
+	 * ADR-0002: checkpoint rollback icon callback.
+	 * Unlike davisDiffTurnDecide, this can target an already-acked historical turn.
+	 */
+	public void onDiffRewindToTurn(String turnId) {
+		if (diffController != null) {
+			diffController.rewindCheckpointTurn(turnId);
+		}
+	}
+
+	/**
+	 * Diff Engine V2 (DC-603): TurnReviewPanel 파일 경로 클릭 시 reload/refresh 후 editor 오픈.
+	 */
+	public void onTurnReviewOpenFile(String turnId, String absolutePath) {
+		if (diffController != null) {
+			diffController.openTurnReviewFile(turnId, absolutePath);
+		}
+	}
+
+	/**
 	 * Add message to global recent msg area (delegated to ChatView)
 	 */
 	private void addToRecentRequestMessage(String message) {
@@ -2008,13 +2113,38 @@ public class ChatContentView implements
 	}
 
 	private void appendAiMessage(String messageId, String message) {
+		appendAiMessage(messageId, message, null);
+	}
+
+	private void appendAiMessage(String messageId, String message, String streamId) {
 		// Parse markdown for AI message (can contain code blocks, formatting, etc.)
 		String htmlContent = FlexmarkParser.getInstance().parseToHtml(message);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
-			this.browser.execute("appendMessage('" + messageId + "', 'assistant');");
+			String escapedStreamId = streamId != null ? StringEscapeUtil.escapeJavaScript(streamId) : "";
+			this.browser.execute("appendMessage('" + messageId + "', 'assistant', '" + escapedStreamId + "');");
+			if (streamId != null && !streamId.isEmpty()) {
+				this.browser.execute("if (typeof window.davisOnStreamStart === 'function') window.davisOnStreamStart('" + messageId + "');");
+			}
 			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 		}, this.browser);
+	}
+
+	/** 툴 완료 시 progress hint 제거 + 인라인 툴 UI 갱신 (단일 JS 호출로 race 방지). */
+	private void executeToolEndInBrowser(String replyTo, String displayToolId, String result, boolean success) {
+		if (replyTo == null || displayToolId == null) {
+			return;
+		}
+		String msgId = replyTo + "_ai";
+		String toolEndScript = String.format(
+			"window.davisSetMode('responding'); window.davisSetHint(null); updateInlineToolResult('%s', '%s', '%s', %b);",
+			msgId,
+			StringEscapeUtil.escapeJavaScript(displayToolId),
+			StringEscapeUtil.escapeJavaScript(result != null ? result : ""),
+			success
+		);
+		logger.debug("🔄 Executing tool end script: {}", toolEndScript);
+		this.browser.execute(toolEndScript);
 	}
 
 	private void setInputEnabled(boolean enabled) {
@@ -2044,6 +2174,30 @@ public class ChatContentView implements
 
 			logger.debug("Input enabled: {}", enabled);
 		}, this.inputArea);
+	}
+
+	/**
+	 * 사용자 취소(Cancel) 후 입력 상태를 즉시 복구한다.
+	 *
+	 * <p>{@code CancelStreamFunction}이 호출하는 진입점. 정상 완료(STREAM_END) 경로는
+	 * 서버 응답 도착 시 {@code setInputEnabled(true)} + {@code isProcessingMessage=false}를
+	 * 함께 수행하지만, 취소 경로는 서버 ACK를 기다리지 않고 클라이언트가 선제적으로 입력을
+	 * 되돌려야 한다. 이 메서드는 다음을 수행한다:</p>
+	 * <ul>
+	 *   <li>{@code isProcessingMessage}를 false로 리셋 — runtime 상태 폴러의 자동 복구 가드 해제</li>
+	 *   <li>{@code setInputEnabled(true)} — SWT inputArea와 Browser HTML chat-input/send 버튼 활성화</li>
+	 * </ul>
+	 *
+	 * <p>{@code streamCancelled} 플래그는 여기서 리셋하지 않는다. cancel 직후에도 WebSocket 리더
+	 * 스레드가 이미 큐잉한 CHUNK들이 Display 큐에 남아 있을 수 있고, 이 가드가 풀리면 그 CHUNK들이
+	 * 렌더링되어 취소가 무효화된 것처럼 보인다. 플래그는 다음 STREAM_START(line 2419)에서 새 스트림
+	 * 시작 시 안전하게 false로 리셋된다.</p>
+	 *
+	 * <p>서버에서 늦게 STREAM_END가 도착해도 동일 로직을 idempotent하게 다시 호출하므로 부작용 없음.</p>
+	 */
+	public void onStreamCancelledFinalize() {
+		this.isProcessingMessage = false;
+		setInputEnabled(true);
 	}
 
 	/**
@@ -2133,10 +2287,26 @@ public class ChatContentView implements
 
 	/**
 	 * Set focus to input area
+	 *
+	 * <p>SWT {@code inputArea}는 sashForm weight 0으로 접혀 있는 hidden 위젯이고,
+	 * 사용자가 실제로 보고 타이핑하는 곳은 Browser 내부 HTML {@code <textarea id="chat-input">}이다.
+	 * 따라서 SWT 포커스만 잡으면 캐럿이 보이지 않는 hidden Text로 들어가 입력이 끊긴 것처럼 보인다.
+	 * Browser에도 JS focus를 라우팅한다. macOS Cocoa의 makeFirstResponder busy loop 회피를 위해
+	 * 다음 dispatch tick으로 defer (CTabFolder.layout 직후 같은 tick에 실행하면 hang 관측).</p>
 	 */
 	public void setFocus() {
 		if (this.inputArea != null && !this.inputArea.isDisposed()) {
 			this.inputArea.setFocus();
+		}
+		if (this.browser != null && !this.browser.isDisposed()) {
+			final Browser b = this.browser;
+			Display.getDefault().asyncExec(() -> {
+				if (!b.isDisposed()) {
+					b.execute(
+						"var el = document.getElementById('chat-input');"
+						+ "if (el && !el.disabled) el.focus();");
+				}
+			});
 		}
 	}
 
@@ -2421,10 +2591,15 @@ public class ChatContentView implements
 				// Start new AI message and reset message buffer
 				String streamReplyTo = chatResponse.getReplyTo();
 				if (streamReplyTo != null) {
-					this.stateManager.clearCurrentAiMessage(); // Clear previous message
-					appendAiMessage(streamReplyTo + "_ai", "");
-					this.lastUpdateTime = 0; // Reset update time for immediate first update
-					this.lastConfirmedPosition = 0; // Reset confirmed position for incremental rendering
+					String aiMessageId = streamReplyTo + "_ai";
+					boolean isTurnStreamResume = aiMessageId.equals(this.lastRenderedAiMessageId);
+					this.stateManager.clearCurrentAiMessage();
+					appendAiMessage(aiMessageId, "", chatResponse.getStreamId());
+					this.lastRenderedAiMessageId = aiMessageId;
+					this.lastUpdateTime = 0;
+					if (!isTurnStreamResume) {
+						this.lastConfirmedPosition = 0;
+					}
 
 					// Store current streamId and replyTo for cancellation
 					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
@@ -2555,11 +2730,6 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.STREAM_END:
-				// DC-714: 스트림 종료 시 idle 모드로 복귀
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("window.davisSetMode('idle');");
-				}, this.browser);
-
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -2572,6 +2742,10 @@ public class ChatContentView implements
 				Object cost = null;
 				Object tokenModel = null;
 				Object tokenDuration = null;
+				// DC-747: 현재 컨텍스트 크기 표시용
+				Object lastInputTokens = null;
+				Object contextLength = null;
+				Object contextUsageRatio = null;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
 					promptTokens = data.get("prompt_tokens");
@@ -2582,6 +2756,7 @@ public class ChatContentView implements
 					tokenDuration = data.get("duration");
 
 					// DC-426: tokenUsage 필드 추가 파싱
+					// DC-747: lastInputTokens / contextLength / contextUsageRatio 함께 파싱
 					Object tokenUsageObj = data.get("tokenUsage");
 					if (tokenUsageObj instanceof Map) {
 						@SuppressWarnings("unchecked")
@@ -2600,6 +2775,9 @@ public class ChatContentView implements
 						if (totalTokens == null && totalTokensVal != null) {
 							totalTokens = totalTokensVal;
 						}
+						lastInputTokens = tokenUsage.get("lastInputTokens");
+						contextLength = tokenUsage.get("contextLength");
+						contextUsageRatio = tokenUsage.get("contextUsageRatio");
 					}
 				}
 
@@ -2626,6 +2804,9 @@ public class ChatContentView implements
 					final Object fCost = cost;
 					final Object fModel = tokenModel;
 					final Object fDuration = tokenDuration;
+					final Object fLastInputTokens = lastInputTokens;
+					final Object fContextLength = contextLength;
+					final Object fContextUsageRatio = contextUsageRatio;
 
 					if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
 						SwtUtils.invokeOnDisplayThread(() -> {
@@ -2637,13 +2818,13 @@ public class ChatContentView implements
 								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
 								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 								this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
-								this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
+								this.browser.execute("if (typeof window.davisOnStreamEnd === 'function') window.davisOnStreamEnd('" + this.stateManager.getCurrentReqId() + "_ai'); else onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
 								this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
 							} else {
 								// Legacy 모드: 전체 최종 렌더링
 								String htmlContent = FlexmarkParser.getInstance().parseToHtml(finalMessage);
 								this.browser.execute("updateMessageContent('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-								this.browser.execute("onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
+								this.browser.execute("if (typeof window.davisOnStreamEnd === 'function') window.davisOnStreamEnd('" + this.stateManager.getCurrentReqId() + "_ai'); else onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
 							}
 
 							// Per-message token usage (after final render so DOM is stable)
@@ -2656,11 +2837,19 @@ public class ChatContentView implements
 									fTotalTokens + "," +
 									(fCost != null ? fCost : 0) + "," +
 									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + ");");
+									(fDuration != null ? fDuration : 0) + "," +
+									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
+									(fContextLength != null ? fContextLength : 0) + "," +
+									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
 							}
 						}, this.browser);
 					} else {
 						SwtUtils.invokeOnDisplayThread(() -> {
+							// tool-only 등 AI 본문이 없어도 progress/툴 UI 정리
+							if (this.stateManager.getCurrentReqId() != null) {
+								String msgId = this.stateManager.getCurrentReqId() + "_ai";
+								this.browser.execute("if (typeof window.davisOnStreamEnd === 'function') window.davisOnStreamEnd('" + msgId + "'); else onResponseComplete('" + msgId + "');");
+							}
 							// Per-message token usage (even when no AI message content, e.g. tool-only responses)
 							if (fTotalTokens != null && this.stateManager.getCurrentReqId() != null) {
 								String msgId = this.stateManager.getCurrentReqId() + "_ai";
@@ -2671,7 +2860,10 @@ public class ChatContentView implements
 									fTotalTokens + "," +
 									(fCost != null ? fCost : 0) + "," +
 									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + ");");
+									(fDuration != null ? fDuration : 0) + "," +
+									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
+									(fContextLength != null ? fContextLength : 0) + "," +
+									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
 							}
 							this.browser.execute("debouncedScroll();");
 						}, this.browser);
@@ -2879,11 +3071,6 @@ public class ChatContentView implements
 					// 입력바 위 thinking indicator는 채팅 버블 내 tool display와 중복되므로 생략.
 
 				} else if ("end".equalsIgnoreCase(status)) {
-					// DC-714: TOOL_CALL 종료 시 응답 모드로 복귀
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("window.davisSetMode('responding');");
-					}, this.browser);
-
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
 						(chatResponse.getMessage() != null ? chatResponse.getMessage() : "");
@@ -2922,16 +3109,10 @@ public class ChatContentView implements
 						final String finalResult = resultString;
 						final boolean finalSuccess = isSuccess;
 
+						final String finalStoredReplyTo = storedReplyTO;
+						final String finalDisplayToolId = displayToolId;
 						SwtUtils.invokeOnDisplayThread(() -> {
-							String toolEndScript = String.format(
-								"updateInlineToolResult('%s', '%s', '%s', %b);",
-								storedReplyTO + "_ai",
-								StringEscapeUtil.escapeJavaScript(displayToolId),
-								StringEscapeUtil.escapeJavaScript(finalResult),
-								finalSuccess
-							);
-							logger.debug("🔄 Executing tool end script: {}", toolEndScript);
-							this.browser.execute(toolEndScript);
+							executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
 						}, this.browser);
 
 						// Remove from tracking map
@@ -2952,17 +3133,11 @@ public class ChatContentView implements
 
 								final String finalResult = resultString;
 								final boolean finalSuccess = isSuccess;
+								final String finalStoredReplyTo = storedReplyTo;
+								final String finalDisplayToolId = displayToolId;
 
 								SwtUtils.invokeOnDisplayThread(() -> {
-									String toolEndScript = String.format(
-										"updateInlineToolResult('%s', '%s', '%s', %b);",
-										storedReplyTo + "_ai",
-										StringEscapeUtil.escapeJavaScript(displayToolId),
-										StringEscapeUtil.escapeJavaScript(finalResult),
-										finalSuccess
-									);
-									logger.debug("🔄 Executing tool end script (fallback): {}", toolEndScript);
-									this.browser.execute(toolEndScript);
+									executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
 								}, this.browser);
 
 								// Remove from tracking map
@@ -2970,6 +3145,16 @@ public class ChatContentView implements
 								found = true;
 								break;
 							}
+						}
+
+						if (!found && targetReplyTo != null) {
+							final String finalResult = resultString;
+							final boolean finalSuccess = isSuccess;
+							final String orphanReplyTo = targetReplyTo;
+							final String orphanToolId = toolCallId;
+							SwtUtils.invokeOnDisplayThread(() -> {
+								executeToolEndInBrowser(orphanReplyTo, orphanToolId, finalResult, finalSuccess);
+							}, this.browser);
 						}
 
 					}
@@ -4446,15 +4631,17 @@ public class ChatContentView implements
 
 		logger.info("DC-631 user_question — id={} question={} options={}", questionId, question, optionsJson);
 
+		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 		final String safeId      = StringEscapeUtil.escapeJavaScript(questionId);
 		final String safeQuestion = StringEscapeUtil.escapeJavaScript(question != null ? question : "");
 		final String safeOptions  = optionsJson;
 		final String safeChatId   = StringEscapeUtil.escapeJavaScript(
 				response.getChatId() != null ? response.getChatId() : "");
+		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
-				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "');";
+				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "', '" + safeTurnReqId + "');";
 				logger.info("DC-631 executing JS: {}", js);
 				this.browser.execute(js);
 			}
@@ -4494,18 +4681,20 @@ public class ChatContentView implements
 			}
 		}
 
+		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 		final String safeId       = StringEscapeUtil.escapeJavaScript(requestId);
 		final String safeToolName = StringEscapeUtil.escapeJavaScript(toolName);
 		final String safeReason   = StringEscapeUtil.escapeJavaScript(reason);
 		final String safeArgs     = argsJson;
 		final String safeChatId   = StringEscapeUtil.escapeJavaScript(chatId);
+		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 
 		logger.info("tool_approval_request — id={} toolName={}", requestId, toolName);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
-						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "');";
+						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "');";
 				this.browser.execute(js);
 			}
 		}, this.browser);
