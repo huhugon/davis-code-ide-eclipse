@@ -3,6 +3,7 @@ package com.skax.davis.runtime.update;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -411,15 +412,35 @@ public class RuntimeInstaller {
         Files.walkFileTree(directory, new SimpleFileVisitor<Path>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                Files.delete(file);
+                deleteWithReadOnlyFallback(file);
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
             public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
-                Files.delete(dir);
+                deleteWithReadOnlyFallback(dir);
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    /**
+     * 파일/디렉토리 삭제. 읽기 전용 속성으로 인한 삭제 실패 시 속성을 해제하고 재시도한다.
+     *
+     * <p>git은 loose object를 항상 읽기 전용으로 생성하며, Windows에서는 읽기 전용 파일의
+     * 삭제가 거부({@link AccessDeniedException})된다. (Unix는 부모 디렉토리 권한에만 의존하므로 영향 없음)
+     * runtime-backup 정리/롤백 시 이 읽기 전용 git object 때문에 업데이트가 실패하던 문제를 방지한다.
+     */
+    private void deleteWithReadOnlyFallback(Path path) throws IOException {
+        try {
+            Files.delete(path);
+        } catch (AccessDeniedException e) {
+            // 읽기 전용 속성 해제 후 재시도
+            if (path.toFile().setWritable(true)) {
+                Files.delete(path);
+            } else {
+                throw e;
+            }
+        }
     }
 }
