@@ -3433,10 +3433,10 @@ public class ChatContentView implements
 			//case ChatResponse.Type.WORKSPACE_SYNC:
 				String workspaceState = chatResponse.getState();
 				logger.debug("🔍 workspace sync state : {}", workspaceState);
-				if(DavisPreferenceUtil.isUseServerSession()) {
-					if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
-						sendChatHistoryAdd();
-					}
+				// chat_id는 isUseServerSession 여부와 무관하게 항상 서버에서 발급받아야 함.
+				// 미발급 시 런타임이 턴마다 새 chat_id를 생성하여 대화 컨텍스트가 초기화된다.
+				if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
+					sendChatHistoryAdd();
 				}
 				break;
 				
