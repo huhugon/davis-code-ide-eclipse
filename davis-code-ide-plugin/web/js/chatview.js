@@ -2788,6 +2788,52 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
     row.appendChild(feedbackBtn);
     row.appendChild(detailDiv);
     messageElement.appendChild(row);
+    updateAssistantRailHeight(messageElement);
+}
+
+function removeEmptyAssistantMessage(messageElement) {
+    if (!messageElement || messageElement.getAttribute('data-role') !== 'assistant') {
+        return false;
+    }
+
+    var textBlocks = messageElement.querySelectorAll('.text-block');
+    Array.prototype.slice.call(textBlocks).forEach(function(block) {
+        var text = (block.textContent || '').replace(/\u200b/g, '').trim();
+        if (!text && !block.querySelector('img, video, canvas, svg, pre, code, table')) {
+            block.remove();
+        }
+    });
+
+    var hasContent = messageElement.querySelector(
+        '.text-block, .taz-area, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .thinking-block, .turn-review-panel'
+    );
+    if (hasContent) {
+        messageElement.classList.remove('ai-message-empty');
+        return false;
+    }
+
+    removeDavisingIndicator(messageElement);
+    var transientEls = messageElement.querySelectorAll('.message-streaming-indicator, .response-loading, .msg-token-usage');
+    Array.prototype.slice.call(transientEls).forEach(function(el) { el.remove(); });
+    messageElement.remove();
+    return true;
+}
+
+function updateAssistantRailHeight(messageElement) {
+    if (!messageElement || messageElement.getAttribute('data-role') !== 'assistant') {
+        return;
+    }
+
+    var tokenRow = messageElement.querySelector('.msg-token-usage');
+    if (!tokenRow) {
+        messageElement.style.removeProperty('--assistant-rail-height');
+        return;
+    }
+
+    var railTop = 16;
+    var gapBeforeTokenLine = 8;
+    var railHeight = Math.max(8, tokenRow.offsetTop - railTop - gapBeforeTokenLine);
+    messageElement.style.setProperty('--assistant-rail-height', railHeight + 'px');
 }
 
 // ========== Thinking Block Functions ==========
@@ -2900,6 +2946,15 @@ document.addEventListener('DOMContentLoaded', function() {
             // Sync to SWT inputArea via BrowserFunction
             if (typeof davisSyncInputText === 'function') {
                 davisSyncInputText(this.value);
+            }
+        });
+
+        // DC-821: 우클릭 → "최근 메시지" 메뉴 (Java SWT 메뉴를 BrowserFunction으로 표시).
+        // 전역 contextmenu 차단(disableBrowserRestrictions)으로 기본 메뉴는 막히고, 우리 메뉴만 뜬다.
+        chatInput.addEventListener('contextmenu', function(e) {
+            e.preventDefault();
+            if (typeof davisShowRecentMessages === 'function') {
+                davisShowRecentMessages();
             }
         });
 
@@ -4552,6 +4607,7 @@ function hideMessageStreamingIndicator(messageId) {
     Array.prototype.slice.call(els).forEach(function(el) { el.remove(); });
 
     moveCurrentToolToExpanded(messageElement);
+    removeEmptyAssistantMessage(messageElement);
 }
 
 /**
@@ -7558,9 +7614,7 @@ var placeholderRotation = {
     index: 0,
     hints: [
         '메시지를 입력하세요...',
-        '@ 파일 검색  /  / 명령어',
-        'Tab — 모드 전환  (Quick → Edit → Agent)',
-        'Ctrl+/ — 단축키 보기'
+        '@ 파일 검색  /  / 명령어'
     ]
 };
 

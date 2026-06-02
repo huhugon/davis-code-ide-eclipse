@@ -466,7 +466,14 @@ body {
     border: none;
     margin-right: 0;
     max-width: 100%;
-    padding: 12px 16px;
+    padding: 12px 16px 12px 22px;
+    /* DC-821: 세로 rail (버블 내부 background-gradient) + 노드 도트로 turn 시각화.
+       wrapper가 없어도 안전하도록 음수 offset 대신 내부 좌표 사용. */
+    position: relative;
+    background-image: linear-gradient(rgba(139, 148, 158, 0.3), rgba(139, 148, 158, 0.3));
+    background-repeat: no-repeat;
+    background-position: 7px 16px;
+    background-size: 2px var(--assistant-rail-height, calc(100% - 58px));
 }
 
 .chat-bubble.you::before {
@@ -484,9 +491,31 @@ body {
     display: none;
 }
 
+/* DC-821: rail(x=8) 중앙에 노드 도트 (모든 assistant 버블) */
+.chat-bubble.you::after {
+    content: '';
+    position: absolute;
+    left: 4px;
+    top: 14px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #8b949e;
+}
+
+/* DC-821: 연속 assistant 버블 간 간격 압축 */
+.chat-bubble.you + .chat-bubble.you {
+    margin-top: 2px;
+}
+
 .chat-bubble.you.ai-message-empty {
     display: block;
     min-height: 32px;
+    /* DC-821: 빈(로딩/placeholder) 버블엔 rail/도트 숨김 — 본문 없는데 점만 뜨는 것 방지 */
+    background-image: none;
+}
+.chat-bubble.you.ai-message-empty::after {
+    display: none;
 }
 
 /* Response loading indicator (Claude Code "Churning..." style) */
@@ -1080,6 +1109,8 @@ pre code {
 }
 
 .selected-resource {
+    /* DC-821: 사진 버튼과 파일 chip 사이 간격 살짝 확보 */
+    margin-left: 4px;
     font-size: 11px;
     color: #8b949e;
     max-width: 200px;

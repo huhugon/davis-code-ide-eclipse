@@ -171,6 +171,8 @@ public class ChatContentView implements
 	// Browser-based components
 	private Browser browser = null;
 	private Text inputArea = null;
+	// DC-821: HTML 입력창 우클릭 시 띄울 "최근 메시지" SWT 컨텍스트 메뉴 (재사용)
+	private Menu recentRequestMenu = null;
 	// Send button is now in HTML status area, no longer a SWT Button
 	private SashForm sashForm = null;
 
@@ -426,7 +428,15 @@ public class ChatContentView implements
 		setupExternalLinkHandler();
 		setupBrowserInitJob();
 
-		// Initialize browser content and functions
+		// BrowserFunction을 setText(initializeBrowser)보다 "먼저" 등록한다.
+		// SWT BrowserFunction은 페이지 로드 completed 이벤트에서 바인딩을 주입하는데,
+		// 재오픈 시 HTML이 캐시돼 setText 로드가 동기적으로 빨리 끝나면 completed가
+		// 함수 등록 전에 터져 davis* 브릿지가 영영 바인딩되지 않는다(→ 채팅 전송 무반응,
+		// 테마 변경 후 창 재오픈 시 전송 불가 버그). 등록을 먼저 하면 타이밍과 무관하게
+		// 바인딩이 주입된다.
+		initializeBrowserFunctions();
+
+		// Initialize browser content
 		initializeBrowser();
 
 		// DC-726 후속: tool_approval_request 모달이 SWT dialog로 떠 있는 동안
@@ -444,7 +454,6 @@ public class ChatContentView implements
 				}
 			})
 		);
-		initializeBrowserFunctions();
 
 		// Hidden controls container (input moved to HTML, SWT Text kept for Java compat)
 		Composite controlsContainer = new Composite(this.sashForm, SWT.NONE);
@@ -1147,6 +1156,9 @@ public class ChatContentView implements
 		new OpenRuntimePreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
 		new OpenPreferencesBrowserFunction(this.browser, "davisOpenPreferences");
 
+		// DC-821: HTML 입력창 우클릭 → "최근 메시지" SWT 메뉴 표시
+		new RecentMessagesMenuBrowserFunction(this.browser, "davisShowRecentMessages");
+
 		// RuntimeStatusPoller is created here but started in initViewAfterBrowserLoaded()
 		// to ensure Browser HTML (including updateRuntimeStatus JS function) is fully loaded.
 		this.runtimeStatusPoller = new RuntimeStatusPoller();
@@ -1172,6 +1184,21 @@ public class ChatContentView implements
 				executeRuntimeAction(action);
 			});
 
+			return null;
+		}
+	}
+
+	/**
+	 * DC-821: BrowserFunction — HTML 입력창 우클릭 시 "최근 메시지" 컨텍스트 메뉴 표시
+	 */
+	private class RecentMessagesMenuBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
+		public RecentMessagesMenuBrowserFunction(Browser browser, String name) {
+			super(browser, name);
+		}
+
+		@Override
+		public Object function(Object[] arguments) {
+			showRecentRequestMessageMenu();
 			return null;
 		}
 	}
@@ -1472,6 +1499,8 @@ public class ChatContentView implements
 	private void createRecentRequestMessageMenu(Text inputText) {
 		Menu contextMenu = new Menu(inputText);
 		inputText.setMenu(contextMenu);
+		// DC-821: HTML 입력창 우클릭에서 프로그램적으로 띄우기 위해 보관
+		this.recentRequestMenu = contextMenu;
 
 		// Add menu items when the menu is about to show
 		contextMenu.addMenuListener(new MenuListener() {
@@ -1484,6 +1513,8 @@ public class ChatContentView implements
 
 				// Get global recent msg from ChatView
 				List<String> recentReqMsg = (parentView != null) ? parentView.getRecentRequestMessage() : new java.util.ArrayList<>();
+					// DC-821: 최근 5개만 표시
+					if (recentReqMsg.size() > 5) recentReqMsg = new java.util.ArrayList<>(recentReqMsg.subList(0, 5));
 
 				// Add message history items
 				if (recentReqMsg.isEmpty()) {
@@ -1509,10 +1540,8 @@ public class ChatContentView implements
 						historyItem.addSelectionListener(new SelectionAdapter() {
 							@Override
 							public void widgetSelected(SelectionEvent e) {
-								// Set the message in input area
-								inputText.setText(message);
-								inputText.setFocus();
-								inputText.setSelection(message.length());
+								// DC-821: 입력창이 HTML로 이전됨 - 선택 메시지를 HTML #chat-input에 채운다.
+								setHtmlInputText(message);
 							}
 						});
 					}
@@ -1524,6 +1553,34 @@ public class ChatContentView implements
 				// No action needed
 			}
 		});
+	}
+
+	/**
+	 * DC-821: HTML #chat-input에 텍스트를 채워넣는다 (최근 메시지 선택 시).
+	 */
+	private void setHtmlInputText(String message) {
+		if (browser == null || browser.isDisposed() || message == null) return;
+		String esc = message
+			.replace("\\", "\\\\")
+			.replace("'", "\\'")
+			.replace("\r", "")
+			.replace("\n", "\\n");
+		browser.execute("(function(){var i=document.getElementById('chat-input');"
+			+ " if(i){ i.value='" + esc + "'; i.focus();"
+			+ " try{ i.dispatchEvent(new Event('input',{bubbles:true})); }catch(e){}"
+			+ " var L=i.value.length; try{ i.setSelectionRange(L,L); }catch(e){} } })();");
+	}
+
+	/**
+	 * DC-821: HTML 입력창 우클릭 시 "최근 메시지" SWT 컨텍스트 메뉴를 마우스 위치에 띄운다.
+	 */
+	private void showRecentRequestMessageMenu() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (recentRequestMenu != null && !recentRequestMenu.isDisposed()) {
+				recentRequestMenu.setLocation(Display.getDefault().getCursorLocation());
+				recentRequestMenu.setVisible(true);
+			}
+		}, browser);
 	}
 
 	/**
