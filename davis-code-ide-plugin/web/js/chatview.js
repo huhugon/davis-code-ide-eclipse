@@ -2944,6 +2944,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     chatInput.style.height = 'auto';
                     // DC-528: 표시 순서 오류가 있어 주석 처리함
                     // showPendingDavisingIndicator();
+                    // DC-415: `/clear` 단독 입력은 Runtime 전송 대신 기존 새 채팅 흐름을 트리거.
+                    // 인자가 붙은 `/clear arg` 는 일반 메시지로 전송 — 기존 동작 유지.
+                    if (text === '/clear' && typeof davisClearChat === 'function') {
+                        davisClearChat();
+                        return;
+                    }
                     if (typeof davisHtmlSendMessage === 'function') {
                         davisHtmlSendMessage(text, mode.id);
                     }
@@ -3014,6 +3020,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     chatInput.style.height = 'auto';
                     // DC-528: 표시 순서 오류가 있어 주석 처리함
                     // showPendingDavisingIndicator();
+                    // DC-415: `/clear` 단독 입력은 Runtime 전송 대신 기존 새 채팅 흐름을 트리거.
+                    // 인자가 붙은 `/clear arg` 는 일반 메시지로 전송 — 기존 동작 유지.
+                    if (text === '/clear' && typeof davisClearChat === 'function') {
+                        davisClearChat();
+                        return;
+                    }
                     davisHtmlSendMessage(text, mode.id);
                 }
             }
