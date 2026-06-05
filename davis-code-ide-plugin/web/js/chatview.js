@@ -224,6 +224,66 @@ function mountDavisProgress(container, opts) {
 window.__davisHilActive = false;
 // 스트림 활성 여부 — STREAM_END 이후 늦은 tool_result가 indicator를 다시 띄우지 않도록.
 window.__davisStreamActive = false;
+// 히스토리 재생 중 — 서브 에이전트 자동 펼침 억제 (VSCode isLoadingHistoryRef 패리티)
+window.__davisHistoryLoading = false;
+
+function isAgentTaskInProgress(container) {
+    if (!container || !container.classList.contains('agent-task-running')) {
+        return false;
+    }
+    if (container.classList.contains('agent-task-cancelled')) {
+        return false;
+    }
+    var statusEl = container.querySelector('.task-status');
+    return !(statusEl && statusEl.classList.contains('cancelled'));
+}
+
+function collapseAgentTaskIfInactive(container) {
+    if (!container || isAgentTaskInProgress(container)) {
+        return;
+    }
+    setAgentTaskExpanded(container, false);
+}
+
+function finalizeHistoryReplayAgentTasks() {
+    document.querySelectorAll('.agent-task-container').forEach(collapseAgentTaskIfInactive);
+}
+
+function setHistoryLoading(flag) {
+    window.__davisHistoryLoading = !!flag;
+    if (flag) {
+        document.body.classList.add('history-replay');
+        return;
+    }
+    document.body.classList.remove('history-replay');
+    finalizeHistoryReplayAgentTasks();
+}
+
+function setAgentTaskExpanded(container, expanded) {
+    if (!container) {
+        return;
+    }
+    var taskContent = container.querySelector('.agent-task-content');
+    var accordionIcon = container.querySelector('.task-accordion-icon');
+    if (!taskContent) {
+        return;
+    }
+    if (expanded) {
+        taskContent.classList.remove('collapsed');
+        if (accordionIcon) {
+            accordionIcon.classList.add('is-expanded');
+        }
+    } else {
+        taskContent.classList.add('collapsed');
+        if (accordionIcon) {
+            accordionIcon.classList.remove('is-expanded');
+        }
+    }
+}
+
+function shouldAgentTaskAutoExpand(container) {
+    return isAgentTaskInProgress(container) && !window.__davisHistoryLoading;
+}
 
 function isHilUiOpen() {
     return !!(document.getElementById('hil-question-widget')
@@ -773,8 +833,8 @@ function resumeAssistantMessage(messageDiv, messageId, streamId) {
         messageDiv.setAttribute('data-stream-id', streamId);
     }
     var hasBody = messageDiv.querySelector(
-        '.text-block, .taz-area, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .message-content'
-    );
+        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .message-content'
+    ) || findTazAreaForMessage(messageDiv);
     if (hasBody) {
         messageDiv.classList.remove('ai-message-empty');
     } else {
@@ -821,6 +881,7 @@ function removeMessageAndSubsequent(messageId) {
         }
     }
     for (var j = 0; j < toRemove.length; j++) {
+        removeTazAreaForMessage(toRemove[j]);
         toRemove[j].remove();
     }
 
@@ -942,9 +1003,9 @@ function updateMessageContentLegacy(messageId, htmlContent) {
     if (messageElement) {
         // HIL resume: STREAM_START 직후 빈 htmlContent로 기존 턴 본문을 지우지 않음
         var isEmptyHtml = !htmlContent || htmlContent.replace(/<[^>]+>/g, '').trim().length === 0;
-        if (isEmptyHtml && messageElement.querySelector(
-            '.text-block, .taz-area, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container'
-        )) {
+        if (isEmptyHtml && (messageElement.querySelector(
+            '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container'
+        ) || findTazAreaForMessage(messageElement))) {
             return;
         }
 
@@ -954,9 +1015,13 @@ function updateMessageContentLegacy(messageId, htmlContent) {
             activityZone.parentNode.removeChild(activityZone);
         }
 
-        // Extract taz-area (tool display) to re-attach at bottom after content update
-        var tazArea = messageElement.querySelector('.taz-area');
-        if (tazArea) {
+        // Extract turn footer (VS Code: token·taz는 버블 밖 형제)
+        var tokenRow = findTokenUsageForMessage(messageElement);
+        if (tokenRow && tokenRow.parentNode) {
+            tokenRow.parentNode.removeChild(tokenRow);
+        }
+        var tazArea = findTazAreaForMessage(messageElement);
+        if (tazArea && tazArea.parentNode) {
             tazArea.parentNode.removeChild(tazArea);
         }
 
@@ -1029,9 +1094,12 @@ function updateMessageContentLegacy(messageId, htmlContent) {
             messageElement.appendChild(activityZone);
         }
 
-        // Re-attach bottom elements in order: taz-area → diff panel → Davising indicator
+        // Re-attach: diff/Davising는 버블 안, token → taz 순서로 버블 밖(VS Code parity)
+        if (tokenRow) {
+            placeTokenUsageAfterBubble(messageElement, tokenRow);
+        }
         if (tazArea) {
-            messageElement.appendChild(tazArea);
+            placeTazAreaAfterBubble(messageElement, tazArea);
         }
         if (diffPanel) {
             messageElement.appendChild(diffPanel);
@@ -1044,6 +1112,7 @@ function updateMessageContentLegacy(messageId, htmlContent) {
 
         // Process code blocks immediately (no debounce)
         renderCodeForElement(messageElement);
+        scheduleAssistantRailRefresh(messageElement);
         debouncedScroll();
     }
 }
@@ -1073,6 +1142,7 @@ function completeParagraph(messageId) {
         renderCodeForElement(incompleteBlock);
     }
 
+    scheduleAssistantRailRefresh(messageElement);
     debouncedScroll();
 }
 
@@ -1118,6 +1188,7 @@ function appendNewParagraph(messageId, paragraphHtml) {
     // Process code blocks in the new paragraph immediately
     renderCodeForElement(newParagraphBlock);
 
+    scheduleAssistantRailRefresh(messageElement);
     debouncedScroll();
 }
 
@@ -1171,8 +1242,7 @@ function updateLastParagraph(messageId, paragraphHtml) {
         var newBlock = document.createElement('div');
         newBlock.className = 'text-block incomplete';
         newBlock.innerHTML = paragraphHtml;
-        // taz-area(tool 영역) 앞에 삽입하여 tool이 항상 하단에 위치하도록 함
-        var bottomAnchor = messageElement.querySelector('.taz-area') || messageElement.querySelector('.taz-thinking') || messageElement.querySelector('.diff-engine-panel');
+        var bottomAnchor = messageElement.querySelector('.taz-thinking') || messageElement.querySelector('.diff-engine-panel');
         if (bottomAnchor) {
             messageElement.insertBefore(newBlock, bottomAnchor);
         } else {
@@ -1188,6 +1258,7 @@ function updateLastParagraph(messageId, paragraphHtml) {
         messageElement.classList.remove('ai-message-empty');
     }
 
+    scheduleAssistantRailRefresh(messageElement);
     debouncedScroll();
 }
 
@@ -1221,13 +1292,14 @@ function updateAgentTaskIncremental(messageId, taskId, agentName, message, resul
 /**
  * Append Tool Start container directly (Incremental mode)
  */
-function appendToolStartIncremental(messageId, toolCallId, toolName, query) {
+function appendToolStartIncremental(messageId, toolCallId, toolName, query, skipParagraphBreak) {
     console.debug('🔧 [Incremental] Append Tool Start:', toolCallId);
 
-    // Complete current paragraph before adding container
-    completeParagraphSilent(messageId);
+    // 서브 lane tool은 메인 본문 스트림 중간에 끼어들 수 있음 — 단락 분리 금지
+    if (!skipParagraphBreak) {
+        completeParagraphSilent(messageId);
+    }
 
-    // Use existing addInlineToolStart logic
     addInlineToolStart(messageId, toolCallId, toolName, query);
 }
 
@@ -1524,7 +1596,27 @@ function renderCode() {
         addCodeActionButtons(pre);
     });
 
+    syncHasTazAreaClasses();
+
     console.debug('✅ Full code rendering completed:', allPres.length, 'code blocks processed');
+}
+
+/** 턴 푸터 DOM(VS Code: bubble → token → taz) — 기존·히스토리 마이그레이션 */
+function syncHasTazAreaClasses() {
+    var bubbles = document.querySelectorAll('.chat-bubble.you');
+    Array.prototype.forEach.call(bubbles, function(bubble) {
+        var token = bubble.querySelector(':scope > .msg-token-usage');
+        if (token) {
+            placeTokenUsageAfterBubble(bubble, token);
+        }
+        var taz = findTazAreaForMessage(bubble);
+        if (taz) {
+            bubble.classList.add('has-taz-area');
+            placeTazAreaAfterBubble(bubble, taz);
+        } else {
+            bubble.classList.remove('has-taz-area');
+        }
+    });
 }
 
 // Extract button creation to reduce code duplication
@@ -2684,8 +2776,8 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
     if (!messageElement) return;
 
-    // Remove existing token usage row if any
-    var existing = messageElement.querySelector('.msg-token-usage');
+    // Remove existing token usage row if any (in-bubble legacy or turn-footer sibling)
+    var existing = findTokenUsageForMessage(messageElement);
     if (existing) existing.remove();
 
     // DC-747: context window 사용률 (lastInputTokens / contextLength)
@@ -2787,8 +2879,8 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
     row.appendChild(toggleIcon);
     row.appendChild(feedbackBtn);
     row.appendChild(detailDiv);
-    messageElement.appendChild(row);
-    updateAssistantRailHeight(messageElement);
+    placeTokenUsageAfterBubble(messageElement, row);
+    scheduleAssistantRailRefresh(messageElement);
 }
 
 function removeEmptyAssistantMessage(messageElement) {
@@ -2805,18 +2897,45 @@ function removeEmptyAssistantMessage(messageElement) {
     });
 
     var hasContent = messageElement.querySelector(
-        '.text-block, .taz-area, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .thinking-block, .turn-review-panel'
+        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .thinking-block, .turn-review-panel'
     );
-    if (hasContent) {
+    var tazArea = findTazAreaForMessage(messageElement);
+    if (hasContent || (tazArea && tazArea.querySelector('.taz-item'))) {
         messageElement.classList.remove('ai-message-empty');
         return false;
     }
 
+    removeTazAreaForMessage(messageElement);
+    var tokenRow = findTokenUsageForMessage(messageElement);
+    if (tokenRow) tokenRow.remove();
     removeDavisingIndicator(messageElement);
-    var transientEls = messageElement.querySelectorAll('.message-streaming-indicator, .response-loading, .msg-token-usage');
+    var transientEls = messageElement.querySelectorAll('.message-streaming-indicator, .response-loading');
     Array.prototype.slice.call(transientEls).forEach(function(el) { el.remove(); });
     messageElement.remove();
     return true;
+}
+
+var __assistantRailRefreshScheduled = null;
+var __assistantRailRefreshTarget = null;
+
+/** 레이아웃 반영 후 rail 높이 재계산 (스트리밍·서브턴 공통) */
+function scheduleAssistantRailRefresh(messageElement) {
+    if (!messageElement) return;
+    __assistantRailRefreshTarget = messageElement;
+    if (__assistantRailRefreshScheduled) return;
+    __assistantRailRefreshScheduled = requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            __assistantRailRefreshScheduled = null;
+            var target = __assistantRailRefreshTarget;
+            __assistantRailRefreshTarget = null;
+            if (target) updateAssistantRailHeight(target);
+        });
+    });
+}
+
+function scheduleAssistantRailRefreshByMessageId(messageId) {
+    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    scheduleAssistantRailRefresh(messageElement);
 }
 
 function updateAssistantRailHeight(messageElement) {
@@ -2824,15 +2943,31 @@ function updateAssistantRailHeight(messageElement) {
         return;
     }
 
-    var tokenRow = messageElement.querySelector('.msg-token-usage');
-    if (!tokenRow) {
+    var railTop = 16;
+    var gapBeforeEnd = 8;
+    var contentBottom = 0;
+    var hasContent = false;
+    var children = messageElement.children;
+    for (var i = 0; i < children.length; i++) {
+        var child = children[i];
+        if (!child.classList) continue;
+        if (child.classList.contains('message-streaming-indicator') ||
+            child.classList.contains('response-loading') ||
+            child.classList.contains('taz-thinking') ||
+            child.classList.contains('diff-engine-panel')) {
+            continue;
+        }
+        hasContent = true;
+        var bottom = child.offsetTop + child.offsetHeight;
+        if (bottom > contentBottom) contentBottom = bottom;
+    }
+
+    if (!hasContent) {
         messageElement.style.removeProperty('--assistant-rail-height');
         return;
     }
 
-    var railTop = 16;
-    var gapBeforeTokenLine = 8;
-    var railHeight = Math.max(8, tokenRow.offsetTop - railTop - gapBeforeTokenLine);
+    var railHeight = Math.max(8, contentBottom - railTop - gapBeforeEnd);
     messageElement.style.setProperty('--assistant-rail-height', railHeight + 'px');
 }
 
@@ -2916,6 +3051,7 @@ function toggleThinkingBlock(headerEl) {
 
 // Initialize
 document.addEventListener('DOMContentLoaded', function() {
+    syncHasTazAreaClasses();
     showWelcomeMessage();
 
     // ========== HTML Input Container Setup ==========
@@ -4265,13 +4401,21 @@ function truncText(text, max) {
 /**
  * Build tool description from query (Claude Code style inline summary)
  */
-function buildToolDesc(toolName, query) {
+function filePathBasename(path) {
+    var normalized = String(path).replace(/\\/g, '/').replace(/\/+$/, '');
+    var slash = normalized.lastIndexOf('/');
+    return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+}
+
+function buildToolDesc(toolName, query, fileNameOnly) {
     if (!query) return '';
     var lower = toolName.toLowerCase();
     if (lower === 'read' || lower === 'read_file') {
         // Extract file_path from JSON-like query
         var fp = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
-        return fp ? fp[1].trim() : truncText(query, 80);
+        if (!fp) return truncText(query, 80);
+        var path = fp[1].trim();
+        return fileNameOnly ? filePathBasename(path) : path;
     } else if (lower === 'glob' || lower === 'glob_search') {
         var gp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
         return gp ? 'pattern: "' + gp[1].trim() + '"' : truncText(query, 80);
@@ -4312,6 +4456,153 @@ function buildToolInBlock(toolName, query) {
     return null; // no IN block for simple tools
 }
 
+/** VS Code parity: taz-area는 메인 turn rail(.chat-bubble.you) 밖, 버블 직후 형제로 둔다. */
+function getMessageDomId(messageElement) {
+    if (!messageElement) return '';
+    var id = messageElement.getAttribute('data-message-id');
+    if (id) return id;
+    var elId = messageElement.id || '';
+    return elId.indexOf('message-') === 0 ? elId.substring(8) : elId;
+}
+
+function isTazAreaForMessage(toolArea, messageElement) {
+    if (!toolArea || !toolArea.classList.contains('taz-area')) return false;
+    var areaMsgId = toolArea.getAttribute('data-message-id');
+    if (!areaMsgId) return toolArea.parentNode === messageElement;
+    return areaMsgId === getMessageDomId(messageElement);
+}
+
+function findTokenUsageForMessage(messageElement) {
+    if (!messageElement) return null;
+    var domId = getMessageDomId(messageElement);
+    var sibling = messageElement.nextElementSibling;
+    while (sibling) {
+        if (sibling.classList.contains('msg-token-usage') &&
+            sibling.getAttribute('data-message-id') === domId) {
+            return sibling;
+        }
+        if (sibling.classList.contains('chat-bubble')) {
+            break;
+        }
+        sibling = sibling.nextElementSibling;
+    }
+    var legacy = messageElement.querySelector(':scope > .msg-token-usage');
+    if (legacy) {
+        return placeTokenUsageAfterBubble(messageElement, legacy);
+    }
+    return null;
+}
+
+/** VS Code parity: token row는 버블 밖, taz-area 바로 앞 */
+function placeTokenUsageAfterBubble(messageElement, tokenRow) {
+    if (!messageElement || !tokenRow) return tokenRow;
+    tokenRow.setAttribute('data-message-id', getMessageDomId(messageElement));
+
+    var parent = messageElement.parentNode;
+    if (!parent) return tokenRow;
+
+    if (tokenRow.parentNode === messageElement) {
+        messageElement.removeChild(tokenRow);
+    } else if (tokenRow.parentNode && tokenRow.parentNode !== parent) {
+        tokenRow.parentNode.removeChild(tokenRow);
+    }
+
+    var insertBefore = null;
+    var sibling = messageElement.nextElementSibling;
+    while (sibling) {
+        if (sibling.classList.contains('taz-area') &&
+            isTazAreaForMessage(sibling, messageElement)) {
+            insertBefore = sibling;
+            break;
+        }
+        if (sibling.classList.contains('chat-bubble')) {
+            break;
+        }
+        sibling = sibling.nextElementSibling;
+    }
+
+    if (tokenRow.parentNode !== parent || tokenRow.nextElementSibling !== insertBefore) {
+        parent.insertBefore(tokenRow, insertBefore);
+    }
+    return tokenRow;
+}
+
+function findTazAreaForMessage(messageElement) {
+    if (!messageElement) return null;
+
+    var domId = getMessageDomId(messageElement);
+    var sibling = messageElement.nextElementSibling;
+    while (sibling) {
+        if (sibling.classList.contains('taz-area') &&
+            sibling.getAttribute('data-message-id') === domId) {
+            return sibling;
+        }
+        if (sibling.classList.contains('chat-bubble')) {
+            break;
+        }
+        sibling = sibling.nextElementSibling;
+    }
+
+    var legacy = messageElement.querySelector(':scope > .taz-area');
+    if (legacy) {
+        placeTazAreaAfterBubble(messageElement, legacy);
+        return legacy;
+    }
+    return null;
+}
+
+function placeTazAreaAfterBubble(messageElement, toolArea) {
+    if (!messageElement || !toolArea) return toolArea;
+    toolArea.setAttribute('data-message-id', getMessageDomId(messageElement));
+
+    var parent = messageElement.parentNode;
+    if (!parent) return toolArea;
+
+    if (toolArea.parentNode === messageElement) {
+        messageElement.removeChild(toolArea);
+    } else if (toolArea.parentNode && toolArea.parentNode !== parent) {
+        toolArea.parentNode.removeChild(toolArea);
+    }
+
+    var anchor = findTokenUsageForMessage(messageElement) || messageElement;
+    var insertBefore = anchor.nextElementSibling;
+    while (insertBefore && insertBefore !== toolArea) {
+        if (insertBefore.classList.contains('chat-bubble')) {
+            break;
+        }
+        if (insertBefore.classList.contains('taz-area') &&
+            isTazAreaForMessage(insertBefore, messageElement)) {
+            break;
+        }
+        insertBefore = insertBefore.nextElementSibling;
+    }
+
+    if (toolArea.parentNode !== parent || toolArea.previousElementSibling !== anchor) {
+        parent.insertBefore(toolArea, insertBefore);
+    }
+    messageElement.classList.add('has-taz-area');
+    return toolArea;
+}
+
+function getOrCreateTazArea(messageElement) {
+    var toolArea = findTazAreaForMessage(messageElement);
+    if (!toolArea) {
+        toolArea = document.createElement('div');
+        toolArea.className = 'taz-area';
+        toolArea.setAttribute('data-start-time', Date.now());
+        toolArea.innerHTML = '<div class="taz-counter" style="display:none;" onclick="toggleTazExpand(this)"></div>' +
+            '<div class="taz-expanded" style="display:none;"></div>' +
+            '<div class="taz-current"></div>';
+    }
+    return placeTazAreaAfterBubble(messageElement, toolArea);
+}
+
+function removeTazAreaForMessage(messageElement) {
+    var toolArea = findTazAreaForMessage(messageElement);
+    if (toolArea) toolArea.remove();
+    if (messageElement) messageElement.classList.remove('has-taz-area');
+}
+
 function addInlineToolStart(messageId, toolCallId, toolName, query) {
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
     if (!messageElement) return;
@@ -4322,25 +4613,8 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     // Remove "Davising..." (will re-add at bottom after tool is placed)
     removeDavisingIndicator(messageElement);
 
-    // Find or create the tool display area (항상 메시지 하단, Davising indicator 앞에 위치)
-    var toolArea = messageElement.querySelector('.taz-area');
-    if (!toolArea) {
-        toolArea = document.createElement('div');
-        toolArea.className = 'taz-area';
-        toolArea.setAttribute('data-start-time', Date.now());
-        toolArea.innerHTML = '<div class="taz-counter" style="display:none;" onclick="toggleTazExpand(this)"></div>' +
-            '<div class="taz-expanded" style="display:none;"></div>' +
-            '<div class="taz-current"></div>';
-        messageElement.appendChild(toolArea);
-    } else {
-        // taz-area가 이미 존재하면 맨 아래로 이동 (텍스트가 위에 오도록)
-        var thinkingEl = messageElement.querySelector('.taz-thinking');
-        if (thinkingEl) {
-            messageElement.insertBefore(toolArea, thinkingEl);
-        } else {
-            messageElement.appendChild(toolArea);
-        }
-    }
+    // VS Code parity: taz-area는 turn rail 밖(버블 직후)에 둔다
+    var toolArea = getOrCreateTazArea(messageElement);
 
     var currentDiv = toolArea.querySelector('.taz-current');
     var expandedDiv = toolArea.querySelector('.taz-expanded');
@@ -4352,12 +4626,6 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
         prevItem.classList.add('taz-done');
         var prevDot = prevItem.querySelector('.taz-dot');
         if (prevDot) prevDot.className = 'taz-dot taz-dot-success';
-        // Update status badge on previous tool
-        var prevBadge = prevItem.querySelector('.taz-status-badge');
-        if (prevBadge) {
-            prevBadge.className = 'taz-status-badge status-success';
-            prevBadge.textContent = '완료';
-        }
         // Collapse details
         var prevDetails = prevItem.querySelector('.taz-details');
         if (prevDetails) prevDetails.style.display = 'none';
@@ -4374,14 +4642,13 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     var desc = buildToolDesc(toolName, query);
     var inContent = buildToolInBlock(toolName, query);
 
-    // Header (always visible) — with status badge
+    // Header (always visible)
     var html = '<div class="taz-header" title="클릭하여 상세 보기" onclick="toggleTazDetails(\'' + toolCallId + '\')">' +
         '<span class="taz-dot taz-dot-running"></span>' +
         '<span class="taz-tool-name">' + escapeHtml(toolName) + '</span>';
     if (desc) {
         html += ' <span class="taz-desc">' + escapeHtml(desc) + '</span>';
     }
-    html += '<span class="taz-status-badge status-inprogress" title="작업 진행 중">진행중</span>';
     html += '</div>';
 
     // Collapsible details (default: hidden)
@@ -4489,14 +4756,6 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     var dot = item.querySelector('.taz-dot');
     if (dot) dot.className = success ? 'taz-dot taz-dot-success' : 'taz-dot taz-dot-error';
 
-    // Update status badge
-    var badge = item.querySelector('.taz-status-badge');
-    if (badge) {
-        badge.className = 'taz-status-badge ' + (success ? 'status-success' : 'status-error');
-        badge.textContent = success ? '완료' : '실패';
-        badge.title = success ? '작업이 성공적으로 완료되었습니다' : '작업 실행 중 오류가 발생했습니다';
-    }
-
     // Show elapsed time
     var reg = _toolRegistry[toolCallId];
     if (reg && reg.startTime) {
@@ -4520,11 +4779,6 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
             '<span class="taz-io-content' + (success ? '' : ' taz-io-error') + '">' +
             escapeHtml(resultText) + '</span></div>';
         outBlock.style.display = '';
-        // For errors, auto-expand details so user can see the error
-        if (!success) {
-            var details = document.getElementById('taz-details-' + toolCallId);
-            if (details) details.style.display = '';
-        }
     }
 
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
@@ -4547,7 +4801,7 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
 
 function moveCurrentToolToExpanded(messageElement) {
     if (!messageElement) return;
-    var toolArea = messageElement.querySelector('.taz-area');
+    var toolArea = findTazAreaForMessage(messageElement);
     if (!toolArea) return;
     var currentDiv = toolArea.querySelector('.taz-current');
     var expandedDiv = toolArea.querySelector('.taz-expanded');
@@ -4626,14 +4880,14 @@ function onResponseComplete(messageId) {
 function freezeTazCountersForMessage(messageId) {
     var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
     if (!messageElement) return;
-    var toolAreas = messageElement.querySelectorAll('.taz-area');
+    var toolArea = findTazAreaForMessage(messageElement);
+    if (!toolArea) return;
     var now = Date.now();
-    Array.prototype.slice.call(toolAreas).forEach(function(toolArea) {
-        if (!toolArea.getAttribute('data-end-time')) {
-            toolArea.setAttribute('data-end-time', String(now));
-        }
-        updateTazCounter(toolArea);
-    });
+    if (!toolArea.getAttribute('data-end-time')) {
+        toolArea.setAttribute('data-end-time', String(now));
+    }
+    updateTazCounter(toolArea);
+    syncHasTazAreaClasses();
 }
 
 // Track current streaming message ID for cancel/complete
@@ -4684,23 +4938,35 @@ function cancelRunningTools(messageId) {
     });
 
     // Move current to completed
-    var toolArea = messageElement.querySelector('.taz-area');
-    if (toolArea) {
-        var currentDiv = toolArea.querySelector('.taz-current');
-        var expandedDiv = toolArea.querySelector('.taz-expanded');
-        var currentItem = currentDiv ? currentDiv.querySelector('.taz-item') : null;
-        if (currentItem && expandedDiv) {
-            expandedDiv.appendChild(currentItem);
-        }
-        if (currentDiv) currentDiv.innerHTML = '';
-        updateTazCounter(toolArea);
-    }
+    moveCurrentToolToExpanded(messageElement);
 
-    // Cancel agent tasks
+    // Cancel agent tasks (header status + timeline tool entries)
     var runningTasks = Array.prototype.slice.call(messageElement.querySelectorAll('.task-status.running'));
     runningTasks.forEach(function(statusEl) {
         statusEl.textContent = '취소됨';
         statusEl.className = 'task-status cancelled';
+        var container = statusEl.closest('.agent-task-container');
+        if (!container) {
+            return;
+        }
+        container.classList.remove('agent-task-running');
+        container.classList.add('agent-task-cancelled');
+        var titleEl = container.querySelector('.task-message-start');
+        if (titleEl) {
+            titleEl.classList.add('task-message-end');
+        }
+        var timeline = getAgentTaskTimeline(container);
+        finalizeAgentTaskTextStream(timeline);
+        setAgentTaskExpanded(container, false);
+    });
+    var runningTimelineTools = messageElement.querySelectorAll(
+        '.agent-task-container .timeline-entry.timeline-tool.is-running'
+    );
+    Array.prototype.slice.call(runningTimelineTools).forEach(function(entry) {
+        entry.classList.remove('is-running');
+        entry.classList.add('is-cancelled');
+        var dot = entry.querySelector('.timeline-dot');
+        if (dot) dot.className = 'timeline-dot is-cancelled';
     });
 }
 
@@ -4913,237 +5179,454 @@ function disableBrowserRestrictions() {
     console.info('Browser restrictions applied successfully');
 }
 
-/**
- * Add inline agent task bubble (agent_task_start)
- * @param {string} messageId - Message ID to attach agent task to
- * @param {string} taskId - Unique task ID
- * @param {string} agentName - Agent name
- * @param {string} message - Task start message text
- * @param {string} taskDescription - Task description (optional)
- * @param {string} taskParamsJson - Task parameters as JSON string (optional)
- */
-function addInlineAgentTask(messageId, taskId, agentName, message, taskDescription, taskParamsJson) {
-    console.debug('🤖 Adding inline agent task to taz-area:', {
-        messageId: messageId,
-        taskId: taskId,
-        agentName: agentName,
-        message: message,
-        taskDescription: taskDescription,
-        taskParamsJson: taskParamsJson
-    });
+// ── DC-836: 서브 에이전트 인라인 타임라인 ───────────────────────────────────
 
-    // Find message element
-    var messageElement = document.getElementById(messageId);
-    if (!messageElement) {
-        messageElement = document.getElementById('message-' + messageId);
+function resolveMessageElement(messageId) {
+    return document.getElementById(messageId) || document.getElementById('message-' + messageId);
+}
+
+function getStreamInsertAnchor(messageElement) {
+    return messageElement.querySelector('.taz-thinking')
+        || messageElement.querySelector('.diff-engine-panel');
+}
+
+function insertStreamOrderedElement(messageElement, el) {
+    var anchor = getStreamInsertAnchor(messageElement);
+    if (anchor) {
+        messageElement.insertBefore(el, anchor);
+    } else {
+        messageElement.appendChild(el);
     }
+}
+
+function finalizeAgentTaskTextStream(timeline) {
+    if (!timeline) return;
+    var streaming = timeline.querySelector('.timeline-entry.timeline-text.is-streaming');
+    if (streaming) {
+        streaming.classList.remove('is-streaming');
+        renderCodeForElement(streaming);
+    }
+}
+
+/** 서브 타임라인 스크롤 영역 — 스트리밍 중 마지막 줄이 보이도록 */
+function scrollAgentTaskContentToBottom(container) {
+    if (!isAgentTaskInProgress(container)) {
+        return;
+    }
+    var taskContent = container.querySelector('.agent-task-content');
+    if (!taskContent || taskContent.classList.contains('collapsed')) {
+        return;
+    }
+    var scrollToBottom = function() {
+        taskContent.scrollTop = taskContent.scrollHeight;
+    };
+    scrollToBottom();
+    requestAnimationFrame(function() {
+        scrollToBottom();
+        requestAnimationFrame(scrollToBottom);
+    });
+}
+
+function getAgentTaskTimeline(container) {
+    var content = container.querySelector('.agent-task-content');
+    if (!content) return null;
+    var timeline = content.querySelector('.agent-task-timeline');
+    if (!timeline) {
+        timeline = document.createElement('div');
+        timeline.className = 'agent-task-timeline';
+        var footer = content.querySelector('.task-result-footer');
+        if (footer) {
+            content.insertBefore(timeline, footer);
+        } else {
+            content.appendChild(timeline);
+        }
+    }
+    return timeline;
+}
+
+function buildAgentTaskHeaderTitle(agentName, message, taskDescription) {
+    if (agentName && agentName.trim() !== '') {
+        return agentName.trim();
+    }
+    if (message && message.trim() !== '') {
+        return message.trim();
+    }
+    return 'Sub-agent';
+}
+
+function ensureAgentTaskDescriptionEntry(timeline, taskDescription) {
+    if (!timeline || !taskDescription || !taskDescription.trim()) {
+        return;
+    }
+    if (timeline.querySelector('.timeline-entry.timeline-task-desc')) {
+        return;
+    }
+    var entry = document.createElement('div');
+    entry.className = 'timeline-entry timeline-thought timeline-task-desc';
+    entry.innerHTML =
+        '<span class="timeline-dot"></span>' +
+        '<div class="timeline-body"><div class="timeline-task-description">' +
+        escapeHtml(taskDescription.trim()) + '</div></div>';
+    // task description은 타임라인 맨 앞
+    timeline.insertBefore(entry, timeline.firstChild);
+}
+
+/**
+ * Ensure sub-agent container exists (START 이전 chunk 도 수용).
+ */
+function ensureAgentTaskContainer(messageId, taskId, agentName, message, taskDescription) {
+    var existing = document.getElementById('inline-agent-task-' + taskId);
+    if (existing) {
+        return existing;
+    }
+
+    var messageElement = resolveMessageElement(messageId);
     if (!messageElement) {
         console.warn('⚠️ Message element not found for agent task:', messageId);
-        return;
+        return null;
     }
 
     messageElement.classList.remove('ai-message-empty');
-
-    // Remove "Davising..." indicator
     removeDavisingIndicator(messageElement);
 
-    // Find or create the taz-area (same area as tool_call)
-    var toolArea = messageElement.querySelector('.taz-area');
-    if (!toolArea) {
-        toolArea = document.createElement('div');
-        toolArea.className = 'taz-area';
-        toolArea.setAttribute('data-start-time', Date.now());
-        toolArea.innerHTML = '<div class="taz-counter" style="display:none;" onclick="toggleTazExpand(this)"></div>' +
-            '<div class="taz-expanded" style="display:none;"></div>' +
-            '<div class="taz-current"></div>';
-        messageElement.appendChild(toolArea);
-    } else {
-        var thinkingEl = messageElement.querySelector('.taz-thinking');
-        if (thinkingEl) {
-            messageElement.insertBefore(toolArea, thinkingEl);
-        } else {
-            messageElement.appendChild(toolArea);
-        }
-    }
+    var title = buildAgentTaskHeaderTitle(agentName, message, taskDescription);
+    var container = document.createElement('div');
+    container.className = 'agent-task-container agent-task-running';
+    container.id = 'inline-agent-task-' + taskId;
+    container.setAttribute('data-task-id', taskId);
 
-    var currentDiv = toolArea.querySelector('.taz-current');
-    var expandedDiv = toolArea.querySelector('.taz-expanded');
-
-    // Move previous item to completed list
-    var prevItem = currentDiv.querySelector('.taz-item');
-    if (prevItem) {
-        prevItem.classList.remove('taz-running');
-        prevItem.classList.add('taz-done');
-        var prevDot = prevItem.querySelector('.taz-dot');
-        if (prevDot) prevDot.className = 'taz-dot taz-dot-success';
-        var prevBadge = prevItem.querySelector('.taz-status-badge');
-        if (prevBadge) {
-            prevBadge.className = 'taz-status-badge status-success';
-            prevBadge.textContent = '완료';
-        }
-        var prevDetails = prevItem.querySelector('.taz-details');
-        if (prevDetails) prevDetails.style.display = 'none';
-        expandedDiv.appendChild(prevItem);
-        updateTazCounter(toolArea);
-    }
-
-    // Build agent task as taz-item (same style as tool_call)
-    var displayName = '[' + agentName + '] ' + (taskDescription || message);
-    var item = document.createElement('div');
-    item.className = 'taz-item taz-running';
-    item.id = 'inline-agent-task-' + taskId;
-    item.setAttribute('data-task-id', taskId);
-
-    var html = '<div class="taz-header" title="클릭하여 상세 보기" onclick="toggleAgentTask(\'' + taskId + '\')">' +
-        '<span class="taz-dot taz-dot-running"></span>' +
-        '<span class="taz-tool-name">' + escapeHtml(agentName) + '</span>' +
-        ' <span class="taz-desc">' + escapeHtml(taskDescription || message) + '</span>' +
-        '<span class="taz-status-badge status-inprogress" title="작업 진행 중">진행중</span>' +
+    var safeTaskId = String(taskId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    container.innerHTML =
+        '<div class="agent-task-header" onclick="toggleAgentTask(\'' + safeTaskId + '\')">' +
+            '<div class="agent-task-header-main">' +
+                '<span class="task-message-start">' + escapeHtml(title) + '</span>' +
+                '<span class="task-accordion-icon" id="task-icon-' + taskId + '">&gt;</span>' +
+            '</div>' +
+            '<div class="agent-task-header-actions">' +
+                '<span class="task-status running">진행중</span>' +
+            '</div>' +
+        '</div>' +
+        '<div class="agent-task-content collapsed" id="task-content-' + taskId + '">' +
+            '<div class="agent-task-timeline"></div>' +
+            '<div class="task-result-footer"></div>' +
         '</div>';
 
-    // Collapsible details
-    html += '<div class="taz-details agent-task-content collapsed" id="task-content-' + taskId + '" style="display:none;">';
-    if (taskDescription && taskDescription.trim() !== '') {
-        html += '<div class="task-description"><div class="task-section-value">' + escapeHtml(taskDescription) + '</div></div>';
+    insertStreamOrderedElement(messageElement, container);
+    return container;
+}
+
+/**
+ * Add inline agent task (agent_task_start) — 본문 스트림 순서, Copilot식 타임라인.
+ */
+function addInlineAgentTask(messageId, taskId, agentName, message, taskDescription, taskParamsJson) {
+    console.debug('🤖 [DC-836] Adding inline agent task:', { messageId: messageId, taskId: taskId });
+
+    var container = ensureAgentTaskContainer(messageId, taskId, agentName, message, taskDescription);
+    if (!container) return;
+
+    var title = buildAgentTaskHeaderTitle(agentName, message, taskDescription);
+    var titleEl = container.querySelector('.task-message-start');
+    if (titleEl) {
+        titleEl.textContent = title;
     }
-    if (taskParamsJson && taskParamsJson !== 'null') {
-        html += '<div class="task-params"><div class="task-section-label">Parameters:</div>' +
-            '<div class="task-section-value">' + escapeHtml(taskParamsJson) + '</div></div>';
+
+    var timeline = getAgentTaskTimeline(container);
+    // agent_task_start 의 taskParams({}) — 타임라인에 표시하지 않음
+    if (timeline) {
+        ensureAgentTaskDescriptionEntry(timeline, taskDescription);
     }
-    html += '<div class="task-result" style="display:none;"></div>';
-    html += '</div>';
 
-    item.innerHTML = html;
-    currentDiv.innerHTML = '';
-    currentDiv.appendChild(item);
-
-    // 새 에이전트 태스크 시작 → data-end-time 해제
-    updateTazCounter(toolArea);
-
+    setAgentTaskExpanded(container, shouldAgentTaskAutoExpand(container));
     debouncedScroll();
 }
 
 /**
- * Update inline agent task bubble (agent_task_end)
- * @param {string} messageId - Message ID
- * @param {string} taskId - Task ID to update
- * @param {string} agentName - Agent name
- * @param {string} message - Completion message text
- * @param {string} resultJson - Result as JSON string (optional)
- * @param {boolean} success - Task success status
- * @param {string} error - Error message (optional)
- * @param {number} duration - Task duration in seconds (optional)
+ * Update inline agent task (agent_task_end).
  */
 function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson, success, error, duration) {
-    console.debug('🔄 Updating inline agent task:', {
-        messageId: messageId,
-        taskId: taskId,
-        agentName: agentName,
-        message: message,
-        resultJson: resultJson,
-        success: success,
-        error: error,
-        duration: duration
-    });
+    console.debug('🔄 [DC-836] Updating inline agent task:', taskId);
 
-    var taskElement = document.getElementById('inline-agent-task-' + taskId);
-    if (!taskElement) {
+    var container = document.getElementById('inline-agent-task-' + taskId);
+    if (!container) {
         console.warn('⚠️ Agent task element not found for update:', taskId);
         return;
     }
 
-    // Update taz-item style (running → done)
-    taskElement.classList.remove('taz-running');
-    taskElement.classList.add('taz-done');
+    container.classList.remove('agent-task-running');
+    container.classList.add(success ? 'agent-task-done' : 'agent-task-error');
 
-    // Update dot
-    var dot = taskElement.querySelector('.taz-dot');
-    if (dot) {
-        dot.className = success ? 'taz-dot taz-dot-success' : 'taz-dot taz-dot-error';
+    var timeline = getAgentTaskTimeline(container);
+    finalizeAgentTaskTextStream(timeline);
+
+    var titleEl = container.querySelector('.task-message-start');
+    if (titleEl) {
+        titleEl.classList.add('task-message-end');
     }
 
-    // Update status badge
-    var badge = taskElement.querySelector('.taz-status-badge');
-    if (badge) {
-        badge.className = success ? 'taz-status-badge status-success' : 'taz-status-badge status-error';
-        badge.textContent = success ? '완료' : '실패';
-        badge.title = success ? '작업이 성공적으로 완료되었습니다' : '작업 실행 중 오류가 발생했습니다';
+    var statusEl = container.querySelector('.task-status');
+    if (statusEl) {
+        statusEl.className = 'task-status ' + (success ? 'success' : 'error');
+        statusEl.textContent = success ? '완료' : '실패';
     }
 
-    // Update description
-    var desc = taskElement.querySelector('.taz-desc');
-    if (desc) {
-        desc.textContent = message;
-    }
-
-    // Add duration (taz-time: tool_call과 동일 스타일)
-    if (duration !== null && duration !== 'null') {
+    if (duration !== null && duration !== 'null' && titleEl) {
         var durationStr = Number(duration) < 1 ? '<1s' : Math.round(Number(duration)) + 's';
-        var header = taskElement.querySelector('.taz-header');
-        if (header && !header.querySelector('.taz-time')) {
-            var timeSpan = document.createElement('span');
-            timeSpan.className = 'taz-time';
-            timeSpan.textContent = durationStr;
-            header.appendChild(timeSpan);
+        if (!container.querySelector('.task-duration-badge')) {
+            var dur = document.createElement('span');
+            dur.className = 'task-duration-badge';
+            dur.textContent = durationStr;
+            var actions = container.querySelector('.agent-task-header-actions');
+            if (actions) actions.appendChild(dur);
         }
     }
 
-    // Update result area in details
-    var resultElement = taskElement.querySelector('.task-result');
-    if (resultElement) {
-        var resultHtml = '';
-
-        if (error && error !== 'null') {
-            resultHtml += '<div class="task-error">' +
-                    '<div class="task-section-label">Error:</div>' +
-                    '<div class="task-section-value">' + escapeHtml(error) + '</div>' +
-                '</div>';
-        }
-
-        if (resultJson && resultJson !== 'null') {
-            resultHtml += '<div class="task-result-data">' +
-                    '<div class="task-section-label">Result:</div>' +
-                    '<div class="task-section-value">' + escapeHtml(resultJson) + '</div>' +
-                '</div>';
-        }
-
-        if (resultHtml !== '') {
-            resultElement.innerHTML = resultHtml;
-            resultElement.style.display = 'block';
-        }
+    // agent_task_end 의 result({}) — 타임라인 하단 footer에 표시하지 않음 (헤더 상태/소요시간만)
+    var footer = container.querySelector('.task-result-footer');
+    if (footer) {
+        footer.innerHTML = '';
+        footer.classList.remove('has-content');
     }
 
-	debouncedScroll();
-	
-    console.debug('✅ Agent task updated successfully:', taskId);
+    setAgentTaskExpanded(container, false);
+
+    debouncedScroll();
+    refreshAssistantRailForAgentTask(taskId);
 }
 
 /**
- * Toggle agent task accordion
- * @param {string} taskId - Task ID
+ * DC-836: 서브 TEXT chunk → 타임라인 text 엔트리.
  */
+function appendAgentTaskTextChunk(messageId, taskId, htmlChunk) {
+    if (!htmlChunk) return;
+
+    var container = ensureAgentTaskContainer(messageId, taskId, 'Agent', '', '');
+    if (!container) return;
+
+    var timeline = getAgentTaskTimeline(container);
+    if (!timeline) return;
+
+    var wrappedHtml = '<div class="timeline-markdown">' + htmlChunk + '</div>';
+    var lastText = timeline.querySelector('.timeline-entry.timeline-text.is-streaming');
+    if (lastText) {
+        var body = lastText.querySelector('.timeline-body');
+        if (body) {
+            body.innerHTML = wrappedHtml;
+        }
+    } else {
+        var entry = document.createElement('div');
+        entry.className = 'timeline-entry timeline-text is-streaming';
+        entry.innerHTML =
+            '<span class="timeline-dot"></span>' +
+            '<div class="timeline-body">' + wrappedHtml + '</div>';
+        timeline.appendChild(entry);
+        renderCodeForElement(entry);
+    }
+
+    if (!isAgentTaskInProgress(container)) {
+        setAgentTaskExpanded(container, false);
+    } else if (shouldAgentTaskAutoExpand(container)) {
+        setAgentTaskExpanded(container, true);
+    }
+    scrollAgentTaskContentToBottom(container);
+    debouncedScroll();
+    refreshAssistantRailForAgentTask(taskId);
+}
+
+function escapeJsAttrString(value) {
+    return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+/**
+ * 서브 타임라인 도구 IN/OUT 접이식 (기본 접힘).
+ */
+function toggleSubAgentToolDetails(taskId, toolCallId) {
+    var detailsId = 'sub-tool-details-' + taskId + '-' + toolCallId;
+    var details = document.getElementById(detailsId);
+    var entry = document.getElementById('sub-tool-' + taskId + '-' + toolCallId);
+    if (!details || !entry) return;
+
+    var chevron = entry.querySelector('.timeline-tool-header .task-accordion-icon');
+    var isCollapsed = details.classList.contains('collapsed');
+    if (isCollapsed) {
+        details.classList.remove('collapsed');
+        if (chevron) chevron.classList.add('is-expanded');
+    } else {
+        details.classList.add('collapsed');
+        if (chevron) chevron.classList.remove('is-expanded');
+    }
+}
+
+/**
+ * DC-836: 서브 TOOL start → 타임라인 tool 엔트리.
+ */
+function appendAgentTaskToolStart(messageId, taskId, toolCallId, toolName, query) {
+    var container = ensureAgentTaskContainer(messageId, taskId, 'Agent', '', '');
+    if (!container) return;
+
+    var timeline = getAgentTaskTimeline(container);
+    if (!timeline) return;
+
+    finalizeAgentTaskTextStream(timeline);
+
+    var entryId = 'sub-tool-' + taskId + '-' + toolCallId;
+    if (document.getElementById(entryId)) return;
+
+    var desc = buildToolDesc(toolName, query, true);
+    var inContent = buildToolInBlock(toolName, query);
+    var safeTaskId = escapeJsAttrString(taskId);
+    var safeToolCallId = escapeJsAttrString(toolCallId);
+    var detailsId = 'sub-tool-details-' + taskId + '-' + toolCallId;
+
+    var entry = document.createElement('div');
+    entry.className = 'timeline-entry timeline-tool is-running';
+    entry.id = entryId;
+    entry.setAttribute('data-tool-call-id', toolCallId);
+
+    var detailsHtml = '';
+    if (inContent) {
+        detailsHtml += '<div class="timeline-tool-in has-content"><span class="timeline-io-label">IN</span>' +
+            '<span class="timeline-io-content">' + escapeHtml(inContent) + '</span></div>';
+    }
+    detailsHtml += '<div class="timeline-tool-out"></div>';
+
+    var hasDetails = detailsHtml.length > 0;
+    var headerHtml =
+        '<div class="timeline-tool-header' + (hasDetails ? ' is-clickable' : '') + '"' +
+            (hasDetails
+                ? ' onclick="toggleSubAgentToolDetails(\'' + safeTaskId + '\', \'' + safeToolCallId + '\')"'
+                : '') +
+            '>' +
+            '<span class="timeline-tool-name">' + escapeHtml(toolName) + '</span>';
+    if (desc) {
+        headerHtml += '<span class="timeline-tool-desc">' + escapeHtml(desc) + '</span>';
+    }
+    if (hasDetails) {
+        headerHtml += '<span class="task-accordion-icon">&gt;</span>';
+    }
+    headerHtml += '</div>';
+
+    var bodyHtml = headerHtml;
+    if (hasDetails) {
+        bodyHtml += '<div class="timeline-tool-details collapsed" id="' + detailsId + '">' + detailsHtml + '</div>';
+    }
+
+    entry.innerHTML =
+        '<span class="timeline-dot"></span>' +
+        '<div class="timeline-body">' + bodyHtml + '</div>';
+
+    timeline.appendChild(entry);
+    scrollAgentTaskContentToBottom(container);
+    debouncedScroll();
+    refreshAssistantRailForAgentTask(taskId);
+}
+
+/**
+ * DC-836: 서브 TOOL end → 타임라인 tool 엔트리 갱신.
+ */
+function updateAgentTaskToolResult(messageId, taskId, toolCallId, result, success) {
+    var entry = document.getElementById('sub-tool-' + taskId + '-' + toolCallId);
+    if (!entry) {
+        appendAgentTaskToolStart(messageId, taskId, toolCallId, 'tool', '');
+        entry = document.getElementById('sub-tool-' + taskId + '-' + toolCallId);
+    }
+    if (!entry) return;
+
+    entry.classList.remove('is-running');
+    entry.classList.add(success ? 'is-done' : 'is-error');
+
+    var dot = entry.querySelector('.timeline-dot');
+    if (dot) {
+        dot.className = 'timeline-dot';
+    }
+
+    var toolNameEl = entry.querySelector('.timeline-tool-name');
+    var existingFailMark = entry.querySelector('.timeline-tool-fail-mark');
+    if (!success && toolNameEl && !existingFailMark) {
+        var failMark = document.createElement('span');
+        failMark.className = 'timeline-tool-fail-mark';
+        failMark.setAttribute('aria-hidden', 'true');
+        failMark.textContent = '\u00d7';
+        toolNameEl.parentNode.insertBefore(failMark, toolNameEl);
+    }
+    if (success && existingFailMark) {
+        existingFailMark.parentNode.removeChild(existingFailMark);
+    }
+
+    var details = entry.querySelector('.timeline-tool-details');
+    var outBlock = entry.querySelector('.timeline-tool-out');
+    if (outBlock && result) {
+        var truncated = result.length > 800 ? result.substring(0, 797) + '...' : result;
+        outBlock.innerHTML = '<span class="timeline-io-label">OUT</span>' +
+            '<span class="timeline-io-content">' + escapeHtml(truncated) + '</span>';
+        outBlock.classList.add('has-content');
+    }
+
+    if (result && !details) {
+        var safeTaskId = escapeJsAttrString(taskId);
+        var safeToolCallId = escapeJsAttrString(toolCallId);
+        var detailsId = 'sub-tool-details-' + taskId + '-' + toolCallId;
+        var detailsEl = document.createElement('div');
+        detailsEl.className = 'timeline-tool-details collapsed';
+        detailsEl.id = detailsId;
+        if (outBlock) {
+            detailsEl.appendChild(outBlock);
+        }
+        var body = entry.querySelector('.timeline-body');
+        if (body) {
+            body.appendChild(detailsEl);
+        }
+        var header = entry.querySelector('.timeline-tool-header');
+        if (header && !header.querySelector('.task-accordion-icon')) {
+            var chevron = document.createElement('span');
+            chevron.className = 'task-accordion-icon';
+            chevron.textContent = '>';
+            header.appendChild(chevron);
+            header.setAttribute(
+                'onclick',
+                "toggleSubAgentToolDetails('" + safeTaskId + "', '" + safeToolCallId + "')"
+            );
+            header.classList.add('is-clickable');
+        }
+    }
+
+    if (details) {
+        details.classList.add('collapsed');
+        var chevronEl = entry.querySelector('.timeline-tool-header .task-accordion-icon');
+        if (chevronEl) chevronEl.classList.remove('is-expanded');
+    }
+
+    var container = document.getElementById('inline-agent-task-' + taskId);
+    scrollAgentTaskContentToBottom(container);
+    debouncedScroll();
+    refreshAssistantRailForAgentTask(taskId);
+}
+
+/**
+ * Toggle sub-agent accordion (header click).
+ */
+function refreshAssistantRailForAgentTask(taskId) {
+    var container = document.getElementById('inline-agent-task-' + taskId);
+    if (!container) {
+        return;
+    }
+    var messageElement = container.closest('[data-role="assistant"]');
+    scheduleAssistantRailRefresh(messageElement);
+}
+
 function toggleAgentTask(taskId) {
     var taskContent = document.getElementById('task-content-' + taskId);
     var accordionIcon = document.getElementById('task-icon-' + taskId);
-
-    if (!taskContent || !accordionIcon) {
-        console.error('❌ Task content or icon not found for:', taskId);
-        return;
-    }
+    if (!taskContent) return;
 
     var isCollapsed = taskContent.classList.contains('collapsed');
-
     if (isCollapsed) {
-        // Expand
         taskContent.classList.remove('collapsed');
-        accordionIcon.textContent = '▼';
-        console.debug('🔽 Agent task expanded:', taskId);
+        if (accordionIcon) accordionIcon.classList.add('is-expanded');
     } else {
-        // Collapse
         taskContent.classList.add('collapsed');
-        accordionIcon.textContent = '▶';
-        console.debug('🔼 Agent task collapsed:', taskId);
+        if (accordionIcon) accordionIcon.classList.remove('is-expanded');
     }
+    refreshAssistantRailForAgentTask(taskId);
 }
 
 /**

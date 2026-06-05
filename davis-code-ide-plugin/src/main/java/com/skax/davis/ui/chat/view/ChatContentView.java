@@ -228,6 +228,20 @@ public class ChatContentView implements
 	// Code diff tracking
 	private java.util.Map<String, String> codeDiffMessageIds = new java.util.HashMap<>();
 
+	// DC-836: 서브 atask stream chunk — taskId demux → TAZ #task-content-{taskId}
+	private final java.util.Set<String> activeSubTaskIds =
+		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+	private final java.util.Map<String, StringBuilder> subTaskTextBuffers = new java.util.HashMap<>();
+	/** 도구 호출 이후 현재 타임라인 TEXT 세그먼트 시작 오프셋 (버퍼 내). */
+	private final java.util.Map<String, Integer> subTaskTextSegmentStart = new java.util.HashMap<>();
+	private final java.util.Map<String, Integer> subTaskRenderedLength = new java.util.HashMap<>();
+	private final java.util.Map<String, String> subTaskToolMessageIds = new java.util.HashMap<>();
+	/** DC-836: VS Code parity — 동시 활성 streamId (HIL S1→S2, Stop fan-out) */
+	private final java.util.Set<String> activeStreamIds =
+		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+	private final java.util.Set<String> cancelledStreamIds =
+		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
 	private IPartListener partListener;
 
 	// Track current active editor and its selection listener
@@ -275,6 +289,9 @@ public class ChatContentView implements
 	private volatile boolean authFailed = false;
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
 	private boolean isHistoryLoading = false;
+	private Runnable historyReplayIdleTimer = null;
+	private boolean historyReplayIdleTimerActive = false;
+	private static final int HISTORY_REPLAY_IDLE_MS = 300;
 
 	// LLM configuration status tracking
 	private boolean isLlmConfigured = true;
@@ -1843,6 +1860,7 @@ public class ChatContentView implements
 
 			this.isProcessingMessage = true;  // 메시지 처리 시작
 			this.isHistoryLoading = false;
+			clearStreamLaneTracking();
 
 			// Clear input
 			SwtUtils.invokeOnDisplayThread(() -> {
@@ -2627,8 +2645,17 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.STREAM_START:
-				streamCancelled = false;  // 새 스트림 시작 시 취소 플래그 리셋
 				firstTextChunk = true;    // DC-714: 첫 TEXT 청크 플래그 리셋
+				String streamReplyToForStart = chatResponse.getReplyTo();
+				String aiMessageIdForStart = streamReplyToForStart != null ? streamReplyToForStart + "_ai" : null;
+				boolean isTurnStreamResume = aiMessageIdForStart != null
+					&& aiMessageIdForStart.equals(this.lastRenderedAiMessageId);
+				if (!isTurnStreamResume) {
+					clearSubTaskStreamState();
+				}
+				if (chatResponse.getStreamId() != null && !chatResponse.getStreamId().isEmpty()) {
+					activeStreamIds.add(chatResponse.getStreamId());
+				}
 				setInputEnabled(false);
 
 				// 응답 중 새 채팅(+) 버튼 비활성화
@@ -2646,17 +2673,17 @@ public class ChatContentView implements
 				}, this.browser);
 
 				// Start new AI message and reset message buffer
-				String streamReplyTo = chatResponse.getReplyTo();
+				String streamReplyTo = streamReplyToForStart;
 				if (streamReplyTo != null) {
-					String aiMessageId = streamReplyTo + "_ai";
-					boolean isTurnStreamResume = aiMessageId.equals(this.lastRenderedAiMessageId);
-					this.stateManager.clearCurrentAiMessage();
+					String aiMessageId = aiMessageIdForStart;
+					// turn resume: DOM의 complete 블록은 유지되므로 버퍼·확정 커서도 유지
+					if (!isTurnStreamResume) {
+						this.stateManager.clearCurrentAiMessage();
+						this.lastConfirmedPosition = 0;
+					}
 					appendAiMessage(aiMessageId, "", chatResponse.getStreamId());
 					this.lastRenderedAiMessageId = aiMessageId;
 					this.lastUpdateTime = 0;
-					if (!isTurnStreamResume) {
-						this.lastConfirmedPosition = 0;
-					}
 
 					// Store current streamId and replyTo for cancellation
 					this.stateManager.setCurrentStreamId(chatResponse.getStreamId());
@@ -2716,8 +2743,12 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.CHAT_MESSAGE:
-				// 취소된 스트림의 CHUNK는 렌더링 스킵
-				if (streamCancelled) {
+				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				// DC-836: 서브 lane — 메인 AI 버퍼 제외 (taskId·streamRole=sub)
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					handleSubTaskChatMessage(chatResponse);
 					break;
 				}
 				// DC-714: 첫 TEXT 청크 시 응답 모드 전환
@@ -2731,6 +2762,22 @@ public class ChatContentView implements
 				// Note: Thinking mode chunks are already filtered out by MessageFactory
 				if (this.stateManager.getCurrentReqId() != null && chatResponse.getMessage() != null) {
 					String newChunk = chatResponse.getMessage();
+					if (USE_INCREMENTAL_RENDERING && this.lastConfirmedPosition > 0) {
+						String buf = this.stateManager.getCurrentAiMessage().toString();
+						int confirmedEnd = Math.min(this.lastConfirmedPosition, buf.length());
+						if (confirmedEnd > 0) {
+							String confirmed = buf.substring(0, confirmedEnd);
+							if (newChunk.length() <= confirmed.length() && confirmed.startsWith(newChunk)) {
+								break;
+							}
+							if (newChunk.startsWith(confirmed)) {
+								newChunk = newChunk.substring(confirmed.length());
+								if (newChunk.isEmpty()) {
+									break;
+								}
+							}
+						}
+					}
 
 					this.stateManager.getCurrentAiMessage().append(newChunk);
 
@@ -2749,7 +2796,7 @@ public class ChatContentView implements
 						? 200  // 긴 단락은 200ms 간격으로 느리게
 						: 100; // 일반적으로 100ms
 
-					boolean shouldUpdate = lastUpdateTime == 0 ||
+					boolean shouldUpdate = this.isHistoryLoading || lastUpdateTime == 0 ||
 						(this.stateManager.getCurrentAiMessage().length() < 100 && timeSinceLastUpdate > 50) ||
 						timeSinceLastUpdate > updateInterval ||
 						newChunk.contains("```") || newChunk.contains("\n\n") || newChunk.length() > 50;
@@ -2758,6 +2805,7 @@ public class ChatContentView implements
 						// DC-499: 고빈도 스트림 청크는 asyncExec로 전환. syncExec을 쓰면 java-websocket
 						// 리더 스레드가 UI 스레드 완료까지 대기해 뒤따라 오는 system/ping 수신이 밀려
 						// runtime의 15초 pong timeout을 넘기고 disconnect된다.
+						// 히스토리 재생은 syncExec — 서브 tool의 completeParagraph와 async 렌더 race 방지.
 						// async 전환 시 race 방지를 위해 런어블이 필요한 값은 reader 스레드에서
 						// 미리 캡처한다. 특히 getCurrentAiMessage()는 StringBuilder 참조를
 						// 돌려주는데 STREAM_START가 clearCurrentAiMessage()로 빌더를 교체하면
@@ -2766,19 +2814,22 @@ public class ChatContentView implements
 						final String msgSnapshot = this.stateManager.getCurrentAiMessage().toString();
 						final int capturedConfirmedPos = this.lastConfirmedPosition;
 						if (capturedReqId != null) {
-							SwtUtils.invokeOnDisplayThreadAsync(() -> {
+							Runnable renderUpdate = () -> {
 								if (USE_INCREMENTAL_RENDERING) {
-									// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱
 									String newText = msgSnapshot.substring(
 										Math.min(capturedConfirmedPos, msgSnapshot.length()));
 									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
 									this.browser.execute("updateLastParagraph('" + capturedReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 								} else {
-									// Legacy 모드: 전체 메시지 업데이트
 									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(msgSnapshot);
 									this.browser.execute("updateMessageContent('" + capturedReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
 								}
-							}, this.browser);
+							};
+							if (this.isHistoryLoading) {
+								SwtUtils.invokeOnDisplayThread(renderUpdate, this.browser);
+							} else {
+								SwtUtils.invokeOnDisplayThreadAsync(renderUpdate, this.browser);
+							}
 						}
 
 						lastUpdateTime = currentTime;
@@ -2786,7 +2837,11 @@ public class ChatContentView implements
 				}
 				break;
 
-			case ChatResponse.Type.STREAM_END:
+			case ChatResponse.Type.STREAM_END: {
+				if (chatResponse.getStreamId() != null && !chatResponse.getStreamId().isEmpty()) {
+					activeStreamIds.remove(chatResponse.getStreamId());
+				}
+				clearSubTaskStreamState();
 				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("hideThinkingStatus();");
@@ -2854,18 +2909,17 @@ public class ChatContentView implements
 
 				// Final render to ensure code blocks are properly formatted
 				// Per-message token usage is appended AFTER final render to avoid being overwritten
-				{
-					final Object fPromptTokens = promptTokens;
-					final Object fCompletionTokens = completionTokens;
-					final Object fTotalTokens = totalTokens;
-					final Object fCost = cost;
-					final Object fModel = tokenModel;
-					final Object fDuration = tokenDuration;
-					final Object fLastInputTokens = lastInputTokens;
-					final Object fContextLength = contextLength;
-					final Object fContextUsageRatio = contextUsageRatio;
+				final Object fPromptTokens = promptTokens;
+				final Object fCompletionTokens = completionTokens;
+				final Object fTotalTokens = totalTokens;
+				final Object fCost = cost;
+				final Object fModel = tokenModel;
+				final Object fDuration = tokenDuration;
+				final Object fLastInputTokens = lastInputTokens;
+				final Object fContextLength = contextLength;
+				final Object fContextUsageRatio = contextUsageRatio;
 
-					if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
+				if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
 						SwtUtils.invokeOnDisplayThread(() -> {
 							String finalMessage = this.stateManager.getCurrentAiMessage().toString();
 
@@ -2925,7 +2979,6 @@ public class ChatContentView implements
 							this.browser.execute("debouncedScroll();");
 						}, this.browser);
 					}
-				}
 
 				// Reset update time tracking
 				lastUpdateTime = 0;
@@ -2943,16 +2996,14 @@ public class ChatContentView implements
 				// External plugin response (spec §3.2, §6.1) — bridge에 매핑이 없으면 silent skip.
 				// stateManager.clearCurrentStreamId() 가 위에서 호출됐어도 currentReqId 는 다음
 				// 요청 전까지 유지된다.
-				{
-					String externalEndReqId = this.stateManager.getCurrentReqId();
-					if (externalEndReqId != null) {
-						String finalContent = this.stateManager.getCurrentAiMessage().toString();
-						com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
-							.notifyStreamEnd(externalEndReqId, finalContent);
-					}
+				if (this.stateManager.getCurrentReqId() != null) {
+					String finalContent = this.stateManager.getCurrentAiMessage().toString();
+					com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+						.notifyStreamEnd(this.stateManager.getCurrentReqId(), finalContent);
 				}
 
 				break;
+			}
 
 			case ChatResponse.Type.ERROR:
 				// DC-714: 에러 발생 시 idle 모드로 복귀
@@ -3014,13 +3065,10 @@ public class ChatContentView implements
 				}
 
 				// External plugin response (spec §3.2, §6.1) — error
-				{
-					String externalErrorReqId = this.stateManager.getCurrentReqId();
-					if (externalErrorReqId != null) {
-						String partial = this.stateManager.getCurrentAiMessage().toString();
-						com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
-							.notifyError(externalErrorReqId, errorMessage, partial);
-					}
+				if (this.stateManager.getCurrentReqId() != null) {
+					String partial = this.stateManager.getCurrentAiMessage().toString();
+					com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
+						.notifyError(this.stateManager.getCurrentReqId(), errorMessage, partial);
 				}
 
 				// Reset update time tracking
@@ -3028,6 +3076,14 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.TOOL_CALL:
+				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				// DC-836: 서브 lane — 타임라인 + TazArea (VS Code 이중 기록)
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					handleSubTaskToolCall(chatResponse);
+					break;
+				}
 				// In new protocol, tool messages are embedded within stream_chunk
 				// They should be displayed as sub-bubbles within the main message
 				String toolName = chatResponse.getToolName() != null ? chatResponse.getToolName() : "Unknown Tool";
@@ -3245,6 +3301,7 @@ public class ChatContentView implements
 					logger.warn("⚠️ Received agent_task_start with empty taskId, generating UUID");
 					taskId = UUID.randomUUID().toString();
 				}
+				registerSubTask(taskId);
 
 				// Determine target message
 				String taskTargetReplyTo = taskReplyTo != null ? taskReplyTo : this.stateManager.getCurrentReqId();
@@ -3260,53 +3317,43 @@ public class ChatContentView implements
 				final String finalTaskDescription = taskDescription;
 				final String finalTaskParamsJson = taskParamsJson;
 
-				boolean hasTaskDescription = (taskDescription != null && !taskDescription.isEmpty());
-				if (hasTaskDescription) {
-					if (USE_INCREMENTAL_RENDERING) {
-						// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
-						this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
-
-						SwtUtils.invokeOnDisplayThread(() -> {
-							// Complete current paragraph before adding agent task
-							this.browser.execute("completeParagraph('" + finalTaskTargetReplyTo + "_ai');");
-
-							String script = String.format(
-								"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
-								finalTaskTargetReplyTo + "_ai",
-								StringEscapeUtil.escapeJavaScript(finalTaskId),
-								StringEscapeUtil.escapeJavaScript(finalAgentName),
-								StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
-								StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
-								finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
-							);
-							logger.debug("🤖 Executing agent task incremental script: {}", script);
-							this.browser.execute(script);
-						}, this.browser);
-					} else {
-						// Legacy 모드: 마커 삽입
-						// Insert placeholder marker in current message for agent task position
-						// This will be converted to HTML comment after markdown parsing
-						// Add newlines to ensure marker is on its own line for proper markdown parsing
-						String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
-						if (this.stateManager.getCurrentAiMessage() != null) {
-							this.stateManager.getCurrentAiMessage().append(taskMarker);
-							logger.debug("📌 Inserted agent task placeholder: {}", taskMarker);
-						}
-
-						SwtUtils.invokeOnDisplayThread(() -> {
-							String taskStartScript = String.format(
-								"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
-								finalTaskTargetReplyTo + "_ai",
-								StringEscapeUtil.escapeJavaScript(finalTaskId),
-								StringEscapeUtil.escapeJavaScript(finalAgentName),
-								StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
-								StringEscapeUtil.escapeJavaScript(finalTaskDescription != null ? finalTaskDescription : ""),
-								finalTaskParamsJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'" : "null"
-							);
-							logger.debug("🤖 Executing agent task start script: {}", taskStartScript);
-							this.browser.execute(taskStartScript);
-						}, this.browser);
+				// DC-836: 본문 스트림 순서에 인라인 접힘 블록 (taz-area 하단 집계와 분리)
+				if (USE_INCREMENTAL_RENDERING) {
+					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
+					SwtUtils.invokeOnDisplayThread(() -> {
+						String script = String.format(
+							"appendAgentTaskIncremental('%s', '%s', '%s', '%s', '%s', %s);",
+							finalTaskTargetReplyTo + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalTaskId),
+							StringEscapeUtil.escapeJavaScript(finalAgentName),
+							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+							StringEscapeUtil.escapeJavaScript(
+								finalTaskDescription != null ? finalTaskDescription : ""),
+							finalTaskParamsJson != null
+								? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'"
+								: "null"
+						);
+						logger.debug("🤖 Executing agent task inline stream script: {}", script);
+						this.browser.execute(script);
+					}, this.browser);
+				} else if (taskDescription != null && !taskDescription.isEmpty()) {
+					String taskMarker = "\n\nXMARKERXAGENT_TASK:" + taskId + "XENDX\n\n";
+					if (this.stateManager.getCurrentAiMessage() != null) {
+						this.stateManager.getCurrentAiMessage().append(taskMarker);
 					}
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute(String.format(
+							"addInlineAgentTask('%s', '%s', '%s', '%s', '%s', %s);",
+							finalTaskTargetReplyTo + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalTaskId),
+							StringEscapeUtil.escapeJavaScript(finalAgentName),
+							StringEscapeUtil.escapeJavaScript(finalTaskStartMessage),
+							StringEscapeUtil.escapeJavaScript(finalTaskDescription),
+							finalTaskParamsJson != null
+								? "'" + StringEscapeUtil.escapeJavaScript(finalTaskParamsJson) + "'"
+								: "null"
+						));
+					}, this.browser);
 				}
 
 				// Show thinking indicator in status area with agent task message (always, VSCode parity)
@@ -3341,6 +3388,7 @@ public class ChatContentView implements
 					logger.warn("⚠️ Received agent_task_end with empty taskId, skipping");
 					break;
 				}
+				unregisterSubTask(taskIdEnd);
 
 				// Determine target message
 				String taskEndTargetReplyTo = taskReplyToEnd != null ? taskReplyToEnd : this.stateManager.getCurrentReqId();
@@ -3358,23 +3406,51 @@ public class ChatContentView implements
 				final String finalTaskError = taskError;
 				final Double finalDuration = duration;
 				SwtUtils.invokeOnDisplayThread(() -> {
-					String taskEndScript = String.format(
-						"updateInlineAgentTask('%s', '%s', '%s', '%s', %s, %b, %s, %s);",
-						finalTaskEndTargetReplyTo + "_ai",
-						StringEscapeUtil.escapeJavaScript(finalTaskIdEnd),
-						StringEscapeUtil.escapeJavaScript(finalAgentNameEnd),
-						StringEscapeUtil.escapeJavaScript(finalTaskEndMessage),
-						finalTaskResultJson != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskResultJson) + "'" : "null",
-						finalTaskSuccess,
-						finalTaskError != null ? "'" + StringEscapeUtil.escapeJavaScript(finalTaskError) + "'" : "null",
-						finalDuration != null ? finalDuration.toString() : "null"
-					);
+					String taskEndScript;
+					if (USE_INCREMENTAL_RENDERING) {
+						taskEndScript = String.format(
+							"updateAgentTaskIncremental('%s', '%s', '%s', '%s', %s, %b, %s, %s);",
+							finalTaskEndTargetReplyTo + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalTaskIdEnd),
+							StringEscapeUtil.escapeJavaScript(finalAgentNameEnd),
+							StringEscapeUtil.escapeJavaScript(finalTaskEndMessage),
+							finalTaskResultJson != null
+								? "'" + StringEscapeUtil.escapeJavaScript(finalTaskResultJson) + "'"
+								: "null",
+							finalTaskSuccess,
+							finalTaskError != null
+								? "'" + StringEscapeUtil.escapeJavaScript(finalTaskError) + "'"
+								: "null",
+							finalDuration != null ? finalDuration.toString() : "null"
+						);
+					} else {
+						taskEndScript = String.format(
+							"updateInlineAgentTask('%s', '%s', '%s', '%s', %s, %b, %s, %s);",
+							finalTaskEndTargetReplyTo + "_ai",
+							StringEscapeUtil.escapeJavaScript(finalTaskIdEnd),
+							StringEscapeUtil.escapeJavaScript(finalAgentNameEnd),
+							StringEscapeUtil.escapeJavaScript(finalTaskEndMessage),
+							finalTaskResultJson != null
+								? "'" + StringEscapeUtil.escapeJavaScript(finalTaskResultJson) + "'"
+								: "null",
+							finalTaskSuccess,
+							finalTaskError != null
+								? "'" + StringEscapeUtil.escapeJavaScript(finalTaskError) + "'"
+								: "null",
+							finalDuration != null ? finalDuration.toString() : "null"
+						);
+					}
 					logger.debug("✅ Executing agent task end script: {}", taskEndScript);
 					this.browser.execute(taskEndScript);
 				}, this.browser);
 				break;
 
 			case ChatResponse.Type.CODE_DIFF:
+				// DC-836: 서브 code_diff — 메인 경로 스킵 (Diff Engine 은 메인 턴 기준)
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					logger.debug("DC-836: sub CODE_DIFF taskId={} skipped", chatResponse.getTaskId());
+					break;
+				}
 
 				// Diff Engine 우선 시도
 				if (diffController != null) {
@@ -3633,6 +3709,28 @@ public class ChatContentView implements
 				break;
 
 		}
+
+		if (this.isHistoryLoading) {
+			scheduleHistoryReplayIdleBump();
+		}
+	}
+
+	private void scheduleHistoryReplayIdleBump() {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.historyReplayIdleTimerActive = false;
+			this.historyReplayIdleTimer = () -> {
+				if (!this.historyReplayIdleTimerActive) {
+					return;
+				}
+				this.historyReplayIdleTimerActive = false;
+				this.historyReplayIdleTimer = null;
+				if (this.isHistoryLoading) {
+					setHistoryLoading(false);
+				}
+			};
+			this.historyReplayIdleTimerActive = true;
+			Display.getDefault().timerExec(HISTORY_REPLAY_IDLE_MS, this.historyReplayIdleTimer);
+		}, this.browser);
 	}
 
 	/**
@@ -3995,6 +4093,27 @@ public class ChatContentView implements
 		}
 	}
 
+	/**
+	 * Stop 버튼 — 관측된 모든 활성 streamId에 stream_cancel 전송 (VS Code ChatContext parity).
+	 */
+	@Override
+	public void broadcastStreamCancel() {
+		java.util.Set<String> sids = new java.util.HashSet<>(activeStreamIds);
+		String cur = this.stateManager.getCurrentStreamId();
+		if (cur != null && !cur.isEmpty()) {
+			sids.add(cur);
+		}
+		streamCancelled = true;
+		for (String sid : sids) {
+			if (sid != null && !sid.isEmpty()) {
+				cancelledStreamIds.add(sid);
+				sendStreamCancel(sid);
+			}
+		}
+		activeStreamIds.clear();
+		logger.debug("DC-836: broadcast stream_cancel to {} stream(s)", sids.size());
+	}
+
 	public void sendChatHistoryList() {
 		if (webSocketFacade != null) {
 			webSocketFacade.sendChatHistoryList();
@@ -4142,6 +4261,7 @@ public class ChatContentView implements
 
 		Display.getDefault().syncExec(() -> {
 			try {
+				setHistoryLoading(true);
 				// 1. 화면 클리어
 				executeJavaScript("clearChat()");
 
@@ -4151,6 +4271,7 @@ public class ChatContentView implements
 
 					// 3. 히스토리 복원 완료 후 코드블럭 재처리 (하이라이팅 + 버튼 추가)
 					executeJavaScript("renderCode()");
+					setHistoryLoading(false);
 
 					logger.debug("Chat session loaded successfully: {}", sessionId);
 				} else {
@@ -4159,6 +4280,7 @@ public class ChatContentView implements
 
 			} catch (Exception e) {
 				logger.error("Failed to load chat session: {}", sessionId, e);
+				setHistoryLoading(false);
 				executeJavaScript("showNotification('히스토리 복원 실패: " +
 					StringEscapeUtil.escapeJavaScript(e.getMessage()) + "', 'error')");
 			}
@@ -4967,14 +5089,22 @@ public class ChatContentView implements
 	@Override
 	public void setHistoryLoading(boolean flag) {
 		this.isHistoryLoading = flag;
-		// 히스토리 로딩 시작 시 잔여 HIL 위젯 제거
 		if (flag) {
-			SwtUtils.invokeOnDisplayThread(() -> {
-				if (this.browser != null && !this.browser.isDisposed()) {
-					this.browser.execute("dismissUserQuestion();");
-				}
-			}, this.browser);
+			this.lastConfirmedPosition = 0;
+			this.lastRenderedAiMessageId = null;
+			this.lastUpdateTime = 0;
+			clearSubTaskStreamState();
 		}
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser == null || this.browser.isDisposed()) {
+				return;
+			}
+			this.browser.execute(
+				"if (typeof setHistoryLoading === 'function') setHistoryLoading(" + flag + ");");
+			if (flag) {
+				this.browser.execute("dismissUserQuestion();");
+			}
+		}, this.browser);
 	}
 
 	// ================================================================================
@@ -5310,6 +5440,230 @@ public class ChatContentView implements
 			case "info": return NotifyMessage.Type.INFO;
 			default: return NotifyMessage.Type.ERROR;
 		}
+	}
+
+	// ── DC-836: 서브 lane stream demux (taskId · streamRole) ─────────────────
+
+	private void clearStreamLaneTracking() {
+		activeStreamIds.clear();
+		cancelledStreamIds.clear();
+		streamCancelled = false;
+	}
+
+	private boolean shouldDropStreamChunk(ChatResponse chatResponse) {
+		if (streamCancelled) {
+			return true;
+		}
+		String streamId = chatResponse.getStreamId();
+		return streamId != null && !streamId.isEmpty() && cancelledStreamIds.contains(streamId);
+	}
+
+	private void clearSubTaskStreamState() {
+		activeSubTaskIds.clear();
+		subTaskTextBuffers.clear();
+		subTaskTextSegmentStart.clear();
+		subTaskRenderedLength.clear();
+		subTaskToolMessageIds.clear();
+	}
+
+	private void registerSubTask(String taskId) {
+		activeSubTaskIds.add(taskId);
+		subTaskTextBuffers.computeIfAbsent(taskId, k -> new StringBuilder());
+		subTaskTextSegmentStart.putIfAbsent(taskId, 0);
+		subTaskRenderedLength.putIfAbsent(taskId, 0);
+	}
+
+	private void unregisterSubTask(String taskId) {
+		activeSubTaskIds.remove(taskId);
+		subTaskTextBuffers.remove(taskId);
+		subTaskTextSegmentStart.remove(taskId);
+		subTaskRenderedLength.remove(taskId);
+		subTaskToolMessageIds.keySet().removeIf(key -> key.startsWith(taskId + ":"));
+	}
+
+	/** 도구 시작 시 JS가 TEXT 엔트리를 고정하므로, 이후 chunk는 버퍼의 새 세그먼트만 전송. */
+	private void beginSubTaskTextSegment(String taskId) {
+		StringBuilder buffer = subTaskTextBuffers.get(taskId);
+		int segmentStart = buffer != null ? buffer.length() : 0;
+		subTaskTextSegmentStart.put(taskId, segmentStart);
+		subTaskRenderedLength.put(taskId, 0);
+	}
+
+	private String resolveAiMessageId() {
+		String reqId = this.stateManager.getCurrentReqId();
+		return reqId != null ? reqId + "_ai" : null;
+	}
+
+	/** 서브 TEXT chunk — 본문 인라인 블록에 렌더 (메인 AI 버퍼 제외). */
+	private void handleSubTaskChatMessage(ChatResponse chatResponse) {
+		if (shouldDropStreamChunk(chatResponse)) {
+			return;
+		}
+		String taskId = chatResponse.getTaskId();
+		if (taskId == null || taskId.isEmpty()) {
+			logger.debug("DC-836: sub TEXT without taskId, skip");
+			return;
+		}
+		String chunk = chatResponse.getMessage();
+		if (chunk == null || chunk.isEmpty()) {
+			return;
+		}
+		String messageId = resolveAiMessageId();
+		if (messageId == null) {
+			return;
+		}
+		if (!activeSubTaskIds.contains(taskId)) {
+			logger.debug("DC-836: sub TEXT before AGENT_TASK_START, registering taskId={}", taskId);
+			registerSubTask(taskId);
+		}
+		StringBuilder buffer = subTaskTextBuffers.computeIfAbsent(taskId, k -> new StringBuilder());
+		buffer.append(chunk);
+		int segmentStart = subTaskTextSegmentStart.getOrDefault(taskId, 0);
+		if (segmentStart > buffer.length()) {
+			segmentStart = 0;
+			subTaskTextSegmentStart.put(taskId, 0);
+		}
+		String segmentText = buffer.substring(segmentStart);
+		int prevLen = subTaskRenderedLength.getOrDefault(taskId, 0);
+		int segLen = segmentText.length();
+		if (segLen <= prevLen) {
+			return;
+		}
+		subTaskRenderedLength.put(taskId, segLen);
+		// 현재 세그먼트(도구 사이 TEXT)만 HTML 변환 — 전체 버퍼 시 이전 엔트리와 중복
+		String htmlChunk = FlexmarkParser.getInstance().parseStreamingToHtml(segmentText);
+		final String escapedMessageId = StringEscapeUtil.escapeJavaScript(messageId);
+		final String escapedTaskId = StringEscapeUtil.escapeJavaScript(taskId);
+		final String escapedHtml = StringEscapeUtil.escapeJavaScript(htmlChunk);
+		Runnable subTextChunk = () -> this.browser.execute(
+			"appendAgentTaskTextChunk('"
+				+ escapedMessageId + "', '" + escapedTaskId + "', '" + escapedHtml + "');"
+		);
+		if (this.isHistoryLoading) {
+			SwtUtils.invokeOnDisplayThread(subTextChunk, this.browser);
+		} else {
+			SwtUtils.invokeOnDisplayThreadAsync(subTextChunk, this.browser);
+		}
+	}
+
+	/** 서브 TOOL_CALL / TOOL_RESULT — 인라인 타임라인 + TazArea 하단 집계 (VS Code parity). */
+	private void handleSubTaskToolCall(ChatResponse chatResponse) {
+		if (shouldDropStreamChunk(chatResponse)) {
+			return;
+		}
+		String taskId = chatResponse.getTaskId();
+		if (taskId == null || taskId.isEmpty()) {
+			logger.debug("DC-836: sub TOOL without taskId, skip");
+			return;
+		}
+		String messageId = resolveAiMessageId();
+		if (messageId == null) {
+			return;
+		}
+		if (!activeSubTaskIds.contains(taskId)) {
+			logger.debug("DC-836: sub TOOL before AGENT_TASK_START, registering taskId={}", taskId);
+			registerSubTask(taskId);
+		}
+		String toolName = chatResponse.getToolName() != null ? chatResponse.getToolName() : "Unknown Tool";
+		String status = chatResponse.getStatus() != null ? chatResponse.getStatus() : "running";
+		String query = chatResponse.getQuery() != null ? chatResponse.getQuery() : "";
+		String toolCallId = chatResponse.getToolCallId() != null ? chatResponse.getToolCallId() : "";
+		if (toolCallId.isEmpty()) {
+			toolCallId = "temp_" + System.currentTimeMillis() + "_" + toolName.hashCode();
+		}
+		final String finalMessageId = messageId;
+		final String finalTaskId = taskId;
+		final String finalToolCallId = toolCallId;
+		final String finalToolName = toolName;
+		final String finalQuery = query;
+
+		if ("start".equalsIgnoreCase(status)) {
+			String trackingKey = taskId + ":" + toolCallId;
+			subTaskToolMessageIds.put(trackingKey, toolCallId);
+			beginSubTaskTextSegment(taskId);
+			String replyTo = chatResponse.getReplyTo();
+			if (replyTo == null) {
+				replyTo = this.stateManager.getCurrentReqId();
+			}
+			final String finalReplyTo = replyTo;
+			final String tazTrackingKey =
+				(finalReplyTo != null ? finalReplyTo + ":" : "") + toolCallId;
+			if (finalReplyTo != null) {
+				toolMessageIds.put(tazTrackingKey, toolCallId + ":" + finalReplyTo);
+			}
+			Runnable subToolStart = () -> {
+				this.browser.execute(String.format(
+					"appendAgentTaskToolStart('%s', '%s', '%s', '%s', '%s');",
+					StringEscapeUtil.escapeJavaScript(finalMessageId),
+					StringEscapeUtil.escapeJavaScript(finalTaskId),
+					StringEscapeUtil.escapeJavaScript(finalToolCallId),
+					StringEscapeUtil.escapeJavaScript(finalToolName),
+					StringEscapeUtil.escapeJavaScript(finalQuery)
+				));
+				if (finalReplyTo != null) {
+					this.browser.execute(String.format(
+						"appendToolStartIncremental('%s', '%s', '%s', '%s', true);",
+						StringEscapeUtil.escapeJavaScript(finalReplyTo + "_ai"),
+						StringEscapeUtil.escapeJavaScript(finalToolCallId),
+						StringEscapeUtil.escapeJavaScript(finalToolName),
+						StringEscapeUtil.escapeJavaScript(finalQuery)
+					));
+				}
+			};
+			if (this.isHistoryLoading) {
+				SwtUtils.invokeOnDisplayThread(subToolStart, this.browser);
+			} else {
+				SwtUtils.invokeOnDisplayThreadAsync(subToolStart, this.browser);
+			}
+			return;
+		}
+		if (!"end".equalsIgnoreCase(status)) {
+			return;
+		}
+		Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult()
+			: (chatResponse.getMessage() != null ? chatResponse.getMessage() : "");
+		String resultString = resultContent instanceof String
+			? (String) resultContent
+			: String.valueOf(resultContent);
+		boolean isSuccess = chatResponse.getSuccess() == null || Boolean.TRUE.equals(chatResponse.getSuccess());
+		if (chatResponse.getError() != null) {
+			isSuccess = false;
+			if (resultString == null || resultString.isEmpty()) {
+				resultString = String.valueOf(chatResponse.getError());
+			}
+		}
+		final String finalResult = resultString;
+		final boolean finalSuccess = isSuccess;
+		String replyToEnd = chatResponse.getReplyTo();
+		if (replyToEnd == null) {
+			replyToEnd = this.stateManager.getCurrentReqId();
+		}
+		final String finalReplyToEnd = replyToEnd;
+		Runnable subToolEnd = () -> {
+			this.browser.execute(String.format(
+				"updateAgentTaskToolResult('%s', '%s', '%s', '%s', %b);",
+				StringEscapeUtil.escapeJavaScript(finalMessageId),
+				StringEscapeUtil.escapeJavaScript(finalTaskId),
+				StringEscapeUtil.escapeJavaScript(finalToolCallId),
+				StringEscapeUtil.escapeJavaScript(finalResult),
+				finalSuccess
+			));
+			if (finalReplyToEnd != null) {
+				this.browser.execute(String.format(
+					"updateToolResultIncremental('%s', '%s', '%s', %b);",
+					StringEscapeUtil.escapeJavaScript(finalReplyToEnd + "_ai"),
+					StringEscapeUtil.escapeJavaScript(finalToolCallId),
+					StringEscapeUtil.escapeJavaScript(finalResult),
+					finalSuccess
+				));
+			}
+		};
+		if (this.isHistoryLoading) {
+			SwtUtils.invokeOnDisplayThread(subToolEnd, this.browser);
+		} else {
+			SwtUtils.invokeOnDisplayThreadAsync(subToolEnd, this.browser);
+		}
+		beginSubTaskTextSegment(taskId);
 	}
 
 }

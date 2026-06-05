@@ -44,6 +44,9 @@ public class ChatResponse {
     // agent_task-related fields (formerly loading)
     @JsonProperty("taskId")
     private String taskId;
+    /** DC-836: 서브 lane — Runtime streamRole=sub (taskId 없을 때 demux 보조) */
+    @JsonProperty("streamRole")
+    private String streamRole;
     @JsonProperty("agentName")
     private String agentName;
     @JsonProperty("taskDescription")
@@ -223,6 +226,14 @@ public class ChatResponse {
 
 	public void setTaskId(String taskId) {
 		this.taskId = taskId;
+	}
+
+	public String getStreamRole() {
+		return streamRole;
+	}
+
+	public void setStreamRole(String streamRole) {
+		this.streamRole = streamRole;
 	}
 
 	public String getAgentName() {
