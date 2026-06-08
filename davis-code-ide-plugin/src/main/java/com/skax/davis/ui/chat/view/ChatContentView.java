@@ -4682,6 +4682,7 @@ public class ChatContentView implements
 			// 인증 성공: auth_required 재시도 카운터 리셋
 			authRequiredRetryCount.set(0);
 			authFailed = false;
+			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
 				return;
@@ -4742,6 +4743,7 @@ public class ChatContentView implements
 			// 인증 성공: 플래그 리셋
 			authRequiredRetryCount.set(0);
 			authFailed = false;
+			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_request VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
 				return;
@@ -4980,6 +4982,23 @@ public class ChatContentView implements
 				logger.error("Failed to open runtime settings dialog after auth failure", e);
 			}
 		}, this.browser);
+	}
+
+	@SuppressWarnings("unchecked")
+	private void extractAndStoreProjectId(java.util.Map<String, Object> data) {
+		try {
+			if (data == null) return;
+			Object authInfoObj = data.get("authInfo");
+			if (authInfoObj instanceof java.util.Map) {
+				Object pid = ((java.util.Map<String, Object>) authInfoObj).get("project_id");
+				if (pid instanceof Number) {
+					com.skax.davis.runtime.RuntimeManager.getInstance().setProjectId(((Number) pid).intValue());
+					logger.debug("project_id 저장: {}", pid);
+				}
+			}
+		} catch (Exception e) {
+			logger.debug("project_id extraction skipped: {}", e.getMessage());
+		}
 	}
 
 	/**

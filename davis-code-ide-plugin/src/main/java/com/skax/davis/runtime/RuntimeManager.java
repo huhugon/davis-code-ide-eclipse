@@ -115,6 +115,7 @@ public class RuntimeManager {
     // stopOnExit 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
     private volatile boolean manuallyStopped = false;  // 사용자가 수동으로 중지했는지 여부
     private volatile boolean startedByThisSession = false;  // start()가 이번 세션에서 성공했는지
+    private Integer projectId = null;  // 인증 후 설정되는 프로젝트 ID
 
     private final AtomicInteger startSequence = new AtomicInteger(0);
     private final AtomicInteger stopSequence = new AtomicInteger(0);
@@ -2161,6 +2162,14 @@ public class RuntimeManager {
 
     public String getRuntimeUrl() {
         return "http://127.0.0.1:" + runtimePort;
+    }
+
+    public void setProjectId(Integer projectId) {
+        this.projectId = projectId;
+    }
+
+    public Integer getProjectId() {
+        return projectId;
     }
 
     public Path getRuntimeHome() {
