@@ -285,66 +285,15 @@ public class VersionChecker {
     }
 
     /**
-     * 버전 문자열 비교
+     * 버전 문자열 비교. 순수 비교 로직은 {@link VersionComparator}에 위임한다
+     * (OSGi 의존성 없이 단위 테스트가 가능하도록 분리).
      *
-     * @param v1 첫 번째 버전
-     * @param v2 두 번째 버전
+     * @param v1 첫 번째 버전(서버/remote)
+     * @param v2 두 번째 버전(로컬/installed)
      * @return v1 < v2이면 음수, v1 == v2이면 0, v1 > v2이면 양수
      */
     public static int compareVersions(String v1, String v2) {
-        if (v1 == null && v2 == null) return 0;
-        if (v1 == null) return -1;
-        if (v2 == null) return 1;
-
-        // 특수 버전 처리: v1(서버)이 특수 버전이면 비교 불가
-        if ("unknown".equals(v1) || "manual".equals(v1) || "local".equals(v1)) {
-            return 0;
-        }
-        // v2(로컬)가 특수 버전이면 서버 버전이 항상 더 높다고 판단
-        if ("unknown".equals(v2) || "manual".equals(v2) || "local".equals(v2)) {
-            return 1;
-        }
-
-        // 프리릴리스 접미사 분리 (-SNAPSHOT, -rc1 등)
-        String[] parts1 = v1.split("-", 2);
-        String[] parts2 = v2.split("-", 2);
-        String base1 = parts1[0];
-        String base2 = parts2[0];
-        String suffix1 = parts1.length > 1 ? parts1[1] : null;
-        String suffix2 = parts2.length > 1 ? parts2[1] : null;
-
-        // 기본 버전 비교 (숫자 부분)
-        String[] nums1 = base1.split("\\.");
-        String[] nums2 = base2.split("\\.");
-        int maxLen = Math.max(nums1.length, nums2.length);
-
-        for (int i = 0; i < maxLen; i++) {
-            long n1 = i < nums1.length ? parseLong(nums1[i]) : 0;
-            long n2 = i < nums2.length ? parseLong(nums2[i]) : 0;
-            if (n1 != n2) {
-                return Long.compare(n1, n2);
-            }
-        }
-
-        // 기본 버전이 같으면 접미사 비교
-        // 접미사가 없는 버전이 프리릴리스보다 높음 (2.0.0 > 2.0.0-SNAPSHOT)
-        if (suffix1 == null && suffix2 != null) return 1;
-        if (suffix1 != null && suffix2 == null) return -1;
-        if (suffix1 != null && suffix2 != null) {
-            // 로컬 개발 빌드 (예: 2.4.0-dev.local): 같은 기본 버전이면 서버 빌드가 항상 더 높음
-            if (suffix2.endsWith("local")) return 1;
-            return suffix1.compareTo(suffix2);
-        }
-
-        return 0;
-    }
-
-    private static long parseLong(String s) {
-        try {
-            return Long.parseLong(s);
-        } catch (NumberFormatException e) {
-            return 0;
-        }
+        return VersionComparator.compareVersions(v1, v2);
     }
 
     /**
