@@ -2858,8 +2858,16 @@ public class ChatContentView implements
 				Object lastInputTokens = null;
 				Object contextLength = null;
 				Object contextUsageRatio = null;
+				// DC-856: 이 stream_end 가 턴 전체의 진짜 종료(terminal=true)인지, HIL 도구
+				// 승인 대기로 인한 세그먼트 종료(false)인지. 외부 bridge 의 Phase.DONE/결과
+				// 발행을 게이트한다. 필드 부재 시(구 Runtime) true 로 간주(하위 호환).
+				boolean streamTerminal = true;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
+					Object terminalVal = data.get("terminal");
+					if (terminalVal instanceof Boolean) {
+						streamTerminal = (Boolean) terminalVal;
+					}
 					promptTokens = data.get("prompt_tokens");
 					completionTokens = data.get("completion_tokens");
 					totalTokens = data.get("total_tokens");
@@ -2996,7 +3004,10 @@ public class ChatContentView implements
 				// External plugin response (spec §3.2, §6.1) — bridge에 매핑이 없으면 silent skip.
 				// stateManager.clearCurrentStreamId() 가 위에서 호출됐어도 currentReqId 는 다음
 				// 요청 전까지 유지된다.
-				if (this.stateManager.getCurrentReqId() != null) {
+				// DC-856: terminal=false(HIL 승인 대기 세그먼트 종료)면 외부 결과/Phase.DONE 발행을
+				// 보류한다. 조기 completeRequest로 외부 요청이 teardown되는 것을 막는다. 승인 후
+				// resume의 최종 stream_end(terminal=true)에서 정상 발행된다. (inline 처리는 위에서 완료)
+				if (streamTerminal && this.stateManager.getCurrentReqId() != null) {
 					String finalContent = this.stateManager.getCurrentAiMessage().toString();
 					com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
 						.notifyStreamEnd(this.stateManager.getCurrentReqId(), finalContent);
