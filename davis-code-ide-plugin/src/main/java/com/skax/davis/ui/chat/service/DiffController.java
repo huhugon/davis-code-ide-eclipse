@@ -1679,6 +1679,16 @@ public class DiffController implements DiffEngineListener {
             if (bridge.isExternalBound(externalReqId)) {
                 bridge.cacheTurnFiles(externalReqId, review.getFiles());
 
+                // DC-813: 머지 판정(decideProposedDiff) 라우팅용 turn 식별자 + router 캐시.
+                // router 는 client 를 캡처해 apply→ackTurn / reject→rejectTurn 으로 보낸다.
+                // Bridge 는 DiffEngineClient 를 모르게 유지(단방향·무영향). reviewMode='external'
+                // 은 activeTurnReview 를 세팅하지 않으므로(아래 early return) 식별자를 별도 보존한다.
+                bridge.cacheTurnIdentity(externalReqId,
+                    review.getWorkspaceId(), review.getChatId(), review.getTurnId(),
+                    (action, ws, chat, turn) -> "apply".equals(action)
+                        ? client.ackTurn(ws, chat, turn)
+                        : client.rejectTurn(ws, chat, turn));
+
                 // DC-614.c: reviewMode='external' 이면 ChatView inline diff render 생략.
                 // 외부 IDE 가 자체 diff/after-source view 로 사용자 결정을 받는다.
                 if (bridge.isReviewModeExternal(externalReqId)) {

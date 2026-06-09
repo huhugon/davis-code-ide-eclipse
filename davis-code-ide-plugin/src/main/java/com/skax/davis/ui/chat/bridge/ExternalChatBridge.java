@@ -1,19 +1,25 @@
 package com.skax.davis.ui.chat.bridge;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.e4.core.services.events.IEventBroker;
 import org.eclipse.ui.PlatformUI;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.ui.chat.protocol.external.DecideProposedDiffRequest;
+import com.skax.davis.ui.chat.protocol.external.DecideProposedDiffResult;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent.Phase;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatRequest;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatResult;
+import com.skax.davis.ui.chat.protocol.external.ExternalChatResult.DiffSummary;
 import com.skax.davis.ui.chat.protocol.external.ProposedDiff;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -45,6 +51,9 @@ public final class ExternalChatBridge {
 
 	public static final String TOPIC_LIFECYCLE = "davis/chat/lifecycle";
 	public static final String TOPIC_RESPONSE = "davis/chat/response";
+	// DC-813: reviewMode='external' 머지 판정(decideProposedDiff) 결과 발행 토픽.
+	// 기존 response/lifecycle 와 동일하게 JSON 문자열 페이로드로 발행한다 (OSGi 분리).
+	public static final String TOPIC_DECISION = "davis/chat/decision";
 
 	public static final String PROPERTY_REQUEST_ID = "requestId";
 	public static final String PROPERTY_PHASE = "phase";
@@ -81,11 +90,32 @@ public final class ExternalChatBridge {
 	}
 
 	/**
+	 * DC-813 — 머지 판정을 Runtime turn/ack·turn/reject 로 라우팅하는 콜백.
+	 *
+	 * <p>Bridge 가 {@link com.skax.davis.ui.chat.service.DiffEngineClient} 에 직접
+	 * 의존하지 않도록(단방향·무영향 원칙) DiffController 가 turn_changes 캐시 시점에
+	 * 자신의 client 를 캡처한 router 를 {@link #cacheTurnIdentity} 로 등록한다.</p>
+	 *
+	 * @param action {@code "apply"} → turn/ack, {@code "reject"} → turn/reject
+	 * @return ack/reject 응답 Map (turn_ack_result / turn_reject_result)
+	 */
+	@FunctionalInterface
+	public interface DecisionRouter {
+		CompletableFuture<Map<String, Object>> route(String action, String workspaceId,
+				String chatId, String turnId);
+	}
+
+	/**
 	 * 활성 외부 요청의 컨텍스트. internalReqId 가 매핑되기 전 단계도 보관해야
 	 * 하므로 두 인덱스(requestId, internalReqId)로 동일 객체를 참조한다.
 	 */
 	private final Map<String, RequestContext> byRequestId = new ConcurrentHashMap<>();
 	private final Map<String, RequestContext> byInternalReqId = new ConcurrentHashMap<>();
+
+	// DC-813: reviewMode='external' 요청은 stream 종료 후에도 머지 판정(decideProposedDiff)
+	// 을 받을 수 있도록 turn 식별자 + diffId→afterHash + router 를 requestId 로 보존한다.
+	// apply/reject 확정 시 또는 다음 외부 요청의 묵시적 확정 시 제거된다.
+	private final Map<String, PendingDecision> pendingDecisions = new ConcurrentHashMap<>();
 
 	// publisher 는 첫 호출 시 lazy resolve (IEventBroker → EventPublisher 변환).
 	// 테스트 / headless 환경에서 null 가능.
@@ -152,6 +182,13 @@ public final class ExternalChatBridge {
 		}
 		ctx.internalReqId = internalReqId;
 		byInternalReqId.put(internalReqId, ctx);
+		// DC-813: chat_request 가 실제로 Runtime 에 발신된 시점(= 사용자의 다음 메시지).
+		// 이때 직전 turn 의 미결정 머지 판정은 Runtime 에서 묵시적 확정된다(spec §3.2.2
+		// snapshot lifecycle "turn 변경 유지"). reviewMode 와 무관하게 IDE 측 pending 매핑도
+		// 함께 정리해 stale 결정을 차단한다. registerRequest 가 아니라 본 시점에서 비우는
+		// 이유는, abort 된 요청(prompt_required 등 Runtime 미발신)이 직전 pending 을
+		// 조기 무효화하지 않게 하기 위함이다. (디스크/확정은 Runtime 책임 — 롤백 아님.)
+		pendingDecisions.clear();
 		if (logger != null) {
 			logger.debug("Bound external requestId={} to internalReqId={}", requestId, internalReqId);
 		}
@@ -209,6 +246,28 @@ public final class ExternalChatBridge {
 	}
 
 	/**
+	 * DC-813: turn_changes 처리 시점에 DiffController 가 호출하여 머지 판정 라우팅에
+	 * 필요한 turn 식별자와 router 를 캐시한다. notifyStreamEnd 시점에 reviewMode='external'
+	 * 이면 이 정보로 {@link PendingDecision} 을 보존한다.
+	 *
+	 * <p>외부 IDE bound 가 아닌 internalReqId 는 silent ignore 된다.</p>
+	 *
+	 * @param router apply/reject 를 Runtime turn/ack·turn/reject 로 보내는 콜백
+	 *        (DiffController 가 자신의 DiffEngineClient 를 캡처해 전달)
+	 */
+	public void cacheTurnIdentity(String internalReqId, String workspaceId, String chatId,
+			String turnId, DecisionRouter router) {
+		RequestContext ctx = byInternalReqId.get(internalReqId);
+		if (ctx == null) {
+			return;
+		}
+		ctx.cachedWorkspaceId = workspaceId;
+		ctx.cachedChatId = chatId;
+		ctx.cachedTurnId = turnId;
+		ctx.decisionRouter = router;
+	}
+
+	/**
 	 * DC-614.c: DiffController 가 reviewMode='external' 외부 bound 여부를 빠르게 확인.
 	 * true 면 ChatView inline diff render 를 생략하고 외부 IDE 에 위임한다.
 	 */
@@ -245,9 +304,51 @@ public final class ExternalChatBridge {
 				.content(content == null ? "" : content)
 				.durationMs(durationMs);
 		fillResultDiffsIfApplicable(ctx, builder);
+		// DC-813: reviewMode='external' 이면 머지 판정을 받을 수 있도록 turn 식별자/hash/router
+		// 를 보존한다. completeRequest 전에 호출해야 cachedTurnFiles 등이 살아있다.
+		retainPendingDecisionIfExternal(ctx);
 		publishLifecycle(ctx.requestId, Phase.DONE, null);
 		publishResponse(builder.build());
 		completeRequest(ctx);
+	}
+
+	/**
+	 * DC-813: reviewMode='external' + 변경이 있는 turn 이면 {@link PendingDecision} 을
+	 * pendingDecisions 에 보존한다. 외부 view 가 이후 {@link #decideProposedDiff} 를
+	 * 호출할 때 turn 식별자/afterHash/router 를 여기서 복원한다.
+	 *
+	 * <p>직전 turn 의 미결정 pending 정리는 {@link #registerRequest}(다음 요청 시작)에서
+	 * 모드 무관하게 수행하므로 여기서는 신규 pending 보존만 담당한다.</p>
+	 */
+	private void retainPendingDecisionIfExternal(RequestContext ctx) {
+		if (!"external".equals(ctx.request.getReviewMode())) {
+			return;
+		}
+		List<com.skax.davis.ui.diff.model.TurnFileChange> files = ctx.cachedTurnFiles;
+		if (files == null || files.isEmpty() || ctx.cachedTurnId == null || ctx.decisionRouter == null) {
+			return;
+		}
+		PendingDecision pd = new PendingDecision(
+				ctx.requestId, ctx.cachedWorkspaceId, ctx.cachedChatId, ctx.cachedTurnId,
+				ctx.decisionRouter);
+		for (com.skax.davis.ui.diff.model.TurnFileChange f : files) {
+			if (f.getDiffId() == null) {
+				continue;
+			}
+			// summaryByDiffId 가 diffId 존재의 기준(canonical). afterHash 는 create/modify 에만
+			// 존재하므로(delete 는 afterContent 부재) null 이면 넣지 않는다 — ConcurrentHashMap
+			// 은 null 값을 거부한다. apply hash 검증은 afterHash 가 있을 때만 수행한다.
+			pd.summaryByDiffId.put(f.getDiffId(), new DiffSummary(
+					f.getPath(), f.getOperation(), countHunksFromDiffText(f.getDiffText())));
+			if (f.getAfterHash() != null) {
+				pd.afterHashByDiffId.put(f.getDiffId(), f.getAfterHash());
+			}
+		}
+		pendingDecisions.put(ctx.requestId, pd);
+		if (logger != null) {
+			logger.debug("ExternalChatBridge retained pending decision: requestId={} turn={} diffs={}",
+					ctx.requestId, ctx.cachedTurnId, pd.afterHashByDiffId.size());
+		}
 	}
 
 	/**
@@ -387,6 +488,189 @@ public final class ExternalChatBridge {
 		}
 	}
 
+	/**
+	 * DC-813 — reviewMode='external' 외부 view 의 머지 판정 단일 입구.
+	 * {@code decision='apply'} → turn/ack, {@code decision='reject'} → turn/reject 로
+	 * 라우팅한다. 결과는 비동기로 {@value #TOPIC_DECISION} 토픽에 발행한다 (외부는
+	 * requestId+diffId 로 매칭). Eclipse command 는 비동기 round-trip 을 블로킹하지
+	 * 않고 즉시 반환하므로 본 메서드도 void 다.
+	 *
+	 * <p>흐름:</p>
+	 * <ol>
+	 *   <li>requestId 로 {@link PendingDecision} lookup — 없으면 snapshot_unavailable</li>
+	 *   <li>동시 호출 가드 (먼저 도착한 결정만 처리 — turn-level 확정)</li>
+	 *   <li>apply 면 expectedAfterHash 검증 (불일치 → hash_mismatch / conflict)</li>
+	 *   <li>router 로 turn/ack·turn/reject 전송 → 응답 매핑 후 토픽 발행</li>
+	 * </ol>
+	 *
+	 * <p>정식 사양: docs/conventions/external-ide-integration.md §3.2.2</p>
+	 */
+	public void decideProposedDiff(DecideProposedDiffRequest req) {
+		final String requestId = req == null ? null : req.getRequestId();
+		final String diffId = req == null ? null : req.getDiffId();
+		final String decision = req == null ? null : req.getDecision();
+
+		if (requestId == null || decision == null) {
+			publishDecisionResult(errorResult(requestId, diffId, decision,
+					DecideProposedDiffResult.STATUS_ERROR, "invalid_request"));
+			return;
+		}
+
+		final PendingDecision pd = pendingDecisions.get(requestId);
+		if (pd == null) {
+			// 이미 확정/거절됐거나 외부 bound 가 아닌 requestId.
+			publishDecisionResult(errorResult(requestId, diffId, decision,
+					DecideProposedDiffResult.STATUS_ERROR, "snapshot_unavailable"));
+			return;
+		}
+
+		// 동시 호출 가드 (spec §3.2.2) — turn-level 이라 한 번 결정되면 turn snapshot 이
+		// 소멸한다. 먼저 도착한 결정만 진행하고 두 번째는 turn_already_finalized.
+		if (!pd.finalizing.compareAndSet(false, true)) {
+			publishDecisionResult(errorResult(requestId, diffId, decision,
+					DecideProposedDiffResult.STATUS_ERROR, "turn_already_finalized"));
+			return;
+		}
+
+		final String action;
+		if (req.isApply()) {
+			// apply — diffId 존재 + expectedAfterHash 검증. 존재 기준은 summaryByDiffId.
+			if (diffId == null || !pd.summaryByDiffId.containsKey(diffId)) {
+				pd.finalizing.set(false); // 결정 미실행 → 재시도 허용.
+				publishDecisionResult(errorResult(requestId, diffId, decision,
+						DecideProposedDiffResult.STATUS_ERROR, "unknown_diff"));
+				return;
+			}
+			// afterHash 는 create/modify 에만 존재(delete 는 부재). 있을 때만 hash 검증한다.
+			String actualHash = pd.afterHashByDiffId.get(diffId);
+			if (actualHash != null && !actualHash.equals(req.getExpectedAfterHash())) {
+				pd.finalizing.set(false);
+				publishDecisionResult(errorResult(requestId, diffId, decision,
+						DecideProposedDiffResult.STATUS_CONFLICT, "hash_mismatch"));
+				return;
+			}
+			action = "apply";
+		} else if (req.isReject()) {
+			// reject — diffId 생략 시 turn 전체 거절(spec §3.2.2.B). diffId 가 주어지면
+			// 적어도 이 turn 에 속하는지 검증한다(없는 diffId 로 무관한 turn 전체를 되돌리는
+			// 사고 방지). turn-level 구현이라 단건 거절도 turn 전체를 복원한다는 점은 spec
+			// 역작성 시 명시한다.
+			if (diffId != null && !pd.summaryByDiffId.containsKey(diffId)) {
+				pd.finalizing.set(false);
+				publishDecisionResult(errorResult(requestId, diffId, decision,
+						DecideProposedDiffResult.STATUS_ERROR, "unknown_diff"));
+				return;
+			}
+			action = "reject";
+		} else {
+			pd.finalizing.set(false);
+			publishDecisionResult(errorResult(requestId, diffId, decision,
+					DecideProposedDiffResult.STATUS_ERROR, "invalid_decision"));
+			return;
+		}
+
+		final DecisionRouter router = pd.router;
+		if (router == null) {
+			pd.finalizing.set(false);
+			publishDecisionResult(errorResult(requestId, diffId, decision,
+					DecideProposedDiffResult.STATUS_ERROR, "router_unavailable"));
+			return;
+		}
+
+		try {
+			router.route(action, pd.workspaceId, pd.chatId, pd.turnId).whenComplete((result, ex) -> {
+				if (ex != null) {
+					pd.finalizing.set(false);
+					if (logger != null) {
+						logger.warn("decideProposedDiff route failed: requestId={} decision={} err={}",
+								requestId, decision, ex.getMessage());
+					}
+					publishDecisionResult(errorResult(requestId, diffId, decision,
+							DecideProposedDiffResult.STATUS_ERROR, "send_failed"));
+					return;
+				}
+				DecideProposedDiffResult mapped = mapRouterResult(requestId, diffId, decision, result, pd);
+				if (DecideProposedDiffResult.STATUS_OK.equals(mapped.getStatus())) {
+					// 확정/거절 성공 → turn snapshot 소멸. pending 제거.
+					pendingDecisions.remove(requestId);
+				} else {
+					// conflict/error — 재시도 가능하도록 가드 해제, pending 유지.
+					pd.finalizing.set(false);
+				}
+				publishDecisionResult(mapped);
+			});
+		} catch (Exception e) {
+			pd.finalizing.set(false);
+			if (logger != null) {
+				logger.warn("decideProposedDiff dispatch failed: requestId={} err={}", requestId, e.getMessage());
+			}
+			publishDecisionResult(errorResult(requestId, diffId, decision,
+					DecideProposedDiffResult.STATUS_ERROR, "send_failed"));
+		}
+	}
+
+	/**
+	 * Runtime turn_ack_result / turn_reject_result 응답 Map 을
+	 * {@link DecideProposedDiffResult} 로 매핑한다.
+	 */
+	private DecideProposedDiffResult mapRouterResult(String requestId, String diffId, String decision,
+			Map<String, Object> result, PendingDecision pd) {
+		DiffSummary summary = diffId == null ? null : pd.summaryByDiffId.get(diffId);
+		if ("apply".equals(decision)) {
+			// turn_ack_result: {ok, status: ACCEPTED|finalized|ACCEPT_CONFLICT, isFinalized, conflicts?}
+			String status = stringValue(result, "status");
+			boolean ok = Boolean.TRUE.equals(result == null ? null : result.get("ok"));
+			if ("ACCEPT_CONFLICT".equals(status)) {
+				return errorResult(requestId, diffId, decision,
+						DecideProposedDiffResult.STATUS_CONFLICT, "file_modified_externally");
+			}
+			if (ok || "ACCEPTED".equals(status) || "finalized".equals(status)) {
+				return DecideProposedDiffResult.builder()
+						.requestId(requestId).diffId(diffId).decision(decision)
+						.status(DecideProposedDiffResult.STATUS_OK).diff(summary).build();
+			}
+			return errorResult(requestId, diffId, decision,
+					DecideProposedDiffResult.STATUS_ERROR, status == null ? "apply_failed" : status);
+		}
+		// turn_reject_result: {ok, error?, filesRestored, toolMessagesPatched}
+		boolean ok = Boolean.TRUE.equals(result == null ? null : result.get("ok"));
+		if (ok) {
+			return DecideProposedDiffResult.builder()
+					.requestId(requestId).diffId(diffId).decision(decision)
+					.status(DecideProposedDiffResult.STATUS_OK).diff(summary).build();
+		}
+		String err = stringValue(result, "error");
+		return errorResult(requestId, diffId, decision,
+				DecideProposedDiffResult.STATUS_ERROR, err == null ? "reject_failed" : err);
+	}
+
+	private static String stringValue(Map<String, Object> map, String key) {
+		Object v = map == null ? null : map.get(key);
+		return v == null ? null : v.toString();
+	}
+
+	private static DecideProposedDiffResult errorResult(String requestId, String diffId,
+			String decision, String status, String error) {
+		return DecideProposedDiffResult.builder()
+				.requestId(requestId).diffId(diffId).decision(decision)
+				.status(status).error(error).build();
+	}
+
+	private void publishDecisionResult(DecideProposedDiffResult result) {
+		EventPublisher pub = getPublisher();
+		if (pub == null) {
+			return;
+		}
+		String resultJson = serializeOrNull(result, "decision");
+		if (resultJson == null) {
+			return;
+		}
+		Map<String, Object> props = new HashMap<>();
+		props.put(PROPERTY_REQUEST_ID, result.getRequestId());
+		props.put(PROPERTY_RESULT, resultJson);
+		pub.post(TOPIC_DECISION, props);
+	}
+
 	private void publishLifecycle(String requestId, String phase,
 			ExternalChatLifecycleEvent.AgentTask agentTask) {
 		EventPublisher pub = getPublisher();
@@ -470,6 +754,7 @@ public final class ExternalChatBridge {
 	public void resetForTest() {
 		byRequestId.clear();
 		byInternalReqId.clear();
+		pendingDecisions.clear();
 		publisher = null;
 		publisherResolved = false;
 	}
@@ -494,12 +779,43 @@ public final class ExternalChatBridge {
 		// notifyStreamEnd 시 외부 IDE가 받는 ExternalChatResult.appliedDiffs / proposedDiffs를
 		// 이 캐시로 채운다 (autoApplyCodeDiff=true → appliedDiffs, reviewMode=external → proposedDiffs).
 		volatile java.util.List<com.skax.davis.ui.diff.model.TurnFileChange> cachedTurnFiles;
+		// DC-813: turn_changes 시점에 캐시하는 turn 식별자 + 머지 판정 router.
+		// reviewMode='external' 이면 notifyStreamEnd 에서 PendingDecision 으로 승격된다.
+		volatile String cachedWorkspaceId;
+		volatile String cachedChatId;
+		volatile String cachedTurnId;
+		volatile DecisionRouter decisionRouter;
 
 		RequestContext(String requestId, ExternalChatRequest request, String tabId, long startedAtMs) {
 			this.requestId = requestId;
 			this.request = request;
 			this.tabId = tabId;
 			this.startedAtMs = startedAtMs;
+		}
+	}
+
+	/**
+	 * DC-813 — reviewMode='external' 요청의 머지 판정 보류 상태. stream 종료 후
+	 * 외부 view 가 {@link #decideProposedDiff} 를 호출할 때까지 보존된다.
+	 */
+	private static final class PendingDecision {
+		final String requestId;
+		final String workspaceId;
+		final String chatId;
+		final String turnId;
+		final DecisionRouter router;
+		final Map<String, String> afterHashByDiffId = new ConcurrentHashMap<>();
+		final Map<String, DiffSummary> summaryByDiffId = new ConcurrentHashMap<>();
+		// 동시 호출 가드 — 첫 결정만 진행. true 면 진행 중/확정됨.
+		final AtomicBoolean finalizing = new AtomicBoolean(false);
+
+		PendingDecision(String requestId, String workspaceId, String chatId, String turnId,
+				DecisionRouter router) {
+			this.requestId = requestId;
+			this.workspaceId = workspaceId;
+			this.chatId = chatId;
+			this.turnId = turnId;
+			this.router = router;
 		}
 	}
 }
