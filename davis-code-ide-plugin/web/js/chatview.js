@@ -1771,6 +1771,23 @@ function clearChat() {
         try { clearTimeout(updateParagraphCodeTimeout); } catch (e) {}
         updateParagraphCodeTimeout = null;
     }
+
+    // HIL interrupt 큐·세션 자동 승인 상태 초기화 (clearChatAndReconnect와 동기)
+    if (typeof _toolApprovalQueue !== 'undefined') {
+        _toolApprovalQueue = [];
+    }
+    if (typeof _userQuestionQueue !== 'undefined') {
+        _userQuestionQueue = [];
+    }
+    if (typeof _clearSessionAutoApproveTools === 'function') {
+        _clearSessionAutoApproveTools();
+    }
+    if (typeof dismissToolApproval === 'function') {
+        dismissToolApproval();
+    }
+    if (typeof dismissUserQuestion === 'function') {
+        dismissUserQuestion();
+    }
 }
 
 /** Clear transcript, message stores, subtitle; show welcome — used when license key changes (VS Code parity). */
@@ -8546,14 +8563,40 @@ function completeDiffPanel(mode) {
 // =============================================================================
 
 var _hilCountdownTimer = null;
+/** DC-723: 병렬 user_question FIFO 큐 — 위젯은 한 번에 하나만 표시 */
+var _userQuestionQueue = [];
+
+function showUserQuestion(questionId, question, options, chatId, turnReqId) {
+    _userQuestionQueue.push({
+        questionId: questionId,
+        question: question,
+        options: options,
+        chatId: chatId,
+        turnReqId: turnReqId
+    });
+    _drainUserQuestionQueue();
+}
+
+function _drainUserQuestionQueue() {
+    if (document.getElementById('hil-question-widget')) {
+        return;
+    }
+    if (_userQuestionQueue.length === 0) {
+        return;
+    }
+    var next = _userQuestionQueue.shift();
+    _renderUserQuestion(
+        next.questionId, next.question, next.options, next.chatId, next.turnReqId
+    );
+}
 
 /**
  * Show a HIL question widget at the bottom of the chat area.
  * Design: header(확인 필요 | countdown) + question + options or textarea + footer
  */
-function showUserQuestion(questionId, question, options, chatId, turnReqId) {
-    dismissUserQuestion();
+function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
+    window.__davisHilActive = true;
 
     var content = document.getElementById('content');
     if (!content) return;
@@ -8674,6 +8717,7 @@ function _stopHilCountdown() {
  */
 function dismissUserQuestion() {
     _stopHilCountdown();
+    window.__davisHilActive = false;
     var existing = document.getElementById('hil-question-widget');
     if (existing) existing.parentNode.removeChild(existing);
     if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
@@ -8690,6 +8734,7 @@ function submitUserAnswer(questionId, answer) {
     if (typeof davisUserAnswer === 'function') {
         davisUserAnswer(questionId, answer || '', chatId || '', turnReqId || '');
     }
+    _drainUserQuestionQueue();
 }
 
 // =============================================================================
@@ -8697,9 +8742,81 @@ function submitUserAnswer(questionId, answer) {
 // =============================================================================
 
 var _toolApprovalCountdownTimer = null;
+/** DC-723: 병렬 tool_approval_request FIFO 큐 — 모달은 한 번에 하나만 표시 */
+var _toolApprovalQueue = [];
+/** DC-723: 이 세션 동안 자동 승인 도구명 (JS 큐 drain용 — Java InterruptManager와 동기) */
+var _sessionAutoApproveTools = {};
+
+function _isSessionAutoApproveTool(toolName) {
+    return !!(toolName && _sessionAutoApproveTools[toolName]);
+}
+
+function _registerSessionAutoApproveTool(toolName) {
+    if (toolName) {
+        _sessionAutoApproveTools[toolName] = true;
+    }
+}
+
+function _clearSessionAutoApproveTools() {
+    _sessionAutoApproveTools = {};
+}
+
+function _finishToolApprovalHilIfDone() {
+    if (document.getElementById('tool-approval-overlay')) {
+        return;
+    }
+    if (_toolApprovalQueue.length > 0) {
+        return;
+    }
+    window.__davisHilActive = false;
+    if (typeof window.davisHilLeave === 'function') {
+        window.davisHilLeave();
+    }
+}
+
+function _autoSubmitToolApproval(item) {
+    if (typeof davisToolApprovalResponse === 'function') {
+        davisToolApprovalResponse(
+            item.requestId, 'true', item.chatId || '', item.toolName || '', 'false', item.turnReqId || ''
+        );
+    }
+}
 
 function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId) {
-    dismissToolApproval();
+    var item = {
+        requestId: requestId,
+        toolName: toolName,
+        args: args,
+        reason: reason,
+        chatId: chatId,
+        turnReqId: turnReqId
+    };
+    if (_isSessionAutoApproveTool(toolName)) {
+        _autoSubmitToolApproval(item);
+        return;
+    }
+    _toolApprovalQueue.push(item);
+    _drainToolApprovalQueue();
+}
+
+function _drainToolApprovalQueue() {
+    if (document.getElementById('tool-approval-overlay')) {
+        return;
+    }
+    while (_toolApprovalQueue.length > 0 && _isSessionAutoApproveTool(_toolApprovalQueue[0].toolName)) {
+        _autoSubmitToolApproval(_toolApprovalQueue.shift());
+    }
+    if (_toolApprovalQueue.length === 0) {
+        _finishToolApprovalHilIfDone();
+        return;
+    }
+    var next = _toolApprovalQueue.shift();
+    _renderToolApproval(
+        next.requestId, next.toolName, next.args, next.reason, next.chatId, next.turnReqId
+    );
+}
+
+function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
     window.__davisHilActive = true;
 
@@ -8822,10 +8939,9 @@ function dismissToolApproval() {
         clearInterval(_toolApprovalCountdownTimer);
         _toolApprovalCountdownTimer = null;
     }
-    window.__davisHilActive = false;
-    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
     var overlay = document.getElementById('tool-approval-overlay');
     if (overlay) overlay.parentNode.removeChild(overlay);
+    _finishToolApprovalHilIfDone();
 }
 
 function submitToolApproval(requestId, approved) {
@@ -8835,10 +8951,19 @@ function submitToolApproval(requestId, approved) {
     var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
     var autoCheck = document.getElementById('tool-approval-auto-check');
     var sessionAutoApprove = approved && autoCheck && autoCheck.checked;
-    dismissToolApproval();
+    if (sessionAutoApprove) {
+        _registerSessionAutoApproveTool(toolName);
+    }
+    if (_toolApprovalCountdownTimer !== null) {
+        clearInterval(_toolApprovalCountdownTimer);
+        _toolApprovalCountdownTimer = null;
+    }
+    var overlay = document.getElementById('tool-approval-overlay');
+    if (overlay) overlay.parentNode.removeChild(overlay);
     if (typeof davisToolApprovalResponse === 'function') {
         davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', String(sessionAutoApprove), turnReqId || '');
     }
+    _drainToolApprovalQueue();
 }
 
 // =============================================================================
