@@ -18,7 +18,8 @@ Require-Bundle: org.eclipse.swt;bundle-version="3.0.0",
  org.eclipse.jdt.ui,
  org.eclipse.core.expressions,
  org.eclipse.core.filesystem,
- org.eclipse.e4.core.services
+ org.eclipse.e4.core.services,
+ org.eclipse.equinox.security
 Import-Package: org.eclipse.swt.custom
 Automatic-Module-Name: com.skax.daviscode.ui
 Bundle-ActivationPolicy: lazy

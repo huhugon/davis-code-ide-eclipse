@@ -24,9 +24,8 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	@Override
 	public void createFieldEditors() {
-		// License 키 필드
-		licenseKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_LICENSE_KEY, "License Key:", -1,
-				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent());
+		// License 키 필드 (DC-450: OS 보안 저장소 백킹 — 평문 .prefs에 저장되지 않음)
+		licenseKeyEditor = new SecureLicenseKeyFieldEditor("License Key:", getFieldEditorParent());
 		addField(licenseKeyEditor);
 
 		addSpacing(getFieldEditorParent());

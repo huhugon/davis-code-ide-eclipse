@@ -24,4 +24,29 @@
          id="com.skax.davis.ui"
          version="0.0.0"/>
 
+   <!--
+      DC-450: OS 네이티브 보안 저장소 provider fragment.
+      라이선스 키 암호화 시 마스터 패스워드 프롬프트 없이 OS 키체인을 사용하도록
+      (Windows DPAPI / macOS Keychain). 일부 Eclipse 패키지에는 이 fragment가 누락돼
+      있어 feature에 포함해 함께 배포한다. 미포함 시 Equinox 기본 UI provider가 선택되어
+      마스터 패스워드를 묻게 된다.
+      org.eclipse.equinox.security host에 attach되는 fragment이므로 plugin Require-Bundle은 불필요.
+      배포 대상은 Windows / macOS 2종이며, Linux용 네이티브 secure storage provider는
+      표준 Equinox에 존재하지 않으므로 포함하지 않는다(Linux는 미지원).
+   -->
+   <plugin
+         id="org.eclipse.equinox.security.win32.x86_64"
+         os="win32"
+         arch="x86_64"
+         version="0.0.0"
+         fragment="true"
+         unpack="false"/>
+
+   <plugin
+         id="org.eclipse.equinox.security.macosx"
+         os="macosx"
+         version="0.0.0"
+         fragment="true"
+         unpack="false"/>
+
 </feature>
