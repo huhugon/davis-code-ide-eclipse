@@ -14,7 +14,8 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 	public void initializeDefaultPreferences() {
 		IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
 		store.setDefault(DavisPreferenceConstants.DAVIS_RUNTIME_PORT, "8000");
-		store.setDefault(DavisPreferenceConstants.DAVIS_LICENSE_KEY, "");
+		// DC-450: 라이선스 키는 OS 보안 저장소(DavisSecureStorageUtil)에서 관리하므로
+		// IPreferenceStore 기본값을 두지 않는다. (DAVIS_API_KEY는 본 티켓 범위 외 — 유지)
 		store.setDefault(DavisPreferenceConstants.DAVIS_API_KEY, "");
 		store.setDefault(DavisPreferenceConstants.ADMIN_BACKEND_URL, "");  // 빈 문자열로 기본값 설정
 		store.setDefault(DavisPreferenceConstants.DEBUG_LOG_ENABLED, false);

@@ -44,6 +44,7 @@ public class UserAnswerFunction extends BrowserFunction {
         }
 
         logger.debug("HIL answer received — questionId={} chatId={} jsTurnReqId={}", questionId, chatId, jsTurnReqId);
+        chatView.getWebSocketManager().cancelUserQuestionTimeout(questionId);
         String turnReqId = !jsTurnReqId.isEmpty() ? jsTurnReqId : null;
         chatView.getWebSocketManager().sendUserAnswer(questionId, answer, chatId, turnReqId);
         return null;

@@ -236,7 +236,9 @@ public class MessageFactory {
 
             // Thinking 모드 중이면 THINKING_CHUNK로 반환 (UI에서 thinking 블록에 표시)
             if (isThinkingMode.get()) {
-                return new ChatResponse(ChatResponse.Type.THINKING_CHUNK, textMessage);
+                ChatResponse thinkingResponse = new ChatResponse(ChatResponse.Type.THINKING_CHUNK, textMessage);
+                applyStreamChunkLaneFields(message, thinkingResponse);
+                return thinkingResponse;
             }
 
             // 구문 내에 <think>...</think>, <thinking>...</thinking>이 포함되어 있으면 제거 처리
@@ -247,7 +249,9 @@ public class MessageFactory {
             	textMessage = textMessage.trim(); // 앞뒤 공백 제거
             }
             
-            return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
+            ChatResponse textResponse = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
+            applyStreamChunkLaneFields(message, textResponse);
+            return textResponse;
 
         } else if ("tool_call".equals(messageType)) {
             ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, message.getDataString("message"));
@@ -255,6 +259,7 @@ public class MessageFactory {
             response.setStatus("start");
             response.setQuery(objectToString(message.getDataValue("toolArgs")));
             response.setToolCallId(message.getDataString("toolCallId"));
+            applyStreamChunkLaneFields(message, response);
             return response;
 
         } else if ("tool_result".equals(messageType)) {
@@ -265,6 +270,7 @@ public class MessageFactory {
             response.setToolCallId(message.getDataString("toolCallId"));
             response.setSuccess(message.getDataValue("success"));
             response.setError(message.getDataValue("error"));
+            applyStreamChunkLaneFields(message, response);
             return response;
 
         } else if ("agent_task_start".equals(messageType)) {
@@ -273,6 +279,7 @@ public class MessageFactory {
             response.setAgentName(message.getDataString("agentName"));
             response.setTaskDescription(message.getDataString("taskDescription"));
             response.setTaskParams(message.getDataValue("taskParams"));
+            applyStreamChunkLaneFields(message, response);
             return response;
 
         } else if ("agent_task_end".equals(messageType)) {
@@ -299,6 +306,7 @@ public class MessageFactory {
                 response.setDuration(((Number) durationObj).doubleValue());
             }
 
+            applyStreamChunkLaneFields(message, response);
             return response;
 
         } else if ("code_diff".equals(messageType)) {
@@ -307,6 +315,7 @@ public class MessageFactory {
             response.setModifiedCode(message.getDataString("modifiedCode"));
             response.setOriginalCode(message.getDataString("originalCode"));
             response.setDiff(message.getDataString("diff"));
+            applyStreamChunkLaneFields(message, response);
             return response;
 
         } else if ("user_question".equals(messageType)) {
@@ -327,10 +336,23 @@ public class MessageFactory {
             return response;
 
         } else {
-            return new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
+            ChatResponse fallback = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
+            applyStreamChunkLaneFields(message, fallback);
+            return fallback;
         }
     }
 
+    /** DC-836: stream_chunk payload taskId·streamRole → ChatResponse (IDE lane demux). */
+    private static void applyStreamChunkLaneFields(WebSocketMessage message, ChatResponse response) {
+        String taskId = message.getDataString("taskId");
+        if (taskId != null && !taskId.isEmpty()) {
+            response.setTaskId(taskId);
+        }
+        String streamRole = message.getDataString("streamRole");
+        if (streamRole != null && !streamRole.isEmpty()) {
+            response.setStreamRole(streamRole);
+        }
+    }
 
     private static ChatResponse convertError(WebSocketMessage message) {
         ChatResponse response = new ChatResponse(ChatResponse.Type.ERROR, message.getDataString("message"));
