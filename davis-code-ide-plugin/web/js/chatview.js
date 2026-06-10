@@ -8677,6 +8677,10 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
     content.appendChild(widget);
     content.scrollTop = content.scrollHeight;
 
+    // DC-723: Java 31s 안전망은 위젯 표시 시점에만 등록 (큐 대기 중 타이머 시작 방지)
+    if (typeof davisUserQuestionDisplayed === 'function') {
+        davisUserQuestionDisplayed(questionId, chatId || '', turnReqId || '');
+    }
     _startHilCountdown(questionId, 30);
 
     var fi = document.getElementById('hil-free-input');
@@ -8819,6 +8823,10 @@ function _drainToolApprovalQueue() {
 function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
     window.__davisHilActive = true;
+    // DC-723: Java 31s 안전망은 모달 표시 시점에만 등록 (큐 대기 중 타이머 시작 방지)
+    if (typeof davisToolApprovalDisplayed === 'function') {
+        davisToolApprovalDisplayed(requestId, chatId || '', turnReqId || '');
+    }
 
     // 오버레이 backdrop
     var overlay = document.createElement('div');

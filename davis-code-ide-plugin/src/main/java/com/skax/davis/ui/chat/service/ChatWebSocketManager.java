@@ -754,6 +754,22 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         interruptManager.cancelTimeout(requestId);
     }
 
+    public void scheduleToolApprovalSafetyTimeout(String requestId, String chatId, String turnReqId) {
+        interruptManager.scheduleSafetyTimeout(requestId, chatId, turnReqId);
+    }
+
+    public boolean handleUserQuestionIncoming(String questionId) {
+        return interruptManager.handleUserQuestionIncoming(questionId);
+    }
+
+    public void scheduleUserQuestionSafetyTimeout(String questionId, String chatId, String turnReqId) {
+        interruptManager.scheduleUserQuestionSafetyTimeout(questionId, chatId, turnReqId);
+    }
+
+    public void cancelUserQuestionTimeout(String questionId) {
+        interruptManager.cancelUserQuestionTimeout(questionId);
+    }
+
     public void registerSessionAutoApprove(String toolName) {
         interruptManager.registerSessionAutoApprove(toolName);
     }
@@ -957,18 +973,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
-            // tool_approval_request — 타임아웃 안전망 등록 후 리스너 파이프라인으로 전달
+            // tool_approval_request — 세션 자동승인·중복 검사 후 리스너 파이프라인으로 전달
+            // 31s 안전망은 모달 표시 시 JS → davisToolApprovalDisplayed (DC-723)
             // Runtime은 kind=chat / action=stream_chunk / data.messageType=tool_approval_request 형태로 전송
             if (com.skax.davis.ui.chat.protocol.MessageKind.CHAT.equals(wsMessage.getKind())
                     && com.skax.davis.ui.chat.protocol.ChatAction.STREAM_CHUNK.equals(wsMessage.getAction())
                     && wsMessage.getData() != null
                     && com.skax.davis.ui.chat.protocol.MessageKind.TOOL_APPROVAL_REQUEST
                             .equals(wsMessage.getData().get("messageType"))) {
-                boolean needsUserAction = interruptManager.scheduleTimeout(wsMessage);
+                boolean needsUserAction = interruptManager.handleIncoming(wsMessage);
                 if (!needsUserAction) {
                     return;  // 세션 자동 승인 처리됨 — 위젯 표시 불필요
                 }
-                // 사용자 확인 필요 — MessageFactory 변환 후 리스너(ChatContentView)가 JS 위젯으로 처리
             }
 
             // user_question 수신 로그 (라우팅 확인용)

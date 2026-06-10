@@ -4809,6 +4809,10 @@ public class ChatContentView implements
 			return;
 		}
 
+		if (!getWebSocketManager().handleUserQuestionIncoming(questionId)) {
+			return;
+		}
+
 		// Build options JSON array (null → JS null)
 		String optionsJson = "null";
 		Object optObj = data.get("options");
