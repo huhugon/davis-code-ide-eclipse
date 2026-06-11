@@ -276,7 +276,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: dev
-          token: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.CR_PAT || secrets.INFRA_DISPATCH_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Calculate next version
         id: next
@@ -326,7 +326,7 @@ jobs:
       - name: Create bump PR
         if: steps.next.outputs.should_bump == 'true'
         env:
-          GH_TOKEN: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.CR_PAT || secrets.INFRA_DISPATCH_TOKEN || secrets.GITHUB_TOKEN }}
           NEXT: ${{ steps.next.outputs.next }}
           EXISTING: ${{ steps.next.outputs.existing }}
         run: |
