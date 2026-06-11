@@ -260,3 +260,88 @@ jobs:
           event-type: deploy-eclipse
           client-payload: |-
             {"deploy_type": "eclipse", "env": "staging", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}", "release_notes": ${{ toJSON(needs.build.outputs.release_notes) }}}
+
+
+  # 릴리즈 태그 push 시 dev 버전 자동 범프 — 직접 push 대신 PR 생성 (브랜치 보호 준수)
+  bump-version:
+    name: Bump Version After Release
+    runs-on:
+      group: organization/Default
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          token: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Calculate next version
+        id: next
+        run: |
+          RELEASED="${GITHUB_REF#refs/tags/v}"
+          MAJOR=$(echo "$RELEASED" | cut -d. -f1)
+          MINOR=$(echo "$RELEASED" | cut -d. -f2)
+          PATCH=$(echo "$RELEASED" | cut -d. -f3)
+          NEXT="${MAJOR}.${MINOR}.$((PATCH+1))"
+          EXISTING=$(sed -n 's/.*<version>\(.*\)-SNAPSHOT<\/version>.*/\1/p' pom.xml | head -1)
+          [ -n "$EXISTING" ] || { echo "::error::기존 버전 추출 실패"; exit 1; }
+          HIGHER=$(printf '%s\n' "$NEXT" "$EXISTING" | sort -V | tail -1)
+          if [ "$HIGHER" = "$NEXT" ] && [ "$NEXT" != "$EXISTING" ]; then
+            echo "should_bump=true" >> "$GITHUB_OUTPUT"
+            echo "next=$NEXT" >> "$GITHUB_OUTPUT"
+            echo "existing=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "Will bump: $EXISTING -> $NEXT"
+          else
+            echo "should_bump=false" >> "$GITHUB_OUTPUT"
+            echo "Skip bump: $NEXT <= $EXISTING"
+          fi
+
+      - name: Update version files
+        if: steps.next.outputs.should_bump == 'true'
+        env:
+          EXISTING: ${{ steps.next.outputs.existing }}
+          NEXT: ${{ steps.next.outputs.next }}
+        run: |
+          python3 - "$EXISTING" "$NEXT" <<'PYEOF'
+          import re, sys
+          old, new = sys.argv[1], sys.argv[2]
+          snapshot = ["pom.xml", "davis-code-ide-plugin/pom.xml", "davis-code-ide-feature/pom.xml", "davis-code-ide-update/pom.xml"]
+          qualifier = ["davis-code-ide-plugin/META-INF/MANIFEST.MF", "davis-code-ide-feature/feature.xml"]
+          for path in snapshot:
+              s = open(path).read()
+              s2, n = re.subn(re.escape(old) + "-SNAPSHOT", new + "-SNAPSHOT", s, count=1)
+              assert n == 1, path
+              open(path, "w").write(s2)
+          for path in qualifier:
+              s = open(path).read()
+              s2, n = re.subn(re.escape(old) + r"\.qualifier", new + ".qualifier", s, count=1)
+              assert n == 1, path
+              open(path, "w").write(s2)
+          print("6 version files updated")
+          PYEOF
+
+      - name: Create bump PR
+        if: steps.next.outputs.should_bump == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+          NEXT: ${{ steps.next.outputs.next }}
+          EXISTING: ${{ steps.next.outputs.existing }}
+        run: |
+          BRANCH="chore/bump-version-${NEXT}"
+          if git ls-remote --exit-code origin "refs/heads/${BRANCH}" >/dev/null 2>&1; then
+            echo "브랜치 ${BRANCH} 이미 존재 — skip"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+          git add -A
+          git commit -m "chore(eclipse): bump version to ${NEXT}"
+          git push origin "${BRANCH}"
+          gh pr create --base dev --head "${BRANCH}" \
+            --title "chore(eclipse): bump version to ${NEXT}" \
+            --body "릴리즈 ${GITHUB_REF#refs/tags/} 후속 자동 PATCH 범프 (${EXISTING} -> ${NEXT}). CI가 자동 트리거되지 않으면(CR_PAT 미설정) close/reopen으로 수동 트리거."
+          gh pr merge --auto --squash "${BRANCH}" || echo "::warning::auto-merge 설정 실패 — 수동 머지 필요"
