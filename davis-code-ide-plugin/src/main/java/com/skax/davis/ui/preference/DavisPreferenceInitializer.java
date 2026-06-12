@@ -40,5 +40,15 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 
 		// 공지사항 푸시 알림 수신 (기본 활성화)
 		store.setDefault(DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED, true);
+
+		// Personal LLM 설정 (기본 비활성화)
+		store.setDefault("personalLlm.enabled", false);
+		store.setDefault("personalLlm.provider_type", "");
+		store.setDefault("personalLlm.model", "");
+		store.setDefault("personalLlm.base_url", "");
+
+		// Personal LLM 정책 (기본 비활성화)
+		store.setDefault("llm.policy.enabled", false);
+		store.setDefault("llm.policy.allowed_providers", "");
 	}
 }
