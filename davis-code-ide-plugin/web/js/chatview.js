@@ -122,7 +122,9 @@ var SVG = {
     save:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2h9l3 3v9H2V2z"/><path d="M5 2v4h5V2M5 14v-4h6v4"/></svg>',
     sparkle: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0l1.5 5.5L15 8l-5.5 1.5L8 15l-1.5-5.5L1 8l5.5-1.5z"/></svg>',
     code:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4L1 8l4 4M11 4l4 4-4 4M9 2l-2 12"/></svg>',
-    file:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 1h7l3 3v11H3V1z"/><path d="M10 1v3h3"/></svg>'
+    file:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 1h7l3 3v11H3V1z"/><path d="M10 1v3h3"/></svg>',
+    plug:    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1v5M11 1v5M3 6h10v3a5 5 0 01-10 0V6zM8 14v1"/></svg>',
+    person:  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5" r="3"/><path d="M2 15c0-3.3 2.7-6 6-6s6 2.7 6 6"/></svg>'
 };
 
 var FEATURE_FLAGS = {
@@ -2647,6 +2649,7 @@ function clearResourceChips() {
 
 var autocompleteSelectedIndex = 0;
 var autocompleteItems = [];
+var lastSlashCmdToken = null;
 
 function showAutocompletePopup(trigger, itemsJson) {
     var popup = document.getElementById('autocomplete-popup');
@@ -2665,7 +2668,7 @@ function showAutocompletePopup(trigger, itemsJson) {
 
     if (autocompleteItems.length === 0) {
         list.innerHTML = '<div class="autocomplete-empty">결과 없음</div>';
-        header.innerHTML = trigger === '@' ? SVG.search + ' 파일 검색' : SVG.bolt + ' Skills / Commands';
+        header.innerHTML = trigger === '@' ? SVG.search + ' 파일 검색' : 'Skills / Commands';
         popup.style.display = 'flex';
         return;
     }
@@ -2673,7 +2676,7 @@ function showAutocompletePopup(trigger, itemsJson) {
     // Set header with Esc hint
     var headerText = trigger === '@'
         ? SVG.search + ' 파일 검색 — ' + autocompleteItems.length + '개'
-        : SVG.bolt + ' Skills / Commands';
+        : 'Skills / Commands';
     header.innerHTML = '<span>' + headerText + '</span><span class="autocomplete-hint">Esc로 닫기</span>';
 
     // Render items
@@ -2687,11 +2690,13 @@ function showAutocompletePopup(trigger, itemsJson) {
 
         var icon = SVG.file;
         if (item.type === 'DIRECTORY') icon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h4l2 2h6v8H2V3z"/></svg>';
-        else if (item.type === 'SKILL') icon = SVG.bolt;
+        else if (item.type === 'COMMAND') icon = SVG.gear;
+        else if (item.type === 'SKILL') icon = SVG.sparkle;
+        else if (item.type === 'MCP') icon = SVG.plug;
+        else if (item.type === 'AGENT') icon = SVG.person;
 
         var badge = '';
         if (item.type === 'DIRECTORY') badge = '<span class="autocomplete-item-badge">폴더</span>';
-        else if (item.type === 'SKILL') badge = '<span class="autocomplete-item-badge">skill</span>';
 
         div.innerHTML =
             '<span class="autocomplete-item-icon">' + icon + '</span>' +
@@ -2720,6 +2725,26 @@ function hideAutocompletePopup() {
     autocompleteItems = [];
     autocompleteSelectedIndex = 0;
     autocompleteActiveTrigger = '';
+}
+
+function updateChatInputHighlight() {
+    var input = document.getElementById('chat-input');
+    var mirror = document.getElementById('chat-input-highlight');
+    if (!input || !mirror) return;
+    var text = input.value;
+    if (lastSlashCmdToken && !text.startsWith(lastSlashCmdToken)) {
+        lastSlashCmdToken = null;
+    }
+    if (lastSlashCmdToken && text.startsWith(lastSlashCmdToken)) {
+        mirror.innerHTML = '<span class="slash-cmd">' + escapeHtml(lastSlashCmdToken) + '</span>' + escapeHtml(text.slice(lastSlashCmdToken.length));
+        return;
+    }
+    var match = text.match(/^(\/\S+)([\s\S]*)$/);
+    if (match) {
+        mirror.innerHTML = '<span class="slash-cmd">' + escapeHtml(match[1]) + '</span>' + escapeHtml(match[2]);
+    } else {
+        mirror.textContent = text;
+    }
 }
 
 // Track which trigger character (@, /) opened the autocomplete
@@ -2751,6 +2776,9 @@ function highlightAutocompleteItem(index) {
 function confirmAutocompleteSelection() {
     if (autocompleteSelectedIndex >= 0 && autocompleteSelectedIndex < autocompleteItems.length) {
         var item = autocompleteItems[autocompleteSelectedIndex];
+        if (autocompleteActiveTrigger === '/') {
+            lastSlashCmdToken = item.insertText;
+        }
         // Call Java to insert the selected item
         if (typeof davisAutocompleteSelect === 'function') {
             davisAutocompleteSelect(JSON.stringify(item));
@@ -3100,6 +3128,8 @@ document.addEventListener('DOMContentLoaded', function() {
             if (typeof davisSyncInputText === 'function') {
                 davisSyncInputText(this.value);
             }
+
+            updateChatInputHighlight();
         });
 
         // DC-821: 우클릭 → "최근 메시지" 메뉴 (Java SWT 메뉴를 BrowserFunction으로 표시).
@@ -3150,6 +3180,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     var mode = getCurrentMode();
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
+                    updateChatInputHighlight();
                     // DC-528: 표시 순서 오류가 있어 주석 처리함
                     // showPendingDavisingIndicator();
                     // DC-415: `/clear` 단독 입력은 Runtime 전송 대신 기존 새 채팅 흐름을 트리거.
@@ -3226,6 +3257,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     var mode = getCurrentMode();
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
+                    updateChatInputHighlight();
                     // DC-528: 표시 순서 오류가 있어 주석 처리함
                     // showPendingDavisingIndicator();
                     // DC-415: `/clear` 단독 입력은 Runtime 전송 대신 기존 새 채팅 흐름을 트리거.
