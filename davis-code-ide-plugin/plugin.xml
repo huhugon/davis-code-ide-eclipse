@@ -474,12 +474,6 @@
             id="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
             name="Runtime">
       </page>
-      <page
-            category="com.skax.davis.ui.preference.DavisPreferencePage"
-            class="com.skax.davis.ui.preference.PersonalLlmPreferencePage"
-            id="com.skax.davis.ui.preference.PersonalLlmPreferencePage"
-            name="사용자 지정 LLM">
-      </page>
    </extension>
 
    <!-- Preference Initializer -->
