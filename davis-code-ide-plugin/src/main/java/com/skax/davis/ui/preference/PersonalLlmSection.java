@@ -1,7 +1,6 @@
 package com.skax.davis.ui.preference;
 
 import org.eclipse.jface.preference.IPreferenceStore;
-import org.eclipse.jface.preference.PreferencePage;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
@@ -12,35 +11,37 @@ import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Group;
 import org.eclipse.swt.widgets.Label;
+import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Text;
-import org.eclipse.ui.IWorkbench;
-import org.eclipse.ui.IWorkbenchPreferencePage;
 
-import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
- * Personal LLM Settings preference page.
+ * 사용자 지정 LLM 설정 섹션 (DC-895).
  *
- * <p>Provides UI for configuring custom LLM:
- * - Enable/disable checkbox
- * - Provider Combo (filtered by policy)
- * - Model Text field
- * - Base URL Text field
- * - API Key Text field (password)
- * - Test Connection Button
- * - Policy gate: if disabled, entire section is disabled with message
+ * <p>단독 preference 페이지(PersonalLlmPreferencePage)였던 UI를 메인
+ * {@link DavisPreferencePage}에 임베드 가능한 섹션으로 추출했다.
+ * VSCode(FullSettings)·IntelliJ(메인 Configurable 내 섹션)와 동일한 UX:
+ * "사용자 지정 LLM 사용" 체크 시에만 상세 필드가 expand 된다.
  *
- * <p>Uses ChatWebSocketManager to send llm_config_status/test/set to Runtime.
+ * <p>동작 계약은 기존 페이지와 동일:
+ * - 정책 게이트: policy off면 상세 대신 관리자 미허용 안내 표시
+ * - 연결 테스트: llm_config_test 발송 + ack/error 매칭 (20s 시간초과)
+ * - 저장(performOk): secure storage 저장 + llm_config_set 핫 리로드
+ * - llm_config_status 수신 시 정책 실시간 반영 (섹션 재구성)
  */
-public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbenchPreferencePage {
+public class PersonalLlmSection {
 
-  private static final Logger logger = LoggerFactory.getLogger(PersonalLlmPreferencePage.class);
+  private static final Logger logger = LoggerFactory.getLogger(PersonalLlmSection.class);
 
+  private final IPreferenceStore preferenceStore;
+
+  private Composite sectionRoot;
   private Button enableCheckbox;
   private Composite detailsComposite;
 
@@ -62,57 +63,53 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
   /** 연결 테스트 응답 대기 중 여부 (ack/error 매칭용) */
   private volatile boolean testPending = false;
 
-  /** llm_config 응답 수신 리스너 (페이지 dispose 시 해제) */
-  private com.skax.davis.ui.chat.service.ChatWebSocketManager.LlmConfigListener llmConfigListener;
+  /** llm_config 응답 수신 리스너 (dispose 시 해제) */
+  private ChatWebSocketManager.LlmConfigListener llmConfigListener;
 
-  public PersonalLlmPreferencePage() {
-    super();
-    setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
-    setTitle("사용자 지정 LLM");
-    setDescription("커스텀 LLM 설정을 통해 자신의 LLM 서비스를 이용할 수 있습니다");
+  public PersonalLlmSection(IPreferenceStore preferenceStore) {
+    this.preferenceStore = preferenceStore;
   }
 
-  @Override
-  public void init(IWorkbench workbench) {
-    // Load policy immediately on init
-    loadPolicy();
-  }
-
-  @Override
-  protected Control createContents(Composite parent) {
-    Composite root = new Composite(parent, SWT.NONE);
-    root.setLayout(new GridLayout(1, false));
-
-    // Load initial config and policy
+  /**
+   * 섹션 UI 생성. 반환된 Control의 GridData(span 등)는 호출자가 설정한다.
+   */
+  public Control create(Composite parent) {
     loadConfig();
     loadPolicy();
 
-    // Create enable/disable section
-    createEnableSection(root);
+    Group group = new Group(parent, SWT.NONE);
+    group.setText("사용자 지정 LLM");
+    group.setLayout(new GridLayout(1, false));
+    sectionRoot = group;
 
-    // Create details section (collapsible by checkbox)
-    detailsComposite = new Composite(root, SWT.NONE);
-    GridData detailsGd = new GridData(SWT.FILL, SWT.FILL, true, true);
+    Label description = new Label(group, SWT.WRAP);
+    description.setText("커스텀 LLM 설정을 통해 자신의 LLM 서비스를 이용할 수 있습니다");
+    description.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
+
+    createEnableSection(group);
+
+    detailsComposite = new Composite(group, SWT.NONE);
+    GridData detailsGd = new GridData(SWT.FILL, SWT.FILL, true, false);
     detailsComposite.setLayoutData(detailsGd);
     detailsComposite.setLayout(new GridLayout(2, false));
 
     if (currentPolicy.enabled()) {
       createDetailsControls(detailsComposite);
-      updateDetailsVisibility();
     } else {
       createPolicyDisabledMessage(detailsComposite);
     }
+    updateDetailsVisibility();
 
     // llm_config 응답 수신 → 정책/테스트 결과 실시간 반영 (dispose에서 해제)
     registerLlmConfigListener();
 
-    // Request policy update from Runtime (async)
+    // Runtime에 정책/상태 조회 발송 (async)
     wsRegistry = ChatWebSocketManagerRegistry.getInstance();
     if (wsRegistry != null && wsRegistry.hasActiveConnection()) {
       broadcastLlmConfigStatus();
     }
 
-    return root;
+    return group;
   }
 
   private void registerLlmConfigListener() {
@@ -139,7 +136,7 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
         }
       }
     });
-    com.skax.davis.ui.chat.service.ChatWebSocketManager.addLlmConfigListener(llmConfigListener);
+    ChatWebSocketManager.addLlmConfigListener(llmConfigListener);
   }
 
   /** 정책 변경을 UI에 반영 — 열린 뒤 정책이 바뀐 경우 상세 섹션을 재구성한다. */
@@ -156,7 +153,6 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
       }
       policyDisabledLabel = null;
       createDetailsControls(detailsComposite);
-      detailsComposite.requestLayout();
     } else if (!policyAllows && detailsBuilt) {
       for (Control child : detailsComposite.getChildren()) {
         child.dispose();
@@ -168,23 +164,18 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
       testButton = null;
       testResultLabel = null;
       createPolicyDisabledMessage(detailsComposite);
-      detailsComposite.requestLayout();
     }
     updateDetailsVisibility();
   }
 
-  @Override
+  /** 리스너 해제 — 호출 누락 시 disposed 위젯 접근 위험 (페이지 dispose에서 반드시 호출) */
   public void dispose() {
     if (llmConfigListener != null) {
-      com.skax.davis.ui.chat.service.ChatWebSocketManager.removeLlmConfigListener(llmConfigListener);
+      ChatWebSocketManager.removeLlmConfigListener(llmConfigListener);
       llmConfigListener = null;
     }
-    super.dispose();
   }
 
-  /**
-   * Create enable/disable checkbox section
-   */
   private void createEnableSection(Composite parent) {
     enableCheckbox = new Button(parent, SWT.CHECK);
     enableCheckbox.setText("사용자 지정 LLM 사용");
@@ -195,14 +186,9 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
         updateDetailsVisibility();
       }
     });
-
-    GridData gd = new GridData(SWT.FILL, SWT.TOP, true, false);
-    enableCheckbox.setLayoutData(gd);
+    enableCheckbox.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
   }
 
-  /**
-   * Create detailed config controls
-   */
   private void createDetailsControls(Composite parent) {
     // Provider Combo
     Label providerLabel = new Label(parent, SWT.NONE);
@@ -210,7 +196,6 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
     providerCombo = new Combo(parent, SWT.READ_ONLY | SWT.DROP_DOWN);
     providerCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
-    // Populate provider list from policy
     java.util.List<String> providers = PersonalLlmUiHelper.getAvailableProviders(currentPolicy);
     for (String provider : providers) {
       providerCombo.add(provider);
@@ -245,7 +230,6 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
     apiKeyText = new Text(apiKeyRow, SWT.BORDER | SWT.SINGLE | SWT.PASSWORD);
     apiKeyText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
-    // API Key saved indicator
     Label apiKeyIndicator = new Label(apiKeyRow, SWT.NONE);
     if (hasApiKey) {
       apiKeyIndicator.setText(PersonalLlmUiHelper.getApiKeySavedMessage());
@@ -273,9 +257,6 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
     testResultLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
   }
 
-  /**
-   * Create policy disabled message
-   */
   private void createPolicyDisabledMessage(Composite parent) {
     policyDisabledLabel = new Label(parent, SWT.WRAP);
     policyDisabledLabel.setText(PersonalLlmUiHelper.getPolicyDisabledMessage());
@@ -285,47 +266,52 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
   }
 
   /**
-   * Update visibility of details controls based on enable checkbox and policy
+   * 체크박스·정책 상태에 따른 상세 영역 expand/collapse.
+   *
+   * <p>단독 페이지 시절에는 setEnabled로 회색 처리만 했지만, 메인 페이지 섹션에서는
+   * 미사용 시 공간을 차지하지 않도록 GridData.exclude로 실제 collapse 한다 (DC-895).
+   * 정책 미허용 안내(policyDisabledLabel)는 collapse 하지 않고 항상 노출한다.
    */
   private void updateDetailsVisibility() {
+    if (detailsComposite == null || detailsComposite.isDisposed()) {
+      return;
+    }
     boolean isEnabled = enableCheckbox.getSelection();
     boolean policyAllows = currentPolicy.enabled();
+    boolean detailsBuilt = providerCombo != null && !providerCombo.isDisposed();
 
-    if (providerCombo != null) {
+    // 정책 미허용 안내가 표시 중이면 항상 노출, 상세 컨트롤이면 체크 시에만 expand
+    boolean showDetails = !policyAllows || (detailsBuilt && isEnabled);
+
+    GridData gd = (GridData) detailsComposite.getLayoutData();
+    gd.exclude = !showDetails;
+    detailsComposite.setVisible(showDetails);
+
+    if (detailsBuilt) {
       providerCombo.setEnabled(isEnabled && policyAllows);
-    }
-    if (modelText != null) {
       modelText.setEnabled(isEnabled && policyAllows);
-    }
-    if (baseUrlText != null) {
       baseUrlText.setEnabled(isEnabled && policyAllows);
-    }
-    if (apiKeyText != null) {
       apiKeyText.setEnabled(isEnabled && policyAllows);
-    }
-    if (testButton != null) {
       testButton.setEnabled(isEnabled && policyAllows);
     }
-    if (policyDisabledLabel != null) {
+    if (policyDisabledLabel != null && !policyDisabledLabel.isDisposed()) {
       policyDisabledLabel.setVisible(!policyAllows);
+    }
+
+    if (sectionRoot != null && !sectionRoot.isDisposed()) {
+      sectionRoot.requestLayout();
     }
   }
 
-  /**
-   * Load current config from preferences
-   */
   private void loadConfig() {
     currentConfig = PersonalLlmManager.loadConfig();
     hasApiKey = PersonalLlmManager.hasApiKey();
   }
 
-  /**
-   * Load policy from preferences (cached by handleLlmConfigMessage)
-   */
+  /** 정책 로드 (ChatWebSocketManager.handleLlmConfigMessage가 갱신하는 preference store 캐시) */
   private void loadPolicy() {
-    IPreferenceStore store = getPreferenceStore();
-    boolean policyEnabled = store.getBoolean("llm.policy.enabled");
-    String allowedProviders = store.getString("llm.policy.allowed_providers");
+    boolean policyEnabled = preferenceStore.getBoolean("llm.policy.enabled");
+    String allowedProviders = preferenceStore.getString("llm.policy.allowed_providers");
     currentPolicy = new LlmConfigPolicy(policyEnabled, allowedProviders);
   }
 
@@ -341,9 +327,6 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
     return providerCombo.getItem(idx);
   }
 
-  /**
-   * Handle test connection button click
-   */
   private void handleTestConnection() {
     if (wsRegistry == null) {
       wsRegistry = ChatWebSocketManagerRegistry.getInstance();
@@ -377,9 +360,6 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
     });
   }
 
-  /**
-   * Update test result label
-   */
   private void updateTestResult(String message, boolean isError) {
     // dispose 재확인은 asyncExec runnable 내부에서 — 큐잉 후 페이지가 닫히면
     // 이전 가드를 통과한 runnable이 disposed Label에 접근해 SWTException 발생 (DC-878 codex CRITICAL)
@@ -397,9 +377,6 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
     });
   }
 
-  /**
-   * Clear test result label
-   */
   private void clearTestResult() {
     if (testResultLabel != null && !testResultLabel.isDisposed()) {
       testResultLabel.setText("");
@@ -410,7 +387,7 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
   /** 연결된 매니저로 정책/상태 조회 발송 (설정 화면 오픈 시) */
   private void broadcastLlmConfigStatus() {
     try {
-      com.skax.davis.ui.chat.service.ChatWebSocketManager manager = connectedManager();
+      ChatWebSocketManager manager = connectedManager();
       if (manager != null) {
         manager.sendLlmConfigStatus();
       }
@@ -422,7 +399,7 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
   /** 연결된 매니저로 일회성 연결 테스트 발송 */
   private void broadcastLlmConfigTest(PersonalLlmConfig config, String apiKey) {
     try {
-      com.skax.davis.ui.chat.service.ChatWebSocketManager manager = connectedManager();
+      ChatWebSocketManager manager = connectedManager();
       if (manager != null) {
         testPending = true;
         manager.sendLlmConfigTest(config, apiKey);
@@ -438,7 +415,7 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
   /** 연결된 매니저로 설정 적용 발송 (저장 시 핫 리로드) */
   private void broadcastLlmConfigSet(PersonalLlmConfig config, String apiKey) {
     try {
-      com.skax.davis.ui.chat.service.ChatWebSocketManager manager = connectedManager();
+      ChatWebSocketManager manager = connectedManager();
       if (manager != null) {
         manager.sendLlmConfigSet(config, apiKey);
       }
@@ -447,17 +424,27 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
     }
   }
 
-  private com.skax.davis.ui.chat.service.ChatWebSocketManager connectedManager() {
+  private ChatWebSocketManager connectedManager() {
     if (wsRegistry == null) {
       wsRegistry = ChatWebSocketManagerRegistry.getInstance();
     }
     return wsRegistry != null ? wsRegistry.getFirstConnectedManager() : null;
   }
 
-  @Override
+  private Shell getShell() {
+    return sectionRoot != null && !sectionRoot.isDisposed()
+        ? sectionRoot.getShell()
+        : Display.getDefault().getActiveShell();
+  }
+
+  /**
+   * 저장 — 메인 페이지 performOk에서 호출. 실패(검증 오류) 시 false를 반환해
+   * 페이지가 닫히지 않게 한다.
+   */
   public boolean performOk() {
     try {
-      boolean enabled = enableCheckbox != null && enableCheckbox.getSelection();
+      boolean enabled = enableCheckbox != null && !enableCheckbox.isDisposed()
+          && enableCheckbox.getSelection();
 
       // 정책 비활성(상세 위젯 미생성) 또는 미활성 시 — 저장할 상세 설정 없음.
       // enabled=false 설정만 저장(해제) 후 종료.
@@ -472,7 +459,6 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
         return true;
       }
 
-      // Build config from UI
       String provider = selectedProvider();
       if (provider == null) {
         org.eclipse.jface.dialogs.MessageDialog.openError(
@@ -483,22 +469,16 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
       String baseUrl = baseUrlText.getText().trim();
       String apiKey = apiKeyText.getText().trim();
 
-      PersonalLlmConfig config =
-          new PersonalLlmConfig(enabled, provider, model, baseUrl);
+      PersonalLlmConfig config = new PersonalLlmConfig(enabled, provider, model, baseUrl);
 
-      // Validate if enabled
-      if (enabled && !config.isValid()) {
+      if (!config.isValid()) {
         org.eclipse.jface.dialogs.MessageDialog.openError(
-            getShell(),
-            "유효하지 않은 설정",
-            "모든 필드를 입력해주세요");
+            getShell(), "유효하지 않은 설정", "모든 필드를 입력해주세요");
         return false;
       }
 
-      // Save config
       PersonalLlmManager.saveConfig(config, apiKey);
 
-      // Send to Runtime via WebSocket if connected
       if (wsRegistry == null) {
         wsRegistry = ChatWebSocketManagerRegistry.getInstance();
       }
@@ -512,41 +492,28 @@ public class PersonalLlmPreferencePage extends PreferencePage implements IWorkbe
     } catch (Exception e) {
       logger.error("Failed to save personal LLM preference: {}", e.getMessage());
       org.eclipse.jface.dialogs.MessageDialog.openError(
-          getShell(),
-          "저장 실패",
-          "설정을 저장할 수 없습니다: " + e.getMessage());
+          getShell(), "저장 실패", "설정을 저장할 수 없습니다: " + e.getMessage());
       return false;
     }
   }
 
-  @Override
-  protected void performApply() {
-    performOk();
-  }
-
-  @Override
-  public boolean performCancel() {
-    // No need to reload; discard changes
-    return true;
-  }
-
-  @Override
-  protected void performDefaults() {
+  /** Restore Defaults — 메인 페이지 performDefaults에서 호출 */
+  public void performDefaults() {
     PersonalLlmManager.clearAll();
     loadConfig();
-    enableCheckbox.setSelection(false);
-    if (providerCombo != null) {
-      if (providerCombo.getItemCount() > 0) {
-        providerCombo.select(0);
-      }
+    if (enableCheckbox != null && !enableCheckbox.isDisposed()) {
+      enableCheckbox.setSelection(false);
     }
-    if (modelText != null) {
+    if (providerCombo != null && !providerCombo.isDisposed() && providerCombo.getItemCount() > 0) {
+      providerCombo.select(0);
+    }
+    if (modelText != null && !modelText.isDisposed()) {
       modelText.setText("");
     }
-    if (baseUrlText != null) {
+    if (baseUrlText != null && !baseUrlText.isDisposed()) {
       baseUrlText.setText("");
     }
-    if (apiKeyText != null) {
+    if (apiKeyText != null && !apiKeyText.isDisposed()) {
       apiKeyText.setText("");
     }
     updateDetailsVisibility();
