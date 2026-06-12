@@ -127,6 +127,17 @@ public class ChatWebSocketManagerRegistry {
 	}
 
 	/**
+	 * Return any currently connected manager (DC-878: 설정 UI의 llm_config 송신용).
+	 * @return connected manager, or null if none
+	 */
+	public ChatWebSocketManager getFirstConnectedManager() {
+		return managers.values().stream()
+				.filter(ChatWebSocketManager::isConnected)
+				.findFirst()
+				.orElse(null);
+	}
+
+	/**
 	 * Reset the singleton instance (for testing purposes)
 	 */
 	public static synchronized void resetInstance() {

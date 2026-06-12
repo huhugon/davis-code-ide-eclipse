@@ -748,6 +748,84 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * DC-878: Send llm_config_set to Runtime (apply personal LLM settings).
+     *
+     * @param config Personal LLM configuration
+     * @param apiKey API key (empty = keep existing)
+     */
+    public void sendLlmConfigSet(
+        com.skax.davis.ui.preference.PersonalLlmConfig config,
+        String apiKey
+    ) {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("llm_config")
+                .action("llm_config_set")
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("enabled", config.enabled())
+                .addData("provider_type", config.providerType())
+                .addData("model", config.model())
+                .addData("base_url", config.baseUrl())
+                .addData("api_key", apiKey != null ? apiKey : "")
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("llm_config_set sent: enabled={}, provider={}, model={}", config.enabled(),
+                config.providerType(), config.model());
+        } catch (Exception e) {
+            logger.error("Failed to send llm_config_set: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * DC-878: Send llm_config_test to Runtime (test personal LLM connection).
+     *
+     * @param config Personal LLM configuration
+     * @param apiKey API key
+     */
+    public void sendLlmConfigTest(
+        com.skax.davis.ui.preference.PersonalLlmConfig config,
+        String apiKey
+    ) {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("llm_config")
+                .action("llm_config_test")
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("enabled", config.enabled())
+                .addData("provider_type", config.providerType())
+                .addData("model", config.model())
+                .addData("base_url", config.baseUrl())
+                .addData("api_key", apiKey != null ? apiKey : "")
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("llm_config_test sent: provider={}, model={}", config.providerType(), config.model());
+        } catch (Exception e) {
+            logger.error("Failed to send llm_config_test: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * DC-878: Send llm_config_status request to Runtime.
+     */
+    public void sendLlmConfigStatus() {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("llm_config")
+                .action("llm_config_status")
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("llm_config_status sent");
+        } catch (Exception e) {
+            logger.error("Failed to send llm_config_status: {}", e.getMessage());
+        }
+    }
+
+    /**
      * Sends tool_approval_response to Runtime (graph resume).
      */
     public void cancelToolApprovalTimeout(String requestId) {
@@ -944,6 +1022,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             	if (historyManager != null && !isRestoringHistory) {
             		historyManager.record(wsMessage);
             	}
+            }
+
+            // DC-878: Handle personal LLM configuration messages (status, success, error)
+            if ("llm_config".equals(wsMessage.getKind())) {
+                handleLlmConfigMessage(wsMessage);
+                return; // Don't process as chat message
             }
 
             // Handle system announcements from Runtime (push channel)
@@ -1791,5 +1875,83 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	public void setChatSessionId(String chatSessionId) {
 		this.chatSessionId  = chatSessionId;
 	}
-    
+
+    /**
+     * DC-878: Handle llm_config responses from Runtime.
+     * Updates cached policy and logs result.
+     *
+     * @param wsMessage WebSocket message with kind=llm_config
+     */
+    private void handleLlmConfigMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            Object data = wsMessage.getData();
+
+            if (data == null) {
+                logger.warn("llm_config message has no data payload");
+                return;
+            }
+
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.skax.davis.ui.chat.protocol.LlmConfigMessage msg =
+                mapper.convertValue(data, com.skax.davis.ui.chat.protocol.LlmConfigMessage.class);
+
+            if ("llm_config_status".equals(action) || "ack".equals(action)) {
+                // 정책 캐시는 status 응답마다 무조건 갱신 — true일 때만 쓰면
+                // 관리자가 비활성으로 바꿨을 때 캐시가 영영 안 바뀐다 (fail-open 금지)
+                if ("llm_config_status".equals(action)) {
+                    try {
+                        org.eclipse.jface.preference.IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+                        store.setValue("llm.policy.enabled", msg.policyEnabled);
+                        store.setValue("llm.policy.allowed_providers", msg.allowedProviders != null ? msg.allowedProviders : "");
+                        logger.debug("Cached LLM policy: enabled=" + msg.policyEnabled + ", providers=" + (msg.allowedProviders != null ? msg.allowedProviders : ""));
+                    } catch (Exception e) {
+                        logger.warn("Failed to cache LLM policy: {}", e.getMessage());
+                    }
+                }
+
+                if ("llm_config_status".equals(action)) {
+                    logger.info("LLM config status: source={}, enabled={}, provider={}, model={}, policy_enabled={}",
+                        msg.source, msg.enabled, msg.providerType, msg.model, msg.policyEnabled);
+                }
+            } else if ("error".equals(action)) {
+                logger.error("LLM config error: {}", msg.message != null ? msg.message : "Unknown error");
+            }
+
+            notifyLlmConfigListeners(action, msg);
+        } catch (Exception e) {
+            logger.warn("Failed to handle llm_config message: {}", e.getMessage());
+        }
+    }
+
+    // ── DC-878: 설정 UI용 llm_config 응답 리스너 ──────────────────────
+    // 응답이 어느 매니저(채팅 탭)로 오든 설정 페이지가 받을 수 있도록 static 보관.
+
+    public interface LlmConfigListener {
+        void onLlmConfigMessage(String action, com.skax.davis.ui.chat.protocol.LlmConfigMessage msg);
+    }
+
+    private static final java.util.List<LlmConfigListener> llmConfigListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addLlmConfigListener(LlmConfigListener listener) {
+        if (listener != null && !llmConfigListeners.contains(listener)) {
+            llmConfigListeners.add(listener);
+        }
+    }
+
+    public static void removeLlmConfigListener(LlmConfigListener listener) {
+        llmConfigListeners.remove(listener);
+    }
+
+    private static void notifyLlmConfigListeners(String action, com.skax.davis.ui.chat.protocol.LlmConfigMessage msg) {
+        for (LlmConfigListener listener : llmConfigListeners) {
+            try {
+                listener.onLlmConfigMessage(action, msg);
+            } catch (Exception e) {
+                logger.warn("LlmConfigListener 처리 실패: {}", e.getMessage());
+            }
+        }
+    }
+
 }
