@@ -73,7 +73,10 @@ public class SkillsSearchProvider {
 				return;
 			}
 
-			URL url = new URL(runtimeUrl + "/api/skills");
+			Integer projectId = manager.getProjectId();
+			String urlStr = runtimeUrl + "/api/autocomplete/slash"
+				+ (projectId != null ? "?project_id=" + projectId : "");
+			URL url = new URL(urlStr);
 			HttpURLConnection conn = (HttpURLConnection) url.openConnection();
 			conn.setRequestMethod("GET");
 			conn.setConnectTimeout(3000);
@@ -106,15 +109,16 @@ public class SkillsSearchProvider {
 	private void parseSkills(String json) {
 		try {
 			JsonNode root = mapper.readTree(json);
-			JsonNode skills = root.isArray() ? root : root.get("skills");
-			if (skills != null && skills.isArray()) {
+			JsonNode items = root.isArray() ? root : root.get("items");
+			if (items != null && items.isArray()) {
 				cachedSkills.clear();
-				for (JsonNode skill : skills) {
-					String name = skill.has("name") ? skill.get("name").asText() : "";
-					String desc = skill.has("description") ? skill.get("description").asText() : "";
+				for (JsonNode item : items) {
+					String name = item.has("name") ? item.get("name").asText() : "";
+					String desc = item.has("description") ? item.get("description").asText() : "";
+					String typeStr = item.has("type") ? item.get("type").asText() : "command";
 					cachedSkills.add(new AutocompleteItem(
 						name, desc, "/" + name, null,
-						AutocompleteItem.ItemType.SKILL
+						toItemType(typeStr)
 					));
 				}
 			}
@@ -124,18 +128,16 @@ public class SkillsSearchProvider {
 		}
 	}
 
-	/**
-	 * Fallback default skills when runtime is unavailable.
-	 */
-	private void loadDefaultSkills() {
-		if (!cachedSkills.isEmpty()) return;
+	private static AutocompleteItem.ItemType toItemType(String type) {
+		switch (type) {
+			case "skill": return AutocompleteItem.ItemType.SKILL;
+			case "mcp": return AutocompleteItem.ItemType.MCP;
+			case "agent": return AutocompleteItem.ItemType.AGENT;
+			default: return AutocompleteItem.ItemType.COMMAND;
+		}
+	}
 
-		cachedSkills.add(new AutocompleteItem("code-review", "코드 리뷰 수행", "/code-review", null, AutocompleteItem.ItemType.SKILL));
-		cachedSkills.add(new AutocompleteItem("refactor", "코드 리팩토링", "/refactor", null, AutocompleteItem.ItemType.SKILL));
-		cachedSkills.add(new AutocompleteItem("explain", "코드 설명", "/explain", null, AutocompleteItem.ItemType.SKILL));
-		cachedSkills.add(new AutocompleteItem("test", "테스트 코드 생성", "/test", null, AutocompleteItem.ItemType.SKILL));
-		cachedSkills.add(new AutocompleteItem("fix", "버그 수정", "/fix", null, AutocompleteItem.ItemType.SKILL));
-		cachedSkills.add(new AutocompleteItem("optimize", "성능 최적화", "/optimize", null, AutocompleteItem.ItemType.SKILL));
-		cachedSkills.add(new AutocompleteItem("document", "문서화", "/document", null, AutocompleteItem.ItemType.SKILL));
+	private void loadDefaultSkills() {
+		// Runtime 미응답 시 빈 목록 유지 — 존재하지 않는 커맨드를 노출하지 않음
 	}
 }

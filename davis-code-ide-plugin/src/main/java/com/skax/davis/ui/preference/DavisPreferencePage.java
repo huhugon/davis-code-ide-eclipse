@@ -5,7 +5,9 @@ import org.eclipse.jface.preference.FieldEditorPreferencePage;
 import org.eclipse.jface.preference.StringFieldEditor;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.GridData;
+import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
+import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
@@ -16,6 +18,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	private StringFieldEditor licenseKeyEditor;
 
+	/** 사용자 지정 LLM 섹션 (DC-895: 단독 페이지 → 메인 페이지 통합) */
+	private PersonalLlmSection personalLlmSection;
+
 	public DavisPreferencePage() {
 		super(GRID);
 		setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
@@ -23,10 +28,23 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	}
 
 	@Override
+	protected Control createContents(Composite parent) {
+		// FieldEditorPreferencePage가 만든 필드 에디터 컨테이너 아래에 섹션을 붙인다
+		Composite fieldEditorParent = (Composite) super.createContents(parent);
+
+		personalLlmSection = new PersonalLlmSection(getPreferenceStore());
+		Control section = personalLlmSection.create(fieldEditorParent);
+		GridData gd = new GridData(SWT.FILL, SWT.TOP, true, false);
+		gd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
+		section.setLayoutData(gd);
+
+		return fieldEditorParent;
+	}
+
+	@Override
 	public void createFieldEditors() {
-		// License 키 필드
-		licenseKeyEditor = new StringFieldEditor(DavisPreferenceConstants.DAVIS_LICENSE_KEY, "License Key:", -1,
-				StringFieldEditor.VALIDATE_ON_KEY_STROKE, getFieldEditorParent());
+		// License 키 필드 (DC-450: OS 보안 저장소 백킹 — 평문 .prefs에 저장되지 않음)
+		licenseKeyEditor = new SecureLicenseKeyFieldEditor("License Key:", getFieldEditorParent());
 		addField(licenseKeyEditor);
 
 		addSpacing(getFieldEditorParent());
@@ -74,7 +92,29 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	@Override
 	public boolean performOk() {
-		return super.performOk();
+		// 필드 에디터 저장 후 섹션 저장 — 섹션 검증 실패 시 페이지를 닫지 않는다
+		boolean ok = super.performOk();
+		if (personalLlmSection != null) {
+			ok = personalLlmSection.performOk() && ok;
+		}
+		return ok;
+	}
+
+	@Override
+	protected void performDefaults() {
+		super.performDefaults();
+		if (personalLlmSection != null) {
+			personalLlmSection.performDefaults();
+		}
+	}
+
+	@Override
+	public void dispose() {
+		if (personalLlmSection != null) {
+			personalLlmSection.dispose();
+			personalLlmSection = null;
+		}
+		super.dispose();
 	}
 
 	private void addSpacing(Composite parent) {

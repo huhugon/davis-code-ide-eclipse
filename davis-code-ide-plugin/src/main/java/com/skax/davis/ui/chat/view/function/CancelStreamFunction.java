@@ -34,7 +34,7 @@ public class CancelStreamFunction extends BrowserFunction {
 
 	@Override
 	public Object function(Object[] arguments) {
-		// 즉시 취소 플래그 설정 (Display 큐에 쌓인 CHUNK 렌더링 스킵)
+		// 즉시 취소 — 활성 streamId 전부 quarantine (DC-836 VS Code parity)
 		chatView.setStreamCancelled(true);
 
 		// External plugin lifecycle (spec §3.2 status='cancelled', §3.3 phase=cancelled).

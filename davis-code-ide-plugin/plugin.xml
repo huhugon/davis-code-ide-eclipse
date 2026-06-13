@@ -320,6 +320,11 @@
             class="com.skax.davis.ui.handler.SendToChatHandler"
             commandId="com.skax.davis.ui.commands.SendToChat">
       </handler>
+      <!-- DC-813: 외부 IDE 머지 판정(decideProposedDiff) handler (spec §3.2.2) -->
+      <handler
+            class="com.skax.davis.ui.handler.DecideProposedDiffHandler"
+            commandId="com.skax.davis.ui.commands.DecideProposedDiff">
+      </handler>
    </extension>
    <extension
          point="org.eclipse.ui.commands">
@@ -421,6 +426,25 @@
                optional="false">
          </commandParameter>
       </command>
+      <!--
+        DC-813: 외부 IDE 플러그인용 머지 판정 진입점 (reviewMode='external').
+        - payload: DecideProposedDiffRequest JSON 문자열 (spec §3.2.2)
+                   { requestId, diffId, decision:'apply'|'reject', expectedAfterHash?, reason? }
+        - returnTypeId: java.lang.String (requestId echo)
+        - 결과는 비동기로 davis/chat/decision 토픽에 발행 (requestId+diffId 매칭).
+        외부 플러그인은 cmd.isDefined() 로 graceful skip 후 호출한다.
+      -->
+      <command
+            category="com.skax.davis.ui.command"
+            id="com.skax.davis.ui.commands.DecideProposedDiff"
+            name="머지 판정 (외부 호출)"
+            returnTypeId="java.lang.String">
+         <commandParameter
+               id="payload"
+               name="DecideProposedDiffRequest JSON"
+               optional="false">
+         </commandParameter>
+      </command>
    </extension>
    <extension
          point="org.eclipse.e4.ui.css.swt.theme">
@@ -450,7 +474,6 @@
             id="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
             name="Runtime">
       </page>
-      <!-- [20260319] LLM 설정 페이지 비활성화 -->
    </extension>
 
    <!-- Preference Initializer -->

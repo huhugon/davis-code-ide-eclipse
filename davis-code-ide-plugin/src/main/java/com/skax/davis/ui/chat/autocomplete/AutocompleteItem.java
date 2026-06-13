@@ -10,7 +10,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public class AutocompleteItem {
 
 	public enum ItemType {
-		FILE, DIRECTORY, SKILL
+		FILE, DIRECTORY, SKILL, COMMAND, MCP, AGENT
 	}
 
 	@JsonProperty("name")

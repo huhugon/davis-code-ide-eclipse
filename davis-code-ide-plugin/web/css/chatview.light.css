@@ -436,11 +436,21 @@ body {
 }
 
 .chat-bubble.you {
+    --turn-rail-line-x: 7px;
+    --turn-body-padding-left: 22px;
+    --turn-dot-left: 4px;
+    --turn-dot-size: 8px;
     background-color: transparent;
     border: none;
     margin-right: 0;
     max-width: 100%;
-    padding: 12px 16px;
+    padding: 12px 16px 12px var(--turn-body-padding-left);
+    /* DC-821: 세로 rail (버블 내부 background-gradient) + 노드 도트 */
+    position: relative;
+    background-image: linear-gradient(rgba(139, 148, 158, 0.3), rgba(139, 148, 158, 0.3));
+    background-repeat: no-repeat;
+    background-position: var(--turn-rail-line-x) 16px;
+    background-size: 2px var(--assistant-rail-height, calc(100% - 58px));
 }
 
 .chat-bubble.you::before {
@@ -453,9 +463,36 @@ body {
     letter-spacing: 0.3px;
 }
 
+/* DC-821: 연속된 에이전트 버블에서는 두 번째부터 레이블 숨김 (dark와 parity) */
+.chat-bubble.you + .chat-bubble.you::before {
+    display: none;
+}
+
+/* DC-821: rail(x=8) 중앙에 노드 도트 (모든 assistant 버블) */
+.chat-bubble.you::after {
+    content: '';
+    position: absolute;
+    left: var(--turn-dot-left);
+    top: 14px;
+    width: var(--turn-dot-size);
+    height: var(--turn-dot-size);
+    border-radius: 50%;
+    background: #8b949e;
+}
+
+/* DC-821: 연속 assistant 버블 간 간격 압축 */
+.chat-bubble.you + .chat-bubble.you {
+    margin-top: 2px;
+}
+
 .chat-bubble.you.ai-message-empty {
     display: block;
     min-height: 32px;
+    /* DC-821: 빈(로딩/placeholder) 버블엔 rail/도트 숨김 — 본문 없는데 점만 뜨는 것 방지 */
+    background-image: none;
+}
+.chat-bubble.you.ai-message-empty::after {
+    display: none;
 }
 
 /* Response loading indicator (Claude Code "Churning..." style) */
@@ -830,6 +867,8 @@ pre code {
 }
 
 .selected-resource {
+    /* DC-821: 사진 버튼과 파일 chip 사이 간격 살짝 확보 */
+    margin-left: 4px;
     font-size: 11px;
     color: #57606a;
     max-width: 200px;
@@ -1375,14 +1414,14 @@ table tbody tr:hover {
     color: #0969da;
 }
 
-/* Per-Message Token Usage */
+/* Per-Message Token Usage (VS Code: 버블 밖 형제) */
 .msg-token-usage {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: 6px;
-    margin-top: 10px;
+    margin: 0;
     padding-top: 8px;
     border-top: 1px solid rgba(0, 0, 0, 0.08);
     font-size: 12px;
@@ -2246,6 +2285,53 @@ table tbody tr:hover {
     margin: 8px 0;
 }
 
+/* 턴 푸터 VS Code parity: bubble → token → taz → user, 각 8px */
+.chat-bubble.you:has(+ .msg-token-usage),
+.chat-bubble.you:has(+ .taz-area) {
+    padding-bottom: 8px;
+    margin-bottom: 0;
+}
+
+.chat-bubble.you + .msg-token-usage {
+    margin-top: 8px;
+    margin-bottom: 0;
+}
+
+.msg-token-usage + .taz-area {
+    margin-top: 8px;
+}
+
+.taz-area + .chat-bubble.me {
+    margin-top: 8px;
+}
+
+/* turn rail 밖: ▶=rail 축, 펼친 목록=카운터 텍스트 시작선( VS Code ▶+gap 뒤 ) */
+.chat-bubble.you + .taz-area,
+.msg-token-usage + .taz-area {
+    --taz-counter-inset: var(--turn-rail-line-x, 7px);
+    --taz-counter-icon-size: 10px;
+    --taz-counter-gap: 4px;
+    --taz-list-inset: calc(var(--taz-counter-inset) + var(--taz-counter-icon-size) + var(--taz-counter-gap));
+    padding-left: 0;
+}
+
+.chat-bubble.you + .taz-area > .taz-counter,
+.msg-token-usage + .taz-area > .taz-counter {
+    padding-left: var(--taz-counter-inset);
+}
+
+.chat-bubble.you + .taz-area > .taz-expanded,
+.chat-bubble.you + .taz-area > .taz-counter ~ .taz-current,
+.msg-token-usage + .taz-area > .taz-expanded,
+.msg-token-usage + .taz-area > .taz-counter ~ .taz-current {
+    padding-left: var(--taz-list-inset);
+}
+
+.chat-bubble.you + .taz-area > .taz-current:only-child,
+.msg-token-usage + .taz-area > .taz-current:only-child {
+    padding-left: var(--taz-counter-inset);
+}
+
 .taz-counter {
     display: inline-flex;
     align-items: center;
@@ -2272,19 +2358,35 @@ table tbody tr:hover {
 }
 
 .taz-expanded {
-    border-left: 2px solid rgba(175, 184, 193, 0.2);
-    margin-left: 3px;
-    padding-left: 12px;
     margin-bottom: 6px;
 }
 
 .taz-expanded .taz-item {
     opacity: 0.6;
-    margin: 4px 0;
+    margin: 2px 0;
 }
 
 .taz-expanded .taz-item:hover {
     opacity: 0.9;
+}
+
+.taz-expanded .taz-details .taz-io-block,
+.taz-expanded .taz-details .taz-out-block {
+    margin: 2px 0 2px 12px;
+    padding: 4px 8px;
+    line-height: 1.35;
+}
+
+.taz-expanded .taz-details .taz-io-block + .taz-out-block {
+    margin-top: 0;
+}
+
+.taz-expanded .taz-details .taz-io-row {
+    gap: 6px;
+}
+
+.taz-expanded .taz-details .taz-io-content {
+    line-height: 1.35;
 }
 
 .taz-item {
@@ -2414,6 +2516,20 @@ table tbody tr:hover {
 
 .taz-item.taz-cancelled {
     opacity: 0.4;
+}
+
+.chat-bubble.you .taz-thinking {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    font-size: 14px;
+    margin: 4px 0;
+    margin-left: calc(
+        var(--turn-dot-left, 4px) + (var(--turn-dot-size, 8px) / 2)
+        - 0.5em
+        - var(--turn-body-padding-left, 22px)
+    );
 }
 
 .taz-thinking {
@@ -2944,11 +3060,7 @@ table tbody tr:hover {
     padding-right: 12px;
 }
 
-/* Agent Task Bubble Styles */
-.agent-task-container {
-    margin: 8px 0;
-}
-
+/* Agent Task — DC-836 sub-agent inline timeline */
 .inline-agent-task {
     background-color: #f6f8fa;
     border: 1px solid #d0d7de;
@@ -2958,41 +3070,89 @@ table tbody tr:hover {
     overflow: hidden;
 }
 
+/* DC-836: 서브 타이틀=메인 텍스트 정렬, 본문만 내부 rail */
+.agent-task-container {
+    --sub-title-text-inset: 0px;
+    --sub-timeline-title-gap: 3ch;
+    --sub-timeline-rail-nudge: -5px;
+    --sub-timeline-axis: calc(var(--sub-title-text-inset) + var(--sub-timeline-title-gap) + var(--sub-timeline-rail-nudge));
+    --sub-timeline-rail-width: 1px;
+    --sub-timeline-rail-left: calc(var(--sub-timeline-axis) - var(--sub-timeline-rail-width) / 2);
+    --sub-timeline-dot-text-gap: 12px;
+    --sub-timeline-pad-left: calc(var(--sub-timeline-axis) + var(--sub-timeline-dot-text-gap));
+    --sub-timeline-dot-size: 6px;
+    --sub-timeline-dot-gap: 4px;
+    --sub-timeline-surface: var(--surface-0, #ffffff);
+    margin: 0;
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+}
+
+.text-block + .agent-task-container,
+.agent-task-container + .text-block,
+.agent-task-container + .agent-task-container {
+    margin-top: 0;
+    padding-top: 2px;
+}
+
 .agent-task-header {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 4px 12px 4px 0;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #24292f;
     cursor: pointer;
     user-select: none;
-    transition: background-color 0.2s;
-}
-
-.agent-task-header:hover {
-    background-color: #ffffff;
 }
 
 .task-accordion-icon {
     font-size: 12px;
     color: #57606a;
-    transition: transform 0.2s;
     min-width: 12px;
+    flex-shrink: 0;
+    display: inline-block;
+    line-height: 1;
+    transition: transform 0.15s ease;
+}
+
+.task-accordion-icon.is-expanded {
+    transform: rotate(90deg);
 }
 
 .task-icon {
     font-size: 16px;
 }
 
-.task-message-start,
-.task-message-end {
+.agent-task-header-main {
+    display: flex;
+    align-items: center;
+    gap: 4px;
     flex: 1;
-    font-size: 13px;
-    color: #8250df;
-    font-weight: 500;
+    min-width: 0;
 }
 
+.agent-task-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    margin-left: auto;
+}
+
+.task-message-start,
 .task-message-end {
-    color: #1a7f37;
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+    font-weight: inherit;
 }
 
 .task-status {
@@ -3021,13 +3181,24 @@ table tbody tr:hover {
     max-height: 500px;
     overflow: auto;
     transition: max-height 0.3s ease-out;
-    border-top: 1px solid #d0d7de;
+    border-top: none;
+}
+
+body.history-replay .agent-task-content {
+    transition: none;
+}
+
+body.history-replay .agent-task-container:not(.agent-task-running) .agent-task-content,
+body.history-replay .agent-task-container.agent-task-cancelled .agent-task-content {
+    display: none;
+    max-height: 0;
+    overflow: hidden;
 }
 
 .agent-task-content.collapsed {
+    display: none;
     max-height: 0;
     overflow: hidden;
-    border-top: none;
 }
 
 .task-description,
@@ -3076,6 +3247,266 @@ table tbody tr:hover {
 .task-duration .task-section-value {
     color: #8250df;
     font-family: monospace;
+}
+
+.task-duration-badge {
+    font-size: 11px;
+    color: #57606a;
+    flex-shrink: 0;
+}
+
+.task-status.cancelled {
+    background-color: rgba(87, 96, 106, 0.15);
+    color: #57606a;
+}
+
+.task-result-footer {
+    display: none;
+    border-top: none;
+    padding: 8px 12px 8px 0;
+}
+
+.task-result-footer.has-content {
+    display: block;
+}
+
+/* Sub-agent timeline (Copilot-style: dot on rail axis, surface ring gaps line) */
+.agent-task-timeline {
+    position: relative;
+    --sub-timeline-font-size: 12px;
+    --sub-timeline-line-height: 1.45;
+    font-size: var(--sub-timeline-font-size);
+    line-height: var(--sub-timeline-line-height);
+    padding: 4px 12px 8px var(--sub-timeline-pad-left);
+}
+
+.agent-task-timeline::before {
+    content: '';
+    position: absolute;
+    left: var(--sub-timeline-rail-left);
+    top: 10px;
+    bottom: 10px;
+    width: var(--sub-timeline-rail-width);
+    background: #d0d7de;
+    border-radius: 0.5px;
+}
+
+.timeline-entry {
+    position: relative;
+    margin-bottom: 10px;
+}
+
+.timeline-entry:last-child {
+    margin-bottom: 0;
+}
+
+.timeline-dot {
+    position: absolute;
+    left: calc(-1 * var(--sub-timeline-dot-text-gap) - var(--sub-timeline-dot-size) / 2);
+    top: 7px;
+    width: var(--sub-timeline-dot-size);
+    height: var(--sub-timeline-dot-size);
+    border-radius: 50%;
+    background: #57606a;
+    box-sizing: border-box;
+    z-index: 1;
+    box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
+}
+
+.timeline-entry.timeline-text .timeline-dot,
+.timeline-entry.timeline-tool .timeline-dot {
+    background: #8c959f;
+}
+
+.timeline-entry.timeline-tool.is-running .timeline-dot {
+    box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
+}
+
+.timeline-dot.is-cancelled {
+    background: #8c959f;
+}
+
+.timeline-tool-fail-mark {
+    color: #cf222e;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.agent-task-timeline .timeline-tool-fail-mark {
+    font-size: 12px;
+}
+
+.timeline-entry.timeline-thought .timeline-dot {
+    background: #8c959f;
+}
+
+.timeline-entry .timeline-body {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    font-size: inherit;
+    line-height: inherit;
+    color: #24292f;
+    overflow-wrap: break-word;
+    word-break: normal;
+}
+
+.timeline-body {
+    font-size: inherit;
+    line-height: inherit;
+    color: #24292f;
+    overflow-wrap: break-word;
+    word-break: normal;
+}
+
+.agent-task-timeline p,
+.agent-task-timeline li,
+.agent-task-timeline code {
+    font-size: inherit;
+    line-height: inherit;
+}
+
+.agent-task-timeline .timeline-markdown {
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+.agent-task-timeline .timeline-markdown ul,
+.agent-task-timeline .timeline-markdown ol {
+    margin: 6px 0;
+    padding-left: 0;
+    padding-inline-start: 0;
+    list-style: none;
+}
+
+.agent-task-timeline .timeline-markdown li {
+    position: relative;
+    margin: 3px 0;
+    padding-left: calc(var(--sub-timeline-pad-left) - var(--sub-timeline-axis));
+    line-height: inherit;
+}
+
+.agent-task-timeline .timeline-markdown li::before {
+    content: '';
+    position: absolute;
+    left: calc(-1 * var(--sub-timeline-dot-text-gap) - var(--sub-timeline-dot-size) / 2);
+    top: 0.55em;
+    width: var(--sub-timeline-dot-size);
+    height: var(--sub-timeline-dot-size);
+    border-radius: 50%;
+    background: #57606a;
+    box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
+    transform: translateY(-50%);
+}
+
+.agent-task-timeline .timeline-markdown li > p {
+    margin: 2px 0;
+}
+
+.agent-task-timeline .timeline-markdown pre {
+    background: #f6f8fa;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin: 6px 0;
+    overflow-x: auto;
+}
+
+.timeline-entry.timeline-text .timeline-body,
+.timeline-entry.timeline-task-desc .timeline-body {
+    color: #424a53;
+}
+
+.timeline-entry.timeline-text .timeline-body p {
+    margin: 0 0 6px;
+}
+
+.timeline-entry.timeline-text .timeline-body p:last-child {
+    margin-bottom: 0;
+}
+
+.timeline-tool-header {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    cursor: default;
+    user-select: none;
+}
+
+.timeline-tool-header.is-clickable,
+.timeline-tool-header[onclick] {
+    cursor: pointer;
+}
+
+.timeline-tool-header:hover[onclick] {
+    color: #1f2328;
+}
+
+.timeline-tool-name {
+    font-weight: 600;
+    color: #1f2328;
+}
+
+.agent-task-timeline .timeline-tool-desc {
+    color: #57606a;
+    font-size: inherit;
+}
+
+.timeline-tool-details {
+    overflow: hidden;
+    max-height: 1200px;
+    transition: max-height 0.25s ease-out;
+}
+
+.timeline-tool-details.collapsed {
+    max-height: 0;
+}
+
+.agent-task-timeline .timeline-tool-in,
+.agent-task-timeline .timeline-tool-out {
+    margin-top: 6px;
+    font-size: inherit;
+    color: #57606a;
+}
+
+.timeline-tool-out.has-content {
+    color: #24292f;
+}
+
+.agent-task-timeline .timeline-io-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: #6e7781;
+    margin-right: 6px;
+}
+
+.agent-task-timeline .timeline-io-content {
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.timeline-task-description {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.timeline-params {
+    margin: 0;
+    font-size: 11px;
+    color: #57606a;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
 }
 
 /* Chat History Popup Styles */
@@ -3946,38 +4377,6 @@ kbd {
 
 @keyframes thinkingSpin {
     to { transform: rotate(360deg); }
-}
-
-/* ========== VS Code Parity: Tool Call Status Badges ========== */
-
-.taz-status-badge {
-    margin-left: auto;
-    font-size: 11px;
-    font-weight: 500;
-    padding: 2px 10px;
-    border-radius: 4px;
-    border: 1px solid;
-    background: transparent;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
-
-.taz-status-badge.status-success {
-    border-color: #16a34a;
-    background-color: rgba(22, 163, 74, 0.12);
-    color: #16a34a;
-}
-
-.taz-status-badge.status-inprogress {
-    border-color: #d97706;
-    background-color: rgba(217, 119, 6, 0.12);
-    color: #d97706;
-}
-
-.taz-status-badge.status-error {
-    border-color: #dc2626;
-    background-color: rgba(220, 38, 38, 0.12);
-    color: #dc2626;
 }
 
 /* Enhanced tool-status badges (border-based style) */

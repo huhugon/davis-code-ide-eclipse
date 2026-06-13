@@ -40,6 +40,11 @@ public interface ChatUIOperations {
 	void hideCancelButton();
 
 	/**
+	 * DC-836: 관측된 모든 활성 streamId에 stream_cancel 전송 (VS Code cancel fan-out).
+	 */
+	void broadcastStreamCancel();
+
+	/**
 	 * Notifies the view of a connection status change.
 	 *
 	 * @param isConnected true if connected, false otherwise

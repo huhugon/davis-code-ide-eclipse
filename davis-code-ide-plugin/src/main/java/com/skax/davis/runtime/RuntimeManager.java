@@ -115,6 +115,7 @@ public class RuntimeManager {
     // stopOnExit 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
     private volatile boolean manuallyStopped = false;  // 사용자가 수동으로 중지했는지 여부
     private volatile boolean startedByThisSession = false;  // start()가 이번 세션에서 성공했는지
+    private Integer projectId = null;  // 인증 후 설정되는 프로젝트 ID
 
     private final AtomicInteger startSequence = new AtomicInteger(0);
     private final AtomicInteger stopSequence = new AtomicInteger(0);
@@ -1219,6 +1220,9 @@ public class RuntimeManager {
                 logger.debug("Standalone mode - No Admin server configured");
             }
 
+            // DC-878: 사용자 지정 LLM 설정을 환경 변수로 전달
+            injectPersonalLlmEnvVars(pb);
+
             // 프로세스 시작
             runtimeProcess = pb.start();
             isRunning = true; // 프로세스 시작 직후 플래그 설정하여 중복 시작 방지
@@ -2163,6 +2167,14 @@ public class RuntimeManager {
         return "http://127.0.0.1:" + runtimePort;
     }
 
+    public void setProjectId(Integer projectId) {
+        this.projectId = projectId;
+    }
+
+    public Integer getProjectId() {
+        return projectId;
+    }
+
     public Path getRuntimeHome() {
         return runtimeHome;
     }
@@ -2401,5 +2413,40 @@ public class RuntimeManager {
         boolean result = DavisPreferenceUtil.isRuntimeStableOnly();
         logger.debug("isStableOnly: " + result + " (from Eclipse Preferences)");
         return result;
+    }
+
+    /**
+     * DC-878: 사용자 지정 LLM 설정을 ProcessBuilder 환경 변수에 주입
+     * enabled=false 또는 필수 필드 누락이면 해제(env 변수 미설정)
+     *
+     * @param pb ProcessBuilder 인스턴스
+     */
+    private void injectPersonalLlmEnvVars(ProcessBuilder pb) {
+        try {
+            com.skax.davis.ui.preference.PersonalLlmConfig config =
+                com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
+
+            if (!config.isValid()) {
+                logger.debug("Personal LLM disabled or invalid - not injecting env vars");
+                return;
+            }
+
+            // enabled + provider + model + base_url이 모두 유효함
+            pb.environment().put("DAVIS_PERSONAL_LLM_ENABLED", "true");
+            pb.environment().put("DAVIS_PERSONAL_LLM_PROVIDER", config.providerType());
+            pb.environment().put("DAVIS_PERSONAL_LLM_MODEL", config.model());
+            pb.environment().put("DAVIS_PERSONAL_LLM_BASE_URL", config.baseUrl());
+
+            // API 키 (저장되어 있을 경우만)
+            String apiKey = com.skax.davis.ui.preference.PersonalLlmManager.getApiKey();
+            if (apiKey != null && !apiKey.isEmpty()) {
+                pb.environment().put("DAVIS_PERSONAL_LLM_API_KEY", apiKey);
+            }
+
+            logger.debug("Personal LLM env vars injected: provider=" + config.providerType() +
+                         ", model=" + config.model() + ", baseUrl=" + config.baseUrl());
+        } catch (Exception e) {
+            logger.warn("Failed to inject personal LLM env vars: " + e.getMessage());
+        }
     }
 }

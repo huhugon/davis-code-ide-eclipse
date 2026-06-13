@@ -99,10 +99,12 @@ public class BrowserFunctionRegistry {
 		new DiffRewindToTurnFunction(browser, "davisDiffRewindToTurn", view);
 		new TurnReviewOpenFileFunction(browser, "davisTurnReviewOpenFile", view);
 
-		// HIL user_answer (ask_user interrupt response)
+		// HIL user_question / user_answer (ask_user interrupt)
+		new UserQuestionDisplayedFunction(browser, "davisUserQuestionDisplayed", view);
 		new UserAnswerFunction(browser, "davisUserAnswer", view);
 
-		// Tool approval response (tool_permission ask interrupt)
+		// Tool approval (tool_permission ask interrupt)
+		new ToolApprovalDisplayedFunction(browser, "davisToolApprovalDisplayed", view);
 		new ToolApprovalResponseFunction(browser, "davisToolApprovalResponse", view);
 	}
 }

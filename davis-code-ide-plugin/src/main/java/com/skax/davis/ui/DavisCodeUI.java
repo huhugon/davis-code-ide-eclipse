@@ -50,6 +50,9 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 		logger.debug("Start DavisCode UI plugin...");
 
+		// DC-450: 평문으로 저장된 라이선스 키를 OS 보안 저장소로 일회성 이전
+		com.skax.davis.ui.preference.DavisSecureStorageUtil.migrateLegacyLicenseKey();
+
 		// 개발 모드 여부 초기화 (getInstance() 호출 시 자동 초기화됨)
 		DevelopmentMode devMode = DevelopmentMode.getInstance();
 		logger.debug("Development mode: " + devMode.isInDevelopmentMode());

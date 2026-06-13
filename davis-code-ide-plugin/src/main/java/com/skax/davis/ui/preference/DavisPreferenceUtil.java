@@ -71,7 +71,8 @@ public class DavisPreferenceUtil {
 	}
 
 	public static String getLicenseKey() {
-		return getStore().getString(DavisPreferenceConstants.DAVIS_LICENSE_KEY);
+		// DC-450: 라이선스 키는 OS 보안 저장소에서 조회 (평문 .prefs → secure storage 이전)
+		return DavisSecureStorageUtil.getLicenseKey();
 	}
 
 	public static String getApiKey() {

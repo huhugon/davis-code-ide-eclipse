@@ -124,6 +124,15 @@ public class DiffController implements DiffEngineListener {
      * @param workspacePath 워크스페이스 루트 경로
      */
     public void handleLLMResponse(String rawDiff, String workspacePath) {
+        // DC-863: reviewMode='external' 이면 davis 자체 diff UI(V1 스니펫 hunk accept/reject)
+        // 를 렌더하지 않는다. 외부 플러그인이 자체 diff view + decideProposedDiff(turn 단위)
+        // 로 검토하므로, davis 가 에디터에 스니펫 단위 버튼을 띄우면 안 된다. turn_changes 의
+        // V2 패널/inline 도 reviewMode=external 분기에서 이미 생략되는데(onTurnChanges),
+        // 스트리밍 중 도착하는 code_diff 의 V1 렌더가 누락 게이트되어 새던 갭을 막는다.
+        if (isCurrentRequestExternalReviewMode()) {
+            logger.info("[DC-863] reviewMode=external — skip V1 code_diff editor render (외부 view 위임)");
+            return;
+        }
         this.activeWorkspacePath = workspacePath;
         client.parse(rawDiff, workspacePath).thenAccept(changeSet -> {
             if (changeSet == null) {
@@ -1031,6 +1040,17 @@ public class DiffController implements DiffEngineListener {
 
     @Override
     public void onChangeSetParsed(ChangeSetInfo changeSet) {
+        // DC-863: reviewMode='external' 이면 davis 자체 diff UI(V1 스니펫 hunk accept/reject)
+        // 를 렌더하지 않는다. Runtime 은 edit_file 결과를 code_diff 로 스트리밍하고 IDE diff
+        // engine 이 ChangeSet 으로 파싱해 본 콜백으로 전달하는데, 외부 IDE 가 자체 diff view +
+        // decideProposedDiff(turn 단위)로 검토하는 external 모드에서는 davis 가 에디터에
+        // 스니펫 단위 버튼을 띄우면 안 된다. (turn_changes 의 V2 패널/inline 은 onTurnChanges
+        // 의 reviewMode=external 분기에서 이미 생략 — 본 게이트는 그 누락된 V1 경로를 막는다.)
+        if (isCurrentRequestExternalReviewMode()) {
+            logger.info("[DC-863] reviewMode=external — skip V1 ChangeSet editor render (외부 view 위임)");
+            return;
+        }
+
         // Notification 경로에서는 workspacePath를 Eclipse workspace에서 직접 취득
         if (this.activeWorkspacePath == null) {
             try {
@@ -1651,6 +1671,22 @@ public class DiffController implements DiffEngineListener {
 
     private volatile String currentExternalReqId;
 
+    /**
+     * DC-863: 현재 진행 중인 chat 이 외부 IDE bound 이면서 reviewMode='external' 인가.
+     * true 면 davis 는 자체 diff UI(V1 스니펫 / V2 패널·inline)를 렌더하지 않고 외부
+     * 플러그인의 자체 view + decideProposedDiff 에 검토를 위임한다.
+     *
+     * <p>currentExternalReqId 는 handleSendMessageFromExternal 에서 chat 발신 직후
+     * 설정되므로 code_diff 스트림 chunk 도착 시점에는 이미 바인딩돼 있다.</p>
+     */
+    private boolean isCurrentRequestExternalReviewMode() {
+        String ext = this.currentExternalReqId;
+        if (ext == null) {
+            return false;
+        }
+        return com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance().isReviewModeExternal(ext);
+    }
+
     @Override
     public void onTurnChanges(TurnReview review) {
         if (review == null) return;
@@ -1678,6 +1714,16 @@ public class DiffController implements DiffEngineListener {
                 com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance();
             if (bridge.isExternalBound(externalReqId)) {
                 bridge.cacheTurnFiles(externalReqId, review.getFiles());
+
+                // DC-813: 머지 판정(decideProposedDiff) 라우팅용 turn 식별자 + router 캐시.
+                // router 는 client 를 캡처해 apply→ackTurn / reject→rejectTurn 으로 보낸다.
+                // Bridge 는 DiffEngineClient 를 모르게 유지(단방향·무영향). reviewMode='external'
+                // 은 activeTurnReview 를 세팅하지 않으므로(아래 early return) 식별자를 별도 보존한다.
+                bridge.cacheTurnIdentity(externalReqId,
+                    review.getWorkspaceId(), review.getChatId(), review.getTurnId(),
+                    (action, ws, chat, turn) -> "apply".equals(action)
+                        ? client.ackTurn(ws, chat, turn)
+                        : client.rejectTurn(ws, chat, turn));
 
                 // DC-614.c: reviewMode='external' 이면 ChatView inline diff render 생략.
                 // 외부 IDE 가 자체 diff/after-source view 로 사용자 결정을 받는다.

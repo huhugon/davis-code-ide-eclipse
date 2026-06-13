@@ -2,7 +2,7 @@
 <feature
       id="com.skax.davis.feature"
       label="AXGentic Code"
-      version="3.2.0.qualifier"
+      version="3.3.0.qualifier"
       provider-name="SKAX"
       plugin="com.skax.davis.ui"
       image="feature.png">
@@ -23,5 +23,18 @@
    <plugin
          id="com.skax.davis.ui"
          version="0.0.0"/>
+
+   <!--
+      DC-884: OS 네이티브 보안 저장소 provider fragment(win32.x86_64 / macosx)는
+      feature에 포함하지 않는다.
+      DC-450에서 "일부 Eclipse 패키지 누락 대비"로 version="0.0.0" 포함했으나,
+      Tycho가 빌드 환경의 정확한 버전(예: equinox.security.macosx 1.102.100)으로
+      고정해버려 다른 버전(사용자 Eclipse 4.40의 1.102.500)을 요구하는 환경에서
+      "conflicting dependency"로 설치 자체가 차단됐다.
+      이 fragment들은 host 번들 org.eclipse.equinox.security(plugin Require-Bundle에
+      이미 선언)에 OS별로 런타임 자동 attach되며, 표준 Eclipse IDE/SDK 배포에 기본
+      포함된다. feature가 특정 버전을 강제하지 않아야 어떤 플랫폼 버전에도 설치된다.
+      (드물게 누락된 패키지에서는 Equinox 기본 UI provider로 폴백 — 기능은 동작.)
+   -->
 
 </feature>
