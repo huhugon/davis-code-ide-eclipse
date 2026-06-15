@@ -113,6 +113,7 @@ public class MessageFactory {
             case "chat_history/chat_history_add":
             case "chat_history/chat_history_remove":
             case "chat_history/chat_history_title":
+            case "chat_history/chat_history_load_complete":
            		response = convertHistoryData(message);
             	break;
             case "auth/ack":
@@ -181,6 +182,11 @@ public class MessageFactory {
             ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("title"));
             response.setChatId(message.getDataString("chat_id"));
             response.setData(message.getData());
+            return response;
+        } else if (ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE.equals(message.getAction())) {
+            ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+            response.setChatId(message.getDataString("chat_id"));
+            response.setState(message.getDataString("state"));
             return response;
         } else {
             return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of history data");

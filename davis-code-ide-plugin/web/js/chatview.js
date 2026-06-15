@@ -5860,6 +5860,7 @@ function handleSessionClick(sessionId) {
     // Call Java function to clear chat and reconnect with session
     if (typeof davisClearChatKeepSession === 'function') {
         try {
+            setHistoryLoading(true);
             davisClearChatKeepSession(sessionId);
             console.debug('Clear chat and keep session:', sessionId);
         } catch (error) {
@@ -8599,6 +8600,9 @@ var _hilCountdownTimer = null;
 var _userQuestionQueue = [];
 
 function showUserQuestion(questionId, question, options, chatId, turnReqId) {
+    if (window.__davisHistoryLoading) {
+        return;
+    }
     _userQuestionQueue.push({
         questionId: questionId,
         question: question,
@@ -8819,6 +8823,9 @@ function _autoSubmitToolApproval(item) {
 }
 
 function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId) {
+    if (window.__davisHistoryLoading) {
+        return;
+    }
     var item = {
         requestId: requestId,
         toolName: toolName,

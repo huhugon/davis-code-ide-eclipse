@@ -16,8 +16,8 @@ import com.skax.davis.ui.logger.LoggerFactory;
 /**
  * DC-631/DC-632: HIL interrupt lifecycle — tool_approval_request and user_question.
  *
- * user_question routes through ChatContentView → showUserQuestion() JS;
- * tool_approval_request is pre-filtered in ChatWebSocketManager for session auto-approve.
+ * user_question / tool_approval_request both route through ChatContentView after
+ * isHistoryLoading guard, then InterruptManager for duplicate/session auto-approve.
  *
  * 31-second safety-net per kind is scheduled when the widget/modal is shown
  * (DC-723 FIFO queue — not at arrival). The webview carries the 30-second UX countdown
@@ -90,16 +90,14 @@ public class InterruptManager {
 
     /**
      * tool_approval_request 수신 처리 — 세션 자동 승인·중복 검사만 수행.
+     * ChatContentView에서 history 가드 이후 호출 (user_question 과 동일 패턴, DC-866).
      * 31초 안전망은 모달 표시 시 {@link #scheduleSafetyTimeout}에서 등록 (DC-723).
      *
      * @return true  — 사용자 확인 필요 (위젯 표시)
      *         false — 세션 자동 승인 처리됨 또는 무시
      */
-    public boolean handleIncoming(WebSocketMessage msg) {
-        String chatId    = msg.getChatId();
-        String requestId = getStringData(msg, "requestId");
-        String turnReqId = msg.getReplyTo() != null ? msg.getReplyTo() : "";
-
+    public boolean handleToolApprovalIncoming(
+            String requestId, String toolName, String chatId, String turnReqId) {
         if (requestId == null || requestId.isEmpty()) {
             logger.warn("tool_approval_request missing requestId — ignored");
             return false;
@@ -108,8 +106,6 @@ public class InterruptManager {
             logger.warn("Duplicate tool_approval_request id={} — ignored", requestId);
             return false;
         }
-
-        String toolName = getStringData(msg, "toolName");
 
         if (toolName != null && sessionAutoApproveTools.contains(toolName)) {
             activeRequestIds.remove(requestId);

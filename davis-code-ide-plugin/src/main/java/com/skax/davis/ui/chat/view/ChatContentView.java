@@ -288,10 +288,11 @@ public class ChatContentView implements
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
-	private boolean isHistoryLoading = false;
-	private Runnable historyReplayIdleTimer = null;
-	private boolean historyReplayIdleTimerActive = false;
-	private static final int HISTORY_REPLAY_IDLE_MS = 300;
+	private volatile boolean isHistoryLoading = false;
+	private Runnable historyReplayFallbackTimer = null;
+	private boolean historyReplayFallbackTimerActive = false;
+	/** 구 runtime(chat_history_load_complete 미지원) 대비 fallback — VSCode ChatContext 10s와 동일 */
+	private static final int HISTORY_REPLAY_FALLBACK_MS = 10_000;
 
 	// LLM configuration status tracking
 	private boolean isLlmConfigured = true;
@@ -3703,6 +3704,10 @@ public class ChatContentView implements
 				}
 				break;
 
+			case ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE:
+				handleHistoryLoadComplete(chatResponse);
+				break;
+
 			case ChatResponse.Type.AUTH_STATE:
 				handleAuthState(chatResponse);
 				break;
@@ -3720,28 +3725,55 @@ public class ChatContentView implements
 				break;
 
 		}
+	}
 
+	private void handleHistoryLoadComplete(ChatResponse chatResponse) {
+		if (!this.isHistoryLoading) {
+			return;
+		}
+		String replyTo = chatResponse.getReplyTo();
+		String pendingReqId = this.websocketManager != null
+			? this.websocketManager.getPendingHistoryLoadReqId() : null;
+		if (pendingReqId != null && replyTo != null && !pendingReqId.equals(replyTo)) {
+			logger.debug("Ignoring chat_history_load_complete for unrelated reqId: {} vs {}", replyTo, pendingReqId);
+			return;
+		}
+		logger.debug("History load complete: chatId={}", chatResponse.getChatId());
+		finishHistoryReplay();
+	}
+
+	private void finishHistoryReplay() {
+		cancelHistoryReplayFallback();
+		if (this.websocketManager != null) {
+			this.websocketManager.clearPendingHistoryLoadReqId();
+		}
 		if (this.isHistoryLoading) {
-			scheduleHistoryReplayIdleBump();
+			setHistoryLoading(false);
 		}
 	}
 
-	private void scheduleHistoryReplayIdleBump() {
+	private void scheduleHistoryReplayFallback() {
+		cancelHistoryReplayFallback();
 		SwtUtils.invokeOnDisplayThread(() -> {
-			this.historyReplayIdleTimerActive = false;
-			this.historyReplayIdleTimer = () -> {
-				if (!this.historyReplayIdleTimerActive) {
+			this.historyReplayFallbackTimer = () -> {
+				if (!this.historyReplayFallbackTimerActive) {
 					return;
 				}
-				this.historyReplayIdleTimerActive = false;
-				this.historyReplayIdleTimer = null;
+				this.historyReplayFallbackTimerActive = false;
+				this.historyReplayFallbackTimer = null;
 				if (this.isHistoryLoading) {
-					setHistoryLoading(false);
+					logger.warn("History replay fallback timeout — clearing isHistoryLoading");
+					finishHistoryReplay();
 				}
 			};
-			this.historyReplayIdleTimerActive = true;
-			Display.getDefault().timerExec(HISTORY_REPLAY_IDLE_MS, this.historyReplayIdleTimer);
+			this.historyReplayFallbackTimerActive = true;
+			Display.getDefault().timerExec(HISTORY_REPLAY_FALLBACK_MS, this.historyReplayFallbackTimer);
 		}, this.browser);
+	}
+
+	private void cancelHistoryReplayFallback() {
+		this.historyReplayFallbackTimerActive = false;
+		this.historyReplayFallbackTimer = null;
 	}
 
 	/**
@@ -4836,6 +4868,9 @@ public class ChatContentView implements
 		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
+			if (isHistoryLoading) {
+				return;
+			}
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "', '" + safeTurnReqId + "');";
 				logger.info("DC-631 executing JS: {}", js);
@@ -4849,7 +4884,10 @@ public class ChatContentView implements
 	 * JS responds via davisToolApprovalResponse(requestId, approved, chatId) → ToolApprovalResponseFunction.
 	 */
 	private void handleToolApprovalRequest(ChatResponse response) {
-		if (isHistoryLoading) return;
+		if (isHistoryLoading) {
+			logger.debug("tool_approval_request: skipped during history loading");
+			return;
+		}
 
 		java.util.Map<String, Object> data = response.getData();
 		if (data == null) {
@@ -4861,9 +4899,14 @@ public class ChatContentView implements
 		String toolName  = data.get("toolName")  != null ? data.get("toolName").toString()  : "unknown";
 		String reason    = data.get("reason")    != null ? data.get("reason").toString()    : "";
 		String chatId    = response.getChatId()  != null ? response.getChatId()             : "";
+		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 
 		if (requestId == null || requestId.isEmpty()) {
 			logger.warn("tool_approval_request: requestId missing");
+			return;
+		}
+
+		if (!getWebSocketManager().handleToolApprovalIncoming(requestId, toolName, chatId, turnReqId)) {
 			return;
 		}
 
@@ -4877,7 +4920,6 @@ public class ChatContentView implements
 			}
 		}
 
-		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 		final String safeId       = StringEscapeUtil.escapeJavaScript(requestId);
 		final String safeToolName = StringEscapeUtil.escapeJavaScript(toolName);
 		final String safeReason   = StringEscapeUtil.escapeJavaScript(reason);
@@ -4888,6 +4930,9 @@ public class ChatContentView implements
 		logger.info("tool_approval_request — id={} toolName={}", requestId, toolName);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
+			if (isHistoryLoading) {
+				return;
+			}
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
 						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "');";
@@ -5128,6 +5173,9 @@ public class ChatContentView implements
 			this.lastRenderedAiMessageId = null;
 			this.lastUpdateTime = 0;
 			clearSubTaskStreamState();
+			scheduleHistoryReplayFallback();
+		} else {
+			cancelHistoryReplayFallback();
 		}
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser == null || this.browser.isDisposed()) {
@@ -5137,6 +5185,8 @@ public class ChatContentView implements
 				"if (typeof setHistoryLoading === 'function') setHistoryLoading(" + flag + ");");
 			if (flag) {
 				this.browser.execute("dismissUserQuestion();");
+				this.browser.execute(
+					"if (typeof dismissToolApproval === 'function') dismissToolApproval();");
 			}
 		}, this.browser);
 	}

@@ -126,6 +126,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private com.skax.davis.ui.chat.interrupt.InterruptManager interruptManager;
 
 	private String chatSessionId = "";
+	
+	/** chat_history_load 요청 reqId — chat_history_load_complete replyTo 매칭용 */
+	private String pendingHistoryLoadReqId = null;
 
     /**
      * Constructor for instance-based usage (recommended)
@@ -840,6 +843,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return interruptManager.handleUserQuestionIncoming(questionId);
     }
 
+    public boolean handleToolApprovalIncoming(
+            String requestId, String toolName, String chatId, String turnReqId) {
+        return interruptManager.handleToolApprovalIncoming(requestId, toolName, chatId, turnReqId);
+    }
+
     public void scheduleUserQuestionSafetyTimeout(String questionId, String chatId, String turnReqId) {
         interruptManager.scheduleUserQuestionSafetyTimeout(questionId, chatId, turnReqId);
     }
@@ -1055,20 +1063,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         wsMessage.getAction());
                 }
                 return;
-            }
-
-            // tool_approval_request — 세션 자동승인·중복 검사 후 리스너 파이프라인으로 전달
-            // 31s 안전망은 모달 표시 시 JS → davisToolApprovalDisplayed (DC-723)
-            // Runtime은 kind=chat / action=stream_chunk / data.messageType=tool_approval_request 형태로 전송
-            if (com.skax.davis.ui.chat.protocol.MessageKind.CHAT.equals(wsMessage.getKind())
-                    && com.skax.davis.ui.chat.protocol.ChatAction.STREAM_CHUNK.equals(wsMessage.getAction())
-                    && wsMessage.getData() != null
-                    && com.skax.davis.ui.chat.protocol.MessageKind.TOOL_APPROVAL_REQUEST
-                            .equals(wsMessage.getData().get("messageType"))) {
-                boolean needsUserAction = interruptManager.handleIncoming(wsMessage);
-                if (!needsUserAction) {
-                    return;  // 세션 자동 승인 처리됨 — 위젯 표시 불필요
-                }
             }
 
             // user_question 수신 로그 (라우팅 확인용)
@@ -1743,7 +1737,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      */
     public void sendChatHistoryLoad(String chatSessionId) {
         WebSocketMessage message = MessageFactory.createChatHistoryLoad(chatSessionId);
+        this.pendingHistoryLoadReqId = message.getReqId();
         sendWebSocketMessage(message);
+    }
+
+    public String getPendingHistoryLoadReqId() {
+        return this.pendingHistoryLoadReqId;
+    }
+
+    public void clearPendingHistoryLoadReqId() {
+        this.pendingHistoryLoadReqId = null;
     }
     
     
