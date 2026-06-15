@@ -1051,6 +1051,15 @@ public class DiffController implements DiffEngineListener {
             return;
         }
 
+        // DC-914: 이미 V2 턴 검토가 활성이면 V1 DiffEditorManager(파일/hunk 단위 navBar·
+        // Accept/Reject)를 새로 만들지 않는다. ADR-0002 턴 단위 모델에서 V1 navBar 의
+        // Accept/Reject 는 isV2Active 가드로 이미 no-op 인 죽은 UI 이며, VS Code 처럼 턴 단위
+        // 검토만 남겨야 한다. (턴 도착 후 늦게 오는 code_diff / detach 후 재생성 방지.)
+        if (isV2Active()) {
+            logger.debug("[DC-914] V2 turn active — skip V1 ChangeSet editor render (턴 단위 검토 위임)");
+            return;
+        }
+
         // Notification 경로에서는 workspacePath를 Eclipse workspace에서 직접 취득
         if (this.activeWorkspacePath == null) {
             try {
@@ -1687,6 +1696,30 @@ public class DiffController implements DiffEngineListener {
         return com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance().isReviewModeExternal(ext);
     }
 
+    /**
+     * DC-914: V2 턴 검토가 인계받을 때 스트리밍 중 생성된 V1 DiffEditorManager(파일/hunk
+     * 단위 navBar·Accept/Reject)를 에디터에서 제거한다. ADR-0002 턴 단위 모델에서 V1 navBar
+     * 의 Accept/Reject 는 isV2Active 가드로 이미 no-op 인 죽은 UI 이며, VS Code 처럼 턴 단위
+     * 검토만 남겨 IDE 간 동작을 정합화한다.
+     *
+     * <p>onTurnChanges 는 UI 스레드가 아닐 수 있으므로(renderTurnReviewPanel 도 asyncExec)
+     * 에디터 위젯을 만지는 detach 는 display.asyncExec 로 감싼다. renderTurnReviewPanel 보다
+     * 먼저 enqueue 되어 V2 렌더 전에 V1 이 정리된다.</p>
+     */
+    private void detachV1EditorManagerForTurnTakeover() {
+        display.asyncExec(() -> {
+            if (editorManager != null) {
+                try {
+                    editorManager.detachAll();
+                } catch (Exception e) {
+                    logger.warn("[DC-914] V1 editorManager detach 실패: {}", e.getMessage());
+                }
+                editorManager = null;
+                logger.info("[DC-914] V1 editorManager detached on V2 turn takeover (턴 단위 검토로 통일)");
+            }
+        });
+    }
+
     @Override
     public void onTurnChanges(TurnReview review) {
         if (review == null) return;
@@ -1735,6 +1768,12 @@ public class DiffController implements DiffEngineListener {
                 }
             }
         }
+
+        // DC-914: V2 턴 검토(inline)가 시작되면 스트리밍 중 생성된 V1 DiffEditorManager
+        // (파일/hunk 단위 navBar·Accept/Reject)를 제거해 턴 단위 검토만 남긴다. VS Code 는
+        // 이미 턴 단위만 표시하므로 Eclipse 를 그에 정합화한다. (external 은 위에서 early
+        // return — DC-863 으로 V1 이 애초에 생성되지 않아 무관.)
+        detachV1EditorManagerForTurnTakeover();
 
         renderTurnReviewPanel(review);
         publishRollbackCheckpoints(review != null && "IN_PROGRESS".equals(review.getStatus()));
