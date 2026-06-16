@@ -188,7 +188,9 @@ public class VersionChecker {
     }
 
     /**
-     * Admin API에서 최신 Runtime 버전 조회
+     * Admin API에서 최신 Runtime 버전 조회 (legacy manifest fallback 경로)
+     *
+     * TODO(DC-934): Backend 위임 안정화 후 이 메서드 및 isUpdateAvailable() 폴백 경로 제거
      *
      * @param platform 플랫폼 식별자 (예: "windows-x64", "macos-arm64")
      * @return 최신 버전 정보, 조회 실패 시 null
@@ -259,10 +261,10 @@ public class VersionChecker {
     }
 
     /**
-     * 업데이트 필요 여부 확인
+     * 업데이트 필요 여부 확인 (병행 폴백 구조, DC-933)
      *
-     * Backend의 check-update 엔드포인트로 위임 (DC-930).
-     * Backend이 null을 반환하거나 호출 실패 시 graceful fallback (업데이트 없음).
+     * 1차: Backend의 check-update 엔드포인트로 위임
+     * 2차: Backend 실패 시 legacy manifest 비교로 폴백 (manifest 폴백 경로 유지)
      *
      * @return true if update is available, false otherwise
      */
@@ -273,17 +275,30 @@ public class VersionChecker {
             return false;
         }
 
-        // Backend check-update 엔드포인트로 위임
+        // 1차: Backend check-update 엔드포인트로 위임
         CheckUpdateResponse response = checkUpdateViaBackend(current.version, current.platform);
-        if (response == null) {
-            logger.debug("Backend check-update returned null, assuming no update needed (graceful fallback)");
+        if (response != null) {
+            logger.debug("Version check via Backend: current=" + current.version +
+                        ", latest=" + response.latestVersion + ", updateAvailable=" + response.updateAvailable);
+            return response.updateAvailable;
+        }
+
+        // 2차: Backend 실패 시 legacy manifest 폴백 (DC-934: Backend 안정화 후 제거 예정)
+        logger.warn("Backend check-update failed or returned null, falling back to legacy manifest comparison");
+        VersionInfo latest = getLatestVersion(current.platform);
+        if (latest == null || latest.version == null || latest.version.isEmpty()) {
+            logger.warn("Legacy manifest fallback also failed (no latest version found), assuming no update needed");
             return false;
         }
 
-        logger.debug("Version check via Backend: current=" + current.version +
-                    ", latest=" + response.latestVersion + ", updateAvailable=" + response.updateAvailable);
+        // manifest에서 최신 버전을 찾았으므로 비교
+        int cmp = compareVersions(latest.version, current.version);
+        boolean updateAvailable = cmp > 0;  // latest > current이면 업데이트 필요
 
-        return response.updateAvailable;
+        logger.debug("Version check via legacy manifest: current=" + current.version +
+                    ", latest=" + latest.version + ", updateAvailable=" + updateAvailable);
+
+        return updateAvailable;
     }
 
     /**
