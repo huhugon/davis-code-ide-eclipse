@@ -3096,6 +3096,14 @@ function toggleThinkingBlock(headerEl) {
 
 // Initialize
 document.addEventListener('DOMContentLoaded', function() {
+    // 뷰 재오픈 시 ProgressAdapter.completed 미발화 → Java init 폴백
+    if (typeof davisNotifyBrowserReady === 'function') {
+        try {
+            davisNotifyBrowserReady();
+        } catch (e) {
+            console.warn('davisNotifyBrowserReady failed', e);
+        }
+    }
     syncHasTazAreaClasses();
     showWelcomeMessage();
 
