@@ -51,6 +51,35 @@ public class VersionChecker {
     }
 
     /**
+     * Backend check-update 응답 데이터 클래스
+     *
+     * Backend API 응답:
+     * {
+     *   "update_available": boolean,
+     *   "current_version": String,
+     *   "latest_version": String|null,
+     *   "download_url": String|null,
+     *   "release_notes": String|null,
+     *   "file_size": Long|null
+     * }
+     */
+    public static class CheckUpdateResponse {
+        public boolean updateAvailable;
+        public String currentVersion;
+        public String latestVersion;
+        public String downloadUrl;
+        public String releaseNotes;
+        public Long fileSize;
+
+        @Override
+        public String toString() {
+            return "CheckUpdateResponse{updateAvailable=" + updateAvailable +
+                   ", currentVersion='" + currentVersion + "'" +
+                   ", latestVersion='" + latestVersion + "'}";
+        }
+    }
+
+    /**
      * Runtime의 /api/version 엔드포인트에서 현재 버전 조회
      * API 실패 시 로컬 .version 파일에서 읽기 시도
      *
@@ -232,6 +261,9 @@ public class VersionChecker {
     /**
      * 업데이트 필요 여부 확인
      *
+     * Backend의 check-update 엔드포인트로 위임 (DC-930).
+     * Backend이 null을 반환하거나 호출 실패 시 graceful fallback (업데이트 없음).
+     *
      * @return true if update is available, false otherwise
      */
     public boolean isUpdateAvailable() {
@@ -241,19 +273,17 @@ public class VersionChecker {
             return false;
         }
 
-        VersionInfo latest = getLatestVersion(current.platform);
-        if (latest == null) {
-            logger.debug("Cannot determine latest version, assuming no update needed");
+        // Backend check-update 엔드포인트로 위임
+        CheckUpdateResponse response = checkUpdateViaBackend(current.version, current.platform);
+        if (response == null) {
+            logger.debug("Backend check-update returned null, assuming no update needed (graceful fallback)");
             return false;
         }
 
-        int comparison = compareVersions(latest.version, current.version);
-        boolean updateAvailable = comparison > 0;
+        logger.debug("Version check via Backend: current=" + current.version +
+                    ", latest=" + response.latestVersion + ", updateAvailable=" + response.updateAvailable);
 
-        logger.debug("Version comparison: current=" + current.version +
-                    ", latest=" + latest.version + ", updateAvailable=" + updateAvailable);
-
-        return updateAvailable;
+        return response.updateAvailable;
     }
 
     /**
@@ -314,6 +344,123 @@ public class VersionChecker {
         }
 
         return url;
+    }
+
+    /**
+     * Backend check-update 엔드포인트 호출
+     *
+     * POST {adminApiUrl}/deployments/runtime/check-update
+     * Request JSON: {"current_version": String, "channel": "dev"|"stable", "platform": String|null}
+     * Response JSON: {"update_available": boolean, "current_version": String, "latest_version": String|null, ...}
+     *
+     * @param currentVersion 현재 설치된 Runtime 버전
+     * @param platform 플랫폼 식별자 (예: "windows-x64", null 시 무시)
+     * @return CheckUpdateResponse 또는 null (호출 실패/비200 응답)
+     */
+    private CheckUpdateResponse checkUpdateViaBackend(String currentVersion, String platform) {
+        String adminApiUrl = getAdminApiUrl();
+        if (adminApiUrl == null) {
+            logger.debug("Cannot call Backend check-update: Admin Backend URL is not configured");
+            return null;
+        }
+
+        String checkUpdateUrl = adminApiUrl + "deployments/runtime/check-update";
+        logger.debug("Calling Backend check-update: " + checkUpdateUrl);
+
+        HttpURLConnection conn = null;
+        try {
+            // 1. 요청 JSON 생성
+            boolean stableOnly = RuntimeManager.getInstance().isStableOnly();
+            String channel = stableOnly ? "stable" : "dev";
+
+            String requestJson = buildCheckUpdateRequest(currentVersion, channel, platform);
+            byte[] requestBytes = requestJson.getBytes("UTF-8");
+
+            // 2. HTTP POST 연결
+            URL url = new URL(checkUpdateUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Content-Length", String.valueOf(requestBytes.length));
+            conn.setConnectTimeout(CONNECT_TIMEOUT);
+            conn.setReadTimeout(READ_TIMEOUT);
+
+            // 3. 요청 전송
+            try (java.io.OutputStream os = conn.getOutputStream()) {
+                os.write(requestBytes);
+                os.flush();
+            }
+
+            // 4. 응답 코드 확인
+            int responseCode = conn.getResponseCode();
+            if (responseCode != 200) {
+                logger.warn("Backend check-update returned HTTP " + responseCode);
+                return null;
+            }
+
+            // 5. 응답 JSON 파싱
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream()))) {
+                StringBuilder json = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    json.append(line);
+                }
+
+                JsonNode root = objectMapper.readTree(json.toString());
+                CheckUpdateResponse response = new CheckUpdateResponse();
+                response.updateAvailable = root.path("update_available").asBoolean(false);
+                response.currentVersion = root.path("current_version").asText();
+                response.latestVersion = root.path("latest_version").asText(null);
+                response.downloadUrl = root.path("download_url").asText(null);
+                response.releaseNotes = root.path("release_notes").asText(null);
+
+                JsonNode fileSizeNode = root.path("file_size");
+                if (!fileSizeNode.isMissingNode() && fileSizeNode.isNumber()) {
+                    response.fileSize = fileSizeNode.asLong();
+                }
+
+                logger.debug("Backend check-update response: " + response);
+                return response;
+            }
+
+        } catch (Exception e) {
+            logger.warn("Failed to call Backend check-update: " + e.getMessage());
+            return null;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    /**
+     * check-update 요청 JSON 생성
+     */
+    private String buildCheckUpdateRequest(String currentVersion, String channel, String platform) {
+        StringBuilder json = new StringBuilder();
+        json.append("{");
+        json.append("\"current_version\":\"").append(escapeJson(currentVersion)).append("\"");
+        json.append(",\"channel\":\"").append(channel).append("\"");
+        if (platform != null) {
+            json.append(",\"platform\":\"").append(escapeJson(platform)).append("\"");
+        } else {
+            json.append(",\"platform\":null");
+        }
+        json.append("}");
+        return json.toString();
+    }
+
+    /**
+     * JSON 문자열 이스케이프
+     */
+    private String escapeJson(String str) {
+        if (str == null) return "";
+        return str.replace("\\", "\\\\")
+                  .replace("\"", "\\\"")
+                  .replace("\n", "\\n")
+                  .replace("\r", "\\r")
+                  .replace("\t", "\\t");
     }
 
     /**
