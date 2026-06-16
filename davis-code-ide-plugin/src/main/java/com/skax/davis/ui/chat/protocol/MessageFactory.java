@@ -626,6 +626,57 @@ public class MessageFactory {
     }
 
     /**
+     * DC-810 — chat/apply_proposed_diff 메시지 빌드 (외부 IDE 머지 판정 적용).
+     *
+     * <p>reviewMode='external' 외부 view 가 제안된 diff 를 적용할 때 Runtime(DC-809)으로
+     * 보낸다. Runtime 은 {@code requestId}(원 chat request 의 reqId)로 turn 을 역참조하고
+     * {@code diffId}→path 매핑 + {@code expectedAfterHash} 검증 후 적용한다. workspace/chat/turn
+     * 식별자는 envelope 에 담지 않는다 — Runtime 이 requestId 로 역참조한다.</p>
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 적용 대상 diff 식별자 (apply 필수)
+     * @param expectedAfterHash 적용 후 기대 내용 해시 (null 이면 검증 생략)
+     */
+    public static WebSocketMessage createApplyProposedDiff(String requestId, String diffId, String expectedAfterHash) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.CHAT)
+            .action(ChatAction.APPLY_PROPOSED_DIFF)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("requestId", requestId)
+            .addData("diffId", diffId);
+        if (expectedAfterHash != null) {
+            builder.addData("expectedAfterHash", expectedAfterHash);
+        }
+        return builder.build();
+    }
+
+    /**
+     * DC-810 — chat/reject_proposed_diff 메시지 빌드 (외부 IDE 머지 판정 거절).
+     *
+     * <p>reviewMode='external' 외부 view 가 제안된 diff 를 거절할 때 Runtime(DC-809)으로
+     * 보낸다. {@code diffId} 미지정 시 turn 일괄 거절. {@code reason} 은 Runtime 의 session
+     * history reject 이벤트에 기록된다.</p>
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 거절 대상 diff 식별자 (null 이면 turn 일괄 거절)
+     * @param reason 거절 사유 (null 허용)
+     */
+    public static WebSocketMessage createRejectProposedDiff(String requestId, String diffId, String reason) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.CHAT)
+            .action(ChatAction.REJECT_PROPOSED_DIFF)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("requestId", requestId);
+        if (diffId != null) {
+            builder.addData("diffId", diffId);
+        }
+        if (reason != null) {
+            builder.addData("reason", reason);
+        }
+        return builder.build();
+    }
+
+    /**
      * ADR-0002 — chat/list_checkpoints 메시지 빌드.
      * chat의 lifecycle:post commit 목록을 신규→과거 순서로 limit개까지 조회.
      */

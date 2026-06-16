@@ -50,6 +50,7 @@ public class DiffController implements DiffEngineListener {
     private static final Logger logger = LoggerFactory.getLogger(DiffController.class);
 
     private final DiffEngineClient client;
+    private final ChatWebSocketManager wsManager;  // DC-810: 머지 판정 chat RPC 송신 경로
     private final Browser browser;  // chatview.js 호출용
     private final Display display;
     // IDocumentUndoListener(Undo만 감지)로 변경 여지 있음..20260403
@@ -93,6 +94,7 @@ public class DiffController implements DiffEngineListener {
 
     public DiffController(ChatWebSocketManager wsManager, Browser browser) {
         this.client = new DiffEngineClient(wsManager);
+        this.wsManager = wsManager;
         this.browser = browser;
         this.display = browser != null ? browser.getDisplay() : Display.getDefault();
         this.client.addListener(this);
@@ -1748,15 +1750,27 @@ public class DiffController implements DiffEngineListener {
             if (bridge.isExternalBound(externalReqId)) {
                 bridge.cacheTurnFiles(externalReqId, review.getFiles());
 
-                // DC-813: 머지 판정(decideProposedDiff) 라우팅용 turn 식별자 + router 캐시.
-                // router 는 client 를 캡처해 apply→ackTurn / reject→rejectTurn 으로 보낸다.
-                // Bridge 는 DiffEngineClient 를 모르게 유지(단방향·무영향). reviewMode='external'
+                // DC-810: 머지 판정 라우팅용 turn 식별자 + router 캐시. router 는 wsManager 를
+                // 캡처해 apply→chat/apply_proposed_diff / reject→chat/reject_proposed_diff
+                // (DC-809 RPC)로 보낸다. Runtime 은 externalRequestId(원 chat request reqId)로
+                // turn 을 역참조하므로 ws/chat/turn 은 전송하지 않는다(로깅용으로만 보존).
+                // Bridge 는 ChatWebSocketManager 를 모르게 유지(단방향·무영향). reviewMode='external'
                 // 은 activeTurnReview 를 세팅하지 않으므로(아래 early return) 식별자를 별도 보존한다.
                 bridge.cacheTurnIdentity(externalReqId,
                     review.getWorkspaceId(), review.getChatId(), review.getTurnId(),
-                    (action, ws, chat, turn) -> "apply".equals(action)
-                        ? client.ackTurn(ws, chat, turn)
-                        : client.rejectTurn(ws, chat, turn));
+                    new com.skax.davis.ui.chat.bridge.ExternalChatBridge.DecisionRouter() {
+                        @Override
+                        public java.util.concurrent.CompletableFuture<java.util.Map<String, Object>> apply(
+                                String externalRequestId, String diffId, String expectedAfterHash) {
+                            return wsManager.sendApplyProposedDiff(externalRequestId, diffId, expectedAfterHash);
+                        }
+
+                        @Override
+                        public java.util.concurrent.CompletableFuture<java.util.Map<String, Object>> reject(
+                                String externalRequestId, String diffId, String reason) {
+                            return wsManager.sendRejectProposedDiff(externalRequestId, diffId, reason);
+                        }
+                    });
 
                 // DC-614.c: reviewMode='external' 이면 ChatView inline diff render 생략.
                 // 외부 IDE 가 자체 diff/after-source view 로 사용자 결정을 받는다.

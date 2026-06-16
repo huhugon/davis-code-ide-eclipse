@@ -69,12 +69,11 @@ class ExternalChatBridgeDecideProposedDiffTest {
 
 		bridge.decideProposedDiff(applyReq(router.requestId, DIFF_ID, AFTER_HASH));
 
-		// router 가 apply→ack 로 정확한 식별자와 함께 호출됨
+		// router 가 apply 로 정확한 식별자와 함께 호출됨 (externalRequestId = chat envelope reqId)
 		assertEquals(1, router.calls);
 		assertEquals("apply", router.lastAction);
-		assertEquals("ws", router.lastWs);
-		assertEquals("chat", router.lastChat);
-		assertEquals("turn", router.lastTurn);
+		assertEquals("internal-1", router.lastExternalRequestId);
+		assertEquals(DIFF_ID, router.lastDiffId);
 
 		Map<String, Object> decision = lastDecision();
 		assertEquals(router.requestId, decision.get("requestId"));
@@ -86,26 +85,30 @@ class ExternalChatBridgeDecideProposedDiffTest {
 	}
 
 	@Test
-	@DisplayName("apply — expectedAfterHash 불일치 시 conflict(hash_mismatch), router 미호출")
-	void apply_hashMismatch_conflict_routerNotCalled() throws Exception {
+	@DisplayName("apply — Runtime 이 conflict(hash_mismatch) 응답하면 그대로 매핑 (hash 검증은 Runtime 권위)")
+	void apply_runtimeHashMismatch_conflict() throws Exception {
 		RecordingRouter router = setupPendingDecision("internal-2");
+		Map<String, Object> conflict = new HashMap<>();
+		conflict.put("status", "conflict");
+		conflict.put("error", "hash_mismatch");
+		router.result = conflict;
 		publisher.events.clear();
 
 		bridge.decideProposedDiff(applyReq(router.requestId, DIFF_ID, "WRONG-HASH"));
 
-		assertEquals(0, router.calls, "hash 불일치면 turn/ack 전송하지 않음");
+		assertEquals(1, router.calls, "hash 검증은 Runtime 권위 — RPC 전송됨");
 		Map<String, Object> decision = lastDecision();
 		assertEquals("conflict", decision.get("status"));
 		assertEquals("hash_mismatch", decision.get("error"));
 	}
 
 	@Test
-	@DisplayName("apply — turn/ack 가 ACCEPT_CONFLICT 면 conflict(file_modified_externally) 매핑")
-	void apply_acceptConflict_mapsToConflict() throws Exception {
+	@DisplayName("apply — Runtime conflict(file_modified_externally) 그대로 매핑")
+	void apply_runtimeConflict_mapsToConflict() throws Exception {
 		RecordingRouter router = setupPendingDecision("internal-3");
 		Map<String, Object> conflict = new HashMap<>();
-		conflict.put("ok", false);
-		conflict.put("status", "ACCEPT_CONFLICT");
+		conflict.put("status", "conflict");
+		conflict.put("error", "file_modified_externally");
 		router.result = conflict;
 		publisher.events.clear();
 
@@ -138,7 +141,7 @@ class ExternalChatBridgeDecideProposedDiffTest {
 	void reject_bulk_routesToReject_publishesOk() throws Exception {
 		RecordingRouter router = setupPendingDecision("internal-4");
 		Map<String, Object> ok = new HashMap<>();
-		ok.put("ok", true);
+		ok.put("status", "ok");
 		ok.put("filesRestored", Arrays.asList("/ws/app.py"));
 		router.result = ok;
 		publisher.events.clear();
@@ -157,7 +160,7 @@ class ExternalChatBridgeDecideProposedDiffTest {
 	void reject_runtimeError_mapsToError() throws Exception {
 		RecordingRouter router = setupPendingDecision("internal-5");
 		Map<String, Object> err = new HashMap<>();
-		err.put("ok", false);
+		err.put("status", "error");
 		err.put("error", "turn_in_progress");
 		router.result = err;
 		publisher.events.clear();
@@ -313,10 +316,10 @@ class ExternalChatBridgeDecideProposedDiffTest {
 		return f;
 	}
 
+	/** DC-810: Runtime DC-809 응답형태({status:'ok'})로 통일 (구 turn_ack {ok,status:ACCEPTED} 대체). */
 	private static Map<String, Object> okAckResult() {
 		Map<String, Object> m = new HashMap<>();
-		m.put("ok", true);
-		m.put("status", "ACCEPTED");
+		m.put("status", "ok");
 		return m;
 	}
 
@@ -344,19 +347,32 @@ class ExternalChatBridgeDecideProposedDiffTest {
 	private static final class RecordingRouter implements ExternalChatBridge.DecisionRouter {
 		volatile String requestId;
 		volatile String lastAction;
-		volatile String lastWs;
-		volatile String lastChat;
-		volatile String lastTurn;
+		volatile String lastExternalRequestId;
+		volatile String lastDiffId;
+		volatile String lastExpectedAfterHash;
+		volatile String lastReason;
 		volatile int calls = 0;
 		volatile Map<String, Object> result = new HashMap<>();
 
 		@Override
-		public CompletableFuture<Map<String, Object>> route(String action, String ws, String chat, String turn) {
+		public CompletableFuture<Map<String, Object>> apply(String externalRequestId, String diffId,
+				String expectedAfterHash) {
 			calls++;
-			lastAction = action;
-			lastWs = ws;
-			lastChat = chat;
-			lastTurn = turn;
+			lastAction = "apply";
+			lastExternalRequestId = externalRequestId;
+			lastDiffId = diffId;
+			lastExpectedAfterHash = expectedAfterHash;
+			return CompletableFuture.completedFuture(result);
+		}
+
+		@Override
+		public CompletableFuture<Map<String, Object>> reject(String externalRequestId, String diffId,
+				String reason) {
+			calls++;
+			lastAction = "reject";
+			lastExternalRequestId = externalRequestId;
+			lastDiffId = diffId;
+			lastReason = reason;
 			return CompletableFuture.completedFuture(result);
 		}
 	}

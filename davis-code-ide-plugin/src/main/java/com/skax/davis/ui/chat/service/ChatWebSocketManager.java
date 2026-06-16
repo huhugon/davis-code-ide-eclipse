@@ -5,11 +5,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
@@ -91,6 +93,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     // Request tracking
     private Map<String, String> pendingRequests = new ConcurrentHashMap<>();
+
+    // DC-810: 외부 IDE 머지 판정 RPC(apply/reject_proposed_diff)의 요청-응답 상관.
+    // chat-kind 응답은 receiveMessage 에서 replyTo(=보낸 reqId)로 매칭해 future 를 완료한다.
+    // diff_engine 의 DiffEngineClient.sendAndWait 패턴을 chat 채널에 맞춰 옮긴 것.
+    private static final long PROPOSED_DIFF_TIMEOUT_MS = 30_000L;
+    private final Map<String, CompletableFuture<Map<String, Object>>> proposedDiffPending = new ConcurrentHashMap<>();
 
     // Message queuing for auto-reconnect
     private String pendingMessage = null;
@@ -751,6 +759,77 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * DC-810 — chat/apply_proposed_diff 송신 후 Runtime(DC-809) 응답을 비동기로 대기한다.
+     * 응답은 {@link #receiveMessage}에서 replyTo(=보낸 reqId)로 매칭되어 future 를 완료한다.
+     * 30초 초과 시 {@link TimeoutException}으로 완료된다.
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 적용 대상 diff 식별자
+     * @param expectedAfterHash 적용 후 기대 해시 (null 허용)
+     * @return Runtime 응답 data({status, appliedDiff?, error?, ...})
+     */
+    public CompletableFuture<Map<String, Object>> sendApplyProposedDiff(
+            String requestId, String diffId, String expectedAfterHash) {
+        WebSocketMessage msg = MessageFactory.createApplyProposedDiff(requestId, diffId, expectedAfterHash);
+        return sendProposedDiffAndWait(msg);
+    }
+
+    /**
+     * DC-810 — chat/reject_proposed_diff 송신 후 Runtime(DC-809) 응답을 비동기로 대기한다.
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 거절 대상 diff 식별자 (null 이면 turn 일괄 거절)
+     * @param reason 거절 사유 (null 허용)
+     * @return Runtime 응답 data({status, rejectedDiff?, filesRestored?, error?, ...})
+     */
+    public CompletableFuture<Map<String, Object>> sendRejectProposedDiff(
+            String requestId, String diffId, String reason) {
+        WebSocketMessage msg = MessageFactory.createRejectProposedDiff(requestId, diffId, reason);
+        return sendProposedDiffAndWait(msg);
+    }
+
+    /**
+     * DC-810 — 머지 판정 RPC 송신 + 응답 대기 공통 경로 (DiffEngineClient.sendAndWait 미러).
+     * reqId 로 future 를 등록하고, 타임아웃을 스케줄한 뒤 메시지를 보낸다.
+     */
+    private CompletableFuture<Map<String, Object>> sendProposedDiffAndWait(WebSocketMessage msg) {
+        CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
+        final String reqId = msg.getReqId();
+
+        ScheduledFuture<?> timeout = scheduler.schedule(() -> {
+            CompletableFuture<Map<String, Object>> removed = proposedDiffPending.remove(reqId);
+            if (removed != null) {
+                removed.completeExceptionally(
+                    new TimeoutException("Proposed-diff request timeout: " + msg.getAction()));
+            }
+        }, PROPOSED_DIFF_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        future.whenComplete((result, ex) -> timeout.cancel(false));
+
+        proposedDiffPending.put(reqId, future);
+        sendWebSocketMessage(msg);
+        return future;
+    }
+
+    /**
+     * DC-810 — chat-kind 머지 판정 응답을 가로채 대기 중 future 를 완료한다.
+     * {@link #receiveMessage}가 일반 chat 처리로 넘기기 전에 호출한다.
+     *
+     * @return 머지 판정 응답이라 소비했으면 true (이후 처리 중단)
+     */
+    private boolean handleProposedDiffResponse(WebSocketMessage wsMessage) {
+        String replyTo = wsMessage.getReplyTo();
+        if (replyTo == null) {
+            return false;
+        }
+        CompletableFuture<Map<String, Object>> future = proposedDiffPending.remove(replyTo);
+        if (future == null) {
+            return false;
+        }
+        future.complete(wsMessage.getData());
+        return true;
+    }
+
+    /**
      * DC-878: Send llm_config_set to Runtime (apply personal LLM settings).
      *
      * @param config Personal LLM configuration
@@ -1062,6 +1141,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     logger.warn("[DC-603-IDE] websocket diff route dropped: no DiffController action={}",
                         wsMessage.getAction());
                 }
+                return;
+            }
+
+            // DC-810: 외부 IDE 머지 판정 RPC 응답(apply/reject_proposed_diff_result)을
+            // 대기 중 future 로 라우팅한다. 일반 chat 리스너 파이프라인으로는 넘기지 않는다.
+            if (handleProposedDiffResponse(wsMessage)) {
                 return;
             }
 
@@ -1525,6 +1610,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         chatSessionId = "";
         pendingMessage = null; // Clear pending message when session is cleared
         pendingRequests.clear(); // Clear pending requests
+        // DC-810: 대기 중 머지 판정 RPC future 는 세션이 끊기면 더 응답을 못 받으므로 실패 처리.
+        if (!proposedDiffPending.isEmpty()) {
+            for (CompletableFuture<Map<String, Object>> f : proposedDiffPending.values()) {
+                f.completeExceptionally(new IllegalStateException("Chat session cleared before proposed-diff response"));
+            }
+            proposedDiffPending.clear();
+        }
     }
 
     public String getCurrentCSID() {
