@@ -71,6 +71,14 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
     private final Map<String, EditorState> editorStates = new HashMap<>();
     private ChangeSetInfo changeSet;
     private final boolean isAutoApply;
+    /**
+     * [DC-929] 미리보기 모드. true면 diff 색칠(LineBackground/Paint/Spacing)은 유지하되
+     * Hunk Accept/Reject 버튼(CodeMining), 파일 단위 navBar, 저장-시-Accept 리스너를
+     * 모두 생략한다. 스트리밍 중 도착하는 V1 code_diff 는 turn_changes 도착 시 V2 turn
+     * 패널이 검토를 인계(DC-914)하므로, V1 의 스니펫/파일 단위 결정 UI 는 dead UI 다.
+     * 따라서 스트리밍 단계에선 결정 UI 없이 색칠만 보여준다(VS Code 와 동일한 turn 단위 검토).
+     */
+    private final boolean previewMode;
 
     private int currentFileIndex = 0;
     private int currentHunkIndex = 0;
@@ -99,8 +107,13 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
     // ──────────────────────────────────────────────
 
     public DiffEditorManager(ChangeSetInfo changeSet, boolean isAutoApply) {
+        this(changeSet, isAutoApply, false);
+    }
+
+    public DiffEditorManager(ChangeSetInfo changeSet, boolean isAutoApply, boolean previewMode) {
         this.changeSet = changeSet;
         this.isAutoApply = isAutoApply;
+        this.previewMode = previewMode;
     }
 
     public void setManagerCallback(EditorManagerCallback callback) {
@@ -240,18 +253,20 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
 
         // 6. IAnnotationModel — 미사용 (초록 배경은 LineBackgroundListener로 처리)
 
-        // 7. Accept/Reject 버튼 가상 라인 (수동 모드만)
-        if (!isAutoApply) {
+        // 7. Accept/Reject 버튼 가상 라인 (수동 모드만, 미리보기 모드 제외)
+        if (!isAutoApply && !previewMode) {
             setupButtonLines(state, fileDiff, widget);
         }
 
-        // 8. NavigationBar
-        setupNavigationBar(state, widget);
+        // 8. NavigationBar ([DC-929] 미리보기 모드에선 생략 — turn 단위 검토로 인계)
+        if (!previewMode) {
+            setupNavigationBar(state, widget);
+        }
 
         editorStates.put(fileId, state);
 
-        // 9. Ctrl+S 감지 — 저장 시 pending hunk를 Accept 처리 (수동 모드만)
-        if (!isAutoApply) {
+        // 9. Ctrl+S 감지 — 저장 시 pending hunk를 Accept 처리 (수동 모드만, 미리보기 모드 제외)
+        if (!isAutoApply && !previewMode) {
             final String fId = fileId;
             org.eclipse.ui.IPropertyListener saveListener = new org.eclipse.ui.IPropertyListener() {
                 @Override
@@ -1097,7 +1112,12 @@ public class DiffEditorManager implements DiffPaintListener.ButtonClickCallback,
                     }
 
                     // 버튼 entry (pending만 시각화)
-                    setupButtonEntryForHunk(state, hunk);
+                    // [DC-929] 미리보기 모드에선 버튼을 재구성하지 않는다. 스트리밍 중
+                    //          discardPendingDiffs/chat 패널 reject 등이 이 재구성 경로를
+                    //          타도 navBar·버튼이 되살아나지 않도록 방어한다(색칠은 유지).
+                    if (!previewMode) {
+                        setupButtonEntryForHunk(state, hunk);
+                    }
                 }
                 // accepted/rejected hunk는 시각화 없음 (코드 변경 자체가 피드백)
             }

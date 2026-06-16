@@ -144,7 +144,9 @@ public class DiffController implements DiffEngineListener {
             boolean autoApply = DavisPreferenceUtil.isDiffAutoApply();
 
             // DiffEditorManager 초기화
-            this.editorManager = new DiffEditorManager(changeSet, autoApply);
+            // [DC-929] 스트리밍 단계 V1 렌더는 미리보기 모드(diff 색칠만, navBar·Accept/Reject 버튼 없음).
+            //          turn_changes 도착 시 V2 turn 패널이 검토를 인계(DC-914)하므로 V1 결정 UI 는 불필요.
+            this.editorManager = new DiffEditorManager(changeSet, autoApply, true);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
@@ -1097,7 +1099,9 @@ public class DiffController implements DiffEngineListener {
             mergedChangeSet = changeSet;
             activeChangeSetId = changeSet.getId();
 
-            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply);
+            // [DC-929] 스트리밍 단계 V1 렌더는 미리보기 모드(diff 색칠만, navBar·Accept/Reject 버튼 없음).
+            //          turn_changes 도착 시 V2 turn 패널이 검토를 인계(DC-914)하므로 V1 결정 UI 는 불필요.
+            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply, true);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
