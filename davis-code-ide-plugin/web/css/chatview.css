@@ -4352,6 +4352,24 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     color: #a0aec0;
 }
 
+.history-badge {
+    font-size: 11px;
+    margin-top: 4px;
+    color: #a0aec0;
+}
+
+.history-badge-completed {
+    color: #a0aec0;
+}
+
+.history-badge-interrupted {
+    color: #ed8936;
+}
+
+.history-badge-error {
+    color: #e53e3e;
+}
+
 .history-delete-btn {
     background: transparent;
     border: none;
