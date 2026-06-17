@@ -84,21 +84,21 @@ class ExternalChatBridgeMergeDecisionTest {
 	}
 
 	@Test
-	@DisplayName("apply — Runtime 이 conflict(hash_mismatch) 응답하면 그대로 매핑")
-	void apply_runtimeConflict_mapsToConflict() throws Exception {
+	@DisplayName("apply — Runtime 이 error(hash_mismatch) 응답하면 그대로 매핑")
+	void apply_runtimeHashMismatch_mapsToError() throws Exception {
 		RecordingRouter router = setupPendingDecision("internal-2");
-		Map<String, Object> conflict = new HashMap<>();
-		conflict.put("status", "conflict");
-		conflict.put("error", "hash_mismatch");
-		router.result = conflict;
+		Map<String, Object> result = new HashMap<>();
+		result.put("status", "error");
+		result.put("error", "hash_mismatch");
+		router.result = result;
 		publisher.events.clear();
 
 		bridge.applyProposedDiff(router.requestId, DIFF_ID, "STALE-HASH");
 
 		assertEquals(1, router.calls, "hash 검증은 Runtime 권위 — RPC 는 전송됨");
-		Map<String, Object> result = lastResult(ExternalChatBridge.TOPIC_APPLY_RESPONSE);
-		assertEquals("conflict", result.get("status"));
-		assertEquals("hash_mismatch", result.get("error"));
+		Map<String, Object> published = lastResult(ExternalChatBridge.TOPIC_APPLY_RESPONSE);
+		assertEquals("error", published.get("status"));
+		assertEquals("hash_mismatch", published.get("error"));
 	}
 
 	@Test

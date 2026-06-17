@@ -567,7 +567,7 @@ public final class ExternalChatBridge {
 	 * </ol>
 	 *
 	 * <p>hash 검증은 Runtime(DC-809)이 권위적으로 수행한다 — IDE 는 expectedAfterHash 를
-	 * 그대로 전달하고 불일치 시 Runtime 응답(conflict/hash_mismatch)을 그대로 매핑한다.</p>
+	 * 그대로 전달하고 불일치 시 Runtime 응답(status=error, error=hash_mismatch)을 그대로 매핑한다.</p>
 	 *
 	 * <p>정식 사양: docs/conventions/external-ide-integration.md §3.2.2</p>
 	 */
