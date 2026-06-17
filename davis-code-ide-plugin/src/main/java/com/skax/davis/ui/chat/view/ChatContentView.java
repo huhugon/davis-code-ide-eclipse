@@ -45,7 +45,6 @@ import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.DropTarget;
 import org.eclipse.swt.dnd.DropTargetAdapter;
 import org.eclipse.swt.dnd.DropTargetEvent;
-import org.eclipse.swt.dnd.ImageTransfer;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.events.ControlAdapter;
@@ -57,7 +56,6 @@ import org.eclipse.swt.events.MenuListener;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.graphics.Color;
-import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.layout.GridData;
@@ -1467,16 +1465,6 @@ public class ChatContentView implements
 					return;
 				}
 
-				// Ctrl+V: check clipboard for image before text paste
-				if (e.keyCode == 'v' && (e.stateMask & SWT.CTRL) != 0) {
-					if (handleClipboardImagePaste()) {
-						e.doit = false; // Image was pasted, suppress default text paste
-						return;
-					}
-					// No image in clipboard, let default text paste proceed
-					return;
-				}
-
 				// Check if Enter key is pressed
 				if (e.keyCode == SWT.CR || e.keyCode == SWT.LF || e.keyCode == SWT.KEYPAD_CR) {
 					// Allow newline if any modifier key is pressed
@@ -1994,35 +1982,6 @@ public class ChatContentView implements
 
 
 	// ===== Image Attachment Management =====
-
-	/**
-	 * Handles clipboard image paste (Ctrl+V).
-	 * Checks if clipboard contains an image; if so, adds it to pending images.
-	 *
-	 * @return true if an image was found and added, false otherwise
-	 */
-	private boolean handleClipboardImagePaste() {
-		Display display = Display.getCurrent();
-		if (display == null) return false;
-
-		Clipboard clipboard = new Clipboard(display);
-		try {
-			ImageData imageData = (ImageData) clipboard.getContents(ImageTransfer.getInstance());
-			if (imageData != null) {
-				try {
-					ImageAttachmentItem item = ImageAttachmentItem.fromImageData(imageData);
-					addPendingImage(item);
-					logger.debug("Image pasted from clipboard: {}x{}", imageData.width, imageData.height);
-					return true;
-				} catch (Exception e) {
-					logger.error("Failed to process clipboard image", e);
-				}
-			}
-		} finally {
-			clipboard.dispose();
-		}
-		return false;
-	}
 
 	/**
 	 * Adds an image to the pending images list and updates the browser preview.

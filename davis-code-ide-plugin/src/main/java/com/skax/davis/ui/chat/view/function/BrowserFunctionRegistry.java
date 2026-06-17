@@ -49,6 +49,7 @@ public class BrowserFunctionRegistry {
 
 		// Image attachment functions
 		new AttachImageFunction(browser, "davisAttachImage", view);
+		new ClipboardPasteFunction(browser, "davisClipboardPaste", view);
 		new RemoveAttachedImageFunction(browser, "davisRemoveImage", view);
 
 		// Chat history functions

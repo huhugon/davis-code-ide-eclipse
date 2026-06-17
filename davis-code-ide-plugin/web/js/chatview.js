@@ -3158,6 +3158,35 @@ document.addEventListener('DOMContentLoaded', function() {
             updateChatInputHighlight();
         });
 
+        // DC-947: 클립보드 이미지 붙여넣기 (Ctrl/Cmd+V) → base64|mimeType 를 Java(davisClipboardPaste)로 전달.
+        chatInput.addEventListener('paste', function(e) {
+            var clipboard = e.clipboardData || (e.originalEvent && e.originalEvent.clipboardData);
+            if (!clipboard || !clipboard.items) return;
+            var items = clipboard.items;
+            for (var i = 0; i < items.length; i++) {
+                if (items[i].type && items[i].type.indexOf('image') !== -1) {
+                    e.preventDefault(); // 이미지일 때만 기본 텍스트 붙여넣기 차단
+                    var blob = items[i].getAsFile();
+                    if (!blob) return;
+                    var reader = new FileReader();
+                    reader.onload = function(ev) {
+                        var dataUri = String(ev.target.result); // data:image/png;base64,XXXX
+                        var comma = dataUri.indexOf(',');
+                        if (comma < 0) return;
+                        var header = dataUri.substring(0, comma);
+                        var base64 = dataUri.substring(comma + 1);
+                        var mimeMatch = header.match(/data:(.*?);/);
+                        var mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
+                        if (typeof window.davisClipboardPaste === 'function') {
+                            window.davisClipboardPaste(base64 + '|' + mimeType);
+                        }
+                    };
+                    reader.readAsDataURL(blob);
+                    return;
+                }
+            }
+        });
+
         // DC-821: 우클릭 → "최근 메시지" 메뉴 (Java SWT 메뉴를 BrowserFunction으로 표시).
         // 전역 contextmenu 차단(disableBrowserRestrictions)으로 기본 메뉴는 막히고, 우리 메뉴만 뜬다.
         chatInput.addEventListener('contextmenu', function(e) {
