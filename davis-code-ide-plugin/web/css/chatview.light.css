@@ -652,11 +652,22 @@ pre code {
 #chat-input {
     width: 100%; min-height: 40px; max-height: 150px;
     padding: 12px 14px 8px; background: transparent;
-    color: #24292f; border: none; outline: none;
+    color: transparent; caret-color: #24292f; border: none; outline: none;
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-size: 13px; line-height: 1.5; resize: none; overflow-y: auto;
+    position: relative; z-index: 1;
 }
 #chat-input::placeholder { color: #8b949e; }
+.chat-input-highlight {
+    position: absolute; top: 0; left: 0; right: 0;
+    padding: 12px 14px 8px;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 13px; line-height: 1.5; color: #24292f;
+    white-space: pre-wrap; word-break: break-word;
+    overflow: hidden; max-height: 150px;
+    box-sizing: border-box; pointer-events: none; z-index: 0;
+}
+.slash-cmd { color: #0969da; }
 /* Mode Selector */
 .mode-selector {
     background: transparent; border: 1px solid #d0d7de; border-radius: 6px;
