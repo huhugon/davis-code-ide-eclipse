@@ -26,6 +26,12 @@ public class WorkspaceAction {
     /** Error occurred */
     public static final String ERROR = "error";
 
+    /** Client requests permission mode change (DC-654) */
+    public static final String SET_PERMISSION_MODE = "set_permission_mode";
+
+    /** Server confirms permission mode change (DC-654) */
+    public static final String PERMISSION_MODE_CHANGED = "permission_mode_changed";
+
     private WorkspaceAction() {
         // Utility class - prevent instantiation
     }

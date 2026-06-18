@@ -372,6 +372,9 @@ public class ChatResponse {
 
         // Tool approval — tool_permission ask interrupt
         public static final String TOOL_APPROVAL_REQUEST = "tool_approval_request";
+
+        // Permission mode changed (DC-654)
+        public static final String PERMISSION_MODE_CHANGED = "permission_mode_changed";
     }
 
     /** Auth state values (auth_state response: valid | invalid | expired). Protocol / VS Code parity. */

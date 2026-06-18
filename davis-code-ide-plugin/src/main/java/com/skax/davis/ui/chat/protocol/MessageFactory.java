@@ -109,6 +109,9 @@ public class MessageFactory {
             case "workspace/workspace_state":
            		response = convertWorkspaceState(message);
             	break;
+            case "workspace/permission_mode_changed":
+                response = convertPermissionModeChanged(message);
+                break;
             case "chat_history/chat_history_list":
             case "chat_history/chat_history_add":
             case "chat_history/chat_history_remove":
@@ -145,6 +148,13 @@ public class MessageFactory {
             }
         }
 
+        return response;
+    }
+
+    private static ChatResponse convertPermissionModeChanged(WebSocketMessage message) {
+        String mode = message.getDataString("mode");
+        ChatResponse response = new ChatResponse(ChatResponse.Type.PERMISSION_MODE_CHANGED, mode);
+        response.setData(message.getData());
         return response;
     }
 

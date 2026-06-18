@@ -68,8 +68,11 @@ public class BrowserFunctionRegistry {
 		// Announcement functions
 		new DismissAnnouncementFunction(browser, "davisDismissAnnouncement");
 
-		// Edit mode function
+		// Edit mode function (legacy DC-426)
 		new SetEditModeFunction(browser, "davisSetEditMode", view);
+
+		// Permission mode function (DC-654)
+		new SetPermissionModeFunction(browser, "davisSetPermissionMode", view);
 
 		// Bug report function (legacy)
 		new BugReportFunction(browser, "davisSubmitBugReport");

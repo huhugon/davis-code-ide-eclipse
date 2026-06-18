@@ -3227,6 +3227,15 @@ document.addEventListener('DOMContentLoaded', function() {
             //     }
             // }
 
+            // DC-654: Shift+Tab → PermissionMode 순환 (default → plan → acceptEdits → default)
+            if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey) {
+                if (!isAutocompleteVisible()) {
+                    e.preventDefault();
+                    cyclePermissionMode();
+                    return;
+                }
+            }
+
             // Plain Enter = send (with mode)
             if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
                 e.preventDefault();
@@ -7784,6 +7793,132 @@ function removeDavisingIndicator(messageElement) {
     detachDavisProgress(existing);
     existing.remove();
 }
+
+// ========== Permission Mode (DC-654: default / plan / acceptEdits) ==========
+
+var PERMISSION_MODE_META = {
+    'default':     { icon: '⚡', label: 'default',     desc: '편집 전 승인을 요청' },
+    'plan':        { icon: '🔒', label: 'plan',        desc: '코드를 탐색하고 편집 전 계획을 수립' },
+    'acceptEdits': { icon: '</>', label: 'acceptEdits', desc: '파일 편집 도구를 자동으로 승인' }
+};
+var currentPermissionMode = 'default';
+
+function togglePermissionModePopup() {
+    var popup = document.getElementById('permissionModePopup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+function selectPermissionMode(mode) {
+    if (!PERMISSION_MODE_META[mode]) return;
+    currentPermissionMode = mode;
+
+    // Update button label and icon
+    var meta = PERMISSION_MODE_META[mode];
+    var iconEl = document.getElementById('permission-mode-icon');
+    var labelEl = document.getElementById('permission-mode-label');
+    if (iconEl) iconEl.textContent = meta.icon;
+    if (labelEl) labelEl.textContent = meta.label;
+
+    // Update button active state
+    var btn = document.getElementById('permission-mode-btn');
+    if (btn) {
+        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan', 'permission-mode-active-acceptEdits');
+        if (mode !== 'default') {
+            btn.classList.add('permission-mode-active', 'permission-mode-active-' + mode);
+        }
+    }
+
+    // Update input-container class for border/send-btn color
+    var container = document.getElementById('input-container');
+    if (container) {
+        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits');
+        if (mode !== 'default') {
+            container.classList.add('permission-mode-' + mode);
+        }
+    }
+
+    // Update checkmarks in popup
+    var options = document.querySelectorAll('#permissionModePopup .permission-mode-option');
+    Array.prototype.slice.call(options).forEach(function(opt) {
+        var check = opt.querySelector('.permission-mode-check');
+        if (opt.getAttribute('data-mode') === mode) {
+            opt.classList.add('permission-mode-selected');
+            if (check) check.style.visibility = 'visible';
+        } else {
+            opt.classList.remove('permission-mode-selected');
+            if (check) check.style.visibility = 'hidden';
+        }
+    });
+
+    // Close popup
+    var popup = document.getElementById('permissionModePopup');
+    if (popup) popup.style.display = 'none';
+
+    // Notify Java side to send workspace/set_permission_mode to runtime
+    if (typeof davisSetPermissionMode === 'function') {
+        davisSetPermissionMode(mode);
+    }
+}
+
+function cyclePermissionMode() {
+    var order = ['default', 'plan', 'acceptEdits'];
+    var idx = order.indexOf(currentPermissionMode);
+    var nextMode = order[(idx + 1) % order.length];
+    selectPermissionMode(nextMode);
+}
+
+// Called from Java (ChatContentView) when runtime confirms permission_mode_changed
+window.davisOnPermissionModeChanged = function(mode) {
+    if (!PERMISSION_MODE_META[mode]) return;
+    // Delegate to selectPermissionMode but skip the davisSetPermissionMode call
+    // to avoid echo loop (runtime already confirmed the change).
+    currentPermissionMode = mode;
+    var meta = PERMISSION_MODE_META[mode];
+
+    var iconEl = document.getElementById('permission-mode-icon');
+    var labelEl = document.getElementById('permission-mode-label');
+    if (iconEl) iconEl.textContent = meta.icon;
+    if (labelEl) labelEl.textContent = meta.label;
+
+    var btn = document.getElementById('permission-mode-btn');
+    if (btn) {
+        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan', 'permission-mode-active-acceptEdits');
+        if (mode !== 'default') {
+            btn.classList.add('permission-mode-active', 'permission-mode-active-' + mode);
+        }
+    }
+
+    var container = document.getElementById('input-container');
+    if (container) {
+        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits');
+        if (mode !== 'default') {
+            container.classList.add('permission-mode-' + mode);
+        }
+    }
+
+    var options = document.querySelectorAll('#permissionModePopup .permission-mode-option');
+    Array.prototype.slice.call(options).forEach(function(opt) {
+        var check = opt.querySelector('.permission-mode-check');
+        if (opt.getAttribute('data-mode') === mode) {
+            opt.classList.add('permission-mode-selected');
+            if (check) check.style.visibility = 'visible';
+        } else {
+            opt.classList.remove('permission-mode-selected');
+            if (check) check.style.visibility = 'hidden';
+        }
+    });
+};
+
+// Close permission mode popup on outside click
+document.addEventListener('click', function(e) {
+    var popup = document.getElementById('permissionModePopup');
+    if (!popup || popup.style.display === 'none') return;
+    var btn = document.getElementById('permission-mode-btn');
+    if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
+        popup.style.display = 'none';
+    }
+});
 
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
 

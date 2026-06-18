@@ -113,6 +113,7 @@ import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
 import com.skax.davis.ui.wizard.CustomNewClassWizard;
 import com.skax.davis.ui.wizard.CustomNewFileWizard;
+import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.util.CodeFileUtil;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.DiffUtil;
@@ -3763,7 +3764,23 @@ public class ChatContentView implements
 				handleToolApprovalRequest(chatResponse);
 				break;
 
+			case ChatResponse.Type.PERMISSION_MODE_CHANGED:
+				handlePermissionModeChanged(chatResponse);
+				break;
+
 		}
+	}
+
+	private void handlePermissionModeChanged(ChatResponse chatResponse) {
+		String mode = chatResponse.getMessage();
+		if (mode == null) return;
+		logger.info("Permission mode changed by runtime: {}", mode);
+		String escapedMode = StringEscapeUtil.escapeJavaScript(mode);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnPermissionModeChanged === 'function') { window.davisOnPermissionModeChanged('" + escapedMode + "'); }");
+			}
+		}, browser);
 	}
 
 	private void handleHistoryLoadComplete(ChatResponse chatResponse) {
@@ -4165,6 +4182,13 @@ public class ChatContentView implements
 
 	public String getEditMode() {
 		return this.editMode;
+	}
+
+	public void sendPermissionModeToRuntime(String mode) {
+		logger.info("Sending permission mode to runtime: {}", mode);
+		if (websocketManager != null) {
+			websocketManager.sendWebSocketMessage(WorkspaceMessageBuilder.buildSetPermissionMode(mode));
+		}
 	}
 
 	public void sendStreamCancel(String streamId) {
