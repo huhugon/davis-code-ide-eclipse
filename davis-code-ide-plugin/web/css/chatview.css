@@ -3742,14 +3742,6 @@ table tbody tr:hover {
     color: #c9d1d9;
 }
 
-.permission-mode-btn.permission-mode-active-plan {
-    color: #2dd4bf;
-}
-
-.permission-mode-btn.permission-mode-active-acceptEdits {
-    color: #818cf8;
-}
-
 .permission-mode-popup {
     position: fixed;
     bottom: 60px;
