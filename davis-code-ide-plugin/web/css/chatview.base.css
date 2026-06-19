@@ -1,0 +1,339 @@
+/**
+ * ChatView Base Styles (theme-agnostic / 공유 단일 소스)
+ *
+ * 다크(chatview.css)·라이트(chatview.light.css) 두 테마에 "완전히 동일"하게 적용되는
+ * 구조/레이아웃/크기/폰트/간격 규칙을 한 곳에서 관리한다. 색 등 테마별로 달라지는 값은
+ * 각 테마 파일(chatview.css / chatview.light.css)에 둔다.
+ *
+ * 주입 순서: highlight → (이 파일) base → 테마 파일 → styles.css(davis-progress)
+ *   - base가 테마보다 먼저 오므로, 같은 셀렉터를 테마에서 다시 정의하면 테마가 이긴다.
+ *
+ * 범위: 지금은 DC-822(채팅 메시지 UI) 신규 구조 CSS만 여기 둔다.
+ *       기존 두 테마 파일의 동일 중복 규칙 마이그레이션은 별도 작업으로 진행 예정.
+ */
+
+/* ========================================================================
+ * DC-822: 공유 디자인 토큰 (가이드 README §2)
+ * - 구조값(rail/간격/폰트)은 양 테마 동일 → 여기 단일 정의.
+ * - 색은 양 테마가 모두 정의하는 기존 토큰(--text-primary/--text-secondary)에 var 매핑.
+ * - 테마별로 다른 색(상태 success/error)은 base=기본(다크 톤), 라이트는 테마 파일에서 override.
+ * ====================================================================== */
+:root {
+  /* 색 — 기존 공유 토큰 매핑 */
+  --dc-text: var(--text-primary);               /* L1 본문색 */
+  --dc-text-muted: var(--text-secondary);       /* L2 중립 회색(도구행·도트·메타) */
+  --dc-rail-color: rgba(139, 148, 158, 0.25);   /* rail 색(반투명 — 양 테마 공통) */
+  --dc-rail-surface: var(--surface-0, #ffffff); /* 도트/아이콘 헤일로가 rail을 끊을 표면색 */
+  /* 상태색 기본값(= 다크). 라이트는 chatview.light.css 에서 가독성 위해 override. */
+  --dc-status-success: #3fb950;
+  --dc-status-error: #f85149;
+
+  /* rail(세로선) 구조 */
+  --dc-rail-width: 1.5px;
+  --dc-rail-gap: 3px;                            /* 도트 둘레 헤일로 */
+  --dc-rail-offset: 6px;                         /* 노드 좌측 margin */
+  --dc-rail-dot-left: calc(-4px - var(--dc-rail-width) / 2);
+  --dc-rail-reflection-left: calc(-6px - var(--dc-rail-width) / 2);
+  --dc-rail-tool-icon-left: calc(-8px - var(--dc-rail-width) / 2);
+  --dc-rail-counter-icon-left: calc(-18px - var(--dc-rail-width) / 2);
+
+  /* 노드 간격 */
+  --dc-node-padding-top: 2px;
+  --dc-node-gap-padding-top: 8px;
+
+  /* 폰트 크기 */
+  --dc-process-font-size: 13px;                  /* 과정(plan/tool_summary/reflection/error) */
+  --dc-reply-font-size: 14px;                    /* 결론(reply) */
+  --dc-process-h1-font-size: 16px;
+  --dc-process-h2-font-size: 15px;
+  --dc-process-h3-font-size: 14px;
+  --dc-reply-h1-font-size: 17px;
+  --dc-reply-h2-font-size: 16px;
+  --dc-reply-h3-font-size: 15px;
+}
+
+/* ========================================================================
+ * DC-822: 텍스트 segment 래퍼 타입별 시각 차등 (가이드 A)
+ * .cc-assistant-message[data-seg] 안에 .text-block 단락들이 들어간다.
+ * 세로 rail은 기존 .chat-bubble.you 단일 background rail 하나만 쓰고(이중 rail 방지),
+ * 각 노드는 ::after 도트/아이콘 마커만 그린다. 마커 둘레 헤일로가 rail을 끊어 gap을 만든다.
+ * ====================================================================== */
+
+/* Path A: 세로 rail은 기존 .chat-bubble.you 단일 background rail 하나만 쓴다.
+   노드는 위치/간격과 ::after 마커(도트/아이콘)만 담당한다(중복 rail 방지). */
+.cc-assistant-message,
+.chat-bubble.you > .taz-area {
+  position: relative;
+  margin: 0;
+  padding: var(--dc-node-padding-top) 0 12px 0;
+}
+
+.chat-bubble.you > .agent-task-container {
+  position: relative;
+  margin: 0;
+  padding: var(--dc-node-padding-top) 0 12px 0;
+}
+
+/* 도트/도구 마커 둘레 헤일로 — 단일 background rail을 끊어 노드 사이 gap을 만든다. */
+.cc-assistant-message::after,
+.chat-bubble.you > .taz-area .taz-dot {
+  box-shadow: 0 0 0 var(--dc-rail-gap) var(--dc-rail-surface);
+}
+
+.cc-assistant-message + .cc-assistant-message,
+.cc-assistant-message + .taz-area,
+.cc-assistant-message + .agent-task-container,
+.taz-area + .cc-assistant-message,
+.taz-area + .taz-area,
+.taz-area + .agent-task-container,
+.agent-task-container + .cc-assistant-message,
+.agent-task-container + .taz-area,
+.agent-task-container + .agent-task-container {
+  --dc-node-padding-top: var(--dc-node-gap-padding-top);
+}
+
+/* ::before 가상요소는 형제 선택자 대상이 아니라서 gap 규칙이 미적용된다.
+   첫 번째 실제 자식 노드에 직접 gap padding-top을 부여해 VSCode 패리티 확보. */
+.chat-bubble.you > .cc-assistant-message:first-child,
+.chat-bubble.you > .taz-area:first-child,
+.chat-bubble.you > .agent-task-container:first-child {
+  --dc-node-padding-top: var(--dc-node-gap-padding-top);
+}
+
+/* 과정(plan/tool_summary/reflection/error) 공통: 12px 본문색 */
+.cc-assistant-message {
+  font-size: var(--dc-process-font-size);
+  line-height: 1.5;
+  color: var(--dc-text);
+  contain: layout style;   /* 스트리밍 reflow를 메시지 노드 안으로 격리 — 바깥 스크롤바로 전파 방지 */
+  transition: font-size 250ms ease, line-height 250ms ease; /* reply 전환 부드럽게 */
+}
+
+/* 노드 첫 단락 위쪽 여백 제거 — rail 도트와 첫 줄을 세로로 맞춘다. */
+.cc-assistant-message > .text-block:first-child > :first-child {
+  margin-top: 0;
+}
+
+/* DC-822 도트 규칙: 기본은 마커 없음. reply / error / reflection 만 ::after 마커를 그린다.
+   plan / tool_summary / type 미분류 래퍼는 도트가 없다(정체불명 도트 방지). */
+
+/* reflection — 회상/재시도/방향 전환: italic + 돌아가는 화살표 마커 */
+.cc-assistant-message--reflection {
+  font-style: italic;
+}
+.cc-assistant-message--reflection::after {
+  content: '↻';
+  position: absolute;
+  /* 마커를 turn rail 축(좌측)에 맞춘다. 래퍼는 버블 padding-left 안쪽에서 시작하므로 음수 보정. */
+  left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width) / 2 - 6px);
+  top: calc(var(--dc-node-padding-top) + 3px);
+  width: 12px;
+  height: 12px;
+  font-style: normal;
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 12px;
+  text-align: center;
+  color: var(--dc-text-muted);
+  background: var(--dc-rail-surface);   /* rail 끊어 마커가 또렷하게 */
+  border-radius: 50%;
+}
+
+/* error — 도구 실패/시스템 오류: rail 위 빨간 도트(텍스트는 동일, 빨강은 마커에만) */
+.cc-assistant-message--error::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--turn-dot-left, 4px) - var(--turn-body-padding-left, 22px));
+  top: calc(var(--dc-node-padding-top) + 5px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dc-status-error);
+}
+
+/* reply — 최종 결과 보고(결론): 더 큰 폰트/줄간격. 2클래스로 specificity 확보. */
+.cc-assistant-message.cc-assistant-message--reply {
+  font-size: var(--dc-reply-font-size);
+  line-height: 1.7;
+}
+
+/* reply 노드 마커 — turn rail 축 위 도트(결론 표시). */
+.cc-assistant-message.cc-assistant-message--reply::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--turn-dot-left, 4px) - var(--turn-body-padding-left, 22px));
+  top: calc(var(--dc-node-padding-top) + 5px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dc-text-muted);
+}
+
+/* DC-822: 메시지 중간 구분선(markdown ---/<hr>) 제거 — 채팅에서 hr 숨김. */
+hr {
+  display: none;
+}
+
+/* 헤딩 차등 (마크다운 안) — 과정 vs reply. font-size만 분기(나머지는 기존 h 스타일 사용).
+   bare h1/h2/h3(0,0,1)보다 specificity가 높아(0,1,1) 덮어쓴다. */
+.cc-assistant-message h1 { font-size: var(--dc-process-h1-font-size); }
+.cc-assistant-message h2 { font-size: var(--dc-process-h2-font-size); }
+.cc-assistant-message h3 { font-size: var(--dc-process-h3-font-size); }
+.cc-assistant-message--reply h1 { font-size: var(--dc-reply-h1-font-size); }
+.cc-assistant-message--reply h2 { font-size: var(--dc-reply-h2-font-size); }
+.cc-assistant-message--reply h3 { font-size: var(--dc-reply-h3-font-size); }
+
+/* DC-822: 도구 마커 아이콘 (모양=도구, 색=상태). SVG stroke=currentColor. */
+.taz-tool-icon {
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.taz-tool-icon--running { color: var(--dc-text-muted); }   /* 진행 중: 기본(중립) 색. 완료 시 success/error 색으로 교체 */
+.taz-tool-icon--success { color: var(--dc-status-success); }
+.taz-tool-icon--error { color: var(--dc-status-error); }
+.taz-tool-icon--cancelled { color: var(--dc-text-muted); }
+
+.chat-bubble.you > .taz-area {
+  padding: var(--dc-node-padding-top) 0 12px 0;
+}
+
+.chat-bubble.you > .taz-area.taz-area--single .taz-dot {
+  position: absolute;
+  left: calc(var(--turn-dot-left, 4px) - var(--turn-body-padding-left, 22px));
+  top: calc(var(--dc-node-padding-top) + 8px);
+}
+
+.chat-bubble.you > .taz-area.taz-area--single .taz-tool-icon {
+  position: absolute;
+  left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width) / 2 - 8px);
+  top: calc(var(--dc-node-padding-top) + 6px);
+  padding: 1px;
+  background: var(--dc-rail-surface);
+  border-radius: 3px;
+  box-shadow: 0 0 0 var(--dc-rail-gap) var(--dc-rail-surface);
+}
+
+.chat-bubble.you > .taz-area.taz-area--group .taz-counter {
+  position: relative;
+}
+
+.chat-bubble.you > .taz-area.taz-area--group .taz-counter-icon {
+  position: absolute;
+  left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width) / 2 - 5px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 10px;
+  text-align: center;
+  line-height: 1;
+  color: var(--dc-text-muted);
+  background: var(--dc-rail-surface);
+  box-shadow: 0 0 0 var(--dc-rail-gap) var(--dc-rail-surface);
+}
+
+/* ===================================================================
+ * DC-822 E: 스트리밍 중단(interrupted) 라벨
+ * =================================================================== */
+.cc-interrupted-label {
+  margin-top: 4px;
+  font-size: 13px;
+  font-style: italic;
+  color: var(--dc-text-muted);
+}
+.cc-turn-interrupted-label {
+  /* 도트 위치(turn-dot-left)에 맞춰 좌측 정렬 — bubble의 padding-left만큼 역으로 당긴다 */
+  margin: 4px 0 12px calc(var(--turn-dot-left, 4px) - var(--turn-body-padding-left, 22px));
+}
+
+/* ===================================================================
+ * DC-822 C: 도구 그룹(taz expander) 펼침/접힘·진입 모션
+ * 높이가 한 프레임에 급변(쌓일 때 "탁탁", 접힐 때 "확 접힘")하던 것을 완화.
+ * display 토글은 트랜지션이 불가능하므로 max-height + opacity 트랜지션으로 부드럽게 접고 편다.
+ * 애니메이션은 색이 없는 순수 구조값 → 양 테마 공통(base) 단일 정의.
+ * =================================================================== */
+.taz-expanded {
+  overflow: hidden;
+  /* 펼침 상한 — 실제 내용보다 충분히 크게(클리핑 방지). 접힘 시 0으로 트랜지션. */
+  max-height: 2000px;
+  transition: max-height 220ms ease, opacity 200ms ease, margin-bottom 220ms ease;
+}
+
+/* 다중 도구 접힘: 카운터만 남기고 목록을 0 높이 + 페이드로 닫는다.
+   opacity 페이드가 max-height 트랜지션의 끝부분(급강하)을 시각적으로 가려 부드럽게 보이게 함. */
+.taz-area.taz-collapsed .taz-expanded {
+  max-height: 0;
+  opacity: 0;
+  margin-bottom: 0;
+}
+
+/* 새 도구가 현재 슬롯에 나타날 때 진입 모션(가이드 §6 cc-message-enter parity). */
+@keyframes taz-item-enter {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.taz-current .taz-item {
+  animation: taz-item-enter 150ms ease-out;
+}
+
+/* 완료 도구가 스택(.taz-expanded)에 합쳐질 때 높이를 0→실제로 키우며 쌓이게 한다(쌓임 "탁탁" 제거).
+   항목이 .taz-expanded 로 이동되면 이 규칙을 새로 매칭 → 애니메이션 1회 실행.
+   max-height 클리핑용 overflow:hidden 은 키프레임 안에만 둬서 애니메이션 종료 후 상세 펼침이 잘리지 않게 한다. */
+@keyframes taz-stack-enter {
+  from { opacity: 0; max-height: 0;    overflow: hidden; transform: translateY(-2px); }
+  to   { opacity: 1; max-height: 72px; overflow: hidden; transform: translateY(0); }
+}
+.taz-expanded .taz-item {
+  animation: taz-stack-enter 200ms ease-out;
+}
+
+/* 모션 최소화 설정 존중 — 트랜지션/애니메이션 끔. */
+@media (prefers-reduced-motion: reduce) {
+  .taz-expanded { transition: none; }
+  .taz-current .taz-item,
+  .taz-expanded .taz-item { animation: none; }
+  .agent-task-content { transition: none; }
+}
+
+/* DC-836: sub-agent expander — taz-expanded(.taz-area) 와 동일한 max-height/opacity/margin 트랜지션.
+   rail 끝은 taz-area 와 같이 markerCenter(헤더) 기준 — isOpenEndedRailNode 예외 없음. */
+.agent-task-content {
+  overflow: hidden;
+  max-height: 2000px;
+  margin-bottom: 6px;
+  transition: max-height 220ms ease, opacity 200ms ease, margin-bottom 220ms ease;
+}
+
+.agent-task-content.collapsed {
+  max-height: 0;
+  opacity: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+/* ========================================================================
+ * 로딩 인디케이터(davising) 컨테이너 — 양 테마 동일 구조(색 없음).
+ * davis-progress 위젯 본체는 styles.css(공유). 여기는 컨테이너 배치만 둔다.
+ * (다크 chatview.css / 라이트 chatview.light.css 의 동일 중복을 이리로 통합.)
+ * ====================================================================== */
+.taz-thinking {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    font-size: 14px;
+    margin: 8px 0;
+}
+
+/* turn 노드 도트 중심과 글리프(1em 박스) 중심 정렬 */
+.chat-bubble.you .taz-thinking {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    font-size: 14px;
+    margin: 2px 0;
+    margin-left: calc(
+        var(--turn-dot-left, 4px) + (var(--turn-dot-size, 8px) / 2)
+        - 0.5em
+        - var(--turn-body-padding-left, 22px)
+    );
+}

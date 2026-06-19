@@ -203,6 +203,8 @@ public class ChatContentView implements
 
 	// Incremental rendering: 마지막 확정된 텍스트 위치 추적
 	private int lastConfirmedPosition = 0;
+	/** DC-822: 현재 스트리밍 중인 main-lane text segment id. STREAM_END flush 시 segment 래퍼 타겟용. */
+	private Integer currentSegmentId = null;
 
 	/** 현재 턴에 DOM에 렌더된 AI 메시지 id (예: req-xxx_ai). HIL resume STREAM_START 판별용. */
 	private String lastRenderedAiMessageId = null;
@@ -275,6 +277,7 @@ public class ChatContentView implements
 	}
 	private String chatSessionId = "";
 	private boolean isChatSessionReady = false;
+	private boolean isChatSessionRequestPending = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
 	// RUNNING 상태에서 WebSocket이 끊겼을 때 자동 재연결 시도 스로틀
 	private static final long WS_AUTO_RECONNECT_INTERVAL_MS = 5000;
@@ -292,6 +295,8 @@ public class ChatContentView implements
 	private boolean historyReplayFallbackTimerActive = false;
 	/** 구 runtime(chat_history_load_complete 미지원) 대비 fallback — VSCode ChatContext 10s와 동일 */
 	private static final int HISTORY_REPLAY_FALLBACK_MS = 10_000;
+	/** DC-822 G: 재생 중 STREAM_START는 있으나 STREAM_END 없는 스트림 추적 (interrupted 복원용) */
+	private final java.util.Map<String, String> historyReplayOpenStreams = new java.util.LinkedHashMap<>();
 
 	// LLM configuration status tracking
 	private boolean isLlmConfigured = true;
@@ -1852,6 +1857,12 @@ public class ChatContentView implements
 	public String handleSendMessage(String message) {
 
 		if(message.trim().isEmpty()) return null;
+		if (!hasValidChatSession()) {
+			logger.warn("Chat send blocked: no valid chat session (ready={}, pending={}, chatId={})",
+				this.isChatSessionReady, this.isChatSessionRequestPending, this.chatSessionId);
+			setInputEnabled(false);
+			return null;
+		}
 
 		// diff 세션 초기화 (어떤 경로로 전송하든 공통 처리)
 		if (getDiffController() != null) {
@@ -2208,9 +2219,18 @@ public class ChatContentView implements
 	}
 
 	private void setInputEnabled(boolean enabled) {
+		// A chat_request without a server-issued chatId creates a new Runtime
+		// conversation on every turn. Keep input disabled until the session is valid.
+		if (enabled && !hasValidChatSession()) {
+			logger.debug("Input enable deferred: chat session is not ready (ready={}, chatId={})",
+				this.isChatSessionReady, this.chatSessionId);
+			enabled = false;
+		}
+		final boolean effectiveEnabled = enabled;
+
 		// Update state manager
 		if (stateManager != null) {
-			stateManager.setInputEnabled(enabled);
+			stateManager.setInputEnabled(effectiveEnabled);
 		}
 
 		// 단일 asyncExec로 SWT inputArea와 Browser JS 상태를 원자적으로 동기화
@@ -2218,22 +2238,28 @@ public class ChatContentView implements
 		SwtUtils.invokeOnDisplayThread(() -> {
 			// 1. SWT inputArea 활성화/비활성화
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
-				this.inputArea.setEnabled(enabled);
+				this.inputArea.setEnabled(effectiveEnabled);
 			}
 
 			// 2. Browser JS 버튼 + HTML textarea 활성화/비활성화
 			if (this.browser != null && !this.browser.isDisposed()) {
-				this.browser.execute("setSendButtonEnabled(" + enabled + ");");
-				this.browser.execute("setHtmlTextareaEnabled(" + enabled + ");");
+				this.browser.execute("setSendButtonEnabled(" + effectiveEnabled + ");");
+				this.browser.execute("setHtmlTextareaEnabled(" + effectiveEnabled + ");");
 			}
 
 			// 3. 활성화 시 HTML textarea에 포커스 설정
-			if (enabled && this.browser != null && !this.browser.isDisposed()) {
+			if (effectiveEnabled && this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("document.getElementById('chat-input') && document.getElementById('chat-input').focus();");
 			}
 
-			logger.debug("Input enabled: {}", enabled);
+			logger.debug("Input enabled: {}", effectiveEnabled);
 		}, this.inputArea);
+	}
+
+	private boolean hasValidChatSession() {
+		return this.isChatSessionReady
+			&& this.chatSessionId != null
+			&& !this.chatSessionId.trim().isEmpty();
 	}
 
 	/**
@@ -2680,6 +2706,10 @@ public class ChatContentView implements
 				}
 				if (chatResponse.getStreamId() != null && !chatResponse.getStreamId().isEmpty()) {
 					activeStreamIds.add(chatResponse.getStreamId());
+					// DC-822 G: 재생 중 open stream 추적 (STREAM_END 없으면 interrupted로 복원)
+					if (this.isHistoryLoading && aiMessageIdForStart != null) {
+						historyReplayOpenStreams.put(chatResponse.getStreamId(), aiMessageIdForStart);
+					}
 				}
 				setInputEnabled(false);
 
@@ -2787,14 +2817,19 @@ public class ChatContentView implements
 				// Note: Thinking mode chunks are already filtered out by MessageFactory
 				if (this.stateManager.getCurrentReqId() != null && chatResponse.getMessage() != null) {
 					String newChunk = chatResponse.getMessage();
+						// DC-822: 현재 segment 추적 (STREAM_END flush 가 올바른 segment 래퍼를 타겟하도록)
+						if (chatResponse.getSegmentId() != null) {
+							this.currentSegmentId = chatResponse.getSegmentId();
+						}
 					if (USE_INCREMENTAL_RENDERING && this.lastConfirmedPosition > 0) {
 						String buf = this.stateManager.getCurrentAiMessage().toString();
 						int confirmedEnd = Math.min(this.lastConfirmedPosition, buf.length());
 						if (confirmedEnd > 0) {
 							String confirmed = buf.substring(0, confirmedEnd);
-							if (newChunk.length() <= confirmed.length() && confirmed.startsWith(newChunk)) {
-								break;
-							}
+							// DC-822: 누적(cumulative) 재전송만 prefix를 떼어낸다. 과거의 prefix-skip 분기는
+							// 제거 — delta 스트림에서 개행(줄바꿈)처럼 짧은 청크가 pretext 맨 앞 글자와
+							// prefix-일치하면 통째로 버려져(run_command resume 세그먼트 줄바꿈 전멸 →
+							// 헤딩/리스트/테이블이 raw 마크다운으로 표시) 데이터가 유실됐다.
 							if (newChunk.startsWith(confirmed)) {
 								newChunk = newChunk.substring(confirmed.length());
 								if (newChunk.isEmpty()) {
@@ -2821,10 +2856,12 @@ public class ChatContentView implements
 						? 200  // 긴 단락은 200ms 간격으로 느리게
 						: 100; // 일반적으로 100ms
 
-					boolean shouldUpdate = this.isHistoryLoading || lastUpdateTime == 0 ||
+					// DC-822 fix: newChunk.length() > 50 조건 제거 — 큰 청크가 와도 스로틀 무시하지 않음.
+				// 큰 청크 즉시 렌더가 "타닥타닥" 느낌의 주원인. 구조 변경(``` / 빈줄)만 즉시 렌더.
+				boolean shouldUpdate = this.isHistoryLoading || lastUpdateTime == 0 ||
 						(this.stateManager.getCurrentAiMessage().length() < 100 && timeSinceLastUpdate > 50) ||
 						timeSinceLastUpdate > updateInterval ||
-						newChunk.contains("```") || newChunk.contains("\n\n") || newChunk.length() > 50;
+						newChunk.contains("```") || newChunk.contains("\n\n");
 
 					if (shouldUpdate) {
 						// DC-499: 고빈도 스트림 청크는 asyncExec로 전환. syncExec을 쓰면 java-websocket
@@ -2838,13 +2875,18 @@ public class ChatContentView implements
 						final String capturedReqId = this.stateManager.getCurrentReqId();
 						final String msgSnapshot = this.stateManager.getCurrentAiMessage().toString();
 						final int capturedConfirmedPos = this.lastConfirmedPosition;
+						// DC-822: segmentId 가 null 인 청크(resume 경계의 개행 마커 등)는 버블 직속 맨몸 블록을
+						// 만들어 같은 답변이 segment 래퍼와 중복 렌더된다(도트없음/도트 두 벌). 마지막 non-null
+						// segment(currentSegmentId)로 라우팅해 현재 래퍼에 합친다. 레거시 런타임은 계속 null이라
+						// 기존(버블 직속) 동작 유지.
+						final Integer capturedSegId = this.currentSegmentId;
 						if (capturedReqId != null) {
 							Runnable renderUpdate = () -> {
 								if (USE_INCREMENTAL_RENDERING) {
 									String newText = msgSnapshot.substring(
 										Math.min(capturedConfirmedPos, msgSnapshot.length()));
 									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-									this.browser.execute("updateLastParagraph('" + capturedReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+									this.browser.execute("updateLastParagraph('" + capturedReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "', " + (capturedSegId != null ? capturedSegId.toString() : "null") + ", " + (chatResponse.getSemanticType() != null ? "'" + StringEscapeUtil.escapeJavaScript(chatResponse.getSemanticType()) + "'" : "null") + ");");
 								} else {
 									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(msgSnapshot);
 									this.browser.execute("updateMessageContent('" + capturedReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
@@ -2862,9 +2904,73 @@ public class ChatContentView implements
 				}
 				break;
 
+			case ChatResponse.Type.TYPE_REVISION: {
+				// DC-822: 기존 text segment 래퍼의 semanticType 사후 정정 — 클래스만 swap(내용/DOM 유지).
+				// async 렌더는 FIFO 라 직전 텍스트 렌더 이후에 실행되어 대상 래퍼가 이미 존재한다.
+				final String revReqId = this.stateManager.getCurrentReqId();
+				if (revReqId != null && chatResponse.getSegmentId() != null && chatResponse.getSemanticType() != null) {
+					final String revSeg = chatResponse.getSegmentId().toString();
+					final String revType = StringEscapeUtil.escapeJavaScript(chatResponse.getSemanticType());
+					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+						this.browser.execute("reviseSegmentType('" + revReqId + "_ai', " + revSeg + ", '" + revType + "');");
+					}, this.browser);
+				}
+				break;
+			}
+
 			case ChatResponse.Type.STREAM_END: {
+				// DC-865: terminal 플래그를 먼저 판정한다. terminal=false 는 run_command/HIL 승인 등으로
+				// generator 가 끝난 "세그먼트 종료"이지 턴 종료가 아니다(곧 같은 reply_to 로 다음
+				// STREAM_START 가 와서 스트림 재개). 이 경우 아래 턴 종료 정리(취소버튼·입력잠금 해제·
+				// isProcessingMessage=false·메시지별 토큰 라인·davisOnStreamEnd→davis-progress idle)를
+				// 그대로 실행하면 턴 도중에 인디케이터가 꺼지고 토큰 라인이 떠버린다. 따라서 세그먼트
+				// 종료면 대기 중 텍스트만 확정 렌더해 버블 깨짐만 막고, 상태는 전부 유지한 채 빠져나간다.
+				// 필드 부재 시(구 Runtime) true 로 간주(하위 호환).
+				boolean streamTerminal = true;
+				if (chatResponse.getData() != null) {
+					Object terminalVal = chatResponse.getData().get("terminal");
+					if (terminalVal instanceof Boolean) {
+						streamTerminal = (Boolean) terminalVal;
+					}
+				}
+				if (!streamTerminal) {
+					if (this.stateManager.getCurrentReqId() != null
+							&& this.stateManager.getCurrentAiMessage().length() > this.lastConfirmedPosition) {
+						final String segReqId = this.stateManager.getCurrentReqId();
+						final String segMsg = this.stateManager.getCurrentAiMessage().toString();
+						// 꼬리 시작 위치·segment 는 lastConfirmedPosition 갱신 전에 캡처(아래 동기 렌더용).
+						final int segTailStart = Math.min(this.lastConfirmedPosition, segMsg.length());
+						final Integer segSegId = this.currentSegmentId;
+						SwtUtils.invokeOnDisplayThread(() -> {
+							if (USE_INCREMENTAL_RENDERING) {
+								// 세그먼트 종료: 꼬리를 풀 마크다운으로 확정 렌더 후 마감(중복 방지 finalizeLastSegment).
+								String segTail = segMsg.substring(segTailStart);
+								if (!segTail.isEmpty()) {
+									String segTailHtml = FlexmarkParser.getInstance().parseToHtml(segTail);
+									this.browser.execute("finalizeLastSegment('" + segReqId + "_ai', " + (segSegId != null ? segSegId.toString() : "null") + ", '" + StringEscapeUtil.escapeJavaScript(segTailHtml) + "');");
+								} else {
+									this.browser.execute("completeParagraph('" + segReqId + "_ai');");
+								}
+							} else {
+								String htmlContent = FlexmarkParser.getInstance().parseToHtml(segMsg);
+								this.browser.execute("updateMessageContent('" + segReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+							}
+						}, this.browser);
+						this.lastConfirmedPosition = segMsg.length();
+					}
+					// 다음 세그먼트의 첫 TEXT 청크에서 다시 'responding' 으로 전환되도록 플래그만 리셋.
+					firstTextChunk = true;
+					// terminal=false 세그먼트도 정상 종료이므로 interrupted 복원 대상에서 제거
+					if (chatResponse.getStreamId() != null && !chatResponse.getStreamId().isEmpty()) {
+						historyReplayOpenStreams.remove(chatResponse.getStreamId());
+					}
+					break;
+				}
+
 				if (chatResponse.getStreamId() != null && !chatResponse.getStreamId().isEmpty()) {
 					activeStreamIds.remove(chatResponse.getStreamId());
+					// DC-822 G: 정상 종료된 스트림은 interrupted 복원 대상에서 제거
+					historyReplayOpenStreams.remove(chatResponse.getStreamId());
 				}
 
 				// Extract token usage data from STREAM_END response
@@ -2878,16 +2984,8 @@ public class ChatContentView implements
 				Object lastInputTokens = null;
 				Object contextLength = null;
 				Object contextUsageRatio = null;
-				// DC-856: 이 stream_end 가 턴 전체의 진짜 종료(terminal=true)인지, HIL 도구
-				// 승인 대기로 인한 세그먼트 종료(false)인지. inline UI·외부 bridge 모두
-				// 게이트한다. 필드 부재 시(구 Runtime) true 로 간주(하위 호환).
-				boolean streamTerminal = true;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
-					Object terminalVal = data.get("terminal");
-					if (terminalVal instanceof Boolean) {
-						streamTerminal = (Boolean) terminalVal;
-					}
 					promptTokens = data.get("prompt_tokens");
 					completionTokens = data.get("completion_tokens");
 					totalTokens = data.get("total_tokens");
@@ -2977,6 +3075,9 @@ public class ChatContentView implements
 				final Object fLastInputTokens = lastInputTokens;
 				final Object fContextLength = contextLength;
 				final Object fContextUsageRatio = contextUsageRatio;
+				// DC-822 E: 취소 여부를 람다 밖에서 캡처 (streamCancelled는 다음 STREAM_START에서 리셋)
+				final boolean wasCancelled = this.streamCancelled;
+				final String cancelledReqId = this.stateManager.getCurrentReqId();
 
 				if (this.stateManager.getCurrentReqId() != null && this.stateManager.getCurrentAiMessage().length() > 0) {
 						SwtUtils.invokeOnDisplayThread(() -> {
@@ -2984,10 +3085,18 @@ public class ChatContentView implements
 
 							if (USE_INCREMENTAL_RENDERING) {
 								// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
-								String newText = finalMessage.substring(lastConfirmedPosition);
-								String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-								this.browser.execute("updateLastParagraph('" + this.stateManager.getCurrentReqId() + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-								this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
+								// throttle 로 누락된 마지막 청크 flush + 스트리밍 파서가 남긴 미완성 마크다운(### 헤딩 등) 마감.
+								// 스트림 완료 시점이라 미완성 코드펜스가 없으므로 parseStreamingToHtml 대신 풀 parseToHtml 사용.
+								// 중복 버블 방지: 새 래퍼를 만드는 updateLastParagraph 대신, 기존 블록만 in-place 갱신하는
+								// finalizeLastSegment 사용(과거 도트없음/도트 두 벌 회귀 차단).
+								int tailStart = Math.min(this.lastConfirmedPosition, finalMessage.length());
+								String tail = finalMessage.substring(tailStart);
+								if (!tail.isEmpty()) {
+									String tailHtml = FlexmarkParser.getInstance().parseToHtml(tail);
+									this.browser.execute("finalizeLastSegment('" + this.stateManager.getCurrentReqId() + "_ai', " + (this.currentSegmentId != null ? this.currentSegmentId.toString() : "null") + ", '" + StringEscapeUtil.escapeJavaScript(tailHtml) + "');");
+								} else {
+									this.browser.execute("completeParagraph('" + this.stateManager.getCurrentReqId() + "_ai');");
+								}
 								this.browser.execute("if (typeof window.davisOnStreamEnd === 'function') window.davisOnStreamEnd('" + this.stateManager.getCurrentReqId() + "_ai'); else onResponseComplete('" + this.stateManager.getCurrentReqId() + "_ai');");
 								this.lastConfirmedPosition = finalMessage.length(); // 전체 확정
 							} else {
@@ -3012,6 +3121,10 @@ public class ChatContentView implements
 									(fContextLength != null ? fContextLength : 0) + "," +
 									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
 							}
+							// DC-822 E: 취소 시 턴 말미 interrupted 라벨
+							if (wasCancelled && cancelledReqId != null) {
+								this.browser.execute("markStreamInterrupted('" + cancelledReqId + "_ai');");
+							}
 						}, this.browser);
 					} else {
 						SwtUtils.invokeOnDisplayThread(() -> {
@@ -3034,6 +3147,10 @@ public class ChatContentView implements
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
 									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
+							}
+							// DC-822 E: 취소 시 턴 말미 interrupted 라벨 (tool-only 경로)
+							if (wasCancelled && cancelledReqId != null) {
+								this.browser.execute("markStreamInterrupted('" + cancelledReqId + "_ai');");
 							}
 							this.browser.execute("debouncedScroll();");
 						}, this.browser);
@@ -3630,7 +3747,9 @@ public class ChatContentView implements
 				logger.debug("🔍 workspace sync state : {}", workspaceState);
 				// chat_id는 isUseServerSession 여부와 무관하게 항상 서버에서 발급받아야 함.
 				// 미발급 시 런타임이 턴마다 새 chat_id를 생성하여 대화 컨텍스트가 초기화된다.
-				if(!this.isChatSessionReady && "ready".equals(workspaceState)) {
+				if(!this.isChatSessionReady && !this.isChatSessionRequestPending
+						&& "ready".equals(workspaceState)) {
+					this.isChatSessionRequestPending = true;
 					sendChatHistoryAdd();
 				}
 				break;
@@ -3690,6 +3809,17 @@ public class ChatContentView implements
 		
 			case ChatResponse.Type.CHAT_HISTORY_ADD:
 				String chatId = chatResponse.getChatId();
+				this.isChatSessionRequestPending = false;
+				if (chatId == null || chatId.trim().isEmpty()) {
+					logger.error("chat_history_add response did not contain a valid chatId; data={}",
+						chatResponse.getData());
+					this.chatSessionId = "";
+					this.websocketManager.setChatSessionId("");
+					this.isChatSessionReady = false;
+					setInputEnabled(false);
+					break;
+				}
+				chatId = chatId.trim();
 				this.chatSessionId = chatId;
 				this.websocketManager.setChatSessionId(chatSessionId);
 				this.isChatSessionReady = true;
@@ -3850,6 +3980,7 @@ public class ChatContentView implements
 
 		this.chatSessionId = "";
 		this.isChatSessionReady = false;
+		this.isChatSessionRequestPending = false;
 		
 		// Reset message processing state
 		this.isProcessingMessage = false;
@@ -3887,6 +4018,7 @@ public class ChatContentView implements
 			this.websocketManager.setChatSessionId("");
 		}
 		this.isChatSessionReady = false;
+		this.isChatSessionRequestPending = false;
 		this.workspaceSyncSentAfterAuth = false;
 		this.isProcessingMessage = false;
 		this.stateManager.clearCurrentStreamId();
@@ -3941,6 +4073,7 @@ public class ChatContentView implements
 		if (!isConnected) {
 			// 연결 끊김: thinking 상태 숨기기, workspace_sync 가드 리셋
 			workspaceSyncSentAfterAuth = false;
+			this.isChatSessionRequestPending = false;
 			SwtUtils.invokeOnDisplayThread(() -> {
 				if (this.browser != null && !this.browser.isDisposed()) {
 					this.browser.execute("hideThinkingStatus();");
@@ -4319,6 +4452,28 @@ public class ChatContentView implements
 	public void clearInputArea() {
 		if (inputArea != null && !inputArea.isDisposed()) {
 			inputArea.setText("");
+		}
+	}
+
+	@Override
+	public void startNewChatSession() {
+		logger.debug("Starting new chat session: previous chatId={}", this.chatSessionId);
+
+		this.chatSessionId = "";
+		this.isChatSessionReady = false;
+		this.isChatSessionRequestPending = false;
+		if (this.websocketManager != null) {
+			this.websocketManager.clearSession();
+		}
+		setInputEnabled(false);
+
+		if (this.websocketManager != null && this.websocketManager.isConnected()) {
+			this.isChatSessionRequestPending = true;
+			sendChatHistoryAdd();
+			logger.debug("New chat session requested on existing WebSocket connection");
+		} else if (this.websocketManager != null) {
+			boolean connectionAttempted = this.websocketManager.connect();
+			logger.debug("WebSocket reconnect requested for new chat session: {}", connectionAttempted);
 		}
 	}
 

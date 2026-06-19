@@ -116,9 +116,11 @@ public class MessageFactory {
             case "chat_history/chat_history_add":
             case "chat_history/chat_history_remove":
             case "chat_history/chat_history_title":
-            case "chat_history/chat_history_load_complete":
            		response = convertHistoryData(message);
             	break;
+            case "chat_history/chat_history_load_complete":
+                response = new ChatResponse(ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE, null);
+                break;
             case "auth/ack":
             case "workspace/ack":
             case "chat/ack":
@@ -267,6 +269,7 @@ public class MessageFactory {
             
             ChatResponse textResponse = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
             applyStreamChunkLaneFields(message, textResponse);
+            applySemanticFields(message, textResponse);   // DC-822: semanticType/segmentId
             return textResponse;
 
         } else if ("tool_call".equals(messageType)) {
@@ -351,6 +354,14 @@ public class MessageFactory {
             response.setChatId(message.getChatId());
             return response;
 
+        } else if ("type_revision".equals(messageType)) {
+            // DC-822: 기존 text 버블(segment)의 semanticType 사후 정정 통보.
+            // message는 빈 문자열(""). segmentId/semanticType로 대상 버블 type만 교체.
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TYPE_REVISION, message.getDataString("message"));
+            applyStreamChunkLaneFields(message, response);
+            applySemanticFields(message, response);
+            return response;
+
         } else {
             ChatResponse fallback = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
             applyStreamChunkLaneFields(message, fallback);
@@ -367,6 +378,24 @@ public class MessageFactory {
         String streamRole = message.getDataString("streamRole");
         if (streamRole != null && !streamRole.isEmpty()) {
             response.setStreamRole(streamRole);
+        }
+    }
+
+    /** DC-822: stream_chunk payload semanticType·segmentId → ChatResponse. 없으면(구버전) 미설정 → 기본 렌더. */
+    private static void applySemanticFields(WebSocketMessage message, ChatResponse response) {
+        String semanticType = message.getDataString("semanticType");
+        if (semanticType != null && !semanticType.isEmpty()) {
+            response.setSemanticType(semanticType);
+        }
+        Object segmentIdObj = message.getDataValue("segmentId");
+        if (segmentIdObj instanceof Number) {
+            response.setSegmentId(((Number) segmentIdObj).intValue());
+        } else if (segmentIdObj != null) {
+            try {
+                response.setSegmentId(Integer.valueOf(segmentIdObj.toString().trim()));
+            } catch (NumberFormatException ignored) {
+                // 파싱 불가한 segmentId는 무시 (구버전/비정상 페이로드 하위호환)
+            }
         }
     }
 

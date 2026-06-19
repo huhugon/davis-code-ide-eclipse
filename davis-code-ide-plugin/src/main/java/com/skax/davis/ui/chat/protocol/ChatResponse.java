@@ -26,6 +26,14 @@ public class ChatResponse {
     @JsonProperty("stream_id")
     private String stream_id;
 
+    // DC-822: semantic message metadata
+    /** text 메시지의 의미적 역할 (plan|tool_summary|reflection|error|reply). null이면 구버전 → 기본 렌더. */
+    @JsonProperty("semanticType")
+    private String semanticType;
+    /** text 버블(segment) 식별자. 턴마다 1부터. type_revision 정정 타겟용. */
+    @JsonProperty("segmentId")
+    private Integer segmentId;
+
     // error-related fields
     private String errorCode;  // Error code (e.g., UNAUTHORIZED, BAD_REQUEST)
     private String additionalErrorMessage;
@@ -331,7 +339,24 @@ public class ChatResponse {
 	public void setData(Map<String, Object> data) {
 		this.data = data;
 	}
-	
+
+	// DC-822: semantic message metadata getters/setters
+	public String getSemanticType() {
+		return semanticType;
+	}
+
+	public void setSemanticType(String semanticType) {
+		this.semanticType = semanticType;
+	}
+
+	public Integer getSegmentId() {
+		return segmentId;
+	}
+
+	public void setSegmentId(Integer segmentId) {
+		this.segmentId = segmentId;
+	}
+
 	public static class Type {
         public static final String CHAT_REQUEST = "chat_request";
         public static final String CHAT_MESSAGE = "chat_message";
@@ -343,6 +368,9 @@ public class ChatResponse {
         public static final String CODE_DIFF = "code_diff";
         public static final String AGENT_TASK_START = "agent_task_start";
         public static final String AGENT_TASK_END = "agent_task_end";
+
+        // DC-822: text 버블의 semanticType 사후 정정 통보
+        public static final String TYPE_REVISION = "type_revision";
 
         // Think 상태 표시용
         public static final String THINKING_START = "thinking_start";

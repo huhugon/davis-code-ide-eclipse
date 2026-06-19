@@ -1,4 +1,4 @@
-/* ChatView Custom Styles */
+﻿/* ChatView Custom Styles */
 
 /* Design Tokens */
 :root {
@@ -146,7 +146,9 @@ body {
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
+    overflow-anchor: none;   /* Chromium scroll anchoring 끄기 — 우리 scrollTop과 충돌 방지 */
     padding: 16px;
+    padding-bottom: 24px;    /* 종료 시 강조 재렌더로 높이 증가해도 마지막 줄 잘림 방지 */
     width: 100%;
 }
 
@@ -473,13 +475,11 @@ body {
     margin-right: 0;
     max-width: 100%;
     padding: 12px 16px 12px var(--turn-body-padding-left);
-    /* DC-821: 세로 rail (버블 내부 background-gradient) + 노드 도트로 turn 시각화.
-       wrapper가 없어도 안전하도록 음수 offset 대신 내부 좌표 사용. */
     position: relative;
-    background-image: linear-gradient(rgba(139, 148, 158, 0.3), rgba(139, 148, 158, 0.3));
+    background-image: linear-gradient(var(--dc-rail-color, rgba(139, 148, 158, 0.25)), var(--dc-rail-color, rgba(139, 148, 158, 0.25)));
     background-repeat: no-repeat;
-    background-position: var(--turn-rail-line-x) 16px;
-    background-size: 2px var(--assistant-rail-height, calc(100% - 58px));
+    background-position: var(--turn-rail-line-x) 25px;
+    background-size: var(--dc-rail-width, 1.5px) var(--assistant-rail-height, 0);
 }
 
 .chat-bubble.you::before {
@@ -488,7 +488,7 @@ body {
     font-size: 11px;
     font-weight: 600;
     color: var(--text-tertiary, #6e7681);
-    margin-bottom: 4px;
+    margin-bottom: 12px;  /* VSCode cc-turn-label padding-bottom: 12px 패리티 */
     letter-spacing: 0.3px;
 }
 
@@ -506,7 +506,9 @@ body {
     width: var(--turn-dot-size);
     height: var(--turn-dot-size);
     border-radius: 50%;
-    background: #8b949e;
+    background: transparent;
+    border: var(--dc-rail-width, 1.5px) solid #8b949e;
+    box-sizing: border-box;
 }
 
 /* DC-821: 연속 assistant 버블 간 간격 압축 */
@@ -520,34 +522,8 @@ body {
     /* DC-821: 빈(로딩/placeholder) 버블엔 rail/도트 숨김 — 본문 없는데 점만 뜨는 것 방지 */
     background-image: none;
 }
-.chat-bubble.you.ai-message-empty::after {
-    display: none;
-}
-
-/* Response loading indicator (Claude Code "Churning..." style) */
-.response-loading {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 0;
-}
-
-.response-loading-star {
-    color: #d29922;
-    font-size: 14px;
-    animation: starPulse 1.2s ease-in-out infinite;
-}
-
-.response-loading-text {
-    font-size: 14px;
-    color: #d29922;
-    font-weight: 500;
-}
-
-@keyframes starPulse {
-    0%, 100% { opacity: 0.4; transform: scale(0.9); }
-    50% { opacity: 1; transform: scale(1.1); }
-}
+/* DC-822: 빈 버블이어도 라벨 hollow 도트는 라벨과 함께 보인다(도트가 늦게 뜨던 것 방지).
+   세로 rail만 콘텐츠가 생길 때까지 숨긴다(background-image: none). */
 
 /* Text block wrapper for incremental updates */
 .text-block {
@@ -1297,31 +1273,16 @@ pre code {
     box-shadow: none;
 }
 
-#cancel-btn {
-    background-color: transparent;
-    color: var(--text-secondary, #8b949e);
-    border: 1px solid var(--border-strong, #444c56);
-    border-radius: 6px;
-    padding: 4px 10px;
-    font-size: 11px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-    display: flex;
-    align-items: center;
-    gap: 4px;
+#send-btn.cancel-mode {
+    background-color: var(--accent-blue, #58a6ff);
+    color: #ffffff;
+    animation: none;
+    box-shadow: none;
 }
 
-#cancel-btn:hover {
-    background-color: rgba(255, 255, 255, 0.08);
-    border-color: #6e7681;
-    color: var(--text-primary, #f0f0f0);
-}
-
-#cancel-btn:disabled {
-    background-color: #484f58;
-    border-color: #6e7681;
-    color: #8b949e;
-    cursor: not-allowed;
+#send-btn.cancel-mode:hover {
+    background-color: #79c0ff;
+    color: #ffffff;
 }
 
 .hidden {
@@ -3243,33 +3204,9 @@ table tbody tr:hover {
     margin-top: 8px;
 }
 
-/* turn rail 밖: ▶=rail 축, 펼친 목록=카운터 텍스트 시작선( VS Code ▶+gap 뒤 ) */
-.chat-bubble.you + .taz-area,
-.msg-token-usage + .taz-area {
-    --taz-counter-inset: var(--turn-rail-line-x, 7px);
-    --taz-counter-icon-size: 10px;
-    --taz-counter-gap: 4px;
-    --taz-list-inset: calc(var(--taz-counter-inset) + var(--taz-counter-icon-size) + var(--taz-counter-gap));
-    padding-left: 0;
-}
-
-.chat-bubble.you + .taz-area > .taz-counter,
-.msg-token-usage + .taz-area > .taz-counter {
-    padding-left: var(--taz-counter-inset);
-}
-
-.chat-bubble.you + .taz-area > .taz-expanded,
-.chat-bubble.you + .taz-area > .taz-counter ~ .taz-current,
-.msg-token-usage + .taz-area > .taz-expanded,
-.msg-token-usage + .taz-area > .taz-counter ~ .taz-current {
-    padding-left: var(--taz-list-inset);
-}
-
-/* 단일 도구(카운터 없음): rail 축 */
-.chat-bubble.you + .taz-area > .taz-current:only-child,
-.msg-token-usage + .taz-area > .taz-current:only-child {
-    padding-left: var(--taz-counter-inset);
-}
+/* DC-822: taz-area는 이제 .chat-bubble.you 내부 자식으로 인터리빙된다.
+   정렬은 chatview.base.css 의 .chat-bubble.you > .taz-area 규칙이 담당.
+   (기존 "버블 밖 형제 taz" 정렬 규칙은 미매칭이라 제거했다.) */
 
 /* Completed counter */
 .taz-counter {
@@ -3303,12 +3240,7 @@ table tbody tr:hover {
 }
 
 .taz-expanded .taz-item {
-    opacity: 0.6;
     margin: 2px 0;
-}
-
-.taz-expanded .taz-item:hover {
-    opacity: 0.9;
 }
 
 /* 완료 도구 목록 — IN/OUT 누적 줄 간격 압축 */
@@ -3363,8 +3295,7 @@ table tbody tr:hover {
 }
 
 .taz-dot-running {
-    background-color: #d29922;
-    animation: dotPulse 1.2s ease-in-out infinite;
+    background-color: var(--dc-text-muted);
 }
 
 .taz-dot-success {
@@ -3404,10 +3335,6 @@ table tbody tr:hover {
 .clear-all-btn svg {
     vertical-align: middle;
     display: inline-block;
-}
-
-.response-loading-star svg {
-    vertical-align: middle;
 }
 
 /* Elapsed time */
@@ -3473,36 +3400,6 @@ table tbody tr:hover {
 /* Cancelled state */
 .taz-item.taz-cancelled {
     opacity: 0.4;
-}
-
-/* davis-progress — turn 노드 도트 중심과 글리프(1em 박스) 중심 정렬 */
-.chat-bubble.you .taz-thinking {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 0;
-    font-size: 14px;
-    margin: 4px 0;
-    margin-left: calc(
-        var(--turn-dot-left, 4px) + (var(--turn-dot-size, 8px) / 2)
-        - 0.5em
-        - var(--turn-body-padding-left, 22px)
-    );
-}
-
-/* "Davising..." thinking indicator (legacy star/text — 호환) */
-.taz-thinking {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 0;
-    font-size: 14px;
-    margin: 8px 0;
-}
-
-.taz-thinking-text {
-    color: #d29922;
-    font-weight: 500;
 }
 
 .inline-tool {
@@ -3956,12 +3853,7 @@ table tbody tr:hover {
     overflow: visible;
 }
 
-.text-block + .agent-task-container,
-.agent-task-container + .text-block,
-.agent-task-container + .agent-task-container {
-    margin-top: 0;
-    padding-top: 2px;
-}
+/* 서브 에이전트 앞뒤 노드 간격 — chatview.base.css (--dc-node-padding-top) 와 동일 */
 
 /* 서브 타이틀(explore) — .text-block 과 동일 좌측(0), 도트 없음 */
 .agent-task-header {
@@ -3976,6 +3868,21 @@ table tbody tr:hover {
     color: #c9d1d9;
     cursor: pointer;
     user-select: none;
+}
+
+/* DC-836: 메인 rail 에서 라벨로 갈라지는 짧은 곡선 꼬리(ㄴ). VS Code .agent-task-header::before parity.
+   메인 rail(버블 배경, x=turn-rail-line-x)에서 출발해 라벨(x=turn-body-padding-left) 직전까지 가로로 빼고
+   좌하단 라운드로 세로 rail 과 자연스럽게 잇는다. 세로선은 배경 rail 이 그리므로 여기선 안 그린다. */
+.agent-task-header::before {
+    content: '';
+    position: absolute;
+    left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width, 1.5px) / 2);
+    top: calc(50% - 8px);
+    width: 13px;
+    height: 12px;
+    border-bottom: var(--dc-rail-width, 1.5px) solid var(--dc-rail-color, rgba(139, 148, 158, 0.25));
+    border-bottom-left-radius: 8px;
+    pointer-events: none;
 }
 
 .task-accordion-icon {
@@ -4045,9 +3952,6 @@ table tbody tr:hover {
 }
 
 .agent-task-content {
-    max-height: 500px;
-    overflow: auto;
-    transition: max-height 0.3s ease-out;
     border-top: none;
 }
 
@@ -4057,12 +3961,6 @@ body.history-replay .agent-task-content {
 
 body.history-replay .agent-task-container:not(.agent-task-running) .agent-task-content,
 body.history-replay .agent-task-container.agent-task-cancelled .agent-task-content {
-    display: none;
-    max-height: 0;
-    overflow: hidden;
-}
-
-.agent-task-content.collapsed {
     display: none;
     max-height: 0;
     overflow: hidden;
@@ -4374,6 +4272,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     color: #8b949e;
 }
 
+.timeline-tool-in.has-content,
 .timeline-tool-out.has-content {
     color: #c9d1d9;
 }
@@ -5824,14 +5723,6 @@ kbd {
 
 /* ========== VS Code Parity: Enhanced Thinking Animation ========== */
 
-/* Thinking star (pulsing sparkle next to "Davising..." text) */
-.taz-thinking-star {
-    color: #d29922;
-    animation: starPulse 1.2s ease-in-out infinite;
-    display: inline-flex;
-    align-items: center;
-}
-
 /* Thinking spinner — larger, used in message area */
 .thinking-spinner {
     width: 10px;
@@ -5942,14 +5833,6 @@ body.theme-light .thinking-spinner-small {
 body.theme-light .thinking-status-indicator {
     background: rgba(0, 0, 0, 0.08);
     color: #555;
-}
-
-body.theme-light .taz-thinking-star {
-    color: #b8860b;
-}
-
-body.theme-light .taz-thinking-text {
-    color: #b8860b;
 }
 
 body.theme-light .tool-status.status-running,

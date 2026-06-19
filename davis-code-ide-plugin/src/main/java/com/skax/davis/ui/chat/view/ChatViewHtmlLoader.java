@@ -159,16 +159,20 @@ public class ChatViewHtmlLoader {
 
 	private static String getCssContent() {
 		String highlightCss = loadResourceFile("web/css/highlight-github-9.18.5.css");
+		String baseCss = loadResourceFile("web/css/chatview.base.css");
 		String customCss = loadResourceFile("web/css/chatview.css");
 		String davisProgressCss = loadResourceFile("web/css/styles.css");
-		return highlightCss + "\n" + customCss + "\n" + davisProgressCss;
+		// 주입 순서: highlight → base(테마 무관 공유) → 테마 → davis-progress.
+		// base를 테마보다 앞에 둬서 테마 파일이 base를 덮을 수 있게 한다.
+		return highlightCss + "\n" + baseCss + "\n" + customCss + "\n" + davisProgressCss;
 	}
 
 	private static String getLightCssContent() {
 		String highlightCss = loadResourceFile("web/css/highlight-github-light-9.18.5.css");
+		String baseCss = loadResourceFile("web/css/chatview.base.css");
 		String customCss = loadResourceFile("web/css/chatview.light.css");
 		String davisProgressCss = loadResourceFile("web/css/styles.css");
-		return highlightCss + "\n" + customCss + "\n" + davisProgressCss;
+		return highlightCss + "\n" + baseCss + "\n" + customCss + "\n" + davisProgressCss;
 	}
 
 	private static String getJsContent() {
@@ -179,7 +183,10 @@ public class ChatViewHtmlLoader {
 		// 미작동으로 무시되므로 inline 주입이 필요.)
 		String davisProgressIife = loadResourceFile("web/js/davis-progress.iife.js");
 		String customJs = loadResourceFile("web/js/chatview.js");
-		return highlightJs + "\n" + morphdomJs + "\n" + davisProgressIife + "\n" + customJs;
+		// DC-822 턴 인터리빙 렌더링(텍스트 segment + 도구 그룹) 함수 묶음(chatview.js 에서 분리).
+		// 한 <script> 로 이어붙여 같은 전역 스코프에서 동작하므로 chatview.js 와 함수/전역 var 를 공유한다.
+		String renderJs = loadResourceFile("web/js/chatview.render.js");
+		return highlightJs + "\n" + morphdomJs + "\n" + davisProgressIife + "\n" + customJs + "\n" + renderJs;
 	}
 
 	/**
