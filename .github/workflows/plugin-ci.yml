@@ -2,7 +2,7 @@ name: Eclipse Plugin CI/CD
 
 on:
   push:
-    branches: [main, dev, develop, staging, 'feature/**', 'fix/**', 'hotfix/**', 'release/**']
+    branches: [main, dev, develop, staging, 'release/**']
     tags: ['v*.*.*']
     paths-ignore:
       - '**.md'
@@ -202,6 +202,31 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout code (fixVersion git log)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract DC issue keys for fixVersion
+        id: jira_keys
+        run: |
+          PREV=$(git describe --tags --abbrev=0 HEAD^ --match 'v*.*.*' 2>/dev/null || echo '')
+          RANGE="${PREV:+${PREV}..}HEAD"
+          KEYS=$(git log "${RANGE}" --format='%s%n%b' | grep -oE 'DC-[0-9]+' | sort -u | paste -sd, -)
+          echo "keys=${KEYS}" >> "$GITHUB_OUTPUT"
+          echo "추출된 DC 키 (${RANGE}): ${KEYS:-(없음)}"
+
+      - name: Dispatch Jira fixVersion sync to infra
+        if: steps.jira_keys.outputs.keys != ''
+        continue-on-error: true
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ secrets.INFRA_DISPATCH_TOKEN }}
+          repository: skccmygit/davis-code-infra
+          event-type: sync-fixversion
+          client-payload: |-
+            {"repo": "eclipse", "version": "${{ needs.build.outputs.base_version }}", "keys": "${{ steps.jira_keys.outputs.keys }}"}
 
   deploy-update-site:
     name: Deploy Update Site

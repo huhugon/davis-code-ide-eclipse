@@ -50,6 +50,7 @@ public class DiffController implements DiffEngineListener {
     private static final Logger logger = LoggerFactory.getLogger(DiffController.class);
 
     private final DiffEngineClient client;
+    private final ChatWebSocketManager wsManager;  // DC-810: 머지 판정 chat RPC 송신 경로
     private final Browser browser;  // chatview.js 호출용
     private final Display display;
     // IDocumentUndoListener(Undo만 감지)로 변경 여지 있음..20260403
@@ -93,6 +94,7 @@ public class DiffController implements DiffEngineListener {
 
     public DiffController(ChatWebSocketManager wsManager, Browser browser) {
         this.client = new DiffEngineClient(wsManager);
+        this.wsManager = wsManager;
         this.browser = browser;
         this.display = browser != null ? browser.getDisplay() : Display.getDefault();
         this.client.addListener(this);
@@ -142,7 +144,9 @@ public class DiffController implements DiffEngineListener {
             boolean autoApply = DavisPreferenceUtil.isDiffAutoApply();
 
             // DiffEditorManager 초기화
-            this.editorManager = new DiffEditorManager(changeSet, autoApply);
+            // [DC-929] 스트리밍 단계 V1 렌더는 미리보기 모드(diff 색칠만, navBar·Accept/Reject 버튼 없음).
+            //          turn_changes 도착 시 V2 turn 패널이 검토를 인계(DC-914)하므로 V1 결정 UI 는 불필요.
+            this.editorManager = new DiffEditorManager(changeSet, autoApply, true);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
@@ -1051,6 +1055,15 @@ public class DiffController implements DiffEngineListener {
             return;
         }
 
+        // DC-914: 이미 V2 턴 검토가 활성이면 V1 DiffEditorManager(파일/hunk 단위 navBar·
+        // Accept/Reject)를 새로 만들지 않는다. ADR-0002 턴 단위 모델에서 V1 navBar 의
+        // Accept/Reject 는 isV2Active 가드로 이미 no-op 인 죽은 UI 이며, VS Code 처럼 턴 단위
+        // 검토만 남겨야 한다. (턴 도착 후 늦게 오는 code_diff / detach 후 재생성 방지.)
+        if (isV2Active()) {
+            logger.debug("[DC-914] V2 turn active — skip V1 ChangeSet editor render (턴 단위 검토 위임)");
+            return;
+        }
+
         // Notification 경로에서는 workspacePath를 Eclipse workspace에서 직접 취득
         if (this.activeWorkspacePath == null) {
             try {
@@ -1086,7 +1099,9 @@ public class DiffController implements DiffEngineListener {
             mergedChangeSet = changeSet;
             activeChangeSetId = changeSet.getId();
 
-            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply);
+            // [DC-929] 스트리밍 단계 V1 렌더는 미리보기 모드(diff 색칠만, navBar·Accept/Reject 버튼 없음).
+            //          turn_changes 도착 시 V2 turn 패널이 검토를 인계(DC-914)하므로 V1 결정 UI 는 불필요.
+            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply, true);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
@@ -1687,6 +1702,30 @@ public class DiffController implements DiffEngineListener {
         return com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance().isReviewModeExternal(ext);
     }
 
+    /**
+     * DC-914: V2 턴 검토가 인계받을 때 스트리밍 중 생성된 V1 DiffEditorManager(파일/hunk
+     * 단위 navBar·Accept/Reject)를 에디터에서 제거한다. ADR-0002 턴 단위 모델에서 V1 navBar
+     * 의 Accept/Reject 는 isV2Active 가드로 이미 no-op 인 죽은 UI 이며, VS Code 처럼 턴 단위
+     * 검토만 남겨 IDE 간 동작을 정합화한다.
+     *
+     * <p>onTurnChanges 는 UI 스레드가 아닐 수 있으므로(renderTurnReviewPanel 도 asyncExec)
+     * 에디터 위젯을 만지는 detach 는 display.asyncExec 로 감싼다. renderTurnReviewPanel 보다
+     * 먼저 enqueue 되어 V2 렌더 전에 V1 이 정리된다.</p>
+     */
+    private void detachV1EditorManagerForTurnTakeover() {
+        display.asyncExec(() -> {
+            if (editorManager != null) {
+                try {
+                    editorManager.detachAll();
+                } catch (Exception e) {
+                    logger.warn("[DC-914] V1 editorManager detach 실패: {}", e.getMessage());
+                }
+                editorManager = null;
+                logger.info("[DC-914] V1 editorManager detached on V2 turn takeover (턴 단위 검토로 통일)");
+            }
+        });
+    }
+
     @Override
     public void onTurnChanges(TurnReview review) {
         if (review == null) return;
@@ -1715,15 +1754,27 @@ public class DiffController implements DiffEngineListener {
             if (bridge.isExternalBound(externalReqId)) {
                 bridge.cacheTurnFiles(externalReqId, review.getFiles());
 
-                // DC-813: 머지 판정(decideProposedDiff) 라우팅용 turn 식별자 + router 캐시.
-                // router 는 client 를 캡처해 apply→ackTurn / reject→rejectTurn 으로 보낸다.
-                // Bridge 는 DiffEngineClient 를 모르게 유지(단방향·무영향). reviewMode='external'
+                // DC-810: 머지 판정 라우팅용 turn 식별자 + router 캐시. router 는 wsManager 를
+                // 캡처해 apply→chat/apply_proposed_diff / reject→chat/reject_proposed_diff
+                // (DC-809 RPC)로 보낸다. Runtime 은 externalRequestId(원 chat request reqId)로
+                // turn 을 역참조하므로 ws/chat/turn 은 전송하지 않는다(로깅용으로만 보존).
+                // Bridge 는 ChatWebSocketManager 를 모르게 유지(단방향·무영향). reviewMode='external'
                 // 은 activeTurnReview 를 세팅하지 않으므로(아래 early return) 식별자를 별도 보존한다.
                 bridge.cacheTurnIdentity(externalReqId,
                     review.getWorkspaceId(), review.getChatId(), review.getTurnId(),
-                    (action, ws, chat, turn) -> "apply".equals(action)
-                        ? client.ackTurn(ws, chat, turn)
-                        : client.rejectTurn(ws, chat, turn));
+                    new com.skax.davis.ui.chat.bridge.ExternalChatBridge.DecisionRouter() {
+                        @Override
+                        public java.util.concurrent.CompletableFuture<java.util.Map<String, Object>> apply(
+                                String externalRequestId, String diffId, String expectedAfterHash) {
+                            return wsManager.sendApplyProposedDiff(externalRequestId, diffId, expectedAfterHash);
+                        }
+
+                        @Override
+                        public java.util.concurrent.CompletableFuture<java.util.Map<String, Object>> reject(
+                                String externalRequestId, String diffId, String reason) {
+                            return wsManager.sendRejectProposedDiff(externalRequestId, diffId, reason);
+                        }
+                    });
 
                 // DC-614.c: reviewMode='external' 이면 ChatView inline diff render 생략.
                 // 외부 IDE 가 자체 diff/after-source view 로 사용자 결정을 받는다.
@@ -1735,6 +1786,12 @@ public class DiffController implements DiffEngineListener {
                 }
             }
         }
+
+        // DC-914: V2 턴 검토(inline)가 시작되면 스트리밍 중 생성된 V1 DiffEditorManager
+        // (파일/hunk 단위 navBar·Accept/Reject)를 제거해 턴 단위 검토만 남긴다. VS Code 는
+        // 이미 턴 단위만 표시하므로 Eclipse 를 그에 정합화한다. (external 은 위에서 early
+        // return — DC-863 으로 V1 이 애초에 생성되지 않아 무관.)
+        detachV1EditorManagerForTurnTakeover();
 
         renderTurnReviewPanel(review);
         publishRollbackCheckpoints(review != null && "IN_PROGRESS".equals(review.getStatus()));

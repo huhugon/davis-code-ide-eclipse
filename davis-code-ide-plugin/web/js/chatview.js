@@ -1790,6 +1790,21 @@ function clearChat() {
     if (typeof dismissUserQuestion === 'function') {
         dismissUserQuestion();
     }
+
+    // New chat (or license reset) ends the resumed state -> restore default
+    // placeholder + rotation. Guarded: setResumedSession may run before the
+    // rotation block defines its helpers during early load, so check existence.
+    if (typeof setResumedSession === 'function') {
+        // Keep-session(resume) load also routes through clearChat() (via
+        // davisClearChatKeepSession -> Java -> clearChat). In that case the resume
+        // placeholder must survive; handleSessionClick sets the flag below so this
+        // one clear skips the reset. New chat / license reset leave the flag false.
+        if (isResumeLoadInProgress) {
+            isResumeLoadInProgress = false;
+        } else {
+            setResumedSession(false);
+        }
+    }
 }
 
 /** Clear transcript, message stores, subtitle; show welcome — used when license key changes (VS Code parity). */
@@ -2392,7 +2407,10 @@ function applyMode() {
     var container = document.getElementById('input-container');
 
     if (input) {
-        input.placeholder = mode.placeholder;
+        // Resume placeholder takes priority over mode placeholder.
+        if (!isResumedSession) {
+            input.placeholder = mode.placeholder;
+        }
         // Update rotation base hint to current mode placeholder
         if (typeof placeholderRotation !== 'undefined') {
             placeholderRotation.hints[0] = mode.placeholder;
@@ -3096,6 +3114,14 @@ function toggleThinkingBlock(headerEl) {
 
 // Initialize
 document.addEventListener('DOMContentLoaded', function() {
+    // 뷰 재오픈 시 ProgressAdapter.completed 미발화 → Java init 폴백
+    if (typeof davisNotifyBrowserReady === 'function') {
+        try {
+            davisNotifyBrowserReady();
+        } catch (e) {
+            console.warn('davisNotifyBrowserReady failed', e);
+        }
+    }
     syncHasTazAreaClasses();
     showWelcomeMessage();
 
@@ -3130,6 +3156,35 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             updateChatInputHighlight();
+        });
+
+        // DC-947: 클립보드 이미지 붙여넣기 (Ctrl/Cmd+V) → base64|mimeType 를 Java(davisClipboardPaste)로 전달.
+        chatInput.addEventListener('paste', function(e) {
+            var clipboard = e.clipboardData || (e.originalEvent && e.originalEvent.clipboardData);
+            if (!clipboard || !clipboard.items) return;
+            var items = clipboard.items;
+            for (var i = 0; i < items.length; i++) {
+                if (items[i].type && items[i].type.indexOf('image') !== -1) {
+                    e.preventDefault(); // 이미지일 때만 기본 텍스트 붙여넣기 차단
+                    var blob = items[i].getAsFile();
+                    if (!blob) return;
+                    var reader = new FileReader();
+                    reader.onload = function(ev) {
+                        var dataUri = String(ev.target.result); // data:image/png;base64,XXXX
+                        var comma = dataUri.indexOf(',');
+                        if (comma < 0) return;
+                        var header = dataUri.substring(0, comma);
+                        var base64 = dataUri.substring(comma + 1);
+                        var mimeMatch = header.match(/data:(.*?);/);
+                        var mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
+                        if (typeof window.davisClipboardPaste === 'function') {
+                            window.davisClipboardPaste(base64 + '|' + mimeType);
+                        }
+                    };
+                    reader.readAsDataURL(blob);
+                    return;
+                }
+            }
         });
 
         // DC-821: 우클릭 → "최근 메시지" 메뉴 (Java SWT 메뉴를 BrowserFunction으로 표시).
@@ -3171,6 +3226,15 @@ document.addEventListener('DOMContentLoaded', function() {
             //         return;
             //     }
             // }
+
+            // DC-654: Shift+Tab → PermissionMode 순환 (default → plan → acceptEdits → default)
+            if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey) {
+                if (!isAutocompleteVisible()) {
+                    e.preventDefault();
+                    cyclePermissionMode();
+                    return;
+                }
+            }
 
             // Plain Enter = send (with mode)
             if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
@@ -5136,7 +5200,8 @@ function setHtmlTextareaEnabled(enabled) {
         chatInput.disabled = !enabled;
         chatInput.style.opacity = enabled ? '1' : '0.5';
         if (enabled) {
-            chatInput.placeholder = '메시지를 입력하세요...';
+            // Resume placeholder takes priority once the input is re-enabled.
+            chatInput.placeholder = isResumedSession ? RESUME_PLACEHOLDER : '메시지를 입력하세요...';
         } else {
             chatInput.placeholder = '런타임 연결 대기 중...';
         }
@@ -5789,18 +5854,54 @@ function renderChatHistoryList(sessions) {
         var date = new Date(timestamp);
         var dateStr = formatDate(date);
         var fullDateTime = formatFullDateTime(date);
+        // Resume badge: runtime sends snake_case message_count/status (lowercase status).
+        var badgeHtml = renderHistoryBadge(session.message_count, session.status);
 
         return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
             '<div class="history-icon">' + SVG.chat + '</div>' +
             '<div class="history-info" onclick="handleSessionClick(\'' + escapeHtml(sessionId) + '\')">' +
                 '<div class="history-title">' + escapeHtml(sessionTitle) + '</div>' +
                 '<div class="history-date" title="' + fullDateTime + '">' + dateStr + '</div>' +
+                badgeHtml +
             '</div>' +
             '<button class="history-delete-btn" onclick="event.stopPropagation(); handleSessionDelete(\'' + escapeHtml(sessionId) + '\');" title="삭제">' + SVG.trash + '</button>' +
         '</div>';
     }).join('');
 
     listContainer.innerHTML = html;
+}
+
+// Map lowercase wire status to a Korean label. Unknown/missing -> neutral (no label).
+function statusLabel(status) {
+    if (status === 'completed') return '완료';
+    if (status === 'interrupted') return '중단됨';
+    if (status === 'error') return '오류';
+    return '';
+}
+
+// Map lowercase wire status to a CSS class for color. Unknown/missing -> neutral.
+function statusClass(status) {
+    if (status === 'interrupted') return 'history-badge-interrupted';
+    if (status === 'error') return 'history-badge-error';
+    return 'history-badge-completed';
+}
+
+// Build the resume badge sub-line: "{n}턴 · {라벨}". Guards against null/undefined
+// message_count (older runtime) and unknown status (no label, neutral color).
+function renderHistoryBadge(messageCount, status) {
+    var parts = [];
+    var hasCount = messageCount !== null && messageCount !== undefined && messageCount !== '';
+    if (hasCount) {
+        parts.push(messageCount + '턴');
+    }
+    var label = statusLabel(status);
+    if (label) {
+        parts.push(label);
+    }
+    if (parts.length === 0) {
+        return '';
+    }
+    return '<div class="history-badge ' + statusClass(status) + '">' + escapeHtml(parts.join(' · ')) + '</div>';
 }
 
 function formatDate(date) {
@@ -5857,9 +5958,17 @@ function handleSessionClick(sessionId) {
     // Close popup first
     closeHistoryPopup();
 
+    // Resume: switch input placeholder to the "continue previous chat" hint.
+    // davisClearChatKeepSession() below routes through clearChat(); flag it so that
+    // clear keeps the resume placeholder (works whether the Java->JS clearChat runs
+    // synchronously or async on macOS WebKit).
+    isResumeLoadInProgress = true;
+    setResumedSession(true);
+
     // Call Java function to clear chat and reconnect with session
     if (typeof davisClearChatKeepSession === 'function') {
         try {
+            setHistoryLoading(true);
             davisClearChatKeepSession(sessionId);
             console.debug('Clear chat and keep session:', sessionId);
         } catch (error) {
@@ -7685,6 +7794,132 @@ function removeDavisingIndicator(messageElement) {
     existing.remove();
 }
 
+// ========== Permission Mode (DC-654: default / plan / acceptEdits) ==========
+
+var PERMISSION_MODE_META = {
+    'default':     { icon: '⚡', label: 'default',     desc: '편집 전 승인을 요청' },
+    'plan':        { icon: '🔒', label: 'plan',        desc: '코드를 탐색하고 편집 전 계획을 수립' },
+    'acceptEdits': { icon: '</>', label: 'acceptEdits', desc: '파일 편집 도구를 자동으로 승인' }
+};
+var currentPermissionMode = 'default';
+
+function togglePermissionModePopup() {
+    var popup = document.getElementById('permissionModePopup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+function selectPermissionMode(mode) {
+    if (!PERMISSION_MODE_META[mode]) return;
+    currentPermissionMode = mode;
+
+    // Update button label and icon
+    var meta = PERMISSION_MODE_META[mode];
+    var iconEl = document.getElementById('permission-mode-icon');
+    var labelEl = document.getElementById('permission-mode-label');
+    if (iconEl) iconEl.textContent = meta.icon;
+    if (labelEl) labelEl.textContent = meta.label;
+
+    // Update button active state
+    var btn = document.getElementById('permission-mode-btn');
+    if (btn) {
+        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan', 'permission-mode-active-acceptEdits');
+        if (mode !== 'default') {
+            btn.classList.add('permission-mode-active', 'permission-mode-active-' + mode);
+        }
+    }
+
+    // Update input-container class for border/send-btn color
+    var container = document.getElementById('input-container');
+    if (container) {
+        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits');
+        if (mode !== 'default') {
+            container.classList.add('permission-mode-' + mode);
+        }
+    }
+
+    // Update checkmarks in popup
+    var options = document.querySelectorAll('#permissionModePopup .permission-mode-option');
+    Array.prototype.slice.call(options).forEach(function(opt) {
+        var check = opt.querySelector('.permission-mode-check');
+        if (opt.getAttribute('data-mode') === mode) {
+            opt.classList.add('permission-mode-selected');
+            if (check) check.style.visibility = 'visible';
+        } else {
+            opt.classList.remove('permission-mode-selected');
+            if (check) check.style.visibility = 'hidden';
+        }
+    });
+
+    // Close popup
+    var popup = document.getElementById('permissionModePopup');
+    if (popup) popup.style.display = 'none';
+
+    // Notify Java side to send workspace/set_permission_mode to runtime
+    if (typeof davisSetPermissionMode === 'function') {
+        davisSetPermissionMode(mode);
+    }
+}
+
+function cyclePermissionMode() {
+    var order = ['default', 'plan', 'acceptEdits'];
+    var idx = order.indexOf(currentPermissionMode);
+    var nextMode = order[(idx + 1) % order.length];
+    selectPermissionMode(nextMode);
+}
+
+// Called from Java (ChatContentView) when runtime confirms permission_mode_changed
+window.davisOnPermissionModeChanged = function(mode) {
+    if (!PERMISSION_MODE_META[mode]) return;
+    // Delegate to selectPermissionMode but skip the davisSetPermissionMode call
+    // to avoid echo loop (runtime already confirmed the change).
+    currentPermissionMode = mode;
+    var meta = PERMISSION_MODE_META[mode];
+
+    var iconEl = document.getElementById('permission-mode-icon');
+    var labelEl = document.getElementById('permission-mode-label');
+    if (iconEl) iconEl.textContent = meta.icon;
+    if (labelEl) labelEl.textContent = meta.label;
+
+    var btn = document.getElementById('permission-mode-btn');
+    if (btn) {
+        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan', 'permission-mode-active-acceptEdits');
+        if (mode !== 'default') {
+            btn.classList.add('permission-mode-active', 'permission-mode-active-' + mode);
+        }
+    }
+
+    var container = document.getElementById('input-container');
+    if (container) {
+        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits');
+        if (mode !== 'default') {
+            container.classList.add('permission-mode-' + mode);
+        }
+    }
+
+    var options = document.querySelectorAll('#permissionModePopup .permission-mode-option');
+    Array.prototype.slice.call(options).forEach(function(opt) {
+        var check = opt.querySelector('.permission-mode-check');
+        if (opt.getAttribute('data-mode') === mode) {
+            opt.classList.add('permission-mode-selected');
+            if (check) check.style.visibility = 'visible';
+        } else {
+            opt.classList.remove('permission-mode-selected');
+            if (check) check.style.visibility = 'hidden';
+        }
+    });
+};
+
+// Close permission mode popup on outside click
+document.addEventListener('click', function(e) {
+    var popup = document.getElementById('permissionModePopup');
+    if (!popup || popup.style.display === 'none') return;
+    var btn = document.getElementById('permission-mode-btn');
+    if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
+        popup.style.display = 'none';
+    }
+});
+
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
 
 var UNIFIED_MODES = {
@@ -8141,6 +8376,28 @@ function showConfirmModal(opts, onConfirm) {
 
 // ========== Placeholder Hint Rotation ==========
 
+// Resume placeholder coordination: when a history session is loaded the input
+// placeholder must read RESUME_PLACEHOLDER and take priority over the three
+// other writers (mode / connection-state / rotation). isResumedSession is the
+// single source of truth; setResumedSession() flips it and applies the text.
+var RESUME_PLACEHOLDER = '이전 대화에 이어서 질의합니다...';
+var isResumedSession = false;
+// true only while a keep-session(resume) clear is in flight, so the clearChat()
+// triggered by that load skips its resume reset. Consumed by the next clearChat().
+var isResumeLoadInProgress = false;
+
+function setResumedSession(resumed) {
+    isResumedSession = !!resumed;
+    var input = document.getElementById('chat-input');
+    if (!input) return;
+    if (isResumedSession) {
+        stopPlaceholderRotation();
+        input.placeholder = RESUME_PLACEHOLDER;
+    } else {
+        startPlaceholderRotation();
+    }
+}
+
 var placeholderRotation = {
     timer: null,
     index: 0,
@@ -8154,11 +8411,19 @@ function startPlaceholderRotation() {
     var input = document.getElementById('chat-input');
     if (!input) return;
 
+    // Resume placeholder takes priority over rotation.
+    if (isResumedSession) {
+        stopPlaceholderRotation();
+        input.placeholder = RESUME_PLACEHOLDER;
+        return;
+    }
+
     stopPlaceholderRotation();
     placeholderRotation.index = 0;
     input.placeholder = placeholderRotation.hints[0];
 
     placeholderRotation.timer = setInterval(function() {
+        if (isResumedSession) return;
         if (document.activeElement === input || input.value.length > 0) return;
         placeholderRotation.index = (placeholderRotation.index + 1) % placeholderRotation.hints.length;
         input.style.transition = 'opacity 0.2s ease';
@@ -8599,6 +8864,9 @@ var _hilCountdownTimer = null;
 var _userQuestionQueue = [];
 
 function showUserQuestion(questionId, question, options, chatId, turnReqId) {
+    if (window.__davisHistoryLoading) {
+        return;
+    }
     _userQuestionQueue.push({
         questionId: questionId,
         question: question,
@@ -8819,6 +9087,9 @@ function _autoSubmitToolApproval(item) {
 }
 
 function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId) {
+    if (window.__davisHistoryLoading) {
+        return;
+    }
     var item = {
         requestId: requestId,
         toolName: toolName,

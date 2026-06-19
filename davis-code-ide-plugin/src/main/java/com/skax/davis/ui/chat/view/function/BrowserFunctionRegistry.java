@@ -49,6 +49,7 @@ public class BrowserFunctionRegistry {
 
 		// Image attachment functions
 		new AttachImageFunction(browser, "davisAttachImage", view);
+		new ClipboardPasteFunction(browser, "davisClipboardPaste", view);
 		new RemoveAttachedImageFunction(browser, "davisRemoveImage", view);
 
 		// Chat history functions
@@ -67,8 +68,11 @@ public class BrowserFunctionRegistry {
 		// Announcement functions
 		new DismissAnnouncementFunction(browser, "davisDismissAnnouncement");
 
-		// Edit mode function
+		// Edit mode function (legacy DC-426)
 		new SetEditModeFunction(browser, "davisSetEditMode", view);
+
+		// Permission mode function (DC-654)
+		new SetPermissionModeFunction(browser, "davisSetPermissionMode", view);
 
 		// Bug report function (legacy)
 		new BugReportFunction(browser, "davisSubmitBugReport");

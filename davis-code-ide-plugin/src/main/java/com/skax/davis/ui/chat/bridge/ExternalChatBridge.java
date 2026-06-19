@@ -15,6 +15,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.protocol.external.DecideProposedDiffRequest;
 import com.skax.davis.ui.chat.protocol.external.DecideProposedDiffResult;
+import com.skax.davis.ui.chat.protocol.external.ExternalApplyResult;
+import com.skax.davis.ui.chat.protocol.external.ExternalRejectResult;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatLifecycleEvent.Phase;
 import com.skax.davis.ui.chat.protocol.external.ExternalChatRequest;
@@ -54,6 +56,10 @@ public final class ExternalChatBridge {
 	// DC-813: reviewMode='external' 머지 판정(decideProposedDiff) 결과 발행 토픽.
 	// 기존 response/lifecycle 와 동일하게 JSON 문자열 페이로드로 발행한다 (OSGi 분리).
 	public static final String TOPIC_DECISION = "davis/chat/decision";
+	// DC-810: 분리형 applyProposedDiff / rejectProposedDiff 결과 발행 토픽 (DC-808 에픽 표준).
+	// 통합 TOPIC_DECISION 과 병행 유지(하위호환). 외부는 requestId(+diffId)로 매칭.
+	public static final String TOPIC_APPLY_RESPONSE = "davis/chat/apply_response";
+	public static final String TOPIC_REJECT_RESPONSE = "davis/chat/reject_response";
 
 	public static final String PROPERTY_REQUEST_ID = "requestId";
 	public static final String PROPERTY_PHASE = "phase";
@@ -90,19 +96,25 @@ public final class ExternalChatBridge {
 	}
 
 	/**
-	 * DC-813 — 머지 판정을 Runtime turn/ack·turn/reject 로 라우팅하는 콜백.
+	 * DC-810 — 머지 판정을 Runtime DC-809 chat RPC(chat/apply_proposed_diff·
+	 * chat/reject_proposed_diff)로 라우팅하는 콜백.
 	 *
-	 * <p>Bridge 가 {@link com.skax.davis.ui.chat.service.DiffEngineClient} 에 직접
+	 * <p>Bridge 가 {@link com.skax.davis.ui.chat.service.ChatWebSocketManager} 에 직접
 	 * 의존하지 않도록(단방향·무영향 원칙) DiffController 가 turn_changes 캐시 시점에
-	 * 자신의 client 를 캡처한 router 를 {@link #cacheTurnIdentity} 로 등록한다.</p>
+	 * 송신 경로를 캡처한 router 를 {@link #cacheTurnIdentity} 로 등록한다.</p>
 	 *
-	 * @param action {@code "apply"} → turn/ack, {@code "reject"} → turn/reject
-	 * @return ack/reject 응답 Map (turn_ack_result / turn_reject_result)
+	 * <p>DC-813 의 {@code route(action, ws, chat, turn)}(turn/ack 라우팅)을 대체한다.
+	 * Runtime 은 {@code externalRequestId}(원 chat request reqId)로 turn 을 역참조하므로
+	 * ws/chat/turn 식별자는 더 이상 전달하지 않는다.</p>
+	 *
+	 * @return Runtime DC-809 응답 Map ({status, appliedDiff?/rejectedDiff?, filesRestored?, error?})
 	 */
-	@FunctionalInterface
 	public interface DecisionRouter {
-		CompletableFuture<Map<String, Object>> route(String action, String workspaceId,
-				String chatId, String turnId);
+		CompletableFuture<Map<String, Object>> apply(String externalRequestId, String diffId,
+				String expectedAfterHash);
+
+		CompletableFuture<Map<String, Object>> reject(String externalRequestId, String diffId,
+				String reason);
 	}
 
 	/**
@@ -113,7 +125,8 @@ public final class ExternalChatBridge {
 	private final Map<String, RequestContext> byInternalReqId = new ConcurrentHashMap<>();
 
 	// DC-813: reviewMode='external' 요청은 stream 종료 후에도 머지 판정(decideProposedDiff)
-	// 을 받을 수 있도록 turn 식별자 + diffId→afterHash + router 를 requestId 로 보존한다.
+	// 을 받을 수 있도록 turn 식별자 + diffId→summary + router 를 requestId 로 보존한다.
+	// (hash 검증은 Runtime DC-809 권위 — afterHash 는 보존하지 않음, retainPendingDecisionIfExternal 참고)
 	// apply/reject 확정 시 또는 다음 외부 요청의 묵시적 확정 시 제거된다.
 	private final Map<String, PendingDecision> pendingDecisions = new ConcurrentHashMap<>();
 
@@ -313,9 +326,12 @@ public final class ExternalChatBridge {
 	}
 
 	/**
-	 * DC-813: reviewMode='external' + 변경이 있는 turn 이면 {@link PendingDecision} 을
-	 * pendingDecisions 에 보존한다. 외부 view 가 이후 {@link #decideProposedDiff} 를
-	 * 호출할 때 turn 식별자/afterHash/router 를 여기서 복원한다.
+	 * DC-813/DC-810: reviewMode='external' + 변경이 있는 turn 이면 {@link PendingDecision} 을
+	 * pendingDecisions 에 보존한다. 외부 view 가 이후 apply/reject(또는 하위호환 decide)를
+	 * 호출할 때 turn 식별자/summary/router 를 여기서 복원한다.
+	 *
+	 * <p>DC-810: Runtime DC-809 가 turn 을 역참조하는 키는 {@code externalRequestId}
+	 * (= chat_request envelope 의 reqId = {@code ctx.internalReqId})이므로 함께 보존한다.</p>
 	 *
 	 * <p>직전 turn 의 미결정 pending 정리는 {@link #registerRequest}(다음 요청 시작)에서
 	 * 모드 무관하게 수행하므로 여기서는 신규 pending 보존만 담당한다.</p>
@@ -329,25 +345,21 @@ public final class ExternalChatBridge {
 			return;
 		}
 		PendingDecision pd = new PendingDecision(
-				ctx.requestId, ctx.cachedWorkspaceId, ctx.cachedChatId, ctx.cachedTurnId,
-				ctx.decisionRouter);
+				ctx.requestId, ctx.internalReqId, ctx.cachedWorkspaceId, ctx.cachedChatId,
+				ctx.cachedTurnId, ctx.decisionRouter);
 		for (com.skax.davis.ui.diff.model.TurnFileChange f : files) {
 			if (f.getDiffId() == null) {
 				continue;
 			}
-			// summaryByDiffId 가 diffId 존재의 기준(canonical). afterHash 는 create/modify 에만
-			// 존재하므로(delete 는 afterContent 부재) null 이면 넣지 않는다 — ConcurrentHashMap
-			// 은 null 값을 거부한다. apply hash 검증은 afterHash 가 있을 때만 수행한다.
+			// summaryByDiffId 가 diffId 존재의 기준(canonical). hash 검증은 Runtime(DC-809)이
+			// 권위적으로 수행하므로 IDE 측 afterHash 캐시는 더 이상 보존하지 않는다.
 			pd.summaryByDiffId.put(f.getDiffId(), new DiffSummary(
 					f.getPath(), f.getOperation(), countHunksFromDiffText(f.getDiffText())));
-			if (f.getAfterHash() != null) {
-				pd.afterHashByDiffId.put(f.getDiffId(), f.getAfterHash());
-			}
 		}
 		pendingDecisions.put(ctx.requestId, pd);
 		if (logger != null) {
-			logger.debug("ExternalChatBridge retained pending decision: requestId={} turn={} diffs={}",
-					ctx.requestId, ctx.cachedTurnId, pd.afterHashByDiffId.size());
+			logger.debug("ExternalChatBridge retained pending decision: requestId={} extReqId={} turn={} diffs={}",
+					ctx.requestId, ctx.internalReqId, ctx.cachedTurnId, pd.summaryByDiffId.size());
 		}
 	}
 
@@ -489,22 +501,41 @@ public final class ExternalChatBridge {
 	}
 
 	/**
-	 * DC-813 — reviewMode='external' 외부 view 의 머지 판정 단일 입구.
-	 * {@code decision='apply'} → turn/ack, {@code decision='reject'} → turn/reject 로
-	 * 라우팅한다. 결과는 비동기로 {@value #TOPIC_DECISION} 토픽에 발행한다 (외부는
-	 * requestId+diffId 로 매칭). Eclipse command 는 비동기 round-trip 을 블로킹하지
-	 * 않고 즉시 반환하므로 본 메서드도 void 다.
+	 * DC-810 — reviewMode='external' 외부 view 의 제안 diff 적용(apply).
+	 * Runtime DC-809 {@code chat/apply_proposed_diff} RPC 로 라우팅하고, 결과를 비동기로
+	 * {@value #TOPIC_APPLY_RESPONSE} 토픽에 발행한다(외부는 requestId+diffId 로 매칭).
+	 * Eclipse command 는 비동기 round-trip 을 블로킹하지 않으므로 본 메서드도 void 다.
 	 *
-	 * <p>흐름:</p>
-	 * <ol>
-	 *   <li>requestId 로 {@link PendingDecision} lookup — 없으면 snapshot_unavailable</li>
-	 *   <li>동시 호출 가드 (먼저 도착한 결정만 처리 — turn-level 확정)</li>
-	 *   <li>apply 면 expectedAfterHash 검증 (불일치 → hash_mismatch / conflict)</li>
-	 *   <li>router 로 turn/ack·turn/reject 전송 → 응답 매핑 후 토픽 발행</li>
-	 * </ol>
-	 *
-	 * <p>정식 사양: docs/conventions/external-ide-integration.md §3.2.2</p>
+	 * @param requestId 원 chat request 의 requestId (외부에 노출된 값)
+	 * @param diffId 적용 대상 diff 식별자 (apply 필수)
+	 * @param expectedAfterHash 적용 후 기대 해시 (null 허용 — Runtime 검증 생략)
 	 */
+	public void applyProposedDiff(String requestId, String diffId, String expectedAfterHash) {
+		decide(requestId, diffId, /*isApply*/ true, expectedAfterHash, /*reason*/ null, applyEmitter);
+	}
+
+	/**
+	 * DC-810 — reviewMode='external' 외부 view 의 제안 diff 거절(reject).
+	 * Runtime DC-809 {@code chat/reject_proposed_diff} RPC 로 라우팅하고, 결과를 비동기로
+	 * {@value #TOPIC_REJECT_RESPONSE} 토픽에 발행한다.
+	 *
+	 * @param requestId 원 chat request 의 requestId
+	 * @param diffId 거절 대상 diff 식별자 (null 이면 turn 일괄 거절)
+	 * @param reason 거절 사유 (null 허용)
+	 */
+	public void rejectProposedDiff(String requestId, String diffId, String reason) {
+		decide(requestId, diffId, /*isApply*/ false, /*expectedAfterHash*/ null, reason, rejectEmitter);
+	}
+
+	/**
+	 * DC-813 호환 — reviewMode='external' 머지 판정 통합 입구. {@code decision='apply'|'reject'}
+	 * 플래그로 {@link #applyProposedDiff}/{@link #rejectProposedDiff} 와 동일 코어로 위임하며,
+	 * 결과는 기존 {@value #TOPIC_DECISION} 토픽에 발행한다(기존 외부 플러그인 하위호환).
+	 *
+	 * @deprecated DC-810 부터 분리형 {@link #applyProposedDiff}/{@link #rejectProposedDiff}
+	 *             (+ {@value #TOPIC_APPLY_RESPONSE}/{@value #TOPIC_REJECT_RESPONSE} 토픽) 권장.
+	 */
+	@Deprecated
 	public void decideProposedDiff(DecideProposedDiffRequest req) {
 		final String requestId = req == null ? null : req.getRequestId();
 		final String diffId = req == null ? null : req.getDiffId();
@@ -515,138 +546,196 @@ public final class ExternalChatBridge {
 					DecideProposedDiffResult.STATUS_ERROR, "invalid_request"));
 			return;
 		}
+		if (!req.isApply() && !req.isReject()) {
+			publishDecisionResult(errorResult(requestId, diffId, decision,
+					DecideProposedDiffResult.STATUS_ERROR, "invalid_decision"));
+			return;
+		}
+		decide(requestId, diffId, req.isApply(), req.getExpectedAfterHash(), req.getReason(),
+				decideEmitter(decision));
+	}
+
+	/**
+	 * DC-810 — 머지 판정 공통 코어. 세 진입점(apply/reject/decide)이 공유한다.
+	 *
+	 * <p>흐름:</p>
+	 * <ol>
+	 *   <li>requestId 로 {@link PendingDecision} lookup — 없으면 snapshot_unavailable</li>
+	 *   <li>동시 호출 가드 (먼저 도착한 결정만 처리 — turn-level 확정)</li>
+	 *   <li>diffId 유효성 검사 (apply 는 필수·존재, reject 는 주어졌으면 존재)</li>
+	 *   <li>router 로 DC-809 chat RPC 전송 → 응답 status 매핑 후 emitter 로 토픽 발행</li>
+	 * </ol>
+	 *
+	 * <p>hash 검증은 Runtime(DC-809)이 권위적으로 수행한다 — IDE 는 expectedAfterHash 를
+	 * 그대로 전달하고 불일치 시 Runtime 응답(status=error, error=hash_mismatch)을 그대로 매핑한다.</p>
+	 *
+	 * <p>정식 사양: docs/conventions/external-ide-integration.md §3.2.2</p>
+	 */
+	private void decide(final String requestId, final String diffId, final boolean isApply,
+			final String expectedAfterHash, final String reason, final ResultEmitter emitter) {
+		if (requestId == null) {
+			emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "invalid_request");
+			return;
+		}
 
 		final PendingDecision pd = pendingDecisions.get(requestId);
 		if (pd == null) {
 			// 이미 확정/거절됐거나 외부 bound 가 아닌 requestId.
-			publishDecisionResult(errorResult(requestId, diffId, decision,
-					DecideProposedDiffResult.STATUS_ERROR, "snapshot_unavailable"));
+			emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "snapshot_unavailable");
 			return;
 		}
 
-		// 동시 호출 가드 (spec §3.2.2) — turn-level 이라 한 번 결정되면 turn snapshot 이
-		// 소멸한다. 먼저 도착한 결정만 진행하고 두 번째는 turn_already_finalized.
+		// 동시 호출 가드 — turn-level 이라 한 번 결정되면 turn snapshot 이 소멸한다.
+		// 먼저 도착한 결정만 진행하고 두 번째는 turn_already_finalized.
 		if (!pd.finalizing.compareAndSet(false, true)) {
-			publishDecisionResult(errorResult(requestId, diffId, decision,
-					DecideProposedDiffResult.STATUS_ERROR, "turn_already_finalized"));
+			emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "turn_already_finalized");
 			return;
 		}
 
-		final String action;
-		if (req.isApply()) {
-			// apply — diffId 존재 + expectedAfterHash 검증. 존재 기준은 summaryByDiffId.
-			if (diffId == null || !pd.summaryByDiffId.containsKey(diffId)) {
-				pd.finalizing.set(false); // 결정 미실행 → 재시도 허용.
-				publishDecisionResult(errorResult(requestId, diffId, decision,
-						DecideProposedDiffResult.STATUS_ERROR, "unknown_diff"));
-				return;
-			}
-			// afterHash 는 create/modify 에만 존재(delete 는 부재). 있을 때만 hash 검증한다.
-			String actualHash = pd.afterHashByDiffId.get(diffId);
-			if (actualHash != null && !actualHash.equals(req.getExpectedAfterHash())) {
+		// diffId 유효성 — 존재 기준은 summaryByDiffId.
+		if (isApply) {
+			if (diffId == null) {
 				pd.finalizing.set(false);
-				publishDecisionResult(errorResult(requestId, diffId, decision,
-						DecideProposedDiffResult.STATUS_CONFLICT, "hash_mismatch"));
+				emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "invalid_request");
 				return;
 			}
-			action = "apply";
-		} else if (req.isReject()) {
-			// reject — diffId 생략 시 turn 전체 거절(spec §3.2.2.B). diffId 가 주어지면
-			// 적어도 이 turn 에 속하는지 검증한다(없는 diffId 로 무관한 turn 전체를 되돌리는
-			// 사고 방지). turn-level 구현이라 단건 거절도 turn 전체를 복원한다는 점은 spec
-			// 역작성 시 명시한다.
-			if (diffId != null && !pd.summaryByDiffId.containsKey(diffId)) {
+			if (!pd.summaryByDiffId.containsKey(diffId)) {
 				pd.finalizing.set(false);
-				publishDecisionResult(errorResult(requestId, diffId, decision,
-						DecideProposedDiffResult.STATUS_ERROR, "unknown_diff"));
+				emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "unknown_diff");
 				return;
 			}
-			action = "reject";
-		} else {
+		} else if (diffId != null && !pd.summaryByDiffId.containsKey(diffId)) {
+			// reject 는 diffId 생략 시 turn 일괄. 주어졌으면 이 turn 소속인지 검사(오작동 방지).
 			pd.finalizing.set(false);
-			publishDecisionResult(errorResult(requestId, diffId, decision,
-					DecideProposedDiffResult.STATUS_ERROR, "invalid_decision"));
+			emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "unknown_diff");
 			return;
 		}
 
 		final DecisionRouter router = pd.router;
 		if (router == null) {
 			pd.finalizing.set(false);
-			publishDecisionResult(errorResult(requestId, diffId, decision,
-					DecideProposedDiffResult.STATUS_ERROR, "router_unavailable"));
+			emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "router_unavailable");
 			return;
 		}
 
 		try {
-			router.route(action, pd.workspaceId, pd.chatId, pd.turnId).whenComplete((result, ex) -> {
+			CompletableFuture<Map<String, Object>> future = isApply
+					? router.apply(pd.externalRequestId, diffId, expectedAfterHash)
+					: router.reject(pd.externalRequestId, diffId, reason);
+			future.whenComplete((result, ex) -> {
 				if (ex != null) {
 					pd.finalizing.set(false);
 					if (logger != null) {
-						logger.warn("decideProposedDiff route failed: requestId={} decision={} err={}",
-								requestId, decision, ex.getMessage());
+						logger.warn("decide route failed: requestId={} apply={} err={}",
+								requestId, isApply, ex.getMessage());
 					}
-					publishDecisionResult(errorResult(requestId, diffId, decision,
-							DecideProposedDiffResult.STATUS_ERROR, "send_failed"));
+					emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "send_failed");
 					return;
 				}
-				DecideProposedDiffResult mapped = mapRouterResult(requestId, diffId, decision, result, pd);
-				if (DecideProposedDiffResult.STATUS_OK.equals(mapped.getStatus())) {
+				// DC-809 응답형태: {status: ok|conflict|error, appliedDiff?/rejectedDiff?, filesRestored?, error?}
+				String status = stringValue(result, "status");
+				DiffSummary summary = diffId == null ? null : pd.summaryByDiffId.get(diffId);
+				if (DecideProposedDiffResult.STATUS_OK.equals(status)) {
 					// 확정/거절 성공 → turn snapshot 소멸. pending 제거.
 					pendingDecisions.remove(requestId);
+					emitter.ok(requestId, diffId, summary, result);
 				} else {
 					// conflict/error — 재시도 가능하도록 가드 해제, pending 유지.
 					pd.finalizing.set(false);
+					String mappedStatus = DecideProposedDiffResult.STATUS_CONFLICT.equals(status)
+							? DecideProposedDiffResult.STATUS_CONFLICT
+							: DecideProposedDiffResult.STATUS_ERROR;
+					String err = stringValue(result, "error");
+					emitter.error(requestId, diffId, mappedStatus,
+							err == null ? (isApply ? "apply_failed" : "reject_failed") : err);
 				}
-				publishDecisionResult(mapped);
 			});
 		} catch (Exception e) {
 			pd.finalizing.set(false);
 			if (logger != null) {
-				logger.warn("decideProposedDiff dispatch failed: requestId={} err={}", requestId, e.getMessage());
+				logger.warn("decide dispatch failed: requestId={} err={}", requestId, e.getMessage());
 			}
-			publishDecisionResult(errorResult(requestId, diffId, decision,
-					DecideProposedDiffResult.STATUS_ERROR, "send_failed"));
+			emitter.error(requestId, diffId, DecideProposedDiffResult.STATUS_ERROR, "send_failed");
 		}
 	}
 
 	/**
-	 * Runtime turn_ack_result / turn_reject_result 응답 Map 을
-	 * {@link DecideProposedDiffResult} 로 매핑한다.
+	 * 코어 {@link #decide} 결과를 각 진입점의 DTO/토픽으로 발행하는 sink.
+	 * apply→{@link ExternalApplyResult}/{@value #TOPIC_APPLY_RESPONSE},
+	 * reject→{@link ExternalRejectResult}/{@value #TOPIC_REJECT_RESPONSE},
+	 * decide(하위호환)→{@link DecideProposedDiffResult}/{@value #TOPIC_DECISION}.
 	 */
-	private DecideProposedDiffResult mapRouterResult(String requestId, String diffId, String decision,
-			Map<String, Object> result, PendingDecision pd) {
-		DiffSummary summary = diffId == null ? null : pd.summaryByDiffId.get(diffId);
-		if ("apply".equals(decision)) {
-			// turn_ack_result: {ok, status: ACCEPTED|finalized|ACCEPT_CONFLICT, isFinalized, conflicts?}
-			String status = stringValue(result, "status");
-			boolean ok = Boolean.TRUE.equals(result == null ? null : result.get("ok"));
-			if ("ACCEPT_CONFLICT".equals(status)) {
-				return errorResult(requestId, diffId, decision,
-						DecideProposedDiffResult.STATUS_CONFLICT, "file_modified_externally");
-			}
-			if (ok || "ACCEPTED".equals(status) || "finalized".equals(status)) {
-				return DecideProposedDiffResult.builder()
+	private interface ResultEmitter {
+		void ok(String requestId, String diffId, DiffSummary summary, Map<String, Object> runtimeResult);
+
+		void error(String requestId, String diffId, String status, String error);
+	}
+
+	private final ResultEmitter applyEmitter = new ResultEmitter() {
+		@Override
+		public void ok(String requestId, String diffId, DiffSummary summary, Map<String, Object> runtimeResult) {
+			publishApplyResult(ExternalApplyResult.builder()
+					.requestId(requestId).diffId(diffId)
+					.status(ExternalApplyResult.STATUS_OK).appliedDiff(summary).build());
+		}
+
+		@Override
+		public void error(String requestId, String diffId, String status, String error) {
+			publishApplyResult(ExternalApplyResult.builder()
+					.requestId(requestId).diffId(diffId).status(status).error(error).build());
+		}
+	};
+
+	private final ResultEmitter rejectEmitter = new ResultEmitter() {
+		@Override
+		public void ok(String requestId, String diffId, DiffSummary summary, Map<String, Object> runtimeResult) {
+			publishRejectResult(ExternalRejectResult.builder()
+					.requestId(requestId).diffId(diffId)
+					.status(ExternalRejectResult.STATUS_OK).rejectedDiff(summary)
+					.filesRestored(stringList(runtimeResult, "filesRestored")).build());
+		}
+
+		@Override
+		public void error(String requestId, String diffId, String status, String error) {
+			publishRejectResult(ExternalRejectResult.builder()
+					.requestId(requestId).diffId(diffId).status(status).error(error).build());
+		}
+	};
+
+	private ResultEmitter decideEmitter(final String decision) {
+		return new ResultEmitter() {
+			@Override
+			public void ok(String requestId, String diffId, DiffSummary summary, Map<String, Object> runtimeResult) {
+				publishDecisionResult(DecideProposedDiffResult.builder()
 						.requestId(requestId).diffId(diffId).decision(decision)
-						.status(DecideProposedDiffResult.STATUS_OK).diff(summary).build();
+						.status(DecideProposedDiffResult.STATUS_OK).diff(summary).build());
 			}
-			return errorResult(requestId, diffId, decision,
-					DecideProposedDiffResult.STATUS_ERROR, status == null ? "apply_failed" : status);
-		}
-		// turn_reject_result: {ok, error?, filesRestored, toolMessagesPatched}
-		boolean ok = Boolean.TRUE.equals(result == null ? null : result.get("ok"));
-		if (ok) {
-			return DecideProposedDiffResult.builder()
-					.requestId(requestId).diffId(diffId).decision(decision)
-					.status(DecideProposedDiffResult.STATUS_OK).diff(summary).build();
-		}
-		String err = stringValue(result, "error");
-		return errorResult(requestId, diffId, decision,
-				DecideProposedDiffResult.STATUS_ERROR, err == null ? "reject_failed" : err);
+
+			@Override
+			public void error(String requestId, String diffId, String status, String error) {
+				publishDecisionResult(errorResult(requestId, diffId, decision, status, error));
+			}
+		};
 	}
 
 	private static String stringValue(Map<String, Object> map, String key) {
 		Object v = map == null ? null : map.get(key);
 		return v == null ? null : v.toString();
+	}
+
+	/** DC-809 응답의 List 필드(예: filesRestored)를 List<String> 으로 안전 변환. */
+	private static List<String> stringList(Map<String, Object> map, String key) {
+		Object v = map == null ? null : map.get(key);
+		if (!(v instanceof List)) {
+			return null;
+		}
+		List<String> out = new java.util.ArrayList<>();
+		for (Object o : (List<?>) v) {
+			if (o != null) {
+				out.add(o.toString());
+			}
+		}
+		return out;
 	}
 
 	private static DecideProposedDiffResult errorResult(String requestId, String diffId,
@@ -657,18 +746,27 @@ public final class ExternalChatBridge {
 	}
 
 	private void publishDecisionResult(DecideProposedDiffResult result) {
+		publishResultJson(TOPIC_DECISION, result.getRequestId(), serializeOrNull(result, "decision"));
+	}
+
+	private void publishApplyResult(ExternalApplyResult result) {
+		publishResultJson(TOPIC_APPLY_RESPONSE, result.getRequestId(), serializeOrNull(result, "apply"));
+	}
+
+	private void publishRejectResult(ExternalRejectResult result) {
+		publishResultJson(TOPIC_REJECT_RESPONSE, result.getRequestId(), serializeOrNull(result, "reject"));
+	}
+
+	/** 머지 판정 결과를 JSON 문자열 property 로 IEventBroker 토픽에 발행하는 공통 경로. */
+	private void publishResultJson(String topic, String requestId, String resultJson) {
 		EventPublisher pub = getPublisher();
-		if (pub == null) {
-			return;
-		}
-		String resultJson = serializeOrNull(result, "decision");
-		if (resultJson == null) {
+		if (pub == null || resultJson == null) {
 			return;
 		}
 		Map<String, Object> props = new HashMap<>();
-		props.put(PROPERTY_REQUEST_ID, result.getRequestId());
+		props.put(PROPERTY_REQUEST_ID, requestId);
 		props.put(PROPERTY_RESULT, resultJson);
-		pub.post(TOPIC_DECISION, props);
+		pub.post(topic, props);
 	}
 
 	private void publishLifecycle(String requestId, String phase,
@@ -795,23 +893,28 @@ public final class ExternalChatBridge {
 	}
 
 	/**
-	 * DC-813 — reviewMode='external' 요청의 머지 판정 보류 상태. stream 종료 후
-	 * 외부 view 가 {@link #decideProposedDiff} 를 호출할 때까지 보존된다.
+	 * DC-813/DC-810 — reviewMode='external' 요청의 머지 판정 보류 상태. stream 종료 후
+	 * 외부 view 가 {@link #applyProposedDiff}/{@link #rejectProposedDiff}(또는 하위호환
+	 * {@link #decideProposedDiff})를 호출할 때까지 보존된다.
 	 */
 	private static final class PendingDecision {
 		final String requestId;
+		// DC-810: Runtime DC-809 가 turn 을 역참조하는 키(= 원 chat request envelope 의 reqId).
+		// router 가 chat/apply_proposed_diff·reject_proposed_diff 의 requestId 로 전달한다.
+		final String externalRequestId;
+		// 로깅/디버그용 turn 식별자. DC-810 라우팅은 externalRequestId 로 하므로 전송엔 미사용.
 		final String workspaceId;
 		final String chatId;
 		final String turnId;
 		final DecisionRouter router;
-		final Map<String, String> afterHashByDiffId = new ConcurrentHashMap<>();
 		final Map<String, DiffSummary> summaryByDiffId = new ConcurrentHashMap<>();
 		// 동시 호출 가드 — 첫 결정만 진행. true 면 진행 중/확정됨.
 		final AtomicBoolean finalizing = new AtomicBoolean(false);
 
-		PendingDecision(String requestId, String workspaceId, String chatId, String turnId,
-				DecisionRouter router) {
+		PendingDecision(String requestId, String externalRequestId, String workspaceId, String chatId,
+				String turnId, DecisionRouter router) {
 			this.requestId = requestId;
+			this.externalRequestId = externalRequestId;
 			this.workspaceId = workspaceId;
 			this.chatId = chatId;
 			this.turnId = turnId;

@@ -122,6 +122,20 @@ public class WorkspaceMessageBuilder {
     }
 
     /**
+     * Build set_permission_mode message (DC-654)
+     */
+    public static WebSocketMessage buildSetPermissionMode(String mode) {
+        Map<String, Object> data = Map.of("mode", mode);
+
+        return WebSocketMessage.builder()
+            .kind(MessageKind.WORKSPACE)
+            .action(WorkspaceAction.SET_PERMISSION_MODE)
+            .reqId(PluginUniqueId.createReqId())
+            .data(data)
+            .build();
+    }
+
+    /**
      * Build project_added message for single project
      */
     public static WebSocketMessage buildProjectAdded(IProject project) {

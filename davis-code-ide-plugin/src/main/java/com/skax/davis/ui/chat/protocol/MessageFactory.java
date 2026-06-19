@@ -109,10 +109,14 @@ public class MessageFactory {
             case "workspace/workspace_state":
            		response = convertWorkspaceState(message);
             	break;
+            case "workspace/permission_mode_changed":
+                response = convertPermissionModeChanged(message);
+                break;
             case "chat_history/chat_history_list":
             case "chat_history/chat_history_add":
             case "chat_history/chat_history_remove":
             case "chat_history/chat_history_title":
+            case "chat_history/chat_history_load_complete":
            		response = convertHistoryData(message);
             	break;
             case "auth/ack":
@@ -144,6 +148,13 @@ public class MessageFactory {
             }
         }
 
+        return response;
+    }
+
+    private static ChatResponse convertPermissionModeChanged(WebSocketMessage message) {
+        String mode = message.getDataString("mode");
+        ChatResponse response = new ChatResponse(ChatResponse.Type.PERMISSION_MODE_CHANGED, mode);
+        response.setData(message.getData());
         return response;
     }
 
@@ -181,6 +192,11 @@ public class MessageFactory {
             ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("title"));
             response.setChatId(message.getDataString("chat_id"));
             response.setData(message.getData());
+            return response;
+        } else if (ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE.equals(message.getAction())) {
+            ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+            response.setChatId(message.getDataString("chat_id"));
+            response.setState(message.getDataString("state"));
             return response;
         } else {
             return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of history data");
@@ -615,6 +631,57 @@ public class MessageFactory {
             .addData("turnId", turnId);
         if (chatId != null) {
             builder.chatId(chatId).addData("chatId", chatId);
+        }
+        return builder.build();
+    }
+
+    /**
+     * DC-810 — chat/apply_proposed_diff 메시지 빌드 (외부 IDE 머지 판정 적용).
+     *
+     * <p>reviewMode='external' 외부 view 가 제안된 diff 를 적용할 때 Runtime(DC-809)으로
+     * 보낸다. Runtime 은 {@code requestId}(원 chat request 의 reqId)로 turn 을 역참조하고
+     * {@code diffId}→path 매핑 + {@code expectedAfterHash} 검증 후 적용한다. workspace/chat/turn
+     * 식별자는 envelope 에 담지 않는다 — Runtime 이 requestId 로 역참조한다.</p>
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 적용 대상 diff 식별자 (apply 필수)
+     * @param expectedAfterHash 적용 후 기대 내용 해시 (null 이면 검증 생략)
+     */
+    public static WebSocketMessage createApplyProposedDiff(String requestId, String diffId, String expectedAfterHash) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.CHAT)
+            .action(ChatAction.APPLY_PROPOSED_DIFF)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("requestId", requestId)
+            .addData("diffId", diffId);
+        if (expectedAfterHash != null) {
+            builder.addData("expectedAfterHash", expectedAfterHash);
+        }
+        return builder.build();
+    }
+
+    /**
+     * DC-810 — chat/reject_proposed_diff 메시지 빌드 (외부 IDE 머지 판정 거절).
+     *
+     * <p>reviewMode='external' 외부 view 가 제안된 diff 를 거절할 때 Runtime(DC-809)으로
+     * 보낸다. {@code diffId} 미지정 시 turn 일괄 거절. {@code reason} 은 Runtime 의 session
+     * history reject 이벤트에 기록된다.</p>
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 거절 대상 diff 식별자 (null 이면 turn 일괄 거절)
+     * @param reason 거절 사유 (null 허용)
+     */
+    public static WebSocketMessage createRejectProposedDiff(String requestId, String diffId, String reason) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.CHAT)
+            .action(ChatAction.REJECT_PROPOSED_DIFF)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("requestId", requestId);
+        if (diffId != null) {
+            builder.addData("diffId", diffId);
+        }
+        if (reason != null) {
+            builder.addData("reason", reason);
         }
         return builder.build();
     }

@@ -45,7 +45,6 @@ import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.DropTarget;
 import org.eclipse.swt.dnd.DropTargetAdapter;
 import org.eclipse.swt.dnd.DropTargetEvent;
-import org.eclipse.swt.dnd.ImageTransfer;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.events.ControlAdapter;
@@ -57,7 +56,6 @@ import org.eclipse.swt.events.MenuListener;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.graphics.Color;
-import org.eclipse.swt.graphics.ImageData;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.layout.GridData;
@@ -115,6 +113,7 @@ import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
 import com.skax.davis.ui.wizard.CustomNewClassWizard;
 import com.skax.davis.ui.wizard.CustomNewFileWizard;
+import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.util.CodeFileUtil;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.DiffUtil;
@@ -288,10 +287,11 @@ public class ChatContentView implements
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
-	private boolean isHistoryLoading = false;
-	private Runnable historyReplayIdleTimer = null;
-	private boolean historyReplayIdleTimerActive = false;
-	private static final int HISTORY_REPLAY_IDLE_MS = 300;
+	private volatile boolean isHistoryLoading = false;
+	private Runnable historyReplayFallbackTimer = null;
+	private boolean historyReplayFallbackTimerActive = false;
+	/** 구 runtime(chat_history_load_complete 미지원) 대비 fallback — VSCode ChatContext 10s와 동일 */
+	private static final int HISTORY_REPLAY_FALLBACK_MS = 10_000;
 
 	// LLM configuration status tracking
 	private boolean isLlmConfigured = true;
@@ -300,6 +300,8 @@ public class ChatContentView implements
 	// Runtime status poller
 	private RuntimeStatusPoller runtimeStatusPoller = null;
 	private final RuntimeStatusEvaluator runtimeStatusEvaluator = new RuntimeStatusEvaluator();
+	/** ProgressAdapter.completed 미발화(뷰 재오픈·캐시 setText) 시 init 중복 방지 */
+	private volatile boolean browserInitCompleted = false;
 	
 	/**
 	 * Constructor for ChatContentView
@@ -455,6 +457,9 @@ public class ChatContentView implements
 
 		// Initialize browser content
 		initializeBrowser();
+		
+		// completed 이벤트가 누락돼도 브릿지·폴러가 기동되도록 폴백 스케줄
+		scheduleBrowserInitFallback();
 
 		// DC-726 후속: tool_approval_request 모달이 SWT dialog로 떠 있는 동안
 		// webview의 davis-progress가 STREAM_END로 사라지지 않도록 lifecycle hook
@@ -1152,6 +1157,15 @@ public class ChatContentView implements
 		// Register all browser functions using the centralized registry
 		BrowserFunctionRegistry.register(this.browser, this);
 
+		// DOMContentLoaded → Java: ProgressAdapter.completed 미발화(뷰 재오픈) 폴백
+		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisNotifyBrowserReady") {
+			@Override
+			public Object function(Object[] arguments) {
+				Display.getDefault().asyncExec(() -> initViewAfterBrowserLoaded());
+				return null;
+			}
+		};
+
 		// Register runtime action browser function
 		new RuntimeActionBrowserFunction(this.browser, "davisRuntimeAction");
 
@@ -1449,16 +1463,6 @@ public class ChatContentView implements
 				// Let autocomplete consume key events first (↑↓/Enter/Esc/Tab)
 				if (autocompleteManager != null && autocompleteManager.handleKeyPressed(e)) {
 					e.doit = false;
-					return;
-				}
-
-				// Ctrl+V: check clipboard for image before text paste
-				if (e.keyCode == 'v' && (e.stateMask & SWT.CTRL) != 0) {
-					if (handleClipboardImagePaste()) {
-						e.doit = false; // Image was pasted, suppress default text paste
-						return;
-					}
-					// No image in clipboard, let default text paste proceed
 					return;
 				}
 
@@ -1981,35 +1985,6 @@ public class ChatContentView implements
 	// ===== Image Attachment Management =====
 
 	/**
-	 * Handles clipboard image paste (Ctrl+V).
-	 * Checks if clipboard contains an image; if so, adds it to pending images.
-	 *
-	 * @return true if an image was found and added, false otherwise
-	 */
-	private boolean handleClipboardImagePaste() {
-		Display display = Display.getCurrent();
-		if (display == null) return false;
-
-		Clipboard clipboard = new Clipboard(display);
-		try {
-			ImageData imageData = (ImageData) clipboard.getContents(ImageTransfer.getInstance());
-			if (imageData != null) {
-				try {
-					ImageAttachmentItem item = ImageAttachmentItem.fromImageData(imageData);
-					addPendingImage(item);
-					logger.debug("Image pasted from clipboard: {}x{}", imageData.width, imageData.height);
-					return true;
-				} catch (Exception e) {
-					logger.error("Failed to process clipboard image", e);
-				}
-			}
-		} finally {
-			clipboard.dispose();
-		}
-		return false;
-	}
-
-	/**
 	 * Adds an image to the pending images list and updates the browser preview.
 	 */
 	public void addPendingImage(ImageAttachmentItem image) {
@@ -2292,6 +2267,12 @@ public class ChatContentView implements
 	public void dispose() {
 		logger.debug("ChatContentView dispose for session: {}", this.csid);
 
+		this.browserInitCompleted = false;
+		if (this.externalModeListener != null) {
+			DavisCodeUI.getDefault().getPreferenceStore().removePropertyChangeListener(this.externalModeListener);
+			this.externalModeListener = null;
+		}
+
 		// Dispose Diff Engine controller
 		if (this.diffController != null) {
 			this.diffController.dispose();
@@ -2544,6 +2525,15 @@ public class ChatContentView implements
 	}
 
 	private void initViewAfterBrowserLoaded() {
+		if (this.browser == null || this.browser.isDisposed()) {
+			return;
+		}
+		if (this.browserInitCompleted) {
+			return;
+		}
+		
+		this.browserInitCompleted = true;
+		logger.debug("Browser init completed (csid={})", this.csid);
 
 		// External Runtime 모드 상태를 JS에 전달
 		boolean isExternal = DavisPreferenceUtil.isRuntimeExternal();
@@ -2598,6 +2588,31 @@ public class ChatContentView implements
 			//new ViewDebug(this, websocketManager).checkView();
 			
 		}
+	}
+
+	/**
+	 * 뷰 재오픈 시 setText 가 동기 완료되면 ProgressAdapter.completed 가 생략될 수 있다.
+	 * JS 브릿지 주입 여부를 폴링해 {@link #initViewAfterBrowserLoaded()} 를 보장한다.
+	 */
+	private void scheduleBrowserInitFallback() {
+		final Runnable attempt = () -> {
+			if (this.browserInitCompleted || this.browser == null || this.browser.isDisposed()) {
+				return;
+			}
+			try {
+				Object ready = this.browser.evaluate("return typeof davisHtmlSendMessage === 'function';");
+				if (Boolean.TRUE.equals(ready)) {
+					initViewAfterBrowserLoaded();
+				}
+			} catch (Exception e) {
+				logger.debug("Browser init fallback not ready yet: {}", e.getMessage());
+			}
+		};
+		
+		Display.getDefault().asyncExec(attempt);
+		Display.getDefault().timerExec(50, attempt);
+		Display.getDefault().timerExec(200, attempt);
+		Display.getDefault().timerExec(500, attempt);
 	}
 
 	private void initializeActiveEditorDisplay() {
@@ -2841,11 +2856,6 @@ public class ChatContentView implements
 				if (chatResponse.getStreamId() != null && !chatResponse.getStreamId().isEmpty()) {
 					activeStreamIds.remove(chatResponse.getStreamId());
 				}
-				clearSubTaskStreamState();
-				// Reset thinking state and hide thinking status
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
-				}, this.browser);
 
 				// Extract token usage data from STREAM_END response
 				Object promptTokens = null;
@@ -2859,8 +2869,8 @@ public class ChatContentView implements
 				Object contextLength = null;
 				Object contextUsageRatio = null;
 				// DC-856: 이 stream_end 가 턴 전체의 진짜 종료(terminal=true)인지, HIL 도구
-				// 승인 대기로 인한 세그먼트 종료(false)인지. 외부 bridge 의 Phase.DONE/결과
-				// 발행을 게이트한다. 필드 부재 시(구 Runtime) true 로 간주(하위 호환).
+				// 승인 대기로 인한 세그먼트 종료(false)인지. inline UI·외부 bridge 모두
+				// 게이트한다. 필드 부재 시(구 Runtime) true 로 간주(하위 호환).
 				boolean streamTerminal = true;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
@@ -2900,6 +2910,37 @@ public class ChatContentView implements
 						contextUsageRatio = tokenUsage.get("contextUsageRatio");
 					}
 				}
+
+				// 세그먼트 종료(terminal=false) — HIL 승인 대기 등. 턴·서브에이전트·
+				// 취소버튼·입력 잠금을 유지하고 pending text 만 확정한다 (VS Code parity).
+				if (!streamTerminal) {
+					final String segReqId = this.stateManager.getCurrentReqId();
+					if (segReqId != null && this.stateManager.getCurrentAiMessage().length() > 0) {
+						final String segMsgSnapshot = this.stateManager.getCurrentAiMessage().toString();
+						final int segConfirmedPos = this.lastConfirmedPosition;
+						SwtUtils.invokeOnDisplayThread(() -> {
+							if (USE_INCREMENTAL_RENDERING) {
+								String newText = segMsgSnapshot.substring(segConfirmedPos);
+								if (!newText.isEmpty()) {
+									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
+									this.browser.execute("updateLastParagraph('" + segReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+									this.browser.execute("completeParagraph('" + segReqId + "_ai');");
+									this.lastConfirmedPosition = segMsgSnapshot.length();
+								}
+							}
+						}, this.browser);
+					}
+					// 세그먼트 토큰은 턴 종료 전 per-message 라인을 띄우지 않는다.
+					firstTextChunk = true;
+					lastUpdateTime = 0;
+					break;
+				}
+
+				clearSubTaskStreamState();
+				// Reset thinking state and hide thinking status
+				SwtUtils.invokeOnDisplayThread(() -> {
+					this.browser.execute("hideThinkingStatus();");
+				}, this.browser);
 
 				// Cancel timer, clear streamId and hide cancel button
 				cancelButtonTimerCancel();
@@ -3006,7 +3047,7 @@ public class ChatContentView implements
 				// 요청 전까지 유지된다.
 				// DC-856: terminal=false(HIL 승인 대기 세그먼트 종료)면 외부 결과/Phase.DONE 발행을
 				// 보류한다. 조기 completeRequest로 외부 요청이 teardown되는 것을 막는다. 승인 후
-				// resume의 최종 stream_end(terminal=true)에서 정상 발행된다. (inline 처리는 위에서 완료)
+				// resume의 최종 stream_end(terminal=true)에서 정상 발행된다.
 				if (streamTerminal && this.stateManager.getCurrentReqId() != null) {
 					String finalContent = this.stateManager.getCurrentAiMessage().toString();
 					com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
@@ -3703,6 +3744,10 @@ public class ChatContentView implements
 				}
 				break;
 
+			case ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE:
+				handleHistoryLoadComplete(chatResponse);
+				break;
+
 			case ChatResponse.Type.AUTH_STATE:
 				handleAuthState(chatResponse);
 				break;
@@ -3719,29 +3764,72 @@ public class ChatContentView implements
 				handleToolApprovalRequest(chatResponse);
 				break;
 
-		}
+			case ChatResponse.Type.PERMISSION_MODE_CHANGED:
+				handlePermissionModeChanged(chatResponse);
+				break;
 
-		if (this.isHistoryLoading) {
-			scheduleHistoryReplayIdleBump();
 		}
 	}
 
-	private void scheduleHistoryReplayIdleBump() {
+	private void handlePermissionModeChanged(ChatResponse chatResponse) {
+		String mode = chatResponse.getMessage();
+		if (mode == null) return;
+		logger.info("Permission mode changed by runtime: {}", mode);
+		String escapedMode = StringEscapeUtil.escapeJavaScript(mode);
 		SwtUtils.invokeOnDisplayThread(() -> {
-			this.historyReplayIdleTimerActive = false;
-			this.historyReplayIdleTimer = () -> {
-				if (!this.historyReplayIdleTimerActive) {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnPermissionModeChanged === 'function') { window.davisOnPermissionModeChanged('" + escapedMode + "'); }");
+			}
+		}, browser);
+	}
+
+	private void handleHistoryLoadComplete(ChatResponse chatResponse) {
+		if (!this.isHistoryLoading) {
+			return;
+		}
+		String replyTo = chatResponse.getReplyTo();
+		String pendingReqId = this.websocketManager != null
+			? this.websocketManager.getPendingHistoryLoadReqId() : null;
+		if (pendingReqId != null && replyTo != null && !pendingReqId.equals(replyTo)) {
+			logger.debug("Ignoring chat_history_load_complete for unrelated reqId: {} vs {}", replyTo, pendingReqId);
+			return;
+		}
+		logger.debug("History load complete: chatId={}", chatResponse.getChatId());
+		finishHistoryReplay();
+	}
+
+	private void finishHistoryReplay() {
+		cancelHistoryReplayFallback();
+		if (this.websocketManager != null) {
+			this.websocketManager.clearPendingHistoryLoadReqId();
+		}
+		if (this.isHistoryLoading) {
+			setHistoryLoading(false);
+		}
+	}
+
+	private void scheduleHistoryReplayFallback() {
+		cancelHistoryReplayFallback();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.historyReplayFallbackTimer = () -> {
+				if (!this.historyReplayFallbackTimerActive) {
 					return;
 				}
-				this.historyReplayIdleTimerActive = false;
-				this.historyReplayIdleTimer = null;
+				this.historyReplayFallbackTimerActive = false;
+				this.historyReplayFallbackTimer = null;
 				if (this.isHistoryLoading) {
-					setHistoryLoading(false);
+					logger.warn("History replay fallback timeout — clearing isHistoryLoading");
+					finishHistoryReplay();
 				}
 			};
-			this.historyReplayIdleTimerActive = true;
-			Display.getDefault().timerExec(HISTORY_REPLAY_IDLE_MS, this.historyReplayIdleTimer);
+			this.historyReplayFallbackTimerActive = true;
+			Display.getDefault().timerExec(HISTORY_REPLAY_FALLBACK_MS, this.historyReplayFallbackTimer);
 		}, this.browser);
+	}
+
+	private void cancelHistoryReplayFallback() {
+		this.historyReplayFallbackTimerActive = false;
+		this.historyReplayFallbackTimer = null;
 	}
 
 	/**
@@ -4094,6 +4182,13 @@ public class ChatContentView implements
 
 	public String getEditMode() {
 		return this.editMode;
+	}
+
+	public void sendPermissionModeToRuntime(String mode) {
+		logger.info("Sending permission mode to runtime: {}", mode);
+		if (websocketManager != null) {
+			websocketManager.sendWebSocketMessage(WorkspaceMessageBuilder.buildSetPermissionMode(mode));
+		}
 	}
 
 	public void sendStreamCancel(String streamId) {
@@ -4836,6 +4931,9 @@ public class ChatContentView implements
 		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
+			if (isHistoryLoading) {
+				return;
+			}
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showUserQuestion('" + safeId + "', '" + safeQuestion + "', " + safeOptions + ", '" + safeChatId + "', '" + safeTurnReqId + "');";
 				logger.info("DC-631 executing JS: {}", js);
@@ -4849,7 +4947,10 @@ public class ChatContentView implements
 	 * JS responds via davisToolApprovalResponse(requestId, approved, chatId) → ToolApprovalResponseFunction.
 	 */
 	private void handleToolApprovalRequest(ChatResponse response) {
-		if (isHistoryLoading) return;
+		if (isHistoryLoading) {
+			logger.debug("tool_approval_request: skipped during history loading");
+			return;
+		}
 
 		java.util.Map<String, Object> data = response.getData();
 		if (data == null) {
@@ -4861,9 +4962,14 @@ public class ChatContentView implements
 		String toolName  = data.get("toolName")  != null ? data.get("toolName").toString()  : "unknown";
 		String reason    = data.get("reason")    != null ? data.get("reason").toString()    : "";
 		String chatId    = response.getChatId()  != null ? response.getChatId()             : "";
+		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 
 		if (requestId == null || requestId.isEmpty()) {
 			logger.warn("tool_approval_request: requestId missing");
+			return;
+		}
+
+		if (!getWebSocketManager().handleToolApprovalIncoming(requestId, toolName, chatId, turnReqId)) {
 			return;
 		}
 
@@ -4877,7 +4983,6 @@ public class ChatContentView implements
 			}
 		}
 
-		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 		final String safeId       = StringEscapeUtil.escapeJavaScript(requestId);
 		final String safeToolName = StringEscapeUtil.escapeJavaScript(toolName);
 		final String safeReason   = StringEscapeUtil.escapeJavaScript(reason);
@@ -4888,6 +4993,9 @@ public class ChatContentView implements
 		logger.info("tool_approval_request — id={} toolName={}", requestId, toolName);
 
 		SwtUtils.invokeOnDisplayThread(() -> {
+			if (isHistoryLoading) {
+				return;
+			}
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
 						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "');";
@@ -5128,6 +5236,9 @@ public class ChatContentView implements
 			this.lastRenderedAiMessageId = null;
 			this.lastUpdateTime = 0;
 			clearSubTaskStreamState();
+			scheduleHistoryReplayFallback();
+		} else {
+			cancelHistoryReplayFallback();
 		}
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (this.browser == null || this.browser.isDisposed()) {
@@ -5137,6 +5248,8 @@ public class ChatContentView implements
 				"if (typeof setHistoryLoading === 'function') setHistoryLoading(" + flag + ");");
 			if (flag) {
 				this.browser.execute("dismissUserQuestion();");
+				this.browser.execute(
+					"if (typeof dismissToolApproval === 'function') dismissToolApproval();");
 			}
 		}, this.browser);
 	}
