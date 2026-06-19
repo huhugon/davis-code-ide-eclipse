@@ -944,17 +944,27 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId) {
-        WebSocketMessage msg = WebSocketMessage.builder()
+        sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, false);
+    }
+
+    /**
+     * DC-966: autoApprove=true 시 Runtime SessionToolAutoApproveStore에 등록 요청.
+     * 이후 동일 도구 호출은 Runtime에서 interrupt 없이 바로 실행된다.
+     */
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, boolean autoApprove) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
                 .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
                 .chatId(chatId != null ? chatId : chatSessionId)
                 .addData("requestId", requestId)
                 .addData("approved", approved)
-                .addData("comment", comment != null ? comment : "")
-                .build();
-        sendMessageDirect(MessageFactory.serialize(msg));
-        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} chatId={} reqId(turn)={}", requestId, approved, chatId, turnReqId);
+                .addData("comment", comment != null ? comment : "");
+        if (autoApprove) {
+            builder.addData("autoApprove", true);
+        }
+        sendMessageDirect(MessageFactory.serialize(builder.build()));
+        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} autoApprove={} chatId={} reqId(turn)={}", requestId, approved, autoApprove, chatId, turnReqId);
     }
 
     /**

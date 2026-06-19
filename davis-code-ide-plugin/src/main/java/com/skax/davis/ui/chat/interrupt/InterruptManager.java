@@ -110,7 +110,8 @@ public class InterruptManager {
         if (toolName != null && sessionAutoApproveTools.contains(toolName)) {
             activeRequestIds.remove(requestId);
             logger.info("tool_approval id={} tool={} — 세션 자동 승인 적용", requestId, toolName);
-            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인", chatId, turnReqId);
+            // DC-966: autoApprove=true → Runtime SessionToolAutoApproveStore에도 등록
+            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인", chatId, turnReqId, true);
             return false;
         }
 
