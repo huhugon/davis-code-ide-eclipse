@@ -2086,6 +2086,109 @@ public class DiffController implements DiffEngineListener {
     }
 
     /**
+     * DC-976 — 파일 단위 undo (Soft Reject with filePaths).
+     * 사용자가 turn review panel에서 개별 파일의 [되돌리기] 버튼을 클릭할 때 호출.
+     * turn의 해당 파일만 원복하고, 나머지 파일은 유지되며 turn은 계속 활성.
+     * turnFinalized=false면 해당 파일만 inline diff/패널에서 제거.
+     *
+     * @param turnId active turn ID
+     * @param filePath 되돌릴 파일의 절대경로
+     */
+    public void rejectTurnFile(String turnId, String filePath) {
+        if (turnId == null || filePath == null) return;
+        TurnReview review = activeTurnReview;
+        if (review == null || !turnId.equals(review.getTurnId())) {
+            logger.warn("[DC-976-IDE] rejectTurnFile ignored: turnId mismatch (active={}, requested={})",
+                review != null ? review.getTurnId() : null, turnId);
+            return;
+        }
+        String workspaceId = activeWorkspaceId;
+        if (workspaceId == null) {
+            workspaceId = review.getWorkspaceId();
+        }
+        String chatId = activeChatId != null ? activeChatId : review.getChatId();
+
+        List<String> filePaths = new ArrayList<>();
+        filePaths.add(filePath);
+
+        logger.info("[DC-976-IDE] turn/reject send (file-level): workspace={} chat={} turn={} file={}",
+            workspaceId, chatId, turnId, filePath);
+        client.rejectTurn(workspaceId, chatId, turnId, filePaths).thenAccept(result -> {
+            Boolean ok = (Boolean) result.get("ok");
+            String error = getStringValue(result, "error");
+            if (Boolean.FALSE.equals(ok)) {
+                logger.warn("[DC-976-IDE] turn/reject rejected: turn={} file={} error={}", turnId, filePath, error);
+                return;
+            }
+            Boolean turnFinalized = (Boolean) result.get("turnFinalized");
+            logger.info("[DC-976-IDE] turn/reject ok: turn={} file={} turnFinalized={} restoredFiles={}",
+                turnId, filePath, turnFinalized, result.get("filesRestored"));
+
+            // 디스크 파일 refresh
+            Object filesObj = result.get("filesRestored");
+            if (filesObj instanceof java.util.List) {
+                for (Object f : (java.util.List<?>) filesObj) {
+                    if (f instanceof String) {
+                        refreshLocalFile((String) f);
+                    }
+                }
+            }
+
+            // turnFinalized=false면 그 파일만 inline diff detach + 패널 행 제거
+            if (Boolean.FALSE.equals(turnFinalized)) {
+                detachInlineDiffForFile(filePath);
+                removeTurnReviewFileRow(turnId, filePath);
+            } else {
+                // turnFinalized=true (전체 turn 거부와 동일) → 전체 inline detach + 패널 닫기
+                detachActiveTurnInlineDiff();
+                activeTurnReview = null;
+            }
+        }).exceptionally(ex -> {
+            logger.error("[DC-976-IDE] turn/reject failed: {}", ex.getMessage());
+            return null;
+        });
+    }
+
+    /**
+     * 해당 파일에 대한 inline diff 시각화만 detach (다른 파일의 inline은 유지).
+     * TurnInlineDiffManager의 detach(absolutePath) 메서드를 사용.
+     */
+    private void detachInlineDiffForFile(String filePath) {
+        if (activeTurnInlineDiff != null && filePath != null) {
+            try {
+                activeTurnInlineDiff.detach(filePath);
+                logger.info("[DC-976-IDE] inline diff detached for file: turn={} path={}",
+                    activeTurnInlineDiff.getTurnId(), filePath);
+            } catch (Exception e) {
+                logger.warn("[DC-976-IDE] detach file failed: {}", e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Turn Review 패널에서 해당 파일 행을 제거한다 (JS로 위임).
+     */
+    private void removeTurnReviewFileRow(String turnId, String filePath) {
+        if (browser == null || filePath == null || filePath.isEmpty()) return;
+        final String path = filePath;
+        final String tId = turnId;
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (browser == null || browser.isDisposed()) return;
+                    // JS: davisRemoveTurnReviewFileRow(turnId, filePath)
+                    String js = "if (typeof davisRemoveTurnReviewFileRow === 'function') {"
+                        + " davisRemoveTurnReviewFileRow('" + jsEscape(tId) + "', '" + jsEscape(path) + "'); }";
+                    browser.execute(js);
+                } catch (Exception e) {
+                    logger.warn("[DC-976-IDE] davisRemoveTurnReviewFileRow dispatch failed: {}", e.getMessage());
+                }
+            }
+        });
+    }
+
+    /**
      * ADR-0002 — previous-turn rollback icon entry point.
      * Unlike handleTurnDecide(), this is allowed to target any checkpointed turn,
      * not just the active pending TurnReview.

@@ -2116,6 +2116,16 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * DC-976 — 파일 단위 undo (turn/reject with filePaths).
+	 * TurnReviewPanel의 파일 행 [되돌리기] 버튼 콜백.
+	 */
+	public void onDiffRejectTurnFile(String turnId, String filePath) {
+		if (diffController != null) {
+			diffController.rejectTurnFile(turnId, filePath);
+		}
+	}
+
+	/**
 	 * Diff Engine V2 (DC-603): TurnReviewPanel 파일 경로 클릭 시 reload/refresh 후 editor 오픈.
 	 */
 	public void onTurnReviewOpenFile(String turnId, String absolutePath) {

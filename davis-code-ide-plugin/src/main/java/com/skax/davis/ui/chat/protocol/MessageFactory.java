@@ -621,8 +621,13 @@ public class MessageFactory {
      * content를 거부 통지로 in-place 교체하여 LLM이 다음 응답에서 stale baseline으로
      * 진행하지 않도록 한다. chat/rewind 와 달리 대화 메시지가 사라지지 않으므로
      * 사용자가 후속 메시지로 피드백을 줄 수 있다.
+     *
+     * <p>DC-976 파일 단위 undo: filePaths 미지정/빈배열 → turn 전체 soft reject (turnFinalized=true).
+     * turn의 일부만 지정 → 그 파일만 복원, turn 유지 (turnFinalized=false).</p>
+     *
+     * @param filePaths 되돌릴 파일 절대경로 목록 (optional, null/empty = 전체 turn)
      */
-    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId) {
+    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId, List<String> filePaths) {
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
             .kind(MessageKind.DIFF)
             .action(DiffAction.TURN_REJECT)
@@ -632,7 +637,18 @@ public class MessageFactory {
         if (chatId != null) {
             builder.chatId(chatId).addData("chatId", chatId);
         }
+        // DC-976: filePaths 직렬화 (optional)
+        if (filePaths != null && !filePaths.isEmpty()) {
+            builder.addData("filePaths", filePaths);
+        }
         return builder.build();
+    }
+
+    /**
+     * 하위호환: filePaths 없이 호출 (전체 turn 거부).
+     */
+    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId) {
+        return createTurnReject(workspaceId, chatId, turnId, null);
     }
 
     /**

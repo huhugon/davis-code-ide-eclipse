@@ -102,6 +102,8 @@ public class BrowserFunctionRegistry {
 		new DiffTurnDecideFunction(browser, "davisDiffTurnDecide", view);
 		new DiffRewindToTurnFunction(browser, "davisDiffRewindToTurn", view);
 		new TurnReviewOpenFileFunction(browser, "davisTurnReviewOpenFile", view);
+		// DC-976: 파일 단위 undo (turn/reject with filePaths)
+		new DiffRejectTurnFileFunction(browser, "davisRejectTurnFile", view);
 
 		// HIL user_question / user_answer (ask_user interrupt)
 		new UserQuestionDisplayedFunction(browser, "davisUserQuestionDisplayed", view);

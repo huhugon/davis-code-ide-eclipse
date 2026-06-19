@@ -9474,17 +9474,23 @@ function buildTurnReviewFooterInner(review) {
 
     // ADR-0002 post-ack-reject-flip: provisional 상태 (ACCEPTED/REJECTED + isFinalized=false)
     // 에선 반대 결정 버튼을 활성화한다. 현재 선택은 ` is-current` + disabled 표시.
+    //
+    // DC-976 / ADR-025: accept/reject 라벨을 "유지(기본)/되돌리기"로 격하.
+    // 기본값은 "유지" (accept → USER_ACKED)로, 파일 단위 또는 전체 "되돌리기"(reject)는
+    // 비차단 소프트 리젝트(turn/reject)로 변경된다.
+    // 하위호환을 위해 기존 accept/reject RPC 대신 turn/ack + turn/reject (ADR-0002)을 사용.
     var html = '';
     var acceptIsCurrent = status === 'ACCEPTED' || status === 'USER_ACKED';
     var rejectIsCurrent = status === 'REJECTED';
 
     if (actions.indexOf('accept') >= 0 || acceptIsCurrent) {
+        // ADR-025: accept → "유지"로 라벨 변경. 기본값/기본 선택지.
         var acceptClass = 'diff-btn diff-btn-apply' + (acceptIsCurrent ? ' is-current' : '');
         var acceptDisabled = acceptIsCurrent ? ' disabled' : '';
-        var acceptTitle = acceptIsCurrent ? '현재 선택: 적용됨' : '이 턴의 변경을 적용합니다';
+        var acceptTitle = acceptIsCurrent ? '현재 선택: 유지됨 (기본값)' : '변경을 그대로 유지합니다 (기본값)';
         html += '<button class="' + acceptClass + '" title="' + acceptTitle + '"'
               + acceptDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'accept\')">적용'
+              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'accept\')">유지(기본)'
               + (acceptIsCurrent ? ' ✓' : '') + '</button>';
     }
     if (actions.indexOf('accept_current') >= 0) {
@@ -9494,14 +9500,16 @@ function buildTurnReviewFooterInner(review) {
         html += '<button class="diff-btn diff-btn-apply" title="수동 정리 완료를 기록합니다" onclick="davisDiffTurnRewindConfirm(\'' + turnId + '\',\'mark_resolved\')">정리 완료</button>';
     }
     if (actions.indexOf('reject') >= 0 || rejectIsCurrent) {
+        // ADR-025: reject → "되돌리기"로 라벨 변경. 파일 단위 또는 전체 undo (soft reject).
         var rejectClass = 'diff-btn diff-btn-cancel' + (rejectIsCurrent ? ' is-current' : '');
         var rejectDisabled = rejectIsCurrent ? ' disabled' : '';
-        var rejectTitle = rejectIsCurrent ? '현재 선택: 거부됨' : '이 턴의 변경을 거부합니다 (디스크만 원복, 대화 유지)';
+        var rejectTitle = rejectIsCurrent ? '현재 선택: 되돌려짐' : '모든 변경을 되돌립니다 (디스크만, 대화는 유지)';
         // Soft reject (turn/reject) — 대화/LangGraph state 유지하고 디스크만 원복하므로
         // 별도 confirm dialog 없이 즉시 호출한다. 사용자가 후속 메시지로 피드백 가능.
+        // 파일 단위 undo는 buildTurnReviewFileSection의 버튼으로 제공.
         html += '<button class="' + rejectClass + '" title="' + rejectTitle + '"'
               + rejectDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'reject\')">거부'
+              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'reject\')">되돌리기'
               + (rejectIsCurrent ? ' ✓' : '') + '</button>';
     }
     return html;
@@ -9528,6 +9536,52 @@ function davisDiffTurnRewindConfirm(turnId, action) {
         // confirm 실패 시 보수적으로 그냥 진행.
         console.error('davisDiffTurnRewindConfirm error:', e);
         davisDiffTurnDecide(turnId, action);
+    }
+}
+
+/**
+ * DC-976 — 파일 단위 undo (turn/reject with filePaths).
+ * 사용자가 turn review panel의 파일 행 [되돌리기] 버튼을 클릭할 때 호출.
+ * 확인 없이 즉시 Java 측 DiffController.rejectTurnFile로 위임.
+ */
+function davisDiffRejectTurnFile(turnId, filePath) {
+    if (!turnId || !filePath) return;
+    try {
+        // Java: DiffController.rejectTurnFile(turnId, filePath)
+        if (typeof davisRejectTurnFile === 'function') {
+            davisRejectTurnFile(turnId, filePath);
+        } else {
+            console.error('davisRejectTurnFile not available');
+        }
+    } catch (e) {
+        console.error('davisDiffRejectTurnFile error:', e);
+    }
+}
+
+/**
+ * DC-976 — Java에서 호출: turn/reject 응답 후 해당 파일 행을 패널에서 제거.
+ * turnFinalized=false인 경우만 호출됨 (파일 단위 undo).
+ */
+function davisRemoveTurnReviewFileRow(turnId, filePath) {
+    if (!turnId || !filePath) return;
+    try {
+        var panelId = 'turn-review-panel-' + turnId;
+        var panel = document.getElementById(panelId);
+        if (!panel) return;
+
+        // 해당 파일의 diff-file-section 찾아서 제거
+        var sections = panel.querySelectorAll('.diff-file-section');
+        for (var i = 0; i < sections.length; i++) {
+            var section = sections[i];
+            var pathEl = section.querySelector('.diff-file-path');
+            if (pathEl && pathEl.getAttribute('data-path') === filePath) {
+                section.parentNode && section.parentNode.removeChild(section);
+                logger.info('[DC-976] turn review file row removed: turn={} path={}', turnId, filePath);
+                break;
+            }
+        }
+    } catch (e) {
+        console.error('davisRemoveTurnReviewFileRow error:', e);
     }
 }
 
@@ -9707,6 +9761,7 @@ function buildTurnReviewFileSection(file, turnId) {
 
     // V2 후속: 패널에서는 diff 텍스트를 노출하지 않는다 (에디터 inline diff로 표시).
     // 파일 경로 클릭 시 에디터가 열리고 inline diff 마커가 부착된다.
+    // DC-976: 파일 단위 [되돌리기] 버튼 추가
     var html = '<div class="diff-file-section">';
     html += '<div class="diff-file-header">';
     html += '<span class="' + iconClass + '" title="' + opLabel + '">' + iconText + '</span> ';
@@ -9716,6 +9771,10 @@ function buildTurnReviewFileSection(file, turnId) {
           + ' data-path="' + escapeHtml(path) + '">'
           + escapeHtml(path) + '</span> ';
     html += '<span class="diff-file-stats" title="추가: ' + additions + '줄, 삭제: ' + deletions + '줄">' + statsText + '</span>';
+    // DC-976: 파일 단위 undo 버튼
+    html += '<button class="turn-review-file-undo" title="이 파일의 변경만 되돌리기"'
+          + ' onclick="event.stopPropagation(); davisDiffRejectTurnFile(\'' + escapeHtml(turnId || '') + '\', \'' + escapeHtml(path) + '\');"'
+          + '>되돌리기</button>';
     if (file.conflictReason) {
         html += '<span class="turn-review-conflict-reason" title="conflict reason">' + escapeHtml(file.conflictReason) + '</span>';
     }
