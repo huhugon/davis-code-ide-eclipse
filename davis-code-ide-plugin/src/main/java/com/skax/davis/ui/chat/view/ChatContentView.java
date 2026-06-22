@@ -5196,6 +5196,9 @@ public class ChatContentView implements
 		String requestId = data.get("requestId") != null ? data.get("requestId").toString() : null;
 		String toolName  = data.get("toolName")  != null ? data.get("toolName").toString()  : "unknown";
 		String reason    = data.get("reason")    != null ? data.get("reason").toString()    : "";
+		// ADR-026: 표시 메타 (Optional — 구 Runtime 은 미전송, 빈 문자열 → JS fallback)
+		String displayName = data.get("displayName") != null ? data.get("displayName").toString() : "";
+		String primaryText = data.get("primaryText") != null ? data.get("primaryText").toString() : "";
 		String chatId    = response.getChatId()  != null ? response.getChatId()             : "";
 		String turnReqId = response.getReplyTo() != null ? response.getReplyTo() : "";
 
@@ -5224,6 +5227,8 @@ public class ChatContentView implements
 		final String safeArgs     = argsJson;
 		final String safeChatId   = StringEscapeUtil.escapeJavaScript(chatId);
 		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
+		final String safeDisplayName = StringEscapeUtil.escapeJavaScript(displayName);
+		final String safePrimaryText = StringEscapeUtil.escapeJavaScript(primaryText);
 
 		logger.info("tool_approval_request — id={} toolName={}", requestId, toolName);
 
@@ -5233,7 +5238,8 @@ public class ChatContentView implements
 			}
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
-						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "');";
+						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "', '"
+						+ safeDisplayName + "', '" + safePrimaryText + "');";
 				this.browser.execute(js);
 			}
 		}, this.browser);

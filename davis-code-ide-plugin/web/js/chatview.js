@@ -7973,7 +7973,7 @@ function _autoSubmitToolApproval(item) {
     }
 }
 
-function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId) {
+function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
     if (window.__davisHistoryLoading) {
         return;
     }
@@ -7983,7 +7983,9 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId) 
         args: args,
         reason: reason,
         chatId: chatId,
-        turnReqId: turnReqId
+        turnReqId: turnReqId,
+        displayName: displayName,
+        primaryText: primaryText
     };
     if (_isSessionAutoApproveTool(toolName)) {
         _autoSubmitToolApproval(item);
@@ -8006,11 +8008,12 @@ function _drainToolApprovalQueue() {
     }
     var next = _toolApprovalQueue.shift();
     _renderToolApproval(
-        next.requestId, next.toolName, next.args, next.reason, next.chatId, next.turnReqId
+        next.requestId, next.toolName, next.args, next.reason, next.chatId, next.turnReqId,
+        next.displayName, next.primaryText
     );
 }
 
-function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId) {
+function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
     window.__davisHilActive = true;
     // DC-723: Java 31s 안전망은 모달 표시 시점에만 등록 (큐 대기 중 타이머 시작 방지)
@@ -8045,27 +8048,57 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     header.appendChild(countdown);
     widget.appendChild(header);
 
-    // 도구명
-    widget.appendChild(_makeApprovalRow('도구', toolName || 'unknown', true));
+    // 도구명 — ADR-026: 친화 displayName 우선, 없으면 raw toolName
+    widget.appendChild(_makeApprovalRow('도구', displayName || toolName || 'unknown', true));
 
     // 사유
     if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
 
-    // 인자
+    // 작업 내용 — ADR-026: primaryText(핵심 본문), 줄바꿈 보존
+    if (primaryText) {
+        var primRow = document.createElement('div');
+        primRow.className = 'tool-approval-row';
+        var primLabel = document.createElement('div');
+        primLabel.className = 'tool-approval-label';
+        primLabel.textContent = '작업 내용';
+        var primPre = document.createElement('pre');
+        primPre.className = 'tool-approval-args';
+        primPre.textContent = primaryText;
+        primRow.appendChild(primLabel);
+        primRow.appendChild(primPre);
+        widget.appendChild(primRow);
+    }
+
+    // 인자 — primaryText 있으면 원본 JSON 은 접어서(details) 보존
     if (args !== null && args !== undefined) {
-        var argsRow = document.createElement('div');
-        argsRow.className = 'tool-approval-row';
-        var argsLabel = document.createElement('div');
-        argsLabel.className = 'tool-approval-label';
-        argsLabel.textContent = '인자';
-        var argsPre = document.createElement('pre');
-        argsPre.className = 'tool-approval-args';
         var argsStr = (typeof args === 'string') ? args : JSON.stringify(args, null, 2);
         if (argsStr && argsStr.length > 400) argsStr = argsStr.substring(0, 400) + '\n…';
-        argsPre.textContent = argsStr || '';
-        argsRow.appendChild(argsLabel);
-        argsRow.appendChild(argsPre);
-        widget.appendChild(argsRow);
+        if (primaryText) {
+            var argsDetails = document.createElement('details');
+            argsDetails.className = 'tool-approval-row';
+            var argsSummary = document.createElement('summary');
+            argsSummary.className = 'tool-approval-label';
+            argsSummary.style.cursor = 'pointer';
+            argsSummary.textContent = '원본 인자(JSON)';
+            var dPre = document.createElement('pre');
+            dPre.className = 'tool-approval-args';
+            dPre.textContent = argsStr || '';
+            argsDetails.appendChild(argsSummary);
+            argsDetails.appendChild(dPre);
+            widget.appendChild(argsDetails);
+        } else {
+            var argsRow = document.createElement('div');
+            argsRow.className = 'tool-approval-row';
+            var argsLabel = document.createElement('div');
+            argsLabel.className = 'tool-approval-label';
+            argsLabel.textContent = '인자';
+            var argsPre = document.createElement('pre');
+            argsPre.className = 'tool-approval-args';
+            argsPre.textContent = argsStr || '';
+            argsRow.appendChild(argsLabel);
+            argsRow.appendChild(argsPre);
+            widget.appendChild(argsRow);
+        }
     }
 
     // 푸터
