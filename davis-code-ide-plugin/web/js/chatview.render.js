@@ -80,6 +80,9 @@ function getOrCreateSegmentWrapper(container, segmentId, semanticType) {
     if (semanticType) {
         wrapper.classList.add('cc-assistant-message--' + semanticType);
     }
+    var railDot = document.createElement('span');
+    railDot.className = 'cc-rail-dot';
+    wrapper.appendChild(railDot);
     appendTurnNode(container, wrapper);
     return wrapper;
 }

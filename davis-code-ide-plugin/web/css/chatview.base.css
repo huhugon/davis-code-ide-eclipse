@@ -22,28 +22,28 @@
   /* 색 — 기존 공유 토큰 매핑 */
   --dc-text: var(--text-primary);               /* L1 본문색 */
   --dc-text-muted: var(--text-secondary);       /* L2 중립 회색(도구행·도트·메타) */
-  --dc-rail-color: rgba(139, 148, 158, 0.25);   /* rail 색(반투명 — 양 테마 공통) */
-  --dc-rail-surface: var(--surface-0, #ffffff); /* 도트/아이콘 헤일로가 rail을 끊을 표면색 */
   /* 상태색 기본값(= 다크). 라이트는 chatview.light.css 에서 가독성 위해 override. */
   --dc-status-success: #3fb950;
   --dc-status-error: #f85149;
 
-  /* rail(세로선) 구조 */
-  --dc-rail-width: 1.5px;
-  --dc-rail-gap: 3px;                            /* 도트 둘레 헤일로 */
-  --dc-rail-offset: 6px;                         /* 노드 좌측 margin */
-  --dc-rail-dot-left: calc(-4px - var(--dc-rail-width) / 2);
-  --dc-rail-reflection-left: calc(-6px - var(--dc-rail-width) / 2);
-  --dc-rail-tool-icon-left: calc(-8px - var(--dc-rail-width) / 2);
-  --dc-rail-counter-icon-left: calc(-18px - var(--dc-rail-width) / 2);
+  /* rail(세로선) 구조 — 두께는 서브에이전트 내부 rail(--sub-timeline-rail-width: 1px)과 동일하게 맞춘다. */
+  --dc-rail-width: 1px;
+  --dc-rail-gap: 1px;                            /* 마커(도트/아이콘) 앞뒤 공통 gap */
+  /* 첫 노드 rail 을 turn 시작 도트(○, bubble y22) 바로 아래(gap)부터 시작시키기 위한 음수 top.
+     라벨(margin-bottom 12) 높이만큼 첫 노드 top 이 ○ 아래로 밀려서, 그만큼 끌어올린다(근사치 — 화면 보고 튜닝). */
+  --dc-rail-first-top: -13px;
 
   /* 노드 간격 */
   --dc-node-padding-top: 2px;
   --dc-node-gap-padding-top: 8px;
 
-  /* 폰트 크기 */
-  --dc-process-font-size: 13px;                  /* 과정(plan/tool_summary/reflection/error) */
-  --dc-reply-font-size: 14px;                    /* 결론(reply) */
+  /* 채팅 타임라인 폰트 계층 */
+  --dc-font-label: 11px;
+  --dc-font-meta: 12px;
+  --dc-font-body: 13px;
+  --dc-font-reply: 14px;
+  --dc-process-font-size: var(--dc-font-body);   /* 과정(plan/tool_summary/reflection/error) */
+  --dc-reply-font-size: var(--dc-font-reply);    /* 결론(reply) */
   --dc-process-h1-font-size: 16px;
   --dc-process-h2-font-size: 15px;
   --dc-process-h3-font-size: 14px;
@@ -74,10 +74,110 @@
   padding: var(--dc-node-padding-top) 0 12px 0;
 }
 
-/* 도트/도구 마커 둘레 헤일로 — 단일 background rail을 끊어 노드 사이 gap을 만든다. */
-.cc-assistant-message::after,
-.chat-bubble.you > .taz-area .taz-dot {
-  box-shadow: 0 0 0 var(--dc-rail-gap) var(--dc-rail-surface);
+/* DC-XXX: per-node rail 세그먼트 — 단일 background rail + 헤일로 트릭을 대체한다.
+   각 노드가 자기 rail 한 조각을 ::before 로 직접 그린다.
+   - 기본: 노드 top → 노드 바닥. 무마커 노드(plan/tool_summary/미분류)는 rail 이 끊김 없이 관통.
+   - bottom:0 이라 expander(taz-area/agent-task-container) 가 펼쳐지면 host 높이를 따라
+     세그먼트가 자동으로 늘어나 다음 노드까지 rail 이 이어진다(JS 높이 계산 불필요).
+   - 마커 있는 노드는 아래 override 로 시작점을 마커 아래로 내려 마커 앞뒤 gap 을 만든다.
+   - .taz-thinking(로딩 인디케이터)·diff-engine-panel 등은 셀렉터에서 빠져 rail 이 그려지지 않는다. */
+.chat-bubble.you > .cc-assistant-message::before,
+.chat-bubble.you > .taz-area::before,
+.chat-bubble.you > .taz-area::after,
+.chat-bubble.you > .agent-task-container::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) - var(--dc-rail-width) / 2);
+  top: 0;
+  bottom: 0;
+  width: var(--dc-rail-width, 1px);
+  background: currentColor;
+}
+
+/* 도트류 마커(reply/error/reflection): taz-area 와 동일한 2분할 패턴.
+   .cc-rail-dot span 으로 dot→span 전환 → ::before/::after 모두 rail 에 사용 가능.
+   ::before = 도트 위(노드 top → 도트 직전), ::after = 도트 아래(도트 직후 → 노드 bottom).
+   위아래 gap 이 --dc-rail-gap 으로 대칭. */
+.chat-bubble.you > .cc-assistant-message--reply::before,
+.chat-bubble.you > .cc-assistant-message--error::before {
+  bottom: auto;
+  height: calc(var(--dc-node-padding-top) + 5px - var(--dc-rail-gap));  /* 도트 top(pad+5) - gap */
+}
+.chat-bubble.you > .cc-assistant-message--reflection::before {
+  bottom: auto;
+  height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap));  /* ↻ top(pad+3) - gap */
+}
+/* reply/error/reflection ::after = 도트 아래 세그먼트 (expander 없어도 bottom:0 으로 다음 노드까지 연결) */
+.chat-bubble.you > .cc-assistant-message--reply::after,
+.chat-bubble.you > .cc-assistant-message--error::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) - var(--dc-rail-width) / 2);
+  top: calc(var(--dc-node-padding-top) + 13px + var(--dc-rail-gap));   /* 도트 bottom(pad+13) + gap */
+  bottom: 0;
+  width: var(--dc-rail-width, 1px);
+  background: currentColor;
+}
+.chat-bubble.you > .cc-assistant-message--reflection::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) - var(--dc-rail-width) / 2);
+  top: calc(var(--dc-node-padding-top) + 15px + var(--dc-rail-gap));   /* ↻ bottom(pad+15) + gap */
+  bottom: 0;
+  width: var(--dc-rail-width, 1px);
+  background: currentColor;
+}
+
+/* 도구 노드(taz-area): 아이콘(14×14, top≈pad+6 bottom≈pad+21)이 rail 축 위에 있어 앞뒤 gap 필요.
+   → 두 세그먼트로 분리. ::before = 아이콘 위(노드 top → 아이콘 직전, label·직전 노드와 연결),
+     ::after = 아이콘 아래(아이콘 직후 → 노드 bottom, expander 펼치면 bottom 따라 늘어남).
+   접힘 상태에서도 ::before 가 label↔카운터를 이어 rail 이 보인다. */
+.chat-bubble.you > .taz-area::before {
+  top: 0;
+  bottom: auto;
+  /* 아이콘 box top(pad+6) 직전까지 → 위 gap = --dc-rail-gap */
+  height: calc(var(--dc-node-padding-top) + 6px - var(--dc-rail-gap));
+}
+.chat-bubble.you > .taz-area::after {
+  /* 아이콘 box bottom(pad+22) 아래 → 아래 gap = --dc-rail-gap (위/아래 동일) */
+  top: calc(var(--dc-node-padding-top) + 22px + var(--dc-rail-gap));
+  bottom: 0;
+}
+
+/* 첫 노드: rail 시작을 turn 시작 도트(○) 바로 아래로 끌어올려 라벨↔rail gap 을 마커 gap 과 맞춘다.
+   (도트류 마커 cc-assistant-message 는 제외 — 그건 자기 도트 아래에서 시작해야 하므로.) */
+.chat-bubble.you > .agent-task-container:first-child::before,
+.chat-bubble.you > .cc-assistant-message:first-child:not(.cc-assistant-message--reply):not(.cc-assistant-message--error):not(.cc-assistant-message--reflection)::before {
+  top: var(--dc-rail-first-top);
+}
+.chat-bubble.you > .taz-area:first-child::before {
+  top: var(--dc-rail-first-top);
+  height: calc(var(--dc-node-padding-top) + 6px - var(--dc-rail-gap) - var(--dc-rail-first-top));
+}
+/* 첫 노드가 도트 마커 타입일 때: 위 세그먼트(::before)를 turn 도트까지 pull-up + height 재계산 */
+.chat-bubble.you > .cc-assistant-message--reply:first-child::before,
+.chat-bubble.you > .cc-assistant-message--error:first-child::before {
+  top: var(--dc-rail-first-top);
+  height: calc(var(--dc-node-padding-top) + 5px - var(--dc-rail-gap) - var(--dc-rail-first-top));
+}
+.chat-bubble.you > .cc-assistant-message--reflection:first-child::before {
+  top: var(--dc-rail-first-top);
+  height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap) - var(--dc-rail-first-top));
+}
+
+/* 마지막 실제 노드: 아래로 내려가는 세그먼트를 그리지 않는다(rail dangling 방지).
+   끝에 붙는 로딩 인디케이터(.taz-thinking)·diff 패널·interrupted 라벨은 실제 노드가 아니므로
+   :has() 대상에서 빠져, 로딩 인디케이터쪽/아래로 rail 이 절대 이어지지 않는다.
+   taz-area 는 "아래" 세그먼트가 ::after 이므로 ::after 만 끈다(::before=위 세그먼트는 유지→마커까지 연결). */
+/* 마지막 plain 노드: 전체 rail(::before) 억제 */
+.chat-bubble.you > .cc-assistant-message:not(.cc-assistant-message--reply):not(.cc-assistant-message--error):not(.cc-assistant-message--reflection):not(:has(~ .cc-assistant-message)):not(:has(~ .taz-area)):not(:has(~ .agent-task-container))::before,
+/* 마지막 도트 마커 노드: 아래 세그먼트(::after)만 억제, 위(::before)는 이전 노드와 연결용으로 유지 */
+.chat-bubble.you > .cc-assistant-message--reply:not(:has(~ .cc-assistant-message)):not(:has(~ .taz-area)):not(:has(~ .agent-task-container))::after,
+.chat-bubble.you > .cc-assistant-message--error:not(:has(~ .cc-assistant-message)):not(:has(~ .taz-area)):not(:has(~ .agent-task-container))::after,
+.chat-bubble.you > .cc-assistant-message--reflection:not(:has(~ .cc-assistant-message)):not(:has(~ .taz-area)):not(:has(~ .agent-task-container))::after,
+.chat-bubble.you > .taz-area:not(:has(~ .cc-assistant-message)):not(:has(~ .taz-area)):not(:has(~ .agent-task-container))::after,
+.chat-bubble.you > .agent-task-container:not(:has(~ .cc-assistant-message)):not(:has(~ .taz-area)):not(:has(~ .agent-task-container))::before {
+  content: none;
 }
 
 .cc-assistant-message + .cc-assistant-message,
@@ -114,17 +214,20 @@
   margin-top: 0;
 }
 
-/* DC-822 도트 규칙: 기본은 마커 없음. reply / error / reflection 만 ::after 마커를 그린다.
-   plan / tool_summary / type 미분류 래퍼는 도트가 없다(정체불명 도트 방지). */
+/* DC-822 도트 마커: .cc-rail-dot 실제 span(render.js 에서 생성).
+   기본 숨김 → CSS 가 타입 클래스 보고 표시 결정 → reviseSegmentType 시 JS 동기화 불필요.
+   plan / tool_summary / 미분류 래퍼는 도트 없음(정체불명 도트 방지). */
+.cc-rail-dot {
+  display: none;
+  position: absolute;
+}
 
 /* reflection — 회상/재시도/방향 전환: italic + 돌아가는 화살표 마커 */
 .cc-assistant-message--reflection {
   font-style: italic;
 }
-.cc-assistant-message--reflection::after {
-  content: '↻';
-  position: absolute;
-  /* 마커를 turn rail 축(좌측)에 맞춘다. 래퍼는 버블 padding-left 안쪽에서 시작하므로 음수 보정. */
+.cc-assistant-message--reflection .cc-rail-dot {
+  display: block;
   left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width) / 2 - 6px);
   top: calc(var(--dc-node-padding-top) + 3px);
   width: 12px;
@@ -134,15 +237,16 @@
   font-size: 11px;
   line-height: 12px;
   text-align: center;
-  color: var(--dc-text-muted);
-  background: var(--dc-rail-surface);   /* rail 끊어 마커가 또렷하게 */
+  color: inherit;
   border-radius: 50%;
 }
+.cc-assistant-message--reflection .cc-rail-dot::before {
+  content: '↻';
+}
 
-/* error — 도구 실패/시스템 오류: rail 위 빨간 도트(텍스트는 동일, 빨강은 마커에만) */
-.cc-assistant-message--error::after {
-  content: '';
-  position: absolute;
+/* error — 도구 실패/시스템 오류: rail 위 빨간 도트 */
+.cc-assistant-message--error .cc-rail-dot {
+  display: block;
   left: calc(var(--turn-dot-left, 4px) - var(--turn-body-padding-left, 22px));
   top: calc(var(--dc-node-padding-top) + 5px);
   width: 8px;
@@ -158,15 +262,14 @@
 }
 
 /* reply 노드 마커 — turn rail 축 위 도트(결론 표시). */
-.cc-assistant-message.cc-assistant-message--reply::after {
-  content: '';
-  position: absolute;
+.cc-assistant-message--reply .cc-rail-dot {
+  display: block;
   left: calc(var(--turn-dot-left, 4px) - var(--turn-body-padding-left, 22px));
   top: calc(var(--dc-node-padding-top) + 5px);
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--dc-text-muted);
+  background: currentColor;
 }
 
 /* DC-822: 메시지 중간 구분선(markdown ---/<hr>) 제거 — 채팅에서 hr 숨김. */
@@ -208,9 +311,7 @@ hr {
   left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width) / 2 - 8px);
   top: calc(var(--dc-node-padding-top) + 6px);
   padding: 1px;
-  background: var(--dc-rail-surface);
   border-radius: 3px;
-  box-shadow: 0 0 0 var(--dc-rail-gap) var(--dc-rail-surface);
 }
 
 .chat-bubble.you > .taz-area.taz-area--group .taz-counter {
@@ -226,8 +327,6 @@ hr {
   text-align: center;
   line-height: 1;
   color: var(--dc-text-muted);
-  background: var(--dc-rail-surface);
-  box-shadow: 0 0 0 var(--dc-rail-gap) var(--dc-rail-surface);
 }
 
 /* ===================================================================

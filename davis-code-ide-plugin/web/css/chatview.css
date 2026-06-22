@@ -14,12 +14,11 @@
     --border-strong: #444c56;
 
     /* Text */
-    --text-primary: #f0f0f0;
-    --text-secondary: #8b949e;
+    --text-primary: #d6d9de;
+    --text-secondary: #7d8590;
     --text-tertiary: #6e7681;
     --text-inverse: #1e1e1e;
     --text-heading: #f0f0f0;  /* Same as primary - no colored headings */
-
     /* Accent */
     --accent-blue: #58a6ff;
     --accent-green: #3fb950;
@@ -465,29 +464,26 @@ body {
 
 .chat-bubble.you {
     /* DC-821 turn rail·노드 — 서브 헤더(agent-task-header)와 동일 축 */
-    --turn-rail-line-x: 7px;
     --turn-body-padding-left: 22px;
     /* 턴 끝: 토큰↔도구목록, 도구목록↔다음 사용자 메시지 (padding 전용, 동일 값) */
     --turn-dot-left: 4px;
     --turn-dot-size: 8px;
+    --turn-rail-line-x: calc(var(--turn-dot-left) + var(--turn-dot-size) / 2);
     background-color: transparent;
     border: none;
     margin-right: 0;
     max-width: 100%;
     padding: 12px 16px 12px var(--turn-body-padding-left);
     position: relative;
-    background-image: linear-gradient(var(--dc-rail-color, rgba(139, 148, 158, 0.25)), var(--dc-rail-color, rgba(139, 148, 158, 0.25)));
-    background-repeat: no-repeat;
-    background-position: var(--turn-rail-line-x) 25px;
-    background-size: var(--dc-rail-width, 1.5px) var(--assistant-rail-height, 0);
+    /* DC-XXX: 단일 background rail 제거 — rail 은 per-node ::before 세그먼트(chatview.base.css)로 그린다. */
 }
 
 .chat-bubble.you::before {
     content: 'AXGentic Code';
     display: block;
-    font-size: 11px;
+    font-size: var(--dc-font-label);
     font-weight: 600;
-    color: var(--text-tertiary, #6e7681);
+    color: inherit;
     margin-bottom: 12px;  /* VSCode cc-turn-label padding-bottom: 12px 패리티 */
     letter-spacing: 0.3px;
 }
@@ -507,8 +503,68 @@ body {
     height: var(--turn-dot-size);
     border-radius: 50%;
     background: transparent;
-    border: var(--dc-rail-width, 1.5px) solid #8b949e;
+    border: 1px solid currentColor;
     box-sizing: border-box;
+}
+
+/* VS Code 토큰 맵: 메인 rail과 서브 분기선은 약한 구조색. */
+.chat-bubble.you > .cc-assistant-message::before,
+.chat-bubble.you > .taz-area::before,
+.chat-bubble.you > .taz-area::after,
+.chat-bubble.you > .agent-task-container::before,
+.chat-bubble.you > .cc-assistant-message--reply::after,
+.chat-bubble.you > .cc-assistant-message--error::after,
+.chat-bubble.you > .cc-assistant-message--reflection::after,
+.agent-task-header::before {
+    color: #4a515c;
+}
+
+/* L2: turn 라벨·일반/reply 도트·expander·서브 기본 도트. */
+.chat-bubble.you::before,
+.chat-bubble.you::after,
+.taz-counter,
+.task-accordion-icon,
+.timeline-dot,
+.cc-assistant-message--reply .cc-rail-dot,
+.cc-assistant-message--reflection .cc-rail-dot {
+    color: #7d8590;
+}
+
+/* 서브 내부 rail은 VS Code panel-border 역할로 별도 관리한다. */
+.agent-task-timeline::before {
+    color: #474f5a;
+}
+
+/* 서브 text/tool/list 도트는 L1 본문색을 55% 강도로 사용한다. */
+.timeline-entry.timeline-text .timeline-dot,
+.timeline-entry.timeline-tool .timeline-dot,
+.agent-task-timeline .timeline-markdown li::before {
+    color: #d6d9de;
+    opacity: 0.55;
+}
+
+.timeline-dot.is-cancelled,
+.timeline-entry.timeline-thought .timeline-dot {
+    color: #7d8590;
+    opacity: 1;
+}
+
+.chat-bubble.you > .cc-assistant-message::before,
+.chat-bubble.you > .taz-area::before,
+.chat-bubble.you > .taz-area::after,
+.chat-bubble.you > .agent-task-container::before,
+.chat-bubble.you > .cc-assistant-message--reply::after,
+.chat-bubble.you > .cc-assistant-message--error::after,
+.chat-bubble.you > .cc-assistant-message--reflection::after,
+.agent-task-timeline::before,
+.timeline-dot,
+.cc-assistant-message--reply .cc-rail-dot,
+.timeline-entry.timeline-text .timeline-dot,
+.timeline-entry.timeline-tool .timeline-dot,
+.timeline-dot.is-cancelled,
+.timeline-entry.timeline-thought .timeline-dot,
+.agent-task-timeline .timeline-markdown li::before {
+    background: currentColor;
 }
 
 /* DC-821: 연속 assistant 버블 간 간격 압축 */
@@ -724,7 +780,7 @@ pre code {
     border-radius: 6px;
     color: var(--text-secondary, #8b949e);
     cursor: pointer;
-    font-size: 11px;
+    font-size: var(--dc-font-meta);
     font-weight: 500;
     padding: 3px 8px;
     transition: all 0.15s ease;
@@ -3213,15 +3269,15 @@ table tbody tr:hover {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 12px;
-    color: #6e7681;
+    font-size: var(--dc-font-meta);
+    color: #7d8590;
     cursor: pointer;
     padding: 3px 0;
     user-select: none;
 }
 
 .taz-counter:hover {
-    color: #8b949e;
+    color: #d6d9de;
 }
 
 .taz-counter-icon {
@@ -3229,8 +3285,8 @@ table tbody tr:hover {
 }
 
 .taz-counter-time {
-    color: #6e7681;
-    font-size: 11px;
+    color: #7d8590;
+    font-size: var(--dc-font-label);
     margin-left: 4px;
 }
 
@@ -3241,6 +3297,14 @@ table tbody tr:hover {
 
 .taz-expanded .taz-item {
     margin: 2px 0;
+}
+
+.taz-expanded.taz-expanded-unified .taz-item {
+    opacity: 0.85;
+}
+
+.taz-expanded.taz-expanded-unified .taz-item:hover {
+    opacity: 1;
 }
 
 /* 완료 도구 목록 — IN/OUT 누적 줄 간격 압축 */
@@ -3273,7 +3337,7 @@ table tbody tr:hover {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 14px;
+    font-size: var(--dc-font-body);
     line-height: 1.5;
     cursor: pointer;
     border-radius: 4px;
@@ -3282,7 +3346,7 @@ table tbody tr:hover {
 }
 
 .taz-header:hover {
-    background-color: rgba(255, 255, 255, 0.03);
+    background-color: rgba(255, 255, 255, 0.04);
 }
 
 /* Bullet dot */
@@ -3318,7 +3382,8 @@ table tbody tr:hover {
 /* Tool name — bold like Claude Code */
 .taz-tool-name {
     font-weight: 700;
-    color: #e6edf3;
+    font-size: var(--dc-font-body);
+    color: #d6d9de;
     white-space: nowrap;
 }
 
@@ -3339,8 +3404,8 @@ table tbody tr:hover {
 
 /* Elapsed time */
 .taz-time {
-    font-size: 12px;
-    color: #6e7681;
+    font-size: var(--dc-font-meta);
+    color: #7d8590;
     margin-left: auto;
     white-space: nowrap;
     font-weight: 400;
@@ -3348,7 +3413,8 @@ table tbody tr:hover {
 
 /* Tool description — inline, muted */
 .taz-desc {
-    color: #8b949e;
+    font-size: var(--dc-font-meta);
+    color: #7d8590;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3378,7 +3444,7 @@ table tbody tr:hover {
 .taz-io-label {
     color: #6e7681;
     font-weight: 700;
-    font-size: 11px;
+    font-size: var(--dc-font-meta);
     min-width: 28px;
     flex-shrink: 0;
     padding-top: 1px;
@@ -3386,7 +3452,7 @@ table tbody tr:hover {
 
 /* Content text */
 .taz-io-content {
-    color: #c9d1d9;
+    color: var(--dc-text);
     white-space: pre-wrap;
     word-break: break-all;
     flex: 1;
@@ -3863,11 +3929,15 @@ table tbody tr:hover {
     gap: 8px;
     padding: 4px 12px 4px 0;
     margin: 0;
-    font-size: 13px;
+    font-size: var(--dc-font-body);
     line-height: 1.5;
-    color: #c9d1d9;
+    color: #7d8590;
     cursor: pointer;
     user-select: none;
+}
+
+.agent-task-header:hover {
+    color: #d6d9de;
 }
 
 /* DC-836: 메인 rail 에서 라벨로 갈라지는 짧은 곡선 꼬리(ㄴ). VS Code .agent-task-header::before parity.
@@ -3876,18 +3946,18 @@ table tbody tr:hover {
 .agent-task-header::before {
     content: '';
     position: absolute;
-    left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width, 1.5px) / 2);
+    left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width, 1px) / 2);
     top: calc(50% - 8px);
     width: 13px;
     height: 12px;
-    border-bottom: var(--dc-rail-width, 1.5px) solid var(--dc-rail-color, rgba(139, 148, 158, 0.25));
+    border-bottom: 1px solid currentColor;
     border-bottom-left-radius: 8px;
     pointer-events: none;
 }
 
 .task-accordion-icon {
-    font-size: 12px;
-    color: #8b949e;
+    font-size: var(--dc-font-meta);
+    color: inherit;
     min-width: 12px;
     flex-shrink: 0;
     display: inline-block;
@@ -3923,14 +3993,14 @@ table tbody tr:hover {
 .task-message-end {
     flex: 0 1 auto;
     min-width: 0;
-    font-size: inherit;
+    font-size: var(--dc-font-body);
     line-height: inherit;
-    color: inherit;
-    font-weight: inherit;
+    color: #d6d9de;
+    font-weight: 700;
 }
 
 .task-status {
-    font-size: 11px;
+    font-size: var(--dc-font-label);
     padding: 2px 8px;
     border-radius: 3px;
     font-weight: 600;
@@ -3986,7 +4056,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .task-section-label {
-    font-size: 11px;
+    font-size: var(--dc-font-body);
     font-weight: 600;
     color: #8b949e;
     text-transform: uppercase;
@@ -3995,7 +4065,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .task-section-value {
-    font-size: 12px;
+    font-size: var(--dc-font-body);
     color: #c9d1d9;
     white-space: pre-wrap;
     word-wrap: break-word;
@@ -4015,8 +4085,8 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .task-duration-badge {
-    font-size: 11px;
-    color: #8b949e;
+    font-size: var(--dc-font-label);
+    color: #7d8590;
     flex-shrink: 0;
 }
 
@@ -4038,7 +4108,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 /* Sub-agent timeline (Copilot-style: dot on rail axis, surface ring gaps line) */
 .agent-task-timeline {
     position: relative;
-    --sub-timeline-font-size: 12px;
+    --sub-timeline-font-size: var(--dc-font-body);
     --sub-timeline-line-height: 1.45;
     font-size: var(--sub-timeline-font-size);
     line-height: var(--sub-timeline-line-height);
@@ -4052,7 +4122,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     top: 10px;
     bottom: 10px;
     width: var(--sub-timeline-rail-width);
-    background: #30363d;
+    background: currentColor;
     border-radius: 0.5px;
 }
 
@@ -4073,7 +4143,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     width: var(--sub-timeline-dot-size);
     height: var(--sub-timeline-dot-size);
     border-radius: 50%;
-    background: #8b949e;
+    background: currentColor;
     box-sizing: border-box;
     z-index: 1;
     box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
@@ -4081,7 +4151,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 
 .timeline-entry.timeline-text .timeline-dot,
 .timeline-entry.timeline-tool .timeline-dot {
-    background: #484f58;
+    background: currentColor;
 }
 
 .timeline-entry.timeline-tool.is-running .timeline-dot {
@@ -4089,7 +4159,8 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .timeline-dot.is-cancelled {
-    background: #6e7681;
+    background: currentColor;
+    opacity: 1;
 }
 
 .timeline-tool-fail-mark {
@@ -4101,11 +4172,12 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .agent-task-timeline .timeline-tool-fail-mark {
-    font-size: 12px;
+    font-size: var(--dc-font-meta);
 }
 
 .timeline-entry.timeline-thought .timeline-dot {
-    background: #6e7681;
+    background: currentColor;
+    opacity: 1;
 }
 
 .timeline-entry .timeline-body {
@@ -4165,7 +4237,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     width: var(--sub-timeline-dot-size);
     height: var(--sub-timeline-dot-size);
     border-radius: 50%;
-    background: #484f58;
+    background: currentColor;
     box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
     transform: translateY(-50%);
 }
@@ -4194,7 +4266,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     margin: 6px 0;
     overflow-x: auto;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    font-size: 11px;
+    font-size: var(--dc-font-meta);
     line-height: 1.45;
 }
 
@@ -4205,6 +4277,12 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     font-size: inherit;
 }
 
+.agent-task-timeline h1,
+.agent-task-timeline h2,
+.agent-task-timeline h3 {
+    font-size: var(--dc-font-meta);
+}
+
 .agent-task-timeline .timeline-markdown :not(pre) > code {
     padding: 1px 4px;
     border-radius: 3px;
@@ -4213,7 +4291,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 
 .timeline-entry.timeline-text .timeline-body,
 .timeline-entry.timeline-task-desc .timeline-body {
-    color: #b1bac4;
+    color: #7d8590;
 }
 
 .timeline-entry.timeline-text .timeline-body p {
@@ -4242,12 +4320,12 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .timeline-tool-header:hover[onclick] {
-    color: #e6edf3;
+    color: #d6d9de;
 }
 
 .timeline-tool-name {
     font-weight: 600;
-    color: #e6edf3;
+    color: #d6d9de;
 }
 
 .agent-task-timeline .timeline-tool-desc {
@@ -4278,7 +4356,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .agent-task-timeline .timeline-io-label {
-    font-size: 10px;
+    font-size: var(--dc-font-meta);
     font-weight: 600;
     text-transform: uppercase;
     color: #6e7681;
@@ -4380,7 +4458,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .history-title {
-    font-size: 13px;
+    font-size: var(--dc-font-body);
     font-weight: 500;
     color: #e2e8f0;
     margin-bottom: 4px;

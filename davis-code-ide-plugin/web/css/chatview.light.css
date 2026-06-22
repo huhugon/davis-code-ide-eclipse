@@ -9,14 +9,12 @@
     /* Push banner / inline-style variables - Light Theme */
     --panel-bg: #f6f8fa;
     --border: #d0d7de;
-    --text-primary: #24292f;
-    --text-secondary: #57606a;
-
+    --text-primary: #343a40;
+    --text-secondary: #6e7781;
     /* DC-822: 상태색 라이트 override (base 기본값=다크 톤을 덮음, 가독성). */
     --dc-status-success: #3fb950;
     --dc-status-error: #f85149;
 
-    /* DC-836: rail surface 토큰 — base.css의 --dc-rail-surface fallback(#ffffff)과 일치. */
     --surface-0: #ffffff;
 }
 
@@ -445,28 +443,25 @@ body {
 }
 
 .chat-bubble.you {
-    --turn-rail-line-x: 7px;
     --turn-body-padding-left: 22px;
     --turn-dot-left: 4px;
     --turn-dot-size: 8px;
+    --turn-rail-line-x: calc(var(--turn-dot-left) + var(--turn-dot-size) / 2);
     background-color: transparent;
     border: none;
     margin-right: 0;
     max-width: 100%;
     padding: 12px 16px 12px var(--turn-body-padding-left);
     position: relative;
-    background-image: linear-gradient(var(--dc-rail-color, rgba(139, 148, 158, 0.25)), var(--dc-rail-color, rgba(139, 148, 158, 0.25)));
-    background-repeat: no-repeat;
-    background-position: var(--turn-rail-line-x) 25px;
-    background-size: var(--dc-rail-width, 1.5px) var(--assistant-rail-height, 0);
+    /* DC-XXX: 단일 background rail 제거 — rail 은 per-node ::before 세그먼트(chatview.base.css)로 그린다. */
 }
 
 .chat-bubble.you::before {
     content: 'AXGentic Code';
     display: block;
-    font-size: 11px;
+    font-size: var(--dc-font-label);
     font-weight: 600;
-    color: #8b949e;
+    color: inherit;
     margin-bottom: 12px;  /* VSCode cc-turn-label padding-bottom: 12px 패리티 (다크와 일치) */
     letter-spacing: 0.3px;
 }
@@ -486,15 +481,74 @@ body {
     height: var(--turn-dot-size);
     border-radius: 50%;
     background: transparent;
-    border: var(--dc-rail-width, 1.5px) solid #8b949e;
+    border: 1px solid currentColor;
     box-sizing: border-box;
 }
 
-/* DC-822: reply 도트 — 라이트에서 --text-secondary(#57606a) filled + 흰 헤일로가
-   배경에 묻혀 안 보임. rail 색상의 불투명 버전(#8b949e)으로 채워진 도트 사용. */
+/* reply 도트는 rail보다 진한 타임라인 구조색을 사용한다. */
 .cc-assistant-message.cc-assistant-message--reply::after {
-    background: #8b949e;
+    background: currentColor;
     border: none;
+}
+
+/* VS Code 토큰 맵: 메인 rail과 서브 분기선은 약한 구조색. */
+.chat-bubble.you > .cc-assistant-message::before,
+.chat-bubble.you > .taz-area::before,
+.chat-bubble.you > .taz-area::after,
+.chat-bubble.you > .agent-task-container::before,
+.chat-bubble.you > .cc-assistant-message--reply::after,
+.chat-bubble.you > .cc-assistant-message--error::after,
+.chat-bubble.you > .cc-assistant-message--reflection::after,
+.agent-task-header::before {
+    color: #c8cfd7;
+}
+
+/* L2: turn 라벨·일반/reply 도트·expander·서브 기본 도트. */
+.chat-bubble.you::before,
+.chat-bubble.you::after,
+.taz-counter,
+.task-accordion-icon,
+.timeline-dot,
+.cc-assistant-message--reply .cc-rail-dot,
+.cc-assistant-message--reflection .cc-rail-dot {
+    color: #6e7781;
+}
+
+/* 서브 내부 rail은 VS Code panel-border 역할로 별도 관리한다. */
+.agent-task-timeline::before {
+    color: #c5ccd4;
+}
+
+/* 서브 text/tool/list 도트는 L1 본문색을 55% 강도로 사용한다. */
+.timeline-entry.timeline-text .timeline-dot,
+.timeline-entry.timeline-tool .timeline-dot,
+.agent-task-timeline .timeline-markdown li::before {
+    color: #343a40;
+    opacity: 0.55;
+}
+
+.timeline-dot.is-cancelled,
+.timeline-entry.timeline-thought .timeline-dot {
+    color: #6e7781;
+    opacity: 1;
+}
+
+.chat-bubble.you > .cc-assistant-message::before,
+.chat-bubble.you > .taz-area::before,
+.chat-bubble.you > .taz-area::after,
+.chat-bubble.you > .agent-task-container::before,
+.chat-bubble.you > .cc-assistant-message--reply::after,
+.chat-bubble.you > .cc-assistant-message--error::after,
+.chat-bubble.you > .cc-assistant-message--reflection::after,
+.agent-task-timeline::before,
+.timeline-dot,
+.cc-assistant-message--reply .cc-rail-dot,
+.timeline-entry.timeline-text .timeline-dot,
+.timeline-entry.timeline-tool .timeline-dot,
+.timeline-dot.is-cancelled,
+.timeline-entry.timeline-thought .timeline-dot,
+.agent-task-timeline .timeline-markdown li::before {
+    background: currentColor;
 }
 
 /* DC-821: 연속 assistant 버블 간 간격 압축 */
@@ -2316,15 +2370,15 @@ table tbody tr:hover {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 12px;
-    color: #8c959f;
+    font-size: var(--dc-font-meta);
+    color: #6e7781;
     cursor: pointer;
     padding: 3px 0;
     user-select: none;
 }
 
 .taz-counter:hover {
-    color: #57606a;
+    color: #343a40;
 }
 
 .taz-counter-icon {
@@ -2332,8 +2386,8 @@ table tbody tr:hover {
 }
 
 .taz-counter-time {
-    color: #8c959f;
-    font-size: 11px;
+    color: #6e7781;
+    font-size: var(--dc-font-label);
     margin-left: 4px;
 }
 
@@ -2343,6 +2397,14 @@ table tbody tr:hover {
 
 .taz-expanded .taz-item {
     margin: 2px 0;
+}
+
+.taz-expanded.taz-expanded-unified .taz-item {
+    opacity: 0.85;
+}
+
+.taz-expanded.taz-expanded-unified .taz-item:hover {
+    opacity: 1;
 }
 
 .taz-expanded .taz-details .taz-io-block,
@@ -2372,7 +2434,7 @@ table tbody tr:hover {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 14px;
+    font-size: var(--dc-font-body);
     line-height: 1.5;
     cursor: pointer;
     border-radius: 4px;
@@ -2381,7 +2443,7 @@ table tbody tr:hover {
 }
 
 .taz-header:hover {
-    background-color: rgba(0, 0, 0, 0.03);
+    background-color: rgba(0, 0, 0, 0.04);
 }
 
 .taz-dot {
@@ -2415,7 +2477,8 @@ table tbody tr:hover {
 
 .taz-tool-name {
     font-weight: 700;
-    color: #24292f;
+    font-size: var(--dc-font-body);
+    color: var(--dc-text);
     white-space: nowrap;
 }
 
@@ -2435,15 +2498,16 @@ table tbody tr:hover {
 }
 
 .taz-time {
-    font-size: 12px;
-    color: #8c959f;
+    font-size: var(--dc-font-meta);
+    color: #6e7781;
     margin-left: auto;
     white-space: nowrap;
     font-weight: 400;
 }
 
 .taz-desc {
-    color: #57606a;
+    font-size: var(--dc-font-meta);
+    color: #6e7781;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2470,7 +2534,7 @@ table tbody tr:hover {
 .taz-io-label {
     color: #8c959f;
     font-weight: 700;
-    font-size: 11px;
+    font-size: 12px;
     min-width: 28px;
     flex-shrink: 0;
     padding-top: 1px;
@@ -2538,7 +2602,7 @@ table tbody tr:hover {
 }
 
 .tool-status {
-    font-size: 11px;
+    font-size: var(--dc-font-meta);
     padding: 2px 8px;
     border-radius: 3px;
     font-weight: 600;
@@ -3182,29 +3246,33 @@ table tbody tr:hover {
     gap: 8px;
     padding: 4px 12px 4px 0;
     margin: 0;
-    font-size: 13px;
+    font-size: var(--dc-font-body);
     line-height: 1.5;
-    color: #24292f;
+    color: #6e7781;
     cursor: pointer;
     user-select: none;
+}
+
+.agent-task-header:hover {
+    color: #343a40;
 }
 
 /* 메인 rail에서 서브 에이전트 라벨로 갈라지는 가로 꼬리(ㄴ) — 다크 parity */
 .agent-task-header::before {
     content: '';
     position: absolute;
-    left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width, 1.5px) / 2);
+    left: calc(var(--turn-rail-line-x, 7px) - var(--turn-body-padding-left, 22px) + var(--dc-rail-width, 1px) / 2);
     top: calc(50% - 8px);
     width: 13px;
     height: 12px;
-    border-bottom: var(--dc-rail-width, 1.5px) solid var(--dc-rail-color, rgba(139, 148, 158, 0.25));
+    border-bottom: 1px solid currentColor;
     border-bottom-left-radius: 8px;
     pointer-events: none;
 }
 
 .task-accordion-icon {
-    font-size: 12px;
-    color: #57606a;
+    font-size: var(--dc-font-meta);
+    color: inherit;
     min-width: 12px;
     flex-shrink: 0;
     display: inline-block;
@@ -3240,14 +3308,14 @@ table tbody tr:hover {
 .task-message-end {
     flex: 0 1 auto;
     min-width: 0;
-    font-size: inherit;
+    font-size: var(--dc-font-body);
     line-height: inherit;
-    color: inherit;
-    font-weight: inherit;
+    color: #343a40;
+    font-weight: 700;
 }
 
 .task-status {
-    font-size: 11px;
+    font-size: var(--dc-font-label);
     padding: 2px 8px;
     border-radius: 3px;
     font-weight: 600;
@@ -3303,7 +3371,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .task-section-label {
-    font-size: 11px;
+    font-size: var(--dc-font-body);
     font-weight: 600;
     color: #57606a;
     text-transform: uppercase;
@@ -3312,7 +3380,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .task-section-value {
-    font-size: 12px;
+    font-size: var(--dc-font-body);
     color: #24292f;
     white-space: pre-wrap;
     word-wrap: break-word;
@@ -3332,8 +3400,8 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .task-duration-badge {
-    font-size: 11px;
-    color: #57606a;
+    font-size: var(--dc-font-label);
+    color: #6e7781;
     flex-shrink: 0;
 }
 
@@ -3355,7 +3423,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 /* Sub-agent timeline (Copilot-style: dot on rail axis, surface ring gaps line) */
 .agent-task-timeline {
     position: relative;
-    --sub-timeline-font-size: 12px;
+    --sub-timeline-font-size: var(--dc-font-body);
     --sub-timeline-line-height: 1.45;
     font-size: var(--sub-timeline-font-size);
     line-height: var(--sub-timeline-line-height);
@@ -3369,7 +3437,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     top: 10px;
     bottom: 10px;
     width: var(--sub-timeline-rail-width);
-    background: #d0d7de;
+    background: currentColor;
     border-radius: 0.5px;
 }
 
@@ -3389,7 +3457,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     width: var(--sub-timeline-dot-size);
     height: var(--sub-timeline-dot-size);
     border-radius: 50%;
-    background: #57606a;
+    background: currentColor;
     box-sizing: border-box;
     z-index: 1;
     box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
@@ -3397,7 +3465,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 
 .timeline-entry.timeline-text .timeline-dot,
 .timeline-entry.timeline-tool .timeline-dot {
-    background: #8c959f;
+    background: currentColor;
 }
 
 .timeline-entry.timeline-tool.is-running .timeline-dot {
@@ -3405,7 +3473,8 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .timeline-dot.is-cancelled {
-    background: #8c959f;
+    background: currentColor;
+    opacity: 1;
 }
 
 .timeline-tool-fail-mark {
@@ -3417,11 +3486,12 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .agent-task-timeline .timeline-tool-fail-mark {
-    font-size: 12px;
+    font-size: var(--dc-font-meta);
 }
 
 .timeline-entry.timeline-thought .timeline-dot {
-    background: #8c959f;
+    background: currentColor;
+    opacity: 1;
 }
 
 .timeline-entry .timeline-body {
@@ -3479,7 +3549,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     width: var(--sub-timeline-dot-size);
     height: var(--sub-timeline-dot-size);
     border-radius: 50%;
-    background: #57606a;
+    background: currentColor;
     box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
     transform: translateY(-50%);
 }
@@ -3495,11 +3565,18 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     padding: 10px 12px;
     margin: 6px 0;
     overflow-x: auto;
+    font-size: var(--dc-font-meta);
+}
+
+.agent-task-timeline h1,
+.agent-task-timeline h2,
+.agent-task-timeline h3 {
+    font-size: var(--dc-font-meta);
 }
 
 .timeline-entry.timeline-text .timeline-body,
 .timeline-entry.timeline-task-desc .timeline-body {
-    color: #424a53;
+    color: #6e7781;
 }
 
 .timeline-entry.timeline-text .timeline-body p {
@@ -3528,12 +3605,12 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .timeline-tool-header:hover[onclick] {
-    color: #1f2328;
+    color: #343a40;
 }
 
 .timeline-tool-name {
     font-weight: 600;
-    color: #1f2328;
+    color: #343a40;
 }
 
 .agent-task-timeline .timeline-tool-desc {
@@ -3564,7 +3641,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .agent-task-timeline .timeline-io-label {
-    font-size: 10px;
+    font-size: var(--dc-font-meta);
     font-weight: 600;
     text-transform: uppercase;
     color: #6e7781;
@@ -4525,23 +4602,23 @@ kbd {
 }
 
 .taz-tool-name {
-    color: #1f2937;
+    color: #343a40;
 }
 
 .taz-desc {
-    color: #6b7280;
+    color: #6e7781;
 }
 
 .taz-time {
-    color: #9ca3af;
+    color: #6e7781;
 }
 
 .taz-counter {
-    color: #6b7280;
+    color: #6e7781;
 }
 
 .taz-counter:hover {
-    color: #374151;
+    color: #343a40;
 }
 
 /* Thinking block light theme refinements */
