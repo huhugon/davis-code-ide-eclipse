@@ -1,5 +1,6 @@
 package com.skax.davis.ui.chat.protocol;
 
+import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -81,8 +82,13 @@ public class ChatResponse {
 	// chat history
     @JsonProperty("chat_id")
     private String chat_id;
-    
-    
+
+    // DC-949: user 메시지 첨부 이미지 (전송 버블 + 히스토리 복원).
+    // 각 항목은 {data: base64, mediaType: ...} 형태 (Runtime이 저장·재생하는 shape). null 허용.
+    @JsonProperty("images")
+    private List<Map<String, Object>> images;
+
+
     // data object (wildcard)
     @JsonProperty("data")
     private  Map<String, Object> data;
@@ -314,6 +320,15 @@ public class ChatResponse {
 
 	public void setChatId(String chat_id) {
 		this.chat_id = chat_id;
+	}
+
+	// DC-949: user 메시지 첨부 이미지
+	public List<Map<String, Object>> getImages() {
+		return images;
+	}
+
+	public void setImages(List<Map<String, Object>> images) {
+		this.images = images;
 	}
 	
     public String getState() {

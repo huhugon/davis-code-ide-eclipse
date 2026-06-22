@@ -7382,6 +7382,69 @@ function showImageLightbox(dataUri) {
     document.body.appendChild(overlay);
 }
 
+/**
+ * DC-949: user 메시지 버블 안에 첨부 이미지 썸네일을 렌더한다.
+ * 전송 직후(전송 버블) / 히스토리 복원 양쪽에서 Java가 호출한다.
+ * images: [{ name, dataUri }]
+ * updateImagePreviews 의 썸네일 마크업/스타일 + showImageLightbox(클릭 확대)를 재활용.
+ */
+function appendUserMessageImages(messageId, images) {
+    if (!images || images.length === 0) return;
+    var messageElement = document.getElementById('message-' + messageId);
+    if (!messageElement) return;
+
+    // 동일 버블에 중복 삽입 방지 (재호출 안전)
+    var existing = messageElement.querySelector('.user-message-images');
+    if (existing) {
+        existing.parentNode.removeChild(existing);
+    }
+
+    var container = document.createElement('div');
+    container.className = 'user-message-images';
+    container.style.cssText = 'display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px;';
+
+    var html = '';
+    for (var i = 0; i < images.length; i++) {
+        var img = images[i];
+        var name = (img && img.name) || 'image';
+        var inner;
+        if (img && img.dataUri) {
+            inner = '<img src="' + img.dataUri + '" alt="' + escapeHtml(name) + '" style="' +
+                'width: 60px; height: 60px; object-fit: cover; display: block; cursor: pointer;" ' +
+                'onerror="markUserImageBroken(this)" ' +
+                'onclick="showImageLightbox(\'' + img.dataUri.replace(/'/g, "\\'") + '\')">';
+        } else {
+            // 이미지가 어떤 이유로든 없으면 X 표기
+            inner = '<div class="user-message-image-broken" title="이미지를 불러올 수 없음" style="' +
+                'width: 60px; height: 60px; display: flex; align-items: center; justify-content: center; ' +
+                'color: #a0aec0; font-size: 20px;">✕</div>';
+        }
+        html += '<div class="user-message-image-item" style="' +
+            'position: relative; display: inline-block; ' +
+            'border: 1px solid #4a5568; border-radius: 6px; overflow: hidden; ' +
+            'background: #2d3748;">' + inner + '</div>';
+    }
+    if (!html) return;
+    container.innerHTML = html;
+    messageElement.appendChild(container);
+    smoothScrollToBottom();
+}
+
+/**
+ * DC-949: 썸네일 로드 실패 시 X 표기로 대체 (크래시/빈 칸 방지).
+ */
+function markUserImageBroken(imgEl) {
+    if (!imgEl) return;
+    imgEl.onerror = null;
+    var box = document.createElement('div');
+    box.className = 'user-message-image-broken';
+    box.title = '이미지를 불러올 수 없음';
+    box.textContent = '✕';
+    box.style.cssText = 'width: 60px; height: 60px; display: flex; align-items: center; ' +
+        'justify-content: center; color: #a0aec0; font-size: 20px;';
+    if (imgEl.parentNode) imgEl.parentNode.replaceChild(box, imgEl);
+}
+
 // ========== External Runtime Mode ==========
 var _externalMode = false;
 

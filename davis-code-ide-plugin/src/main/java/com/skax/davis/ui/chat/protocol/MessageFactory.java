@@ -76,6 +76,8 @@ public class MessageFactory {
                 // 사용자 request 메시지 history 복원용
                 response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
                 response.setChatId(message.getChatId());
+                // DC-949: 첨부 이미지 복원 (null-safe). Runtime 재생 shape: [{data, media_type}]
+                response.setImages(extractImages(message.getDataValue("images")));
                 break;
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
@@ -415,6 +417,24 @@ public class MessageFactory {
         }
 
         return response;
+    }
+
+    /**
+     * DC-949: chat_request.data.images 를 null-safe 하게 List&lt;Map&lt;String,Object&gt;&gt; 로 변환한다.
+     * Runtime 재생 페이로드는 [{data: base64, mediaType: ...}] 형태. 형식이 어긋나면 null 반환.
+     */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> extractImages(Object raw) {
+        if (!(raw instanceof List)) {
+            return null;
+        }
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        for (Object item : (List<Object>) raw) {
+            if (item instanceof Map) {
+                result.add((Map<String, Object>) item);
+            }
+        }
+        return result.isEmpty() ? null : result;
     }
 
     private static String objectToString(Object obj) {

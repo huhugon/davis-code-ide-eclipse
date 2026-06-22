@@ -1911,6 +1911,8 @@ public class ChatContentView implements
 			List<ImageAttachmentItem> imagesToSend = null;
 			if (!pendingImages.isEmpty()) {
 				imagesToSend = new ArrayList<>(pendingImages);
+				// DC-949: 전송 버블에 첨부 이미지 썸네일 렌더 (clear 전에 수행)
+				appendUserMessageImagesFromItems(tempReqId, imagesToSend);
 				pendingImages.clear();
 				// Clear image preview in browser UI
 				SwtUtils.invokeOnDisplayThread(() -> {
@@ -2168,6 +2170,72 @@ public class ChatContentView implements
 			this.browser.execute("hideWelcomeMessage();");
 			this.browser.execute("appendMessage('" + messageId + "', 'user');");
 			this.browser.execute("updateMessageContent('" + messageId + "', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+		}, this.browser);
+	}
+
+	/**
+	 * DC-949: 전송 직후 첨부 이미지(ImageAttachmentItem)를 user 버블 안에 썸네일로 렌더한다.
+	 * images 가 비어 있으면 아무 것도 하지 않아 텍스트-only 경로를 보존한다.
+	 */
+	private void appendUserMessageImagesFromItems(String messageId, List<ImageAttachmentItem> images) {
+		if (images == null || images.isEmpty()) {
+			return;
+		}
+		StringBuilder jsArray = new StringBuilder("[");
+		for (int i = 0; i < images.size(); i++) {
+			if (i > 0) jsArray.append(",");
+			ImageAttachmentItem img = images.get(i);
+			jsArray.append("{")
+				.append("'name':'").append(StringEscapeUtil.escapeJavaScript(img.getDisplayName())).append("',")
+				.append("'dataUri':'").append(StringEscapeUtil.escapeJavaScript(img.toDataUri())).append("'")
+				.append("}");
+		}
+		jsArray.append("]");
+		final String finalArray = jsArray.toString();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("appendUserMessageImages('" + messageId + "', " + finalArray + ");");
+		}, this.browser);
+	}
+
+	/**
+	 * DC-949: 히스토리 복원 시 chat_request.data.images([{data, mediaType}])를 user 버블 안에
+	 * 썸네일로 렌더한다. images 가 비어 있으면 아무 것도 하지 않아 텍스트-only 경로를 보존한다.
+	 */
+	private void appendUserMessageImagesFromData(String messageId, List<Map<String, Object>> images) {
+		if (images == null || images.isEmpty()) {
+			return;
+		}
+		StringBuilder jsArray = new StringBuilder("[");
+		boolean first = true;
+		for (Map<String, Object> img : images) {
+			Object data = img.get("data");
+			// Runtime history 재생은 snake_case(media_type)로 보냄 → 키 변형 모두 수용
+			Object mediaType = img.get("mediaType");
+			if (mediaType == null) mediaType = img.get("media_type");
+			if (mediaType == null) mediaType = img.get("mime_type");
+			if (data == null) {
+				continue;
+			}
+			String dataStr = String.valueOf(data);
+			String mediaTypeStr = mediaType != null ? String.valueOf(mediaType) : "image/png";
+			Object name = img.get("name");
+			String nameStr = name != null ? String.valueOf(name) : "image";
+			String dataUri = "data:" + mediaTypeStr + ";base64," + dataStr;
+			if (!first) jsArray.append(",");
+			first = false;
+			jsArray.append("{")
+				.append("'name':'").append(StringEscapeUtil.escapeJavaScript(nameStr)).append("',")
+				.append("'dataUri':'").append(StringEscapeUtil.escapeJavaScript(dataUri)).append("'")
+				.append("}");
+		}
+		jsArray.append("]");
+		if (first) {
+			// 유효한 이미지 항목이 하나도 없으면 호출 생략
+			return;
+		}
+		final String finalArray = jsArray.toString();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("appendUserMessageImages('" + messageId + "', " + finalArray + ");");
 		}, this.browser);
 	}
 
@@ -2692,6 +2760,8 @@ public class ChatContentView implements
 				if (userMessage != null) {
 					String messageId = PluginUniqueId.createReqId();	// TODO : 받은 걸로 써야 하나????/
 					appendUserMessageSync(messageId, userMessage);
+					// DC-949: 첨부 이미지 복원 — 텍스트 버블 아래 썸네일 렌더
+					appendUserMessageImagesFromData(messageId, chatResponse.getImages());
 				}
 				break;
 
