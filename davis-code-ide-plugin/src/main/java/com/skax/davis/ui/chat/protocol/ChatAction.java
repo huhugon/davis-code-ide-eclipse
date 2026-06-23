@@ -48,6 +48,9 @@ public class ChatAction {
 	/** IDE → Runtime tool approval response */
 	public static final String TOOL_APPROVAL_RESPONSE = "tool_approval_response";
 
+	/** DC-776 HIL — IDE → Runtime plan approval response */
+	public static final String PLAN_APPROVAL_RESPONSE = "plan_approval_response";
+
 	/**
 	 * DC-810 — 외부 IDE 머지 판정 RPC (reviewMode='external').
 	 * IDE → Runtime: requestId(원 chat request reqId) + diffId 기반으로 제안된 diff 를 적용/거절한다.

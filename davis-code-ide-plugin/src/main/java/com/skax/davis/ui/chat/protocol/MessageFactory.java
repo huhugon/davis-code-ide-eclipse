@@ -356,6 +356,15 @@ public class MessageFactory {
             response.setChatId(message.getChatId());
             return response;
 
+        } else if ("plan_approval".equals(messageType)) {
+            // DC-776 HIL — propose_plan 계획 카드 승인 요청 (stream_chunk + messageType=plan_approval)
+            String summary = message.getDataString("summary");
+            if (summary == null) summary = message.getDataString("message");
+            ChatResponse response = new ChatResponse(ChatResponse.Type.PLAN_APPROVAL, summary);
+            response.setData(message.getData());
+            response.setChatId(message.getChatId());
+            return response;
+
         } else if ("type_revision".equals(messageType)) {
             // DC-822: 기존 text 버블(segment)의 semanticType 사후 정정 통보.
             // message는 빈 문자열(""). segmentId/semanticType로 대상 버블 type만 교체.

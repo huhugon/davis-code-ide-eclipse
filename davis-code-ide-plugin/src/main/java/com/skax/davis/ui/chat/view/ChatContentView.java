@@ -3974,6 +3974,10 @@ public class ChatContentView implements
 				handleToolApprovalRequest(chatResponse);
 				break;
 
+			case ChatResponse.Type.PLAN_APPROVAL:
+				handlePlanApproval(chatResponse);
+				break;
+
 			case ChatResponse.Type.PERMISSION_MODE_CHANGED:
 				handlePermissionModeChanged(chatResponse);
 				break;
@@ -5240,6 +5244,55 @@ public class ChatContentView implements
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
 						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "', '"
 						+ safeDisplayName + "', '" + safePrimaryText + "');";
+				this.browser.execute(js);
+			}
+		}, this.browser);
+	}
+
+	/**
+	 * DC-776 Plan approval — injects showPlanApproval() into the browser.
+	 * JS responds via dPlanApprovalResponse(planId, approved, comment, chatId) → PlanApprovalResponseFunction.
+	 */
+	private void handlePlanApproval(ChatResponse response) {
+		if (isHistoryLoading) {
+			logger.debug("plan_approval: skipped during history loading");
+			return;
+		}
+
+		java.util.Map<String, Object> data = response.getData();
+		if (data == null) {
+			logger.warn("plan_approval: data is null, ignoring");
+			return;
+		}
+
+		String planId    = data.get("planId")   != null ? data.get("planId").toString()   : null;
+		String rawSummary = response.getMessage() != null ? response.getMessage()          : "";
+		// flexmark으로 마크다운 → HTML 변환 (기존 채팅 메시지와 동일 렌더링 경로)
+		String summaryHtml = com.skax.davis.ui.chat.markdown.FlexmarkParser.getInstance().parseToHtml(rawSummary);
+		String chatId    = response.getChatId()  != null ? response.getChatId()            : "";
+		String turnReqId = response.getReplyTo() != null ? response.getReplyTo()           : "";
+
+		if (planId == null || planId.isEmpty()) {
+			logger.warn("plan_approval: planId missing");
+			return;
+		}
+
+		if (!getWebSocketManager().handlePlanApprovalIncoming(planId)) {
+			return;
+		}
+
+		final String safePlanId      = StringEscapeUtil.escapeJavaScript(planId);
+		final String safeSummaryHtml = StringEscapeUtil.escapeJavaScript(summaryHtml);
+		final String safeChatId      = StringEscapeUtil.escapeJavaScript(chatId);
+		final String safeTurnReqId   = StringEscapeUtil.escapeJavaScript(turnReqId);
+
+		logger.info("plan_approval — id={}", planId);
+
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (isHistoryLoading) return;
+			if (this.browser != null && !this.browser.isDisposed()) {
+				String js = "showPlanApproval('" + safePlanId + "', '" + safeSummaryHtml
+						+ "', '" + safeChatId + "', '" + safeTurnReqId + "');";
 				this.browser.execute(js);
 			}
 		}, this.browser);

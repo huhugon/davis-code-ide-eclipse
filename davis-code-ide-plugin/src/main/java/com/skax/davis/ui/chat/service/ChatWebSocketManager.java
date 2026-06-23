@@ -968,6 +968,36 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * DC-776: Sends plan_approval_response to Runtime for HIL (propose_plan) resume.
+     */
+    public void sendPlanApprovalResponse(String planId, boolean approved, String comment, String chatId, String turnReqId) {
+        String resolvedChatId = (chatId != null && !chatId.isEmpty()) ? chatId : chatSessionId;
+        WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
+                .action(com.skax.davis.ui.chat.protocol.ChatAction.PLAN_APPROVAL_RESPONSE)
+                .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
+                .chatId(resolvedChatId)
+                .addData("planId", planId)
+                .addData("planApproved", approved)
+                .addData("planComment", comment != null ? comment : "")
+                .build();
+        sendMessageDirect(MessageFactory.serialize(msg));
+        logger.debug("DC-776 plan_approval_response sent — planId={} approved={} chatId={}", planId, approved, chatId);
+    }
+
+    public boolean handlePlanApprovalIncoming(String planId) {
+        return interruptManager.handlePlanApprovalIncoming(planId);
+    }
+
+    public void schedulePlanSafetyTimeout(String planId, String chatId, String turnReqId) {
+        interruptManager.schedulePlanSafetyTimeout(planId, chatId, turnReqId);
+    }
+
+    public void cancelPlanApprovalTimeout(String planId) {
+        interruptManager.cancelPlanTimeout(planId);
+    }
+
+    /**
      * DC-631: Sends user_answer to Runtime for HIL (ask_user) resume.
      */
     public void sendUserAnswer(String questionId, String answer, String chatId, String turnReqId) {

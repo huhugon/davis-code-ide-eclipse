@@ -416,6 +416,9 @@ public class ChatResponse {
         // Tool approval — tool_permission ask interrupt
         public static final String TOOL_APPROVAL_REQUEST = "tool_approval_request";
 
+        // DC-776 HIL — 계획 카드 사용자 승인 요청 (propose_plan)
+        public static final String PLAN_APPROVAL = "plan_approval";
+
         // Permission mode changed (DC-654)
         public static final String PERMISSION_MODE_CHANGED = "permission_mode_changed";
     }

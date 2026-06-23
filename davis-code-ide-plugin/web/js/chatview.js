@@ -8198,6 +8198,148 @@ function submitToolApproval(requestId, approved) {
 }
 
 // =============================================================================
+// DC-776: Plan Approval Modal (propose_plan HIL interrupt)
+// =============================================================================
+
+var _planApprovalCountdownTimer = null;
+
+function showPlanApproval(planId, summary, chatId, turnReqId) {
+    if (window.__davisHistoryLoading) return;
+    _renderPlanApproval(planId, summary, chatId, turnReqId);
+}
+
+function _renderPlanApproval(planId, summary, chatId, turnReqId) {
+    if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
+    window.__davisHilActive = true;
+    if (typeof dPlanApprovalDisplayed === 'function') {
+        dPlanApprovalDisplayed(planId, chatId || '', turnReqId || '');
+    }
+
+    var overlay = document.createElement('div');
+    overlay.id = 'plan-approval-overlay';
+    overlay.className = 'tool-approval-overlay';
+
+    var widget = document.createElement('div');
+    widget.id = 'plan-approval-widget';
+    widget.className = 'tool-approval-widget';
+    widget.setAttribute('data-plan-id', planId);
+    widget.setAttribute('data-chat-id', chatId || '');
+    widget.setAttribute('data-turn-req-id', turnReqId || '');
+    widget.style.maxWidth = 'min(560px, 94vw)';
+    widget.style.maxHeight = '75vh';
+    widget.style.display = 'flex';
+    widget.style.flexDirection = 'column';
+
+    // 헤더
+    var header = document.createElement('div');
+    header.className = 'hil-header';
+    var title = document.createElement('span');
+    title.className = 'hil-header-title';
+    title.textContent = '실행 계획 검토';
+    var countdown = document.createElement('span');
+    countdown.className = 'hil-countdown';
+    countdown.id = 'plan-approval-countdown';
+    countdown.textContent = '30s';
+    header.appendChild(title);
+    header.appendChild(countdown);
+    widget.appendChild(header);
+
+    // 계획 본문 (스크롤 가능)
+    var bodyWrap = document.createElement('div');
+    bodyWrap.style.overflowY = 'auto';
+    bodyWrap.style.flex = '1';
+    bodyWrap.style.padding = '12px';
+
+    var summaryLabel = document.createElement('div');
+    summaryLabel.className = 'tool-approval-label';
+    summaryLabel.textContent = '계획 요약';
+    // summary는 Java FlexmarkParser가 변환한 HTML — innerHTML로 렌더링
+    var summaryDiv = document.createElement('div');
+    summaryDiv.className = 'ai-message-content';
+    summaryDiv.style.maxHeight = '40vh';
+    summaryDiv.style.overflowY = 'auto';
+    summaryDiv.style.padding = '8px 10px';
+    summaryDiv.style.borderRadius = '4px';
+    summaryDiv.style.background = 'rgba(127,127,127,0.06)';
+    summaryDiv.innerHTML = summary || '';
+    bodyWrap.appendChild(summaryLabel);
+    bodyWrap.appendChild(summaryDiv);
+
+    // 코멘트 입력
+    var commentLabel = document.createElement('div');
+    commentLabel.className = 'tool-approval-label';
+    commentLabel.style.marginTop = '10px';
+    commentLabel.textContent = '코멘트 (선택)';
+    var commentArea = document.createElement('textarea');
+    commentArea.id = 'plan-approval-comment';
+    commentArea.rows = 2;
+    commentArea.placeholder = '거부 사유 또는 수정 방향을 입력하세요...';
+    commentArea.style.width = '100%';
+    commentArea.style.boxSizing = 'border-box';
+    commentArea.style.resize = 'vertical';
+    commentArea.style.fontSize = '12px';
+    bodyWrap.appendChild(commentLabel);
+    bodyWrap.appendChild(commentArea);
+
+    widget.appendChild(bodyWrap);
+
+    // 푸터
+    var footer = document.createElement('div');
+    footer.className = 'hil-footer';
+    var denyBtn = document.createElement('button');
+    denyBtn.className = 'hil-cancel-button';
+    denyBtn.textContent = '거부';
+    denyBtn.onclick = function() { submitPlanApproval(planId, false); };
+    var approveBtn = document.createElement('button');
+    approveBtn.className = 'hil-submit-button';
+    approveBtn.textContent = '승인 후 실행';
+    approveBtn.onclick = function() { submitPlanApproval(planId, true); };
+    footer.appendChild(denyBtn);
+    footer.appendChild(approveBtn);
+    widget.appendChild(footer);
+
+    overlay.appendChild(widget);
+    document.body.appendChild(overlay);
+
+    _startPlanApprovalCountdown(planId, 30);
+}
+
+function _startPlanApprovalCountdown(planId, seconds) {
+    var remaining = seconds;
+    _planApprovalCountdownTimer = setInterval(function() {
+        remaining--;
+        var el = document.getElementById('plan-approval-countdown');
+        if (el) el.textContent = remaining + 's';
+        if (remaining <= 0) {
+            clearInterval(_planApprovalCountdownTimer);
+            _planApprovalCountdownTimer = null;
+            submitPlanApproval(planId, false);
+        }
+    }, 1000);
+}
+
+function submitPlanApproval(planId, approved) {
+    var widget = document.getElementById('plan-approval-widget');
+    var chatId    = widget ? widget.getAttribute('data-chat-id')    : '';
+    var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
+    var commentEl = document.getElementById('plan-approval-comment');
+    var comment   = commentEl ? commentEl.value.trim() : '';
+
+    if (_planApprovalCountdownTimer !== null) {
+        clearInterval(_planApprovalCountdownTimer);
+        _planApprovalCountdownTimer = null;
+    }
+    var overlay = document.getElementById('plan-approval-overlay');
+    if (overlay) overlay.parentNode.removeChild(overlay);
+    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
+    window.__davisHilActive = false;
+
+    if (typeof dPlanApprovalResponse === 'function') {
+        dPlanApprovalResponse(planId, String(approved), comment, chatId || '', turnReqId || '');
+    }
+}
+
+// =============================================================================
 
 /**
  * Disable the diff panel footer only (without touching file status).

@@ -112,5 +112,9 @@ public class BrowserFunctionRegistry {
 		// Tool approval (tool_permission ask interrupt)
 		new ToolApprovalDisplayedFunction(browser, "davisToolApprovalDisplayed", view);
 		new ToolApprovalResponseFunction(browser, "davisToolApprovalResponse", view);
+
+		// DC-776: Plan approval (propose_plan interrupt)
+		new PlanApprovalDisplayedFunction(browser, "dPlanApprovalDisplayed", view);
+		new PlanApprovalResponseFunction(browser, "dPlanApprovalResponse", view);
 	}
 }
