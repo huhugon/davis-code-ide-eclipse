@@ -223,6 +223,11 @@ public class ChatContentView implements
 	// Autocomplete manager for @ mentions and / commands
 	private com.skax.davis.ui.chat.autocomplete.AutocompleteManager autocompleteManager = null;
 
+	// DC-952: ESC handling. 단일 ESC=스트림 취소(스트리밍 중에만), 500ms 내 더블 ESC=입력창 비우기.
+	// keyPressed 는 항상 Display 스레드라 단일 스레드지만 기존 필드 컨벤션(volatile)을 따른다.
+	private static final long DOUBLE_ESC_DELAY = 500L;
+	private volatile long lastEscTime = 0L;
+
 	// Current chat mode (quick/edit/agent)
 	private volatile String currentMode = "quick";
 
@@ -705,6 +710,13 @@ public class ChatContentView implements
 					logger.debug("Blocked keyboard shortcut: {} + {}", e.stateMask, e.keyCode);
 					e.doit = false; // Cancel the event
 				}
+
+				// DC-952: ESC 처리. DC-821 이후 입력창이 HTML(<textarea id="chat-input">)로 이전되면서
+				// SWT Browser 가 ESC keydown 을 HTML JS 로 넘기지 않아 기존 JS ESC 취소 경로가 단절됐다.
+				// F5/Ctrl+L 차단과 동일하게 browser KeyListener 에서 ESC 를 받아 처리한다.
+				if (e.keyCode == SWT.ESC) {
+					handleEscapeKey();
+				}
 			}
 
 			@Override
@@ -734,8 +746,51 @@ public class ChatContentView implements
 
 		logger.debug("Browser restrictions setup completed - disabled right-click and keyboard shortcuts");
 	}
-	
-	
+
+	/**
+	 * DC-952: ESC 키 처리.
+	 * <ul>
+	 *   <li><b>자동완성 팝업 가드(H2)</b>: 팝업이 떠 있으면 cancel/clear 를 건너뛰고 팝업 닫기에 양보한다.
+	 *       (기존 JS ESC 핸들러의 {@code !isAutocompleteVisible()} 가드와 동일한 동작 보존.)</li>
+	 *   <li><b>더블 ESC(추가 요건)</b>: {@link #DOUBLE_ESC_DELAY}ms 내 연속 2회 → 입력창을 비운다
+	 *       (스트리밍 여부와 무관).</li>
+	 *   <li><b>단일 ESC + 스트리밍 가드(M1)</b>: 스트리밍 중(currentStreamId != null)일 때만 스트림을 취소한다.</li>
+	 * </ul>
+	 */
+	private void handleEscapeKey() {
+		// H2: 자동완성/슬래시 팝업이 떠 있으면 ESC 를 팝업 닫기에 양보 (cancel/clear 선점 금지).
+		if (autocompleteManager != null && autocompleteManager.isPopupVisible()) {
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		if (now - lastEscTime <= DOUBLE_ESC_DELAY) {
+			// 더블 ESC: 입력창 비우기 (스트리밍 무관). 표준 3단계 비우기는 JS clearChatInput() 에 위임.
+			lastEscTime = 0L;
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					browser.execute("clearChatInput();");
+				}
+			}, browser);
+			return;
+		}
+
+		// 단일 ESC: lastEscTime 기록 후, 스트리밍 중일 때만 취소 (M1).
+		lastEscTime = now;
+		if (stateManager != null && stateManager.getCurrentStreamId() != null) {
+			// 취소 제스처를 더블-ESC 입력 비우기와 분리한다. 취소가 발화되면 lastEscTime 을 리셋해,
+			// 취소하려고 ESC 를 빠르게 두 번 누른 경우 둘째 ESC 가 clearChatInput() 으로 번져
+			// 입력창이 비워지는 것을 막는다(입력 보호). idle 상태의 더블-ESC 비우기는 영향 없음.
+			lastEscTime = 0L;
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (browser != null && !browser.isDisposed()) {
+					browser.execute("davisCancelStream();");
+				}
+			}, browser);
+		}
+	}
+
+
 	/**
 	 * Setup browser init job
 	 */
@@ -1500,14 +1555,9 @@ public class ChatContentView implements
 					}, browser);
 				}
 
-				// Escape: Cancel stream
-				if (e.keyCode == SWT.ESC) {
-					SwtUtils.invokeOnDisplayThread(() -> {
-						if (browser != null && !browser.isDisposed()) {
-							browser.execute("davisCancelStream();");
-						}
-					}, browser);
-				}
+				// DC-952: 기존 ESC 취소 핸들러 제거. DC-821 이후 입력창이 HTML <textarea> 로 이전되어
+				// 이 (hidden SWT Text) 리스너는 ESC keydown 을 받지 못하는 죽은 코드였다.
+				// ESC 처리는 browser KeyListener 의 handleEscapeKey() 로 일원화한다.
 			}
 
 			@Override

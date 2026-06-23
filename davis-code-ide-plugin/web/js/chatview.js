@@ -2479,6 +2479,18 @@ function updateChatInputHighlight() {
     }
 }
 
+// DC-952: 입력창(chat-input) 비우기 표준 패턴 3단계를 한 번에 수행.
+// 1) value='' 로 내용 제거, 2) style.height='auto' 로 textarea auto-resize 높이 리셋,
+// 3) updateChatInputHighlight() 로 슬래시커맨드 하이라이트 미러(#chat-input-highlight) 동기화.
+// 전송/리셋 지점(Enter/send-btn)에서 쓰는 패턴과 동일하며, Java 의 double-ESC 경로에서 호출한다.
+function clearChatInput() {
+    var input = document.getElementById('chat-input');
+    if (!input) return;
+    input.value = '';
+    input.style.height = 'auto';
+    updateChatInputHighlight();
+}
+
 // Track which trigger character (@, /) opened the autocomplete
 var autocompleteActiveTrigger = '';
 
@@ -2674,7 +2686,7 @@ function removeEmptyAssistantMessage(messageElement) {
     });
 
     var hasContent = messageElement.querySelector(
-        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .thinking-block, .turn-review-panel'
+        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .thinking-block, .turn-review-panel, .cc-interrupted-label'
     );
     var tazArea = findTazAreaForMessage(messageElement);
     if (hasContent || (tazArea && tazArea.querySelector('.taz-item'))) {
@@ -4339,6 +4351,20 @@ function onResponseComplete(messageId) {
  */
 function markStreamInterrupted(messageId) {
     var container = getTurnContainer(messageId);
+    if (!container) {
+        // DC-952: 요청 전송 후 STREAM_START 도착 전(pending) 구간에 취소한 경우 assistant 버블이
+        // 아직 없다. 빈 assistant 버블을 만들어 거기에 interrupted 라벨을 붙인다.
+        // (messageId = '{reqId}_ai'. removeEmptyAssistantMessage는 cc-interrupted-label을
+        //  content로 인정하므로 이 빈 버블이 정리 단계에서 지워지지 않는다.)
+        if (typeof appendMessage === 'function' && /_ai$/.test(messageId || '')) {
+            appendMessage(messageId, 'assistant');
+            container = getTurnContainer(messageId);
+        }
+        // pending 구간에 떠 있던 전역 thinking 인디케이터 정리
+        if (typeof hideThinkingStatus === 'function') {
+            hideThinkingStatus();
+        }
+    }
     if (!container) return;
     if (!container.querySelector('.cc-interrupted-label')) {
         var label = document.createElement('div');
