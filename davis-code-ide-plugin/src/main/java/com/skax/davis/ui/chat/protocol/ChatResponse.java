@@ -1,5 +1,6 @@
 package com.skax.davis.ui.chat.protocol;
 
+import java.util.List;
 import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -25,6 +26,14 @@ public class ChatResponse {
     private String reply_to;
     @JsonProperty("stream_id")
     private String stream_id;
+
+    // DC-822: semantic message metadata
+    /** text 메시지의 의미적 역할 (plan|tool_summary|reflection|error|reply). null이면 구버전 → 기본 렌더. */
+    @JsonProperty("semanticType")
+    private String semanticType;
+    /** text 버블(segment) 식별자. 턴마다 1부터. type_revision 정정 타겟용. */
+    @JsonProperty("segmentId")
+    private Integer segmentId;
 
     // error-related fields
     private String errorCode;  // Error code (e.g., UNAUTHORIZED, BAD_REQUEST)
@@ -73,8 +82,13 @@ public class ChatResponse {
 	// chat history
     @JsonProperty("chat_id")
     private String chat_id;
-    
-    
+
+    // DC-949: user 메시지 첨부 이미지 (전송 버블 + 히스토리 복원).
+    // 각 항목은 {data: base64, mediaType: ...} 형태 (Runtime이 저장·재생하는 shape). null 허용.
+    @JsonProperty("images")
+    private List<Map<String, Object>> images;
+
+
     // data object (wildcard)
     @JsonProperty("data")
     private  Map<String, Object> data;
@@ -307,6 +321,15 @@ public class ChatResponse {
 	public void setChatId(String chat_id) {
 		this.chat_id = chat_id;
 	}
+
+	// DC-949: user 메시지 첨부 이미지
+	public List<Map<String, Object>> getImages() {
+		return images;
+	}
+
+	public void setImages(List<Map<String, Object>> images) {
+		this.images = images;
+	}
 	
     public String getState() {
 		return state;
@@ -331,7 +354,24 @@ public class ChatResponse {
 	public void setData(Map<String, Object> data) {
 		this.data = data;
 	}
-	
+
+	// DC-822: semantic message metadata getters/setters
+	public String getSemanticType() {
+		return semanticType;
+	}
+
+	public void setSemanticType(String semanticType) {
+		this.semanticType = semanticType;
+	}
+
+	public Integer getSegmentId() {
+		return segmentId;
+	}
+
+	public void setSegmentId(Integer segmentId) {
+		this.segmentId = segmentId;
+	}
+
 	public static class Type {
         public static final String CHAT_REQUEST = "chat_request";
         public static final String CHAT_MESSAGE = "chat_message";
@@ -343,6 +383,9 @@ public class ChatResponse {
         public static final String CODE_DIFF = "code_diff";
         public static final String AGENT_TASK_START = "agent_task_start";
         public static final String AGENT_TASK_END = "agent_task_end";
+
+        // DC-822: text 버블의 semanticType 사후 정정 통보
+        public static final String TYPE_REVISION = "type_revision";
 
         // Think 상태 표시용
         public static final String THINKING_START = "thinking_start";
@@ -372,6 +415,9 @@ public class ChatResponse {
 
         // Tool approval — tool_permission ask interrupt
         public static final String TOOL_APPROVAL_REQUEST = "tool_approval_request";
+
+        // DC-776 HIL — 계획 카드 사용자 승인 요청 (propose_plan)
+        public static final String PLAN_APPROVAL = "plan_approval";
 
         // Permission mode changed (DC-654)
         public static final String PERMISSION_MODE_CHANGED = "permission_mode_changed";

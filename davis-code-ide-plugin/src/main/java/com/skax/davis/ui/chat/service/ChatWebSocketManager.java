@@ -944,17 +944,57 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId) {
-        WebSocketMessage msg = WebSocketMessage.builder()
+        sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, false);
+    }
+
+    /**
+     * DC-966: autoApprove=true 시 Runtime SessionToolAutoApproveStore에 등록 요청.
+     * 이후 동일 도구 호출은 Runtime에서 interrupt 없이 바로 실행된다.
+     */
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, boolean autoApprove) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
                 .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
                 .chatId(chatId != null ? chatId : chatSessionId)
                 .addData("requestId", requestId)
                 .addData("approved", approved)
-                .addData("comment", comment != null ? comment : "")
+                .addData("comment", comment != null ? comment : "");
+        if (autoApprove) {
+            builder.addData("autoApprove", true);
+        }
+        sendMessageDirect(MessageFactory.serialize(builder.build()));
+        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} autoApprove={} chatId={} reqId(turn)={}", requestId, approved, autoApprove, chatId, turnReqId);
+    }
+
+    /**
+     * DC-776: Sends plan_approval_response to Runtime for HIL (propose_plan) resume.
+     */
+    public void sendPlanApprovalResponse(String planId, boolean approved, String comment, String chatId, String turnReqId) {
+        String resolvedChatId = (chatId != null && !chatId.isEmpty()) ? chatId : chatSessionId;
+        WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
+                .action(com.skax.davis.ui.chat.protocol.ChatAction.PLAN_APPROVAL_RESPONSE)
+                .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
+                .chatId(resolvedChatId)
+                .addData("planId", planId)
+                .addData("planApproved", approved)
+                .addData("planComment", comment != null ? comment : "")
                 .build();
         sendMessageDirect(MessageFactory.serialize(msg));
-        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} chatId={} reqId(turn)={}", requestId, approved, chatId, turnReqId);
+        logger.debug("DC-776 plan_approval_response sent — planId={} approved={} chatId={}", planId, approved, chatId);
+    }
+
+    public boolean handlePlanApprovalIncoming(String planId) {
+        return interruptManager.handlePlanApprovalIncoming(planId);
+    }
+
+    public void schedulePlanSafetyTimeout(String planId, String chatId, String turnReqId) {
+        interruptManager.schedulePlanSafetyTimeout(planId, chatId, turnReqId);
+    }
+
+    public void cancelPlanApprovalTimeout(String planId) {
+        interruptManager.cancelPlanTimeout(planId);
     }
 
     /**

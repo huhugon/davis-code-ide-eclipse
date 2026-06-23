@@ -76,6 +76,8 @@ public class MessageFactory {
                 // 사용자 request 메시지 history 복원용
                 response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
                 response.setChatId(message.getChatId());
+                // DC-949: 첨부 이미지 복원 (null-safe). Runtime 재생 shape: [{data, media_type}]
+                response.setImages(extractImages(message.getDataValue("images")));
                 break;
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
@@ -116,9 +118,11 @@ public class MessageFactory {
             case "chat_history/chat_history_add":
             case "chat_history/chat_history_remove":
             case "chat_history/chat_history_title":
-            case "chat_history/chat_history_load_complete":
            		response = convertHistoryData(message);
             	break;
+            case "chat_history/chat_history_load_complete":
+                response = new ChatResponse(ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE, null);
+                break;
             case "auth/ack":
             case "workspace/ack":
             case "chat/ack":
@@ -267,6 +271,7 @@ public class MessageFactory {
             
             ChatResponse textResponse = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
             applyStreamChunkLaneFields(message, textResponse);
+            applySemanticFields(message, textResponse);   // DC-822: semanticType/segmentId
             return textResponse;
 
         } else if ("tool_call".equals(messageType)) {
@@ -351,6 +356,23 @@ public class MessageFactory {
             response.setChatId(message.getChatId());
             return response;
 
+        } else if ("plan_approval".equals(messageType)) {
+            // DC-776 HIL — propose_plan 계획 카드 승인 요청 (stream_chunk + messageType=plan_approval)
+            String summary = message.getDataString("summary");
+            if (summary == null) summary = message.getDataString("message");
+            ChatResponse response = new ChatResponse(ChatResponse.Type.PLAN_APPROVAL, summary);
+            response.setData(message.getData());
+            response.setChatId(message.getChatId());
+            return response;
+
+        } else if ("type_revision".equals(messageType)) {
+            // DC-822: 기존 text 버블(segment)의 semanticType 사후 정정 통보.
+            // message는 빈 문자열(""). segmentId/semanticType로 대상 버블 type만 교체.
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TYPE_REVISION, message.getDataString("message"));
+            applyStreamChunkLaneFields(message, response);
+            applySemanticFields(message, response);
+            return response;
+
         } else {
             ChatResponse fallback = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
             applyStreamChunkLaneFields(message, fallback);
@@ -370,6 +392,24 @@ public class MessageFactory {
         }
     }
 
+    /** DC-822: stream_chunk payload semanticType·segmentId → ChatResponse. 없으면(구버전) 미설정 → 기본 렌더. */
+    private static void applySemanticFields(WebSocketMessage message, ChatResponse response) {
+        String semanticType = message.getDataString("semanticType");
+        if (semanticType != null && !semanticType.isEmpty()) {
+            response.setSemanticType(semanticType);
+        }
+        Object segmentIdObj = message.getDataValue("segmentId");
+        if (segmentIdObj instanceof Number) {
+            response.setSegmentId(((Number) segmentIdObj).intValue());
+        } else if (segmentIdObj != null) {
+            try {
+                response.setSegmentId(Integer.valueOf(segmentIdObj.toString().trim()));
+            } catch (NumberFormatException ignored) {
+                // 파싱 불가한 segmentId는 무시 (구버전/비정상 페이로드 하위호환)
+            }
+        }
+    }
+
     private static ChatResponse convertError(WebSocketMessage message) {
         ChatResponse response = new ChatResponse(ChatResponse.Type.ERROR, message.getDataString("message"));
 
@@ -386,6 +426,24 @@ public class MessageFactory {
         }
 
         return response;
+    }
+
+    /**
+     * DC-949: chat_request.data.images 를 null-safe 하게 List&lt;Map&lt;String,Object&gt;&gt; 로 변환한다.
+     * Runtime 재생 페이로드는 [{data: base64, mediaType: ...}] 형태. 형식이 어긋나면 null 반환.
+     */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> extractImages(Object raw) {
+        if (!(raw instanceof List)) {
+            return null;
+        }
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        for (Object item : (List<Object>) raw) {
+            if (item instanceof Map) {
+                result.add((Map<String, Object>) item);
+            }
+        }
+        return result.isEmpty() ? null : result;
     }
 
     private static String objectToString(Object obj) {
@@ -621,8 +679,13 @@ public class MessageFactory {
      * content를 거부 통지로 in-place 교체하여 LLM이 다음 응답에서 stale baseline으로
      * 진행하지 않도록 한다. chat/rewind 와 달리 대화 메시지가 사라지지 않으므로
      * 사용자가 후속 메시지로 피드백을 줄 수 있다.
+     *
+     * <p>DC-976 파일 단위 undo: filePaths 미지정/빈배열 → turn 전체 soft reject (turnFinalized=true).
+     * turn의 일부만 지정 → 그 파일만 복원, turn 유지 (turnFinalized=false).</p>
+     *
+     * @param filePaths 되돌릴 파일 절대경로 목록 (optional, null/empty = 전체 turn)
      */
-    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId) {
+    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId, List<String> filePaths) {
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
             .kind(MessageKind.DIFF)
             .action(DiffAction.TURN_REJECT)
@@ -632,7 +695,18 @@ public class MessageFactory {
         if (chatId != null) {
             builder.chatId(chatId).addData("chatId", chatId);
         }
+        // DC-976: filePaths 직렬화 (optional)
+        if (filePaths != null && !filePaths.isEmpty()) {
+            builder.addData("filePaths", filePaths);
+        }
         return builder.build();
+    }
+
+    /**
+     * 하위호환: filePaths 없이 호출 (전체 turn 거부).
+     */
+    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId) {
+        return createTurnReject(workspaceId, chatId, turnId, null);
     }
 
     /**

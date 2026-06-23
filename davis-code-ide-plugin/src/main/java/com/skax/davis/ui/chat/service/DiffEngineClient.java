@@ -272,12 +272,29 @@ public class DiffEngineClient {
      * ADR-0002 — turn/reject (Soft Reject): 마지막 turn의 변경만 디스크에서 원복하고
      * 대화/LangGraph state는 유지한다. Runtime은 code_diff ToolMessage의 content를
      * 거부 통지로 in-place 교체하여 LLM이 다음 응답에서 거부 사실을 인지하도록 한다.
-     * 응답은 {@code turn_reject_result} (ok + filesRestored + toolMessagesPatched).
+     * 응답은 {@code turn_reject_result} (ok + filesRestored + toolMessagesPatched + turnFinalized).
      * chat/rewind 와 달리 broadcast notification 없음 (단일 세션 동작).
+     *
+     * <p>DC-976 파일 단위 undo: filePaths 미지정/빈배열 → turn 전체 soft reject (turnFinalized=true).
+     * turn의 일부만 지정 → 그 파일만 복원, turn 유지 (turnFinalized=false).</p>
+     *
+     * @param workspaceId workspace ID
+     * @param chatId chat ID
+     * @param turnId turn ID
+     * @param filePaths 되돌릴 파일 절대경로 목록 (optional, null/empty = 전체 turn)
+     * @return 응답 (ok, filesRestored, toolMessagesPatched, turnFinalized)
+     */
+    public CompletableFuture<Map<String, Object>> rejectTurn(String workspaceId, String chatId, String turnId,
+                                                            List<String> filePaths) {
+        WebSocketMessage msg = MessageFactory.createTurnReject(workspaceId, chatId, turnId, filePaths);
+        return sendAndWait(msg);
+    }
+
+    /**
+     * 하위호환: filePaths 없이 호출 (전체 turn 거부).
      */
     public CompletableFuture<Map<String, Object>> rejectTurn(String workspaceId, String chatId, String turnId) {
-        WebSocketMessage msg = MessageFactory.createTurnReject(workspaceId, chatId, turnId);
-        return sendAndWait(msg);
+        return rejectTurn(workspaceId, chatId, turnId, null);
     }
 
     /**

@@ -1,7 +1,5 @@
 package com.skax.davis.ui.chat.facade;
 
-import org.eclipse.swt.widgets.Display;
-
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.logger.Logger;
@@ -53,22 +51,21 @@ public class ChatViewFacade {
 	}
 
 	/**
-	 * Clears the chat and reconnects with a fresh session.
+	 * Clears the chat and starts a fresh session on the existing connection.
 	 *
 	 * <p>This operation:</p>
 	 * <ol>
 	 *   <li>Clears all chat state (messages, request IDs, stream IDs)</li>
 	 *   <li>Clears the input field</li>
 	 *   <li>Clears the browser chat UI</li>
-	 *   <li>Disconnects and clears the WebSocket session</li>
-	 *   <li>Updates connection status</li>
-	 *   <li>Reconnects after a short delay</li>
+	 *   <li>Clears both view and WebSocket session state</li>
+	 *   <li>Requests a new server-issued chat ID</li>
 	 * </ol>
 	 *
 	 * <p>Used by: ClearChatFunction</p>
 	 */
 	public void clearChatAndReconnect() {
-		logger.debug("Clearing chat and reconnecting with fresh session");
+		logger.debug("Clearing chat and requesting a fresh session");
 
 		// 새 대화 시작 — 세션 자동 승인 목록 초기화
 		if (webSocketFacade.getManager() != null) {
@@ -84,24 +81,10 @@ public class ChatViewFacade {
 		// Clear browser UI
 		browserOperations.executeJavaScript("clearChat();");
 
-		// Disconnect and clear session
-		webSocketFacade.disconnect();
-		webSocketFacade.clearSession();
-		logger.debug("WebSocket disconnected and session cleared");
-
-		// Update UI status
-		uiOperations.onConnectionStatusChanged(false);
-
-		// Schedule reconnection after short delay
-		Display.getDefault().timerExec(500, () -> {
-			browserOperations.executeJavaScript("showWelcomeMessage();");
-			boolean connectionAttempted = webSocketFacade.connect();
-			if (connectionAttempted) {
-				logger.debug("WebSocket reconnecting after chat clear");
-			} else {
-				logger.warn("WebSocket reconnection was not attempted after chat clear (API key may be missing)");
-			}
-		});
+		// Keep the live WebSocket and reset both View and Manager session state.
+		// A new chat ID is requested before input is enabled again.
+		uiOperations.startNewChatSession();
+		browserOperations.executeJavaScript("showWelcomeMessage();");
 	}
 
 	/**
