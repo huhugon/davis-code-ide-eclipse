@@ -10,6 +10,8 @@ import org.eclipse.swt.browser.BrowserFunction;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.skax.davis.ui.feedback.FeedbackErrorCodeUtil;
+import com.skax.davis.ui.feedback.FeedbackEnvInfoUtil;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
@@ -50,8 +52,13 @@ public class BugReportFunction extends BrowserFunction {
 			body.put("priority", priority);
 			body.put("metadata_json", metadataJson);
 
+			String errorCode = FeedbackErrorCodeUtil.extractFromJsonString(metadataJson);
+			if (errorCode != null) {
+				body.put("errorCode", errorCode);
+			}
+
 			// Add system info
-			body.put("os_info", System.getProperty("os.name") + " " + System.getProperty("os.version"));
+			body.put("os_info", FeedbackEnvInfoUtil.buildOsInfo());
 			body.put("plugin_version", getPluginVersion());
 			body.put("runtime_status", "");
 

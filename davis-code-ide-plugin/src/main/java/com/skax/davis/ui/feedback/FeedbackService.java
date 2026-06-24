@@ -61,10 +61,7 @@ public class FeedbackService {
             logger.warn("hostname 조회 실패");
         }
 
-        String osName = System.getProperty("os.name", "");
-        String osVersion = System.getProperty("os.version", "");
-        String osArch = System.getProperty("os.arch", "");
-        String osInfo = osName + " " + osVersion + " (" + osArch + ")";
+        String osInfo = FeedbackEnvInfoUtil.buildOsInfo();
 
         String eclipseVersion = "unknown";
         try {
@@ -141,6 +138,8 @@ public class FeedbackService {
             data.put("hostname", env.hostname);
             data.put("ide_version", env.ideVersion);
             if (runtimeLog != null) data.put("runtime_log", runtimeLog);
+
+            FeedbackErrorCodeUtil.normalizeFeedbackPayload(data);
 
             String jsonBody = mapper.writeValueAsString(data);
             String baseUrl = normalizeAdminUrl(adminUrl);

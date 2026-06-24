@@ -7033,38 +7033,45 @@ body.theme-light .hil-cancel-button:hover {
 
 /* token usage row 내 피드백 아이콘 버튼 */
 .msg-token-feedback-btn {
-    background: none;
-    border: none;
-    color: var(--text-secondary, #888);
-    cursor: pointer;
-    padding: 0 4px;
     display: inline-flex;
     align-items: center;
-    opacity: 0.6;
+    justify-content: center;
+    padding: 1px 6px;
+    margin-left: 6px;
+    font-size: 11px;
+    color: #8b949e;
+    background: transparent;
+    border: 1px solid rgba(139, 148, 158, 0.35);
+    border-radius: 3px;
+    cursor: pointer;
     vertical-align: middle;
 }
 .msg-token-feedback-btn:hover {
-    opacity: 1;
     color: var(--text-primary, #cccccc);
+    border-color: rgba(139, 148, 158, 0.7);
+    background: rgba(139, 148, 158, 0.1);
 }
 
-/* 오류 메시지 내 피드백 버튼 */
-.notify-feedback-row {
-    margin-top: 6px;
-}
-.notify-feedback-btn {
-    font-size: 11px;
+/* 오류 메시지 내 피드백 버튼 (VSCode: 오른쪽 중간) */
+.notify-error-feedback-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    margin-left: auto;
     padding: 3px 10px;
-    background: transparent;
-    color: var(--text-secondary, #888);
-    border: 1px solid var(--border-color, rgba(255,255,255,0.15));
+    font-size: 11px;
+    font-family: inherit;
+    color: #e0b96a;
+    background: rgba(224, 185, 106, 0.1);
+    border: 1px solid rgba(224, 185, 106, 0.3);
     border-radius: 4px;
     cursor: pointer;
-    font-family: inherit;
+    white-space: nowrap;
+    transition: background 0.15s;
 }
-.notify-feedback-btn:hover {
-    background: var(--bg-hover, rgba(255,255,255,0.08));
-    color: var(--text-primary, #cccccc);
+.notify-error-feedback-btn:hover {
+    background: rgba(224, 185, 106, 0.2);
 }
 
 /* Light theme overrides */

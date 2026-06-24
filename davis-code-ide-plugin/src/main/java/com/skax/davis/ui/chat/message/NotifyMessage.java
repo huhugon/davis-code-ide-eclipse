@@ -33,6 +33,9 @@ public class NotifyMessage {
     private Type type;
     private String title;
     private String message;
+    private String errorCode;
+    private String rawMessage;
+    private String additionalErrorMessage;
     private String timestamp;
     private List<Action> actions;
 
@@ -90,6 +93,21 @@ public class NotifyMessage {
 
         public Builder message(String msg) {
             message.message = msg;
+            return this;
+        }
+
+        public Builder errorCode(String errorCode) {
+            message.errorCode = errorCode;
+            return this;
+        }
+
+        public Builder rawMessage(String rawMessage) {
+            message.rawMessage = rawMessage;
+            return this;
+        }
+
+        public Builder additionalErrorMessage(String additionalErrorMessage) {
+            message.additionalErrorMessage = additionalErrorMessage;
             return this;
         }
 
@@ -173,6 +191,30 @@ public class NotifyMessage {
 
     public void setMessage(String message) {
         this.message = message;
+    }
+
+    public String getErrorCode() {
+        return errorCode;
+    }
+
+    public void setErrorCode(String errorCode) {
+        this.errorCode = errorCode;
+    }
+
+    public String getRawMessage() {
+        return rawMessage;
+    }
+
+    public void setRawMessage(String rawMessage) {
+        this.rawMessage = rawMessage;
+    }
+
+    public String getAdditionalErrorMessage() {
+        return additionalErrorMessage;
+    }
+
+    public void setAdditionalErrorMessage(String additionalErrorMessage) {
+        this.additionalErrorMessage = additionalErrorMessage;
     }
 
     public String getTimestamp() {

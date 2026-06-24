@@ -3348,6 +3348,15 @@ public class ChatContentView implements
 					.title(friendlyTitle)
 					.message(friendlyMessage)
 					.addAction("상세 보기", "toggle_details");
+				if (errorCode != null && !errorCode.isEmpty()) {
+					notifyBuilder.errorCode(errorCode);
+				}
+				if (errorMessage != null && !errorMessage.isEmpty()) {
+					notifyBuilder.rawMessage(errorMessage);
+				}
+				if (additionalErrorMessage != null && !additionalErrorMessage.trim().isEmpty()) {
+					notifyBuilder.additionalErrorMessage(additionalErrorMessage);
+				}
 
 				NotifyMessage notifyMessage = notifyBuilder.build();
 
