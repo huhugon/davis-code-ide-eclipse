@@ -2667,6 +2667,8 @@ public class ChatContentView implements
 		} else {
 			String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
+			// DC-777: 연결 시 현재 worktree 상태 동기화 (상태바)
+			this.websocketManager.sendWorktreeStatus();
 		}
 	}
 
@@ -5500,6 +5502,8 @@ public class ChatContentView implements
 		// Workspace sync 진행
 		String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
+		// DC-777: 인증 후 현재 worktree 상태 동기화 (상태바)
+		this.websocketManager.sendWorktreeStatus();
 	}
 
 	/**
