@@ -241,7 +241,6 @@ public class ChatContentView implements
 	/** 도구 호출 이후 현재 타임라인 TEXT 세그먼트 시작 오프셋 (버퍼 내). */
 	private final java.util.Map<String, Integer> subTaskTextSegmentStart = new java.util.HashMap<>();
 	private final java.util.Map<String, Integer> subTaskRenderedLength = new java.util.HashMap<>();
-	private final java.util.Map<String, String> subTaskToolMessageIds = new java.util.HashMap<>();
 	/** DC-836: VS Code parity — 동시 활성 streamId (HIL S1→S2, Stop fan-out) */
 	private final java.util.Set<String> activeStreamIds =
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
@@ -2667,6 +2666,8 @@ public class ChatContentView implements
 		} else {
 			String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
+			// DC-777: 연결 시 현재 worktree 상태 동기화 (상태바)
+			this.websocketManager.sendWorktreeStatus();
 		}
 	}
 
@@ -3348,6 +3349,15 @@ public class ChatContentView implements
 					.title(friendlyTitle)
 					.message(friendlyMessage)
 					.addAction("상세 보기", "toggle_details");
+				if (errorCode != null && !errorCode.isEmpty()) {
+					notifyBuilder.errorCode(errorCode);
+				}
+				if (errorMessage != null && !errorMessage.isEmpty()) {
+					notifyBuilder.rawMessage(errorMessage);
+				}
+				if (additionalErrorMessage != null && !additionalErrorMessage.trim().isEmpty()) {
+					notifyBuilder.additionalErrorMessage(additionalErrorMessage);
+				}
 
 				NotifyMessage notifyMessage = notifyBuilder.build();
 
@@ -5491,6 +5501,8 @@ public class ChatContentView implements
 		// Workspace sync 진행
 		String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
+		// DC-777: 인증 후 현재 worktree 상태 동기화 (상태바)
+		this.websocketManager.sendWorktreeStatus();
 	}
 
 	/**
@@ -5954,7 +5966,6 @@ public class ChatContentView implements
 		subTaskTextBuffers.clear();
 		subTaskTextSegmentStart.clear();
 		subTaskRenderedLength.clear();
-		subTaskToolMessageIds.clear();
 	}
 
 	private void registerSubTask(String taskId) {
@@ -5969,7 +5980,6 @@ public class ChatContentView implements
 		subTaskTextBuffers.remove(taskId);
 		subTaskTextSegmentStart.remove(taskId);
 		subTaskRenderedLength.remove(taskId);
-		subTaskToolMessageIds.keySet().removeIf(key -> key.startsWith(taskId + ":"));
 	}
 
 	/** 도구 시작 시 JS가 TEXT 엔트리를 고정하므로, 이후 chunk는 버퍼의 새 세그먼트만 전송. */
@@ -6069,38 +6079,18 @@ public class ChatContentView implements
 		final String finalQuery = query;
 
 		if ("start".equalsIgnoreCase(status)) {
-			String trackingKey = taskId + ":" + toolCallId;
-			subTaskToolMessageIds.put(trackingKey, toolCallId);
+			// DC-1032: 서브에이전트 내부 툴은 expander 타임라인에만 추가한다.
+			// 메인 rail(appendToolStartIncremental) append 및 그 tracking(toolMessageIds/subTaskToolMessageIds)을
+			// 제거 — 메인 rail에 서브 툴이 중복 출력되던 문제 방지. (H-subagent-tool-rail-routing.md §5)
 			beginSubTaskTextSegment(taskId);
-			String replyTo = chatResponse.getReplyTo();
-			if (replyTo == null) {
-				replyTo = this.stateManager.getCurrentReqId();
-			}
-			final String finalReplyTo = replyTo;
-			final String tazTrackingKey =
-				(finalReplyTo != null ? finalReplyTo + ":" : "") + toolCallId;
-			if (finalReplyTo != null) {
-				toolMessageIds.put(tazTrackingKey, toolCallId + ":" + finalReplyTo);
-			}
-			Runnable subToolStart = () -> {
-				this.browser.execute(String.format(
-					"appendAgentTaskToolStart('%s', '%s', '%s', '%s', '%s');",
-					StringEscapeUtil.escapeJavaScript(finalMessageId),
-					StringEscapeUtil.escapeJavaScript(finalTaskId),
-					StringEscapeUtil.escapeJavaScript(finalToolCallId),
-					StringEscapeUtil.escapeJavaScript(finalToolName),
-					StringEscapeUtil.escapeJavaScript(finalQuery)
-				));
-				if (finalReplyTo != null) {
-					this.browser.execute(String.format(
-						"appendToolStartIncremental('%s', '%s', '%s', '%s', true);",
-						StringEscapeUtil.escapeJavaScript(finalReplyTo + "_ai"),
-						StringEscapeUtil.escapeJavaScript(finalToolCallId),
-						StringEscapeUtil.escapeJavaScript(finalToolName),
-						StringEscapeUtil.escapeJavaScript(finalQuery)
-					));
-				}
-			};
+			Runnable subToolStart = () -> this.browser.execute(String.format(
+				"appendAgentTaskToolStart('%s', '%s', '%s', '%s', '%s');",
+				StringEscapeUtil.escapeJavaScript(finalMessageId),
+				StringEscapeUtil.escapeJavaScript(finalTaskId),
+				StringEscapeUtil.escapeJavaScript(finalToolCallId),
+				StringEscapeUtil.escapeJavaScript(finalToolName),
+				StringEscapeUtil.escapeJavaScript(finalQuery)
+			));
 			if (this.isHistoryLoading) {
 				SwtUtils.invokeOnDisplayThread(subToolStart, this.browser);
 			} else {
@@ -6125,30 +6115,16 @@ public class ChatContentView implements
 		}
 		final String finalResult = resultString;
 		final boolean finalSuccess = isSuccess;
-		String replyToEnd = chatResponse.getReplyTo();
-		if (replyToEnd == null) {
-			replyToEnd = this.stateManager.getCurrentReqId();
-		}
-		final String finalReplyToEnd = replyToEnd;
-		Runnable subToolEnd = () -> {
-			this.browser.execute(String.format(
-				"updateAgentTaskToolResult('%s', '%s', '%s', '%s', %b);",
-				StringEscapeUtil.escapeJavaScript(finalMessageId),
-				StringEscapeUtil.escapeJavaScript(finalTaskId),
-				StringEscapeUtil.escapeJavaScript(finalToolCallId),
-				StringEscapeUtil.escapeJavaScript(finalResult),
-				finalSuccess
-			));
-			if (finalReplyToEnd != null) {
-				this.browser.execute(String.format(
-					"updateToolResultIncremental('%s', '%s', '%s', %b);",
-					StringEscapeUtil.escapeJavaScript(finalReplyToEnd + "_ai"),
-					StringEscapeUtil.escapeJavaScript(finalToolCallId),
-					StringEscapeUtil.escapeJavaScript(finalResult),
-					finalSuccess
-				));
-			}
-		};
+		// DC-1032: 서브 툴 result도 expander 타임라인에만 갱신한다.
+		// 메인 rail(updateToolResultIncremental) 갱신 제거 — 중복 출력 방지. (§5)
+		Runnable subToolEnd = () -> this.browser.execute(String.format(
+			"updateAgentTaskToolResult('%s', '%s', '%s', '%s', %b);",
+			StringEscapeUtil.escapeJavaScript(finalMessageId),
+			StringEscapeUtil.escapeJavaScript(finalTaskId),
+			StringEscapeUtil.escapeJavaScript(finalToolCallId),
+			StringEscapeUtil.escapeJavaScript(finalResult),
+			finalSuccess
+		));
 		if (this.isHistoryLoading) {
 			SwtUtils.invokeOnDisplayThread(subToolEnd, this.browser);
 		} else {

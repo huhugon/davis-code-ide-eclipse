@@ -32,6 +32,9 @@ public class MessageKind {
 	/** IDE → Runtime tool execution approval response */
 	public static final String TOOL_APPROVAL_RESPONSE = "tool_approval_response";
 
+	/** Worktree domain - isolated git worktree status/exit (DC-777) */
+	public static final String WORKTREE = "worktree";
+
     private MessageKind() {
         // Utility class - prevent instantiation
     }

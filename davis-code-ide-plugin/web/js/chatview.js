@@ -1747,12 +1747,6 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
         html += '</div>';
     }
 
-    // 오류 메시지일 때 피드백 버튼 추가 (핸들러는 렌더 후 addEventListener로 연결)
-    if (data.type === 'error') {
-        html += '<div class="notify-feedback-row">' +
-            '<button class="notify-feedback-btn">피드백 보내기</button></div>';
-    }
-
     // Add details section (initially hidden)
     html += '<div id="details-' + data.id + '" class="notify-details" style="display: none;">' +
             '<div class="details-label">상세 오류 정보:</div>' +
@@ -1760,6 +1754,16 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
         '</div>';
 
     html += '</div>';
+
+    // 오류 메시지일 때 피드백 버튼 (VSCode/IntelliJ: 오른쪽 중간)
+    if (data.type === 'error') {
+        html += '<button type="button" class="notify-error-feedback-btn notify-feedback-btn" title="이 오류에 대한 피드백 보내기">'
+            + '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+            + '<path d="M14 2H2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3l3 2 3-2h3a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1z"/>'
+            + '</svg>'
+            + '오류 보내기</button>';
+    }
+
     messageDiv.innerHTML = html;
 
     content.appendChild(messageDiv);
@@ -1769,8 +1773,8 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
     if (data.type === 'error') {
         var feedbackBtn = messageDiv.querySelector('.notify-feedback-btn');
         if (feedbackBtn) {
-            var errorCode = data.errorCode || data.id || '';
-            var errorMessage = data.message || '';
+            var errorCode = extractFeedbackErrorCode(data);
+            var errorMessage = buildFeedbackErrorMessage(data);
             feedbackBtn.addEventListener('click', function() {
                 openFeedbackOverlay('error', { errorCode: errorCode, errorMessage: errorMessage });
             });
@@ -2660,8 +2664,8 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
     // 피드백 아이콘 버튼 (token-icon 진입점)
     var feedbackBtn = document.createElement('button');
     feedbackBtn.className = 'msg-token-feedback-btn';
-    feedbackBtn.title = '피드백 보내기';
-    feedbackBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H2a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3l3 2 3-2h3a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1z"/></svg>';
+    feedbackBtn.title = '이 응답에 대한 피드백 보내기';
+    feedbackBtn.innerHTML = '<svg width="11" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L5 6H2a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h3l8 4V2z"/><path d="M5 10v3"/></svg>';
     feedbackBtn.onclick = function() { openFeedbackOverlay('token-icon'); };
 
     row.appendChild(summarySpan);
@@ -6915,9 +6919,26 @@ var _feedbackAttachments = [];
 var _feedbackSelectedType = '';
 var _feedbackSubmitting = false;
 
+/** VSCode-aligned: errorCode → code; blank → null (DC-1009) */
+function extractFeedbackErrorCode(data) {
+    if (!data) return null;
+    var code = data.errorCode || data.code;
+    if (code == null || String(code).trim() === '') return null;
+    return String(code).trim();
+}
+
+/** VSCode-aligned: rawMessage → additionalErrorMessage → title (DC-1009) */
+function buildFeedbackErrorMessage(data) {
+    if (!data) return '';
+    var raw = data.rawMessage || '';
+    var additional = data.additionalErrorMessage || '';
+    var title = data.title || '';
+    return raw || additional || title || data.message || '';
+}
+
 function openFeedbackOverlay(source, opts) {
     _feedbackTriggerSource = source || 'menu';
-    _feedbackErrorCode = (opts && opts.errorCode) || null;
+    _feedbackErrorCode = (opts && extractFeedbackErrorCode(opts)) || null;
     _feedbackAttachments = [];
     _feedbackSelectedType = '';
     _feedbackSubmitting = false;

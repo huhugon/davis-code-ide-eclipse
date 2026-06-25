@@ -38,6 +38,8 @@ import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
+import com.skax.davis.ui.chat.protocol.WorktreeAction;
+import com.skax.davis.worktree.WorktreeStatusBroker;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
 import com.skax.davis.runtime.RuntimeManager;
@@ -907,6 +909,50 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    // ── DC-777: Worktree status / exit ──
+
+    /**
+     * DC-777: Send worktree_status request (IDE → Runtime: query current worktree status).
+     * Runtime replies with kind=worktree action=worktree_status (상태바 동기화).
+     */
+    public void sendWorktreeStatus() {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.WORKTREE)
+                .action(WorktreeAction.WORKTREE_STATUS)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("worktree_status sent");
+        } catch (Exception e) {
+            logger.error("Failed to send worktree_status: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * DC-777: Send worktree_exit request (IDE → Runtime: integrate/abandon worktree).
+     * 변경은 매 turn 자동 커밋되므로 보존(keep) 단계는 없다 — mode는 'merge' | 'discard'.
+     *
+     * @param mode "merge"(원본 브랜치로 병합) | "discard"(worktree·브랜치 삭제)
+     */
+    public void sendWorktreeExit(String mode) {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.WORKTREE)
+                .action(WorktreeAction.WORKTREE_EXIT)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("mode", mode)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("worktree_exit sent: mode={}", mode);
+        } catch (Exception e) {
+            logger.error("Failed to send worktree_exit: {}", e.getMessage());
+        }
+    }
+
     /**
      * Sends tool_approval_response to Runtime (graph resume).
      */
@@ -1155,6 +1201,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             if ("llm_config".equals(wsMessage.getKind())) {
                 handleLlmConfigMessage(wsMessage);
                 return; // Don't process as chat message
+            }
+
+            // DC-777: worktree 상태/응답 — 상태바 broker로 라우팅 (chat 경로 제외)
+            if (MessageKind.WORKTREE.equals(wsMessage.getKind())) {
+                handleWorktreeMessage(wsMessage);
+                return;
             }
 
             // Handle system announcements from Runtime (push channel)
@@ -2017,6 +2069,51 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      *
      * @param wsMessage WebSocket message with kind=llm_config
      */
+    /**
+     * DC-777: worktree 메시지 처리 — 상태바 broker로 라우팅.
+     * worktree_state/worktree_status → 활성 상태 갱신, worktree_exit → 결과 알림.
+     */
+    @SuppressWarnings("unchecked")
+    private void handleWorktreeMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+
+            if (WorktreeAction.WORKTREE_STATE.equals(action)
+                    || WorktreeAction.WORKTREE_STATUS.equals(action)) {
+                boolean active = Boolean.TRUE.equals(data.get("active"));
+                WorktreeStatusBroker.State state;
+                Object aw = data.get("activeWorktree");
+                if (active && aw instanceof java.util.Map) {
+                    java.util.Map<String, Object> w = (java.util.Map<String, Object>) aw;
+                    state = new WorktreeStatusBroker.State(
+                        true,
+                        asString(w.get("name")),
+                        asString(w.get("branch")),
+                        asString(w.get("worktreePath")),
+                        asString(w.get("baseProject"))
+                    );
+                } else {
+                    state = WorktreeStatusBroker.State.inactive();
+                }
+                WorktreeStatusBroker.getInstance().update(state);
+            } else if (WorktreeAction.WORKTREE_EXIT.equals(action)) {
+                boolean ok = Boolean.TRUE.equals(data.get("ok"));
+                String message = asString(data.get("message"));
+                WorktreeStatusBroker.getInstance().notifyExitResult(ok, message);
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to handle worktree message: {}", e.getMessage());
+        }
+    }
+
+    private static String asString(Object o) {
+        return o != null ? o.toString() : null;
+    }
+
     private void handleLlmConfigMessage(WebSocketMessage wsMessage) {
         try {
             String action = wsMessage.getAction();
