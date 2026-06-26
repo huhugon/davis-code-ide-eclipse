@@ -122,8 +122,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     private static final Logger logger = LoggerFactory.getLogger(ChatWebSocketManager.class);
 
-    private boolean isRuntimeIfLogEnabled = false;
-    private boolean isRuntimeIfLogSysoutEnabled = false;
     private boolean listenerRegistered = false;
 
     // ProjectChangeMonitor listener for project events
@@ -149,7 +147,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         this.csid = csid;
         // Initialize history manager
         //this.historyManager = ChatHistoryManagerFactory.create(chatSessionId);
-        initializeRuntimeIfLogEnabledState();
+        initializePreferenceChangeListener();
 
         // Create project event listener (will be registered by Registry)
         this.projectEventListener = new ProjectEventListenerImpl();
@@ -381,9 +379,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onMessage(String message) {
-                        if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
-                        if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
-
+                        logger.debug("[rawRecvMessage <<<] {}", message);
                         receiveMessage(message);
                     }
 
@@ -1062,8 +1058,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     private void sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
-            if(isRuntimeIfLogEnabled) logger.debug("[rawSendMessage >>>] {}", rawMessage);
-            if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawSendMessage >>>] " + rawMessage);
+            logger.debug("[rawSendMessage >>>] {}", rawMessage);
             client.send(rawMessage);
         }
     }
@@ -1531,8 +1526,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                             @Override
                             public void onMessage(String message) {
-                                if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
-                                if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
+                                logger.debug("[rawRecvMessage <<<] {}", message);
                                 receiveMessage(message);
                             }
 
@@ -1634,8 +1628,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onMessage(String message) {
-                        if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
-                        if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
+                        logger.debug("[rawRecvMessage <<<] {}", message);
                         receiveMessage(message);
                     }
 
@@ -1975,57 +1968,23 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
     
     /**
-     * Runtime I/F log enabled 상태 초기화 및 리스너 등록
+     * 환경설정 변경 리스너 등록 (라이선스 키 변경 시 세션 리셋·재연결 처리).
      */
-    private void initializeRuntimeIfLogEnabledState() {
+    private void initializePreferenceChangeListener() {
         try {
             IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-            this.isRuntimeIfLogEnabled = DavisPreferenceUtil.isRuntimeIfLogEnabled();
-            this.isRuntimeIfLogSysoutEnabled = DavisPreferenceUtil.isRuntimeIfLogSysoutEnabled();
-            
             if (!listenerRegistered) {
                 store.addPropertyChangeListener(this);
                 listenerRegistered = true;
             }
         } catch (Exception e) {
-            this.isRuntimeIfLogEnabled = false;
-            this.isRuntimeIfLogSysoutEnabled = false;
+            logger.warn("[ChatWebSocketManager] Failed to register preference change listener", e);
         }
     }
     
     @Override
     public void propertyChange(PropertyChangeEvent event) {
-        if (DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED.equals(event.getProperty())) {
-            Object newValue = event.getNewValue();
-            if (newValue instanceof Boolean) {
-                this.isRuntimeIfLogEnabled = (Boolean) newValue;
-            } else if (newValue instanceof String) {
-                this.isRuntimeIfLogEnabled = Boolean.parseBoolean((String) newValue);
-            } else {
-                // fallback: 예상치 못한 타입의 경우 PreferenceStore에서 직접 읽기
-                try {
-                    IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-                    this.isRuntimeIfLogEnabled = store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED);
-                } catch (Exception e) {
-                    this.isRuntimeIfLogEnabled = false;
-                }
-            }
-        } else if (DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED.equals(event.getProperty())) {
-            Object newValue = event.getNewValue();
-            if (newValue instanceof Boolean) {
-                this.isRuntimeIfLogSysoutEnabled = (Boolean) newValue;
-            } else if (newValue instanceof String) {
-                this.isRuntimeIfLogSysoutEnabled = Boolean.parseBoolean((String) newValue);
-            } else {
-                // fallback: 예상치 못한 타입의 경우 PreferenceStore에서 직접 읽기
-                try {
-                    IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-                    this.isRuntimeIfLogSysoutEnabled = store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
-                } catch (Exception e) {
-                    this.isRuntimeIfLogSysoutEnabled = false;
-                }
-            }
-        } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
+        if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
             // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
             // DC-744: 키 변경 시 다이얼로그 가드 리셋 — 키가 다시 비워지는 경우 한 번 더 안내 가능.
             licenseDialogShownInSession.set(false);

@@ -83,14 +83,6 @@ public class DavisPreferenceUtil {
 		return getStore().getBoolean(DavisPreferenceConstants.DEBUG_LOG_ENABLED);
 	}
 
-	public static boolean isRuntimeIfLogEnabled() {
-		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED);
-	}
-
-	public static boolean isRuntimeIfLogSysoutEnabled() {
-		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
-	}
-
 	/**
 	 * Check if server-side chat session management is enabled
 	 * @return true if server session is enabled, false otherwise (default: false)
