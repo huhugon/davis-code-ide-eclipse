@@ -19,8 +19,6 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		store.setDefault(DavisPreferenceConstants.DAVIS_API_KEY, "");
 		store.setDefault(DavisPreferenceConstants.ADMIN_BACKEND_URL, "");  // 빈 문자열로 기본값 설정
 		store.setDefault(DavisPreferenceConstants.DEBUG_LOG_ENABLED, false);
-		store.setDefault(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED, false);
-		store.setDefault(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED, false);
 		store.setDefault(DavisPreferenceConstants.TMP_USE_SERVER_SESSION, true);
 		store.setDefault(DavisPreferenceConstants.TMP_USE_API_KEY, true);
 		store.setDefault(DavisPreferenceConstants.DAVIS_DARK_THEME, true);
