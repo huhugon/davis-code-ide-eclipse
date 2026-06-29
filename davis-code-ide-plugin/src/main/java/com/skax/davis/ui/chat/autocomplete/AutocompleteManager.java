@@ -49,6 +49,14 @@ public class AutocompleteManager {
 	}
 
 	/**
+	 * DC-952: 자동완성/슬래시 팝업이 현재 떠 있는지 여부.
+	 * <p>browser KeyListener 의 ESC 분기가 팝업 닫기에 양보할지 판단하는 데 사용한다.</p>
+	 */
+	public boolean isPopupVisible() {
+		return popupVisible;
+	}
+
+	/**
 	 * Handle key events. Returns true if consumed by autocomplete.
 	 */
 	public boolean handleKeyPressed(KeyEvent e) {

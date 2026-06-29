@@ -16,6 +16,11 @@ public interface ChatUIOperations {
 	void clearInputArea();
 
 	/**
+	 * Resets the current chat session and requests a new server-issued chat ID.
+	 */
+	void startNewChatSession();
+
+	/**
 	 * Gets the text from the input area.
 	 *
 	 * @return the input text

@@ -36,11 +36,15 @@ import org.eclipse.swt.widgets.Composite;
 
 import com.skax.davis.ui.diff.model.DiffItem;
 import com.skax.davis.ui.diff.model.FileCompareItem;
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * Multi-file compare editor input using Eclipse standard compare framework
  */
 public class MultiFileCompareEditorInput extends CompareEditorInput {
+
+    private static final Logger logger = LoggerFactory.getLogger(MultiFileCompareEditorInput.class);
 
     private List<DiffItem> diffItems;
     private List<FileCompareItem> fileCompareItems;
@@ -226,7 +230,7 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
 
         } catch (Exception e) {
             compareItem.markAsFailed(e.getMessage());
-            System.err.println("[MultiFileCompareEditorInput] Save failed for: " + compareItem.getFileName() + " - " + e.getMessage());
+            logger.error("[MultiFileCompareEditorInput] Save failed for: {} - {}", compareItem.getFileName(), e.getMessage());
 
             // Show error dialog to user
             org.eclipse.swt.widgets.Display.getDefault().asyncExec(() -> {
@@ -414,8 +418,7 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
             }
 
         } catch (Exception e) {
-            System.err.println("[MultiFileCompareEditorInput] Error setting input: " + e.getMessage());
-            e.printStackTrace();
+            logger.error("[MultiFileCompareEditorInput] Error setting input: {}", e.getMessage(), e);
         }
 
         // Bottom: Custom button area
@@ -633,8 +636,7 @@ public class MultiFileCompareEditorInput extends CompareEditorInput {
                         file.setContents(stream, true, true, null);
                     }
                 } catch (CoreException e) {
-                    System.err.println("[EditableContentAccessor] Failed to save file: " + e.getMessage());
-                    e.printStackTrace();
+                    logger.error("[EditableContentAccessor] Failed to save file: {}", e.getMessage(), e);
                 }
             } else {
             }

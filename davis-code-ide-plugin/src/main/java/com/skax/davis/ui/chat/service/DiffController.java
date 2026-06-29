@@ -50,6 +50,7 @@ public class DiffController implements DiffEngineListener {
     private static final Logger logger = LoggerFactory.getLogger(DiffController.class);
 
     private final DiffEngineClient client;
+    private final ChatWebSocketManager wsManager;  // DC-810: 머지 판정 chat RPC 송신 경로
     private final Browser browser;  // chatview.js 호출용
     private final Display display;
     // IDocumentUndoListener(Undo만 감지)로 변경 여지 있음..20260403
@@ -93,6 +94,7 @@ public class DiffController implements DiffEngineListener {
 
     public DiffController(ChatWebSocketManager wsManager, Browser browser) {
         this.client = new DiffEngineClient(wsManager);
+        this.wsManager = wsManager;
         this.browser = browser;
         this.display = browser != null ? browser.getDisplay() : Display.getDefault();
         this.client.addListener(this);
@@ -142,7 +144,9 @@ public class DiffController implements DiffEngineListener {
             boolean autoApply = DavisPreferenceUtil.isDiffAutoApply();
 
             // DiffEditorManager 초기화
-            this.editorManager = new DiffEditorManager(changeSet, autoApply);
+            // [DC-929] 스트리밍 단계 V1 렌더는 미리보기 모드(diff 색칠만, navBar·Accept/Reject 버튼 없음).
+            //          turn_changes 도착 시 V2 turn 패널이 검토를 인계(DC-914)하므로 V1 결정 UI 는 불필요.
+            this.editorManager = new DiffEditorManager(changeSet, autoApply, true);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
@@ -1051,6 +1055,15 @@ public class DiffController implements DiffEngineListener {
             return;
         }
 
+        // DC-914: 이미 V2 턴 검토가 활성이면 V1 DiffEditorManager(파일/hunk 단위 navBar·
+        // Accept/Reject)를 새로 만들지 않는다. ADR-0002 턴 단위 모델에서 V1 navBar 의
+        // Accept/Reject 는 isV2Active 가드로 이미 no-op 인 죽은 UI 이며, VS Code 처럼 턴 단위
+        // 검토만 남겨야 한다. (턴 도착 후 늦게 오는 code_diff / detach 후 재생성 방지.)
+        if (isV2Active()) {
+            logger.debug("[DC-914] V2 turn active — skip V1 ChangeSet editor render (턴 단위 검토 위임)");
+            return;
+        }
+
         // Notification 경로에서는 workspacePath를 Eclipse workspace에서 직접 취득
         if (this.activeWorkspacePath == null) {
             try {
@@ -1086,7 +1099,9 @@ public class DiffController implements DiffEngineListener {
             mergedChangeSet = changeSet;
             activeChangeSetId = changeSet.getId();
 
-            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply);
+            // [DC-929] 스트리밍 단계 V1 렌더는 미리보기 모드(diff 색칠만, navBar·Accept/Reject 버튼 없음).
+            //          turn_changes 도착 시 V2 turn 패널이 검토를 인계(DC-914)하므로 V1 결정 UI 는 불필요.
+            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply, true);
             this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
                 @Override
                 public void onHunkDecided(String fileId, String hunkId, String action) {
@@ -1687,6 +1702,30 @@ public class DiffController implements DiffEngineListener {
         return com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance().isReviewModeExternal(ext);
     }
 
+    /**
+     * DC-914: V2 턴 검토가 인계받을 때 스트리밍 중 생성된 V1 DiffEditorManager(파일/hunk
+     * 단위 navBar·Accept/Reject)를 에디터에서 제거한다. ADR-0002 턴 단위 모델에서 V1 navBar
+     * 의 Accept/Reject 는 isV2Active 가드로 이미 no-op 인 죽은 UI 이며, VS Code 처럼 턴 단위
+     * 검토만 남겨 IDE 간 동작을 정합화한다.
+     *
+     * <p>onTurnChanges 는 UI 스레드가 아닐 수 있으므로(renderTurnReviewPanel 도 asyncExec)
+     * 에디터 위젯을 만지는 detach 는 display.asyncExec 로 감싼다. renderTurnReviewPanel 보다
+     * 먼저 enqueue 되어 V2 렌더 전에 V1 이 정리된다.</p>
+     */
+    private void detachV1EditorManagerForTurnTakeover() {
+        display.asyncExec(() -> {
+            if (editorManager != null) {
+                try {
+                    editorManager.detachAll();
+                } catch (Exception e) {
+                    logger.warn("[DC-914] V1 editorManager detach 실패: {}", e.getMessage());
+                }
+                editorManager = null;
+                logger.info("[DC-914] V1 editorManager detached on V2 turn takeover (턴 단위 검토로 통일)");
+            }
+        });
+    }
+
     @Override
     public void onTurnChanges(TurnReview review) {
         if (review == null) return;
@@ -1715,15 +1754,27 @@ public class DiffController implements DiffEngineListener {
             if (bridge.isExternalBound(externalReqId)) {
                 bridge.cacheTurnFiles(externalReqId, review.getFiles());
 
-                // DC-813: 머지 판정(decideProposedDiff) 라우팅용 turn 식별자 + router 캐시.
-                // router 는 client 를 캡처해 apply→ackTurn / reject→rejectTurn 으로 보낸다.
-                // Bridge 는 DiffEngineClient 를 모르게 유지(단방향·무영향). reviewMode='external'
+                // DC-810: 머지 판정 라우팅용 turn 식별자 + router 캐시. router 는 wsManager 를
+                // 캡처해 apply→chat/apply_proposed_diff / reject→chat/reject_proposed_diff
+                // (DC-809 RPC)로 보낸다. Runtime 은 externalRequestId(원 chat request reqId)로
+                // turn 을 역참조하므로 ws/chat/turn 은 전송하지 않는다(로깅용으로만 보존).
+                // Bridge 는 ChatWebSocketManager 를 모르게 유지(단방향·무영향). reviewMode='external'
                 // 은 activeTurnReview 를 세팅하지 않으므로(아래 early return) 식별자를 별도 보존한다.
                 bridge.cacheTurnIdentity(externalReqId,
                     review.getWorkspaceId(), review.getChatId(), review.getTurnId(),
-                    (action, ws, chat, turn) -> "apply".equals(action)
-                        ? client.ackTurn(ws, chat, turn)
-                        : client.rejectTurn(ws, chat, turn));
+                    new com.skax.davis.ui.chat.bridge.ExternalChatBridge.DecisionRouter() {
+                        @Override
+                        public java.util.concurrent.CompletableFuture<java.util.Map<String, Object>> apply(
+                                String externalRequestId, String diffId, String expectedAfterHash) {
+                            return wsManager.sendApplyProposedDiff(externalRequestId, diffId, expectedAfterHash);
+                        }
+
+                        @Override
+                        public java.util.concurrent.CompletableFuture<java.util.Map<String, Object>> reject(
+                                String externalRequestId, String diffId, String reason) {
+                            return wsManager.sendRejectProposedDiff(externalRequestId, diffId, reason);
+                        }
+                    });
 
                 // DC-614.c: reviewMode='external' 이면 ChatView inline diff render 생략.
                 // 외부 IDE 가 자체 diff/after-source view 로 사용자 결정을 받는다.
@@ -1735,6 +1786,12 @@ public class DiffController implements DiffEngineListener {
                 }
             }
         }
+
+        // DC-914: V2 턴 검토(inline)가 시작되면 스트리밍 중 생성된 V1 DiffEditorManager
+        // (파일/hunk 단위 navBar·Accept/Reject)를 제거해 턴 단위 검토만 남긴다. VS Code 는
+        // 이미 턴 단위만 표시하므로 Eclipse 를 그에 정합화한다. (external 은 위에서 early
+        // return — DC-863 으로 V1 이 애초에 생성되지 않아 무관.)
+        detachV1EditorManagerForTurnTakeover();
 
         renderTurnReviewPanel(review);
         publishRollbackCheckpoints(review != null && "IN_PROGRESS".equals(review.getStatus()));
@@ -2025,6 +2082,109 @@ public class DiffController implements DiffEngineListener {
         }).exceptionally(ex -> {
             logger.error("[ADR-0002-IDE] chat/rewind failed: {}", ex.getMessage());
             return null;
+        });
+    }
+
+    /**
+     * DC-976 — 파일 단위 undo (Soft Reject with filePaths).
+     * 사용자가 turn review panel에서 개별 파일의 [되돌리기] 버튼을 클릭할 때 호출.
+     * turn의 해당 파일만 원복하고, 나머지 파일은 유지되며 turn은 계속 활성.
+     * turnFinalized=false면 해당 파일만 inline diff/패널에서 제거.
+     *
+     * @param turnId active turn ID
+     * @param filePath 되돌릴 파일의 절대경로
+     */
+    public void rejectTurnFile(String turnId, String filePath) {
+        if (turnId == null || filePath == null) return;
+        TurnReview review = activeTurnReview;
+        if (review == null || !turnId.equals(review.getTurnId())) {
+            logger.warn("[DC-976-IDE] rejectTurnFile ignored: turnId mismatch (active={}, requested={})",
+                review != null ? review.getTurnId() : null, turnId);
+            return;
+        }
+        String workspaceId = activeWorkspaceId;
+        if (workspaceId == null) {
+            workspaceId = review.getWorkspaceId();
+        }
+        String chatId = activeChatId != null ? activeChatId : review.getChatId();
+
+        List<String> filePaths = new ArrayList<>();
+        filePaths.add(filePath);
+
+        logger.info("[DC-976-IDE] turn/reject send (file-level): workspace={} chat={} turn={} file={}",
+            workspaceId, chatId, turnId, filePath);
+        client.rejectTurn(workspaceId, chatId, turnId, filePaths).thenAccept(result -> {
+            Boolean ok = (Boolean) result.get("ok");
+            String error = getStringValue(result, "error");
+            if (Boolean.FALSE.equals(ok)) {
+                logger.warn("[DC-976-IDE] turn/reject rejected: turn={} file={} error={}", turnId, filePath, error);
+                return;
+            }
+            Boolean turnFinalized = (Boolean) result.get("turnFinalized");
+            logger.info("[DC-976-IDE] turn/reject ok: turn={} file={} turnFinalized={} restoredFiles={}",
+                turnId, filePath, turnFinalized, result.get("filesRestored"));
+
+            // 디스크 파일 refresh
+            Object filesObj = result.get("filesRestored");
+            if (filesObj instanceof java.util.List) {
+                for (Object f : (java.util.List<?>) filesObj) {
+                    if (f instanceof String) {
+                        refreshLocalFile((String) f);
+                    }
+                }
+            }
+
+            // turnFinalized=false면 그 파일만 inline diff detach + 패널 행 제거
+            if (Boolean.FALSE.equals(turnFinalized)) {
+                detachInlineDiffForFile(filePath);
+                removeTurnReviewFileRow(turnId, filePath);
+            } else {
+                // turnFinalized=true (전체 turn 거부와 동일) → 전체 inline detach + 패널 닫기
+                detachActiveTurnInlineDiff();
+                activeTurnReview = null;
+            }
+        }).exceptionally(ex -> {
+            logger.error("[DC-976-IDE] turn/reject failed: {}", ex.getMessage());
+            return null;
+        });
+    }
+
+    /**
+     * 해당 파일에 대한 inline diff 시각화만 detach (다른 파일의 inline은 유지).
+     * TurnInlineDiffManager의 detach(absolutePath) 메서드를 사용.
+     */
+    private void detachInlineDiffForFile(String filePath) {
+        if (activeTurnInlineDiff != null && filePath != null) {
+            try {
+                activeTurnInlineDiff.detach(filePath);
+                logger.info("[DC-976-IDE] inline diff detached for file: turn={} path={}",
+                    activeTurnInlineDiff.getTurnId(), filePath);
+            } catch (Exception e) {
+                logger.warn("[DC-976-IDE] detach file failed: {}", e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Turn Review 패널에서 해당 파일 행을 제거한다 (JS로 위임).
+     */
+    private void removeTurnReviewFileRow(String turnId, String filePath) {
+        if (browser == null || filePath == null || filePath.isEmpty()) return;
+        final String path = filePath;
+        final String tId = turnId;
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (browser == null || browser.isDisposed()) return;
+                    // JS: davisRemoveTurnReviewFileRow(turnId, filePath)
+                    String js = "if (typeof davisRemoveTurnReviewFileRow === 'function') {"
+                        + " davisRemoveTurnReviewFileRow('" + jsEscape(tId) + "', '" + jsEscape(path) + "'); }";
+                    browser.execute(js);
+                } catch (Exception e) {
+                    logger.warn("[DC-976-IDE] davisRemoveTurnReviewFileRow dispatch failed: {}", e.getMessage());
+                }
+            }
         });
     }
 

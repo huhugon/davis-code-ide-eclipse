@@ -22,7 +22,10 @@ public class StringEscapeUtil {
 				   .replace("\"", "\\\"")
 				   .replace("\n", "\\n")
 				   .replace("\r", "\\r")
-				   .replace("\t", "\\t");
+				   .replace("\t", "\\t")
+				   // U+2028/U+2029 (JS line terminator) — char code 로 안전 escape
+				   .replace(String.valueOf((char) 0x2028), "\\u2028")
+				   .replace(String.valueOf((char) 0x2029), "\\u2029");
 	}
 
 	/**

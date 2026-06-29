@@ -58,7 +58,9 @@ public class ToolApprovalResponseFunction extends BrowserFunction {
 
         String comment = approved ? "사용자 승인" : "사용자 거부";
         String turnReqId = !jsTurnReqId.isEmpty() ? jsTurnReqId : null;
-        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId);
+        // DC-966: 세션 자동 승인 선택 시 autoApprove=true → Runtime SessionToolAutoApproveStore에 등록
+        boolean autoApprove = approved && sessionApprove;
+        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, autoApprove);
         return null;
     }
 }

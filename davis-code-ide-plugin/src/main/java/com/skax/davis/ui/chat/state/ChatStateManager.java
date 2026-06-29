@@ -3,6 +3,9 @@ package com.skax.davis.ui.chat.state;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.skax.davis.ui.logger.Logger;
+import com.skax.davis.ui.logger.LoggerFactory;
+
 /**
  * Manages all chat-related state in a centralized, thread-safe manner.
  *
@@ -31,6 +34,8 @@ public class ChatStateManager {
 
 	// State change listeners (for future extensibility)
 	private final List<ChatStateListener> listeners = new ArrayList<>();
+
+	private static final Logger logger = LoggerFactory.getLogger(ChatStateManager.class);
 
 	/**
 	 * Gets the current AI message being accumulated during streaming.
@@ -167,7 +172,7 @@ public class ChatStateManager {
 				listener.onStateChanged(propertyName, newValue);
 			} catch (Exception e) {
 				// Prevent listener exceptions from affecting state management
-				System.err.println("Error notifying state listener: " + e.getMessage());
+				logger.warn("Error notifying state listener: {}", e.getMessage(), e);
 			}
 		}
 	}

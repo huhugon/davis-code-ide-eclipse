@@ -67,6 +67,9 @@ public class ChatView extends ViewPart {
 	// StatusLine contribution for runtime status
 	private StatusLineRuntimeContribution statusLineContribution;
 
+	// DC-777: StatusLine contribution for active isolated worktree
+	private com.skax.davis.ui.statusline.StatusLineWorktreeContribution worktreeStatusLineContribution;
+
 	@Override
 	public void init(IViewSite site, IMemento memento) throws PartInitException {
 		super.init(site, memento);
@@ -722,6 +725,11 @@ public class ChatView extends ViewPart {
 	private void configureToolbar() {
 		// Status Line: Runtime status indicator with dropdown menu
 		IStatusLineManager statusLine = getViewSite().getActionBars().getStatusLineManager();
+
+		// DC-777: 격리 worktree 상태 표시 (활성 시에만 노출) — Runtime 상태 표시의 왼쪽에 둔다
+		worktreeStatusLineContribution = new com.skax.davis.ui.statusline.StatusLineWorktreeContribution();
+		statusLine.add(worktreeStatusLineContribution);
+
 		statusLineContribution = new StatusLineRuntimeContribution();
 		statusLine.add(statusLineContribution);
 
@@ -748,6 +756,12 @@ public class ChatView extends ViewPart {
 		if (statusLineContribution != null) {
 			statusLineContribution.dispose();
 			statusLineContribution = null;
+		}
+
+		// DC-777: Dispose worktree status line contribution
+		if (worktreeStatusLineContribution != null) {
+			worktreeStatusLineContribution.dispose();
+			worktreeStatusLineContribution = null;
 		}
 
 		// Dispose all tabs

@@ -73,6 +73,18 @@ public class CancelStreamFunction extends BrowserFunction {
 			} catch (Exception e) {
 				logger.error("Error finalizing cancel state", e);
 			}
+			try {
+				// DC-952: 취소 즉시 'interrupted' 라벨 표시 (VS Code parity).
+				// 기존 경로는 runtime STREAM_END 도착 시에만 markStreamInterrupted를 호출하는데,
+				// cancel 후 STREAM_END가 늦거나 오지 않으면 라벨이 뜨지 않았다. markStreamInterrupted는
+				// idempotent(.cc-interrupted-label 중복 가드)라 STREAM_END에서 다시 불려도 안전.
+				Browser b = getBrowser();
+				if (cancelReqId != null && b != null && !b.isDisposed()) {
+					b.execute("markStreamInterrupted('" + cancelReqId + "_ai');");
+				}
+			} catch (Exception e) {
+				logger.error("Error marking interrupted label", e);
+			}
 		});
 		return null;
 	}

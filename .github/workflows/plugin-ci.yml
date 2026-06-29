@@ -2,7 +2,7 @@ name: Eclipse Plugin CI/CD
 
 on:
   push:
-    branches: [main, dev, develop, staging, 'feature/**', 'fix/**', 'hotfix/**', 'release/**']
+    branches: [main, dev, develop, staging, 'release/**']
     tags: ['v*.*.*']
     paths-ignore:
       - '**.md'
@@ -11,9 +11,8 @@ on:
       - 'LICENSE'
   pull_request:
     branches: [main, dev, develop]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
+    # paths-ignore 미설정 — required check 가 path 필터로 skip 되면 pending 으로 남아
+    # docs-only PR 을 BLOCK 한다. 아래 changes job + job-level if 로 docs-only 를 처리.
   workflow_dispatch:
 
 # 동일 브랜치에서 중복 빌드 방지 (새 빌드 시작 시 이전 빌드 취소)
@@ -30,8 +29,42 @@ env:
   JAVA_VERSION: '17'
 
 jobs:
+  # 변경 파일 감지 — docs/메타 파일만 바뀐 PR 은 빌드를 건너뛴다.
+  # required check(build) 는 job-level if 로 skip 되면 GitHub 이 success 로 보고하므로
+  # docs-only PR 도 머지 가능해진다.
+  changes:
+    name: Detect code changes
+    runs-on:
+      group: organization/Default
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect non-docs changes
+        id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only --no-renames \
+            "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
+          echo "Changed files:"; printf '%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -vE '(\.md$|^docs/|^\.gitignore$|^LICENSE$)' | grep -q .; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build Eclipse Plugin
+    needs: changes
+    # docs-only(code=false) 면 skip→success. changes 장애('')·코드변경(true)이면 실행(우회 차단)
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on:
       group: organization/Default
     outputs:
@@ -202,6 +235,31 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout code (fixVersion git log)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract DC issue keys for fixVersion
+        id: jira_keys
+        run: |
+          PREV=$(git describe --tags --abbrev=0 HEAD^ --match 'v*.*.*' 2>/dev/null || echo '')
+          RANGE="${PREV:+${PREV}..}HEAD"
+          KEYS=$(git log "${RANGE}" --format='%s%n%b' | grep -oE 'DC-[0-9]+' | sort -u | paste -sd, -)
+          echo "keys=${KEYS}" >> "$GITHUB_OUTPUT"
+          echo "추출된 DC 키 (${RANGE}): ${KEYS:-(없음)}"
+
+      - name: Dispatch Jira fixVersion sync to infra
+        if: steps.jira_keys.outputs.keys != ''
+        continue-on-error: true
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ secrets.INFRA_DISPATCH_TOKEN }}
+          repository: skccmygit/davis-code-infra
+          event-type: sync-fixversion
+          client-payload: |-
+            {"repo": "eclipse", "version": "${{ needs.build.outputs.base_version }}", "keys": "${{ steps.jira_keys.outputs.keys }}"}
 
   deploy-update-site:
     name: Deploy Update Site

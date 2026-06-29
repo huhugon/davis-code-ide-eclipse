@@ -5,11 +5,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
@@ -36,6 +38,8 @@ import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
+import com.skax.davis.ui.chat.protocol.WorktreeAction;
+import com.skax.davis.worktree.WorktreeStatusBroker;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
 import com.skax.davis.runtime.RuntimeManager;
@@ -92,6 +96,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // Request tracking
     private Map<String, String> pendingRequests = new ConcurrentHashMap<>();
 
+    // DC-810: 외부 IDE 머지 판정 RPC(apply/reject_proposed_diff)의 요청-응답 상관.
+    // chat-kind 응답은 receiveMessage 에서 replyTo(=보낸 reqId)로 매칭해 future 를 완료한다.
+    // diff_engine 의 DiffEngineClient.sendAndWait 패턴을 chat 채널에 맞춰 옮긴 것.
+    private static final long PROPOSED_DIFF_TIMEOUT_MS = 30_000L;
+    private final Map<String, CompletableFuture<Map<String, Object>>> proposedDiffPending = new ConcurrentHashMap<>();
+
     // Message queuing for auto-reconnect
     private String pendingMessage = null;
     private boolean autoReconnectOnSend = true;
@@ -112,8 +122,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     private static final Logger logger = LoggerFactory.getLogger(ChatWebSocketManager.class);
 
-    private boolean isRuntimeIfLogEnabled = false;
-    private boolean isRuntimeIfLogSysoutEnabled = false;
     private boolean listenerRegistered = false;
 
     // ProjectChangeMonitor listener for project events
@@ -126,6 +134,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private com.skax.davis.ui.chat.interrupt.InterruptManager interruptManager;
 
 	private String chatSessionId = "";
+	
+	/** chat_history_load 요청 reqId — chat_history_load_complete replyTo 매칭용 */
+	private String pendingHistoryLoadReqId = null;
 
     /**
      * Constructor for instance-based usage (recommended)
@@ -136,7 +147,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         this.csid = csid;
         // Initialize history manager
         //this.historyManager = ChatHistoryManagerFactory.create(chatSessionId);
-        initializeRuntimeIfLogEnabledState();
+        initializePreferenceChangeListener();
 
         // Create project event listener (will be registered by Registry)
         this.projectEventListener = new ProjectEventListenerImpl();
@@ -368,9 +379,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onMessage(String message) {
-                        if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
-                        if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
-
+                        logger.debug("[rawRecvMessage <<<] {}", message);
                         receiveMessage(message);
                     }
 
@@ -748,6 +757,77 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * DC-810 — chat/apply_proposed_diff 송신 후 Runtime(DC-809) 응답을 비동기로 대기한다.
+     * 응답은 {@link #receiveMessage}에서 replyTo(=보낸 reqId)로 매칭되어 future 를 완료한다.
+     * 30초 초과 시 {@link TimeoutException}으로 완료된다.
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 적용 대상 diff 식별자
+     * @param expectedAfterHash 적용 후 기대 해시 (null 허용)
+     * @return Runtime 응답 data({status, appliedDiff?, error?, ...})
+     */
+    public CompletableFuture<Map<String, Object>> sendApplyProposedDiff(
+            String requestId, String diffId, String expectedAfterHash) {
+        WebSocketMessage msg = MessageFactory.createApplyProposedDiff(requestId, diffId, expectedAfterHash);
+        return sendProposedDiffAndWait(msg);
+    }
+
+    /**
+     * DC-810 — chat/reject_proposed_diff 송신 후 Runtime(DC-809) 응답을 비동기로 대기한다.
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 거절 대상 diff 식별자 (null 이면 turn 일괄 거절)
+     * @param reason 거절 사유 (null 허용)
+     * @return Runtime 응답 data({status, rejectedDiff?, filesRestored?, error?, ...})
+     */
+    public CompletableFuture<Map<String, Object>> sendRejectProposedDiff(
+            String requestId, String diffId, String reason) {
+        WebSocketMessage msg = MessageFactory.createRejectProposedDiff(requestId, diffId, reason);
+        return sendProposedDiffAndWait(msg);
+    }
+
+    /**
+     * DC-810 — 머지 판정 RPC 송신 + 응답 대기 공통 경로 (DiffEngineClient.sendAndWait 미러).
+     * reqId 로 future 를 등록하고, 타임아웃을 스케줄한 뒤 메시지를 보낸다.
+     */
+    private CompletableFuture<Map<String, Object>> sendProposedDiffAndWait(WebSocketMessage msg) {
+        CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
+        final String reqId = msg.getReqId();
+
+        ScheduledFuture<?> timeout = scheduler.schedule(() -> {
+            CompletableFuture<Map<String, Object>> removed = proposedDiffPending.remove(reqId);
+            if (removed != null) {
+                removed.completeExceptionally(
+                    new TimeoutException("Proposed-diff request timeout: " + msg.getAction()));
+            }
+        }, PROPOSED_DIFF_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        future.whenComplete((result, ex) -> timeout.cancel(false));
+
+        proposedDiffPending.put(reqId, future);
+        sendWebSocketMessage(msg);
+        return future;
+    }
+
+    /**
+     * DC-810 — chat-kind 머지 판정 응답을 가로채 대기 중 future 를 완료한다.
+     * {@link #receiveMessage}가 일반 chat 처리로 넘기기 전에 호출한다.
+     *
+     * @return 머지 판정 응답이라 소비했으면 true (이후 처리 중단)
+     */
+    private boolean handleProposedDiffResponse(WebSocketMessage wsMessage) {
+        String replyTo = wsMessage.getReplyTo();
+        if (replyTo == null) {
+            return false;
+        }
+        CompletableFuture<Map<String, Object>> future = proposedDiffPending.remove(replyTo);
+        if (future == null) {
+            return false;
+        }
+        future.complete(wsMessage.getData());
+        return true;
+    }
+
+    /**
      * DC-878: Send llm_config_set to Runtime (apply personal LLM settings).
      *
      * @param config Personal LLM configuration
@@ -825,6 +905,50 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    // ── DC-777: Worktree status / exit ──
+
+    /**
+     * DC-777: Send worktree_status request (IDE → Runtime: query current worktree status).
+     * Runtime replies with kind=worktree action=worktree_status (상태바 동기화).
+     */
+    public void sendWorktreeStatus() {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.WORKTREE)
+                .action(WorktreeAction.WORKTREE_STATUS)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("worktree_status sent");
+        } catch (Exception e) {
+            logger.error("Failed to send worktree_status: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * DC-777: Send worktree_exit request (IDE → Runtime: integrate/abandon worktree).
+     * 변경은 매 turn 자동 커밋되므로 보존(keep) 단계는 없다 — mode는 'merge' | 'discard'.
+     *
+     * @param mode "merge"(원본 브랜치로 병합) | "discard"(worktree·브랜치 삭제)
+     */
+    public void sendWorktreeExit(String mode) {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.WORKTREE)
+                .action(WorktreeAction.WORKTREE_EXIT)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("mode", mode)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("worktree_exit sent: mode={}", mode);
+        } catch (Exception e) {
+            logger.error("Failed to send worktree_exit: {}", e.getMessage());
+        }
+    }
+
     /**
      * Sends tool_approval_response to Runtime (graph resume).
      */
@@ -838,6 +962,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public boolean handleUserQuestionIncoming(String questionId) {
         return interruptManager.handleUserQuestionIncoming(questionId);
+    }
+
+    public boolean handleToolApprovalIncoming(
+            String requestId, String toolName, String chatId, String turnReqId) {
+        return interruptManager.handleToolApprovalIncoming(requestId, toolName, chatId, turnReqId);
     }
 
     public void scheduleUserQuestionSafetyTimeout(String questionId, String chatId, String turnReqId) {
@@ -857,17 +986,57 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId) {
-        WebSocketMessage msg = WebSocketMessage.builder()
+        sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, false);
+    }
+
+    /**
+     * DC-966: autoApprove=true 시 Runtime SessionToolAutoApproveStore에 등록 요청.
+     * 이후 동일 도구 호출은 Runtime에서 interrupt 없이 바로 실행된다.
+     */
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, boolean autoApprove) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
                 .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
                 .chatId(chatId != null ? chatId : chatSessionId)
                 .addData("requestId", requestId)
                 .addData("approved", approved)
-                .addData("comment", comment != null ? comment : "")
+                .addData("comment", comment != null ? comment : "");
+        if (autoApprove) {
+            builder.addData("autoApprove", true);
+        }
+        sendMessageDirect(MessageFactory.serialize(builder.build()));
+        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} autoApprove={} chatId={} reqId(turn)={}", requestId, approved, autoApprove, chatId, turnReqId);
+    }
+
+    /**
+     * DC-776: Sends plan_approval_response to Runtime for HIL (propose_plan) resume.
+     */
+    public void sendPlanApprovalResponse(String planId, boolean approved, String comment, String chatId, String turnReqId) {
+        String resolvedChatId = (chatId != null && !chatId.isEmpty()) ? chatId : chatSessionId;
+        WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
+                .action(com.skax.davis.ui.chat.protocol.ChatAction.PLAN_APPROVAL_RESPONSE)
+                .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
+                .chatId(resolvedChatId)
+                .addData("planId", planId)
+                .addData("planApproved", approved)
+                .addData("planComment", comment != null ? comment : "")
                 .build();
         sendMessageDirect(MessageFactory.serialize(msg));
-        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} chatId={} reqId(turn)={}", requestId, approved, chatId, turnReqId);
+        logger.debug("DC-776 plan_approval_response sent — planId={} approved={} chatId={}", planId, approved, chatId);
+    }
+
+    public boolean handlePlanApprovalIncoming(String planId) {
+        return interruptManager.handlePlanApprovalIncoming(planId);
+    }
+
+    public void schedulePlanSafetyTimeout(String planId, String chatId, String turnReqId) {
+        interruptManager.schedulePlanSafetyTimeout(planId, chatId, turnReqId);
+    }
+
+    public void cancelPlanApprovalTimeout(String planId) {
+        interruptManager.cancelPlanTimeout(planId);
     }
 
     /**
@@ -889,8 +1058,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     private void sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
-            if(isRuntimeIfLogEnabled) logger.debug("[rawSendMessage >>>] {}", rawMessage);
-            if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawSendMessage >>>] " + rawMessage);
+            logger.debug("[rawSendMessage >>>] {}", rawMessage);
             client.send(rawMessage);
         }
     }
@@ -1030,6 +1198,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return; // Don't process as chat message
             }
 
+            // DC-777: worktree 상태/응답 — 상태바 broker로 라우팅 (chat 경로 제외)
+            if (MessageKind.WORKTREE.equals(wsMessage.getKind())) {
+                handleWorktreeMessage(wsMessage);
+                return;
+            }
+
             // Handle system announcements from Runtime (push channel)
             if ("system".equals(wsMessage.getKind()) && "announcement".equals(wsMessage.getAction())) {
                 try {
@@ -1057,18 +1231,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
-            // tool_approval_request — 세션 자동승인·중복 검사 후 리스너 파이프라인으로 전달
-            // 31s 안전망은 모달 표시 시 JS → davisToolApprovalDisplayed (DC-723)
-            // Runtime은 kind=chat / action=stream_chunk / data.messageType=tool_approval_request 형태로 전송
-            if (com.skax.davis.ui.chat.protocol.MessageKind.CHAT.equals(wsMessage.getKind())
-                    && com.skax.davis.ui.chat.protocol.ChatAction.STREAM_CHUNK.equals(wsMessage.getAction())
-                    && wsMessage.getData() != null
-                    && com.skax.davis.ui.chat.protocol.MessageKind.TOOL_APPROVAL_REQUEST
-                            .equals(wsMessage.getData().get("messageType"))) {
-                boolean needsUserAction = interruptManager.handleIncoming(wsMessage);
-                if (!needsUserAction) {
-                    return;  // 세션 자동 승인 처리됨 — 위젯 표시 불필요
-                }
+            // DC-810: 외부 IDE 머지 판정 RPC 응답(apply/reject_proposed_diff_result)을
+            // 대기 중 future 로 라우팅한다. 일반 chat 리스너 파이프라인으로는 넘기지 않는다.
+            if (handleProposedDiffResponse(wsMessage)) {
+                return;
             }
 
             // user_question 수신 로그 (라우팅 확인용)
@@ -1360,8 +1526,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                             @Override
                             public void onMessage(String message) {
-                                if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
-                                if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
+                                logger.debug("[rawRecvMessage <<<] {}", message);
                                 receiveMessage(message);
                             }
 
@@ -1463,8 +1628,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onMessage(String message) {
-                        if(isRuntimeIfLogEnabled) logger.debug("[rawRecvMessage <<<] {}", message);
-                        if(isRuntimeIfLogSysoutEnabled) System.out.println("[rawRecvMessage <<<] " + message);
+                        logger.debug("[rawRecvMessage <<<] {}", message);
                         receiveMessage(message);
                     }
 
@@ -1531,6 +1695,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         chatSessionId = "";
         pendingMessage = null; // Clear pending message when session is cleared
         pendingRequests.clear(); // Clear pending requests
+        // DC-810: 대기 중 머지 판정 RPC future 는 세션이 끊기면 더 응답을 못 받으므로 실패 처리.
+        if (!proposedDiffPending.isEmpty()) {
+            for (CompletableFuture<Map<String, Object>> f : proposedDiffPending.values()) {
+                f.completeExceptionally(new IllegalStateException("Chat session cleared before proposed-diff response"));
+            }
+            proposedDiffPending.clear();
+        }
     }
 
     public String getCurrentCSID() {
@@ -1743,7 +1914,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      */
     public void sendChatHistoryLoad(String chatSessionId) {
         WebSocketMessage message = MessageFactory.createChatHistoryLoad(chatSessionId);
+        this.pendingHistoryLoadReqId = message.getReqId();
         sendWebSocketMessage(message);
+    }
+
+    public String getPendingHistoryLoadReqId() {
+        return this.pendingHistoryLoadReqId;
+    }
+
+    public void clearPendingHistoryLoadReqId() {
+        this.pendingHistoryLoadReqId = null;
     }
     
     
@@ -1788,57 +1968,23 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
     
     /**
-     * Runtime I/F log enabled 상태 초기화 및 리스너 등록
+     * 환경설정 변경 리스너 등록 (라이선스 키 변경 시 세션 리셋·재연결 처리).
      */
-    private void initializeRuntimeIfLogEnabledState() {
+    private void initializePreferenceChangeListener() {
         try {
             IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-            this.isRuntimeIfLogEnabled = DavisPreferenceUtil.isRuntimeIfLogEnabled();
-            this.isRuntimeIfLogSysoutEnabled = DavisPreferenceUtil.isRuntimeIfLogSysoutEnabled();
-            
             if (!listenerRegistered) {
                 store.addPropertyChangeListener(this);
                 listenerRegistered = true;
             }
         } catch (Exception e) {
-            this.isRuntimeIfLogEnabled = false;
-            this.isRuntimeIfLogSysoutEnabled = false;
+            logger.warn("[ChatWebSocketManager] Failed to register preference change listener", e);
         }
     }
     
     @Override
     public void propertyChange(PropertyChangeEvent event) {
-        if (DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED.equals(event.getProperty())) {
-            Object newValue = event.getNewValue();
-            if (newValue instanceof Boolean) {
-                this.isRuntimeIfLogEnabled = (Boolean) newValue;
-            } else if (newValue instanceof String) {
-                this.isRuntimeIfLogEnabled = Boolean.parseBoolean((String) newValue);
-            } else {
-                // fallback: 예상치 못한 타입의 경우 PreferenceStore에서 직접 읽기
-                try {
-                    IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-                    this.isRuntimeIfLogEnabled = store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED);
-                } catch (Exception e) {
-                    this.isRuntimeIfLogEnabled = false;
-                }
-            }
-        } else if (DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED.equals(event.getProperty())) {
-            Object newValue = event.getNewValue();
-            if (newValue instanceof Boolean) {
-                this.isRuntimeIfLogSysoutEnabled = (Boolean) newValue;
-            } else if (newValue instanceof String) {
-                this.isRuntimeIfLogSysoutEnabled = Boolean.parseBoolean((String) newValue);
-            } else {
-                // fallback: 예상치 못한 타입의 경우 PreferenceStore에서 직접 읽기
-                try {
-                    IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
-                    this.isRuntimeIfLogSysoutEnabled = store.getBoolean(DavisPreferenceConstants.RUNTIME_IF_LOG_SYSOUT_ENABLED);
-                } catch (Exception e) {
-                    this.isRuntimeIfLogSysoutEnabled = false;
-                }
-            }
-        } else if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
+        if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
             // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
             // DC-744: 키 변경 시 다이얼로그 가드 리셋 — 키가 다시 비워지는 경우 한 번 더 안내 가능.
             licenseDialogShownInSession.set(false);
@@ -1882,6 +2028,51 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      *
      * @param wsMessage WebSocket message with kind=llm_config
      */
+    /**
+     * DC-777: worktree 메시지 처리 — 상태바 broker로 라우팅.
+     * worktree_state/worktree_status → 활성 상태 갱신, worktree_exit → 결과 알림.
+     */
+    @SuppressWarnings("unchecked")
+    private void handleWorktreeMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+
+            if (WorktreeAction.WORKTREE_STATE.equals(action)
+                    || WorktreeAction.WORKTREE_STATUS.equals(action)) {
+                boolean active = Boolean.TRUE.equals(data.get("active"));
+                WorktreeStatusBroker.State state;
+                Object aw = data.get("activeWorktree");
+                if (active && aw instanceof java.util.Map) {
+                    java.util.Map<String, Object> w = (java.util.Map<String, Object>) aw;
+                    state = new WorktreeStatusBroker.State(
+                        true,
+                        asString(w.get("name")),
+                        asString(w.get("branch")),
+                        asString(w.get("worktreePath")),
+                        asString(w.get("baseProject"))
+                    );
+                } else {
+                    state = WorktreeStatusBroker.State.inactive();
+                }
+                WorktreeStatusBroker.getInstance().update(state);
+            } else if (WorktreeAction.WORKTREE_EXIT.equals(action)) {
+                boolean ok = Boolean.TRUE.equals(data.get("ok"));
+                String message = asString(data.get("message"));
+                WorktreeStatusBroker.getInstance().notifyExitResult(ok, message);
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to handle worktree message: {}", e.getMessage());
+        }
+    }
+
+    private static String asString(Object o) {
+        return o != null ? o.toString() : null;
+    }
+
     private void handleLlmConfigMessage(WebSocketMessage wsMessage) {
         try {
             String action = wsMessage.getAction();

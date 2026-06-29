@@ -76,6 +76,8 @@ public class MessageFactory {
                 // 사용자 request 메시지 history 복원용
                 response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
                 response.setChatId(message.getChatId());
+                // DC-949: 첨부 이미지 복원 (null-safe). Runtime 재생 shape: [{data, media_type}]
+                response.setImages(extractImages(message.getDataValue("images")));
                 break;
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
@@ -109,12 +111,18 @@ public class MessageFactory {
             case "workspace/workspace_state":
            		response = convertWorkspaceState(message);
             	break;
+            case "workspace/permission_mode_changed":
+                response = convertPermissionModeChanged(message);
+                break;
             case "chat_history/chat_history_list":
             case "chat_history/chat_history_add":
             case "chat_history/chat_history_remove":
             case "chat_history/chat_history_title":
            		response = convertHistoryData(message);
             	break;
+            case "chat_history/chat_history_load_complete":
+                response = new ChatResponse(ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE, null);
+                break;
             case "auth/ack":
             case "workspace/ack":
             case "chat/ack":
@@ -144,6 +152,13 @@ public class MessageFactory {
             }
         }
 
+        return response;
+    }
+
+    private static ChatResponse convertPermissionModeChanged(WebSocketMessage message) {
+        String mode = message.getDataString("mode");
+        ChatResponse response = new ChatResponse(ChatResponse.Type.PERMISSION_MODE_CHANGED, mode);
+        response.setData(message.getData());
         return response;
     }
 
@@ -181,6 +196,11 @@ public class MessageFactory {
             ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("title"));
             response.setChatId(message.getDataString("chat_id"));
             response.setData(message.getData());
+            return response;
+        } else if (ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE.equals(message.getAction())) {
+            ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
+            response.setChatId(message.getDataString("chat_id"));
+            response.setState(message.getDataString("state"));
             return response;
         } else {
             return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of history data");
@@ -251,6 +271,7 @@ public class MessageFactory {
             
             ChatResponse textResponse = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
             applyStreamChunkLaneFields(message, textResponse);
+            applySemanticFields(message, textResponse);   // DC-822: semanticType/segmentId
             return textResponse;
 
         } else if ("tool_call".equals(messageType)) {
@@ -335,6 +356,23 @@ public class MessageFactory {
             response.setChatId(message.getChatId());
             return response;
 
+        } else if ("plan_approval".equals(messageType)) {
+            // DC-776 HIL — propose_plan 계획 카드 승인 요청 (stream_chunk + messageType=plan_approval)
+            String summary = message.getDataString("summary");
+            if (summary == null) summary = message.getDataString("message");
+            ChatResponse response = new ChatResponse(ChatResponse.Type.PLAN_APPROVAL, summary);
+            response.setData(message.getData());
+            response.setChatId(message.getChatId());
+            return response;
+
+        } else if ("type_revision".equals(messageType)) {
+            // DC-822: 기존 text 버블(segment)의 semanticType 사후 정정 통보.
+            // message는 빈 문자열(""). segmentId/semanticType로 대상 버블 type만 교체.
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TYPE_REVISION, message.getDataString("message"));
+            applyStreamChunkLaneFields(message, response);
+            applySemanticFields(message, response);
+            return response;
+
         } else {
             ChatResponse fallback = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
             applyStreamChunkLaneFields(message, fallback);
@@ -354,6 +392,24 @@ public class MessageFactory {
         }
     }
 
+    /** DC-822: stream_chunk payload semanticType·segmentId → ChatResponse. 없으면(구버전) 미설정 → 기본 렌더. */
+    private static void applySemanticFields(WebSocketMessage message, ChatResponse response) {
+        String semanticType = message.getDataString("semanticType");
+        if (semanticType != null && !semanticType.isEmpty()) {
+            response.setSemanticType(semanticType);
+        }
+        Object segmentIdObj = message.getDataValue("segmentId");
+        if (segmentIdObj instanceof Number) {
+            response.setSegmentId(((Number) segmentIdObj).intValue());
+        } else if (segmentIdObj != null) {
+            try {
+                response.setSegmentId(Integer.valueOf(segmentIdObj.toString().trim()));
+            } catch (NumberFormatException ignored) {
+                // 파싱 불가한 segmentId는 무시 (구버전/비정상 페이로드 하위호환)
+            }
+        }
+    }
+
     private static ChatResponse convertError(WebSocketMessage message) {
         ChatResponse response = new ChatResponse(ChatResponse.Type.ERROR, message.getDataString("message"));
 
@@ -370,6 +426,24 @@ public class MessageFactory {
         }
 
         return response;
+    }
+
+    /**
+     * DC-949: chat_request.data.images 를 null-safe 하게 List&lt;Map&lt;String,Object&gt;&gt; 로 변환한다.
+     * Runtime 재생 페이로드는 [{data: base64, mediaType: ...}] 형태. 형식이 어긋나면 null 반환.
+     */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> extractImages(Object raw) {
+        if (!(raw instanceof List)) {
+            return null;
+        }
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        for (Object item : (List<Object>) raw) {
+            if (item instanceof Map) {
+                result.add((Map<String, Object>) item);
+            }
+        }
+        return result.isEmpty() ? null : result;
     }
 
     private static String objectToString(Object obj) {
@@ -605,8 +679,13 @@ public class MessageFactory {
      * content를 거부 통지로 in-place 교체하여 LLM이 다음 응답에서 stale baseline으로
      * 진행하지 않도록 한다. chat/rewind 와 달리 대화 메시지가 사라지지 않으므로
      * 사용자가 후속 메시지로 피드백을 줄 수 있다.
+     *
+     * <p>DC-976 파일 단위 undo: filePaths 미지정/빈배열 → turn 전체 soft reject (turnFinalized=true).
+     * turn의 일부만 지정 → 그 파일만 복원, turn 유지 (turnFinalized=false).</p>
+     *
+     * @param filePaths 되돌릴 파일 절대경로 목록 (optional, null/empty = 전체 turn)
      */
-    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId) {
+    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId, List<String> filePaths) {
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
             .kind(MessageKind.DIFF)
             .action(DiffAction.TURN_REJECT)
@@ -615,6 +694,68 @@ public class MessageFactory {
             .addData("turnId", turnId);
         if (chatId != null) {
             builder.chatId(chatId).addData("chatId", chatId);
+        }
+        // DC-976: filePaths 직렬화 (optional)
+        if (filePaths != null && !filePaths.isEmpty()) {
+            builder.addData("filePaths", filePaths);
+        }
+        return builder.build();
+    }
+
+    /**
+     * 하위호환: filePaths 없이 호출 (전체 turn 거부).
+     */
+    public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId) {
+        return createTurnReject(workspaceId, chatId, turnId, null);
+    }
+
+    /**
+     * DC-810 — chat/apply_proposed_diff 메시지 빌드 (외부 IDE 머지 판정 적용).
+     *
+     * <p>reviewMode='external' 외부 view 가 제안된 diff 를 적용할 때 Runtime(DC-809)으로
+     * 보낸다. Runtime 은 {@code requestId}(원 chat request 의 reqId)로 turn 을 역참조하고
+     * {@code diffId}→path 매핑 + {@code expectedAfterHash} 검증 후 적용한다. workspace/chat/turn
+     * 식별자는 envelope 에 담지 않는다 — Runtime 이 requestId 로 역참조한다.</p>
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 적용 대상 diff 식별자 (apply 필수)
+     * @param expectedAfterHash 적용 후 기대 내용 해시 (null 이면 검증 생략)
+     */
+    public static WebSocketMessage createApplyProposedDiff(String requestId, String diffId, String expectedAfterHash) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.CHAT)
+            .action(ChatAction.APPLY_PROPOSED_DIFF)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("requestId", requestId)
+            .addData("diffId", diffId);
+        if (expectedAfterHash != null) {
+            builder.addData("expectedAfterHash", expectedAfterHash);
+        }
+        return builder.build();
+    }
+
+    /**
+     * DC-810 — chat/reject_proposed_diff 메시지 빌드 (외부 IDE 머지 판정 거절).
+     *
+     * <p>reviewMode='external' 외부 view 가 제안된 diff 를 거절할 때 Runtime(DC-809)으로
+     * 보낸다. {@code diffId} 미지정 시 turn 일괄 거절. {@code reason} 은 Runtime 의 session
+     * history reject 이벤트에 기록된다.</p>
+     *
+     * @param requestId 원 chat request 의 reqId (= Runtime external_request_id)
+     * @param diffId 거절 대상 diff 식별자 (null 이면 turn 일괄 거절)
+     * @param reason 거절 사유 (null 허용)
+     */
+    public static WebSocketMessage createRejectProposedDiff(String requestId, String diffId, String reason) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.CHAT)
+            .action(ChatAction.REJECT_PROPOSED_DIFF)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("requestId", requestId);
+        if (diffId != null) {
+            builder.addData("diffId", diffId);
+        }
+        if (reason != null) {
+            builder.addData("reason", reason);
         }
         return builder.build();
     }

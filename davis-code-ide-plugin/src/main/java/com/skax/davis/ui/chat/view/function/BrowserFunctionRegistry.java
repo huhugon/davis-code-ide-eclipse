@@ -49,6 +49,7 @@ public class BrowserFunctionRegistry {
 
 		// Image attachment functions
 		new AttachImageFunction(browser, "davisAttachImage", view);
+		new ClipboardPasteFunction(browser, "davisClipboardPaste", view);
 		new RemoveAttachedImageFunction(browser, "davisRemoveImage", view);
 
 		// Chat history functions
@@ -67,8 +68,11 @@ public class BrowserFunctionRegistry {
 		// Announcement functions
 		new DismissAnnouncementFunction(browser, "davisDismissAnnouncement");
 
-		// Edit mode function
+		// Edit mode function (legacy DC-426)
 		new SetEditModeFunction(browser, "davisSetEditMode", view);
+
+		// Permission mode function (DC-654)
+		new SetPermissionModeFunction(browser, "davisSetPermissionMode", view);
 
 		// Bug report function (legacy)
 		new BugReportFunction(browser, "davisSubmitBugReport");
@@ -98,6 +102,8 @@ public class BrowserFunctionRegistry {
 		new DiffTurnDecideFunction(browser, "davisDiffTurnDecide", view);
 		new DiffRewindToTurnFunction(browser, "davisDiffRewindToTurn", view);
 		new TurnReviewOpenFileFunction(browser, "davisTurnReviewOpenFile", view);
+		// DC-976: 파일 단위 undo (turn/reject with filePaths)
+		new DiffRejectTurnFileFunction(browser, "davisRejectTurnFile", view);
 
 		// HIL user_question / user_answer (ask_user interrupt)
 		new UserQuestionDisplayedFunction(browser, "davisUserQuestionDisplayed", view);
@@ -106,5 +112,9 @@ public class BrowserFunctionRegistry {
 		// Tool approval (tool_permission ask interrupt)
 		new ToolApprovalDisplayedFunction(browser, "davisToolApprovalDisplayed", view);
 		new ToolApprovalResponseFunction(browser, "davisToolApprovalResponse", view);
+
+		// DC-776: Plan approval (propose_plan interrupt)
+		new PlanApprovalDisplayedFunction(browser, "dPlanApprovalDisplayed", view);
+		new PlanApprovalResponseFunction(browser, "dPlanApprovalResponse", view);
 	}
 }

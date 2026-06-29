@@ -16,8 +16,8 @@ import com.skax.davis.ui.logger.LoggerFactory;
 /**
  * DC-631/DC-632: HIL interrupt lifecycle — tool_approval_request and user_question.
  *
- * user_question routes through ChatContentView → showUserQuestion() JS;
- * tool_approval_request is pre-filtered in ChatWebSocketManager for session auto-approve.
+ * user_question / tool_approval_request both route through ChatContentView after
+ * isHistoryLoading guard, then InterruptManager for duplicate/session auto-approve.
  *
  * 31-second safety-net per kind is scheduled when the widget/modal is shown
  * (DC-723 FIFO queue — not at arrival). The webview carries the 30-second UX countdown
@@ -39,11 +39,14 @@ public class InterruptManager {
 
     private final Map<String, ScheduledFuture<?>> pendingApprovalTimeouts = new ConcurrentHashMap<>();
     private final Map<String, ScheduledFuture<?>> pendingQuestionTimeouts = new ConcurrentHashMap<>();
+    private final Map<String, ScheduledFuture<?>> pendingPlanTimeouts = new ConcurrentHashMap<>();
 
     /** IDs accepted at arrival, cleared on response or safety-net timeout. */
     private final Set<String> activeRequestIds =
             java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final Set<String> activeQuestionIds =
+            java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Set<String> activePlanIds =
             java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     /** DC-631 ADR-011 §5 MVP: 이 세션 동안 자동 승인할 도구명 집합 (in-memory) */
@@ -90,16 +93,14 @@ public class InterruptManager {
 
     /**
      * tool_approval_request 수신 처리 — 세션 자동 승인·중복 검사만 수행.
+     * ChatContentView에서 history 가드 이후 호출 (user_question 과 동일 패턴, DC-866).
      * 31초 안전망은 모달 표시 시 {@link #scheduleSafetyTimeout}에서 등록 (DC-723).
      *
      * @return true  — 사용자 확인 필요 (위젯 표시)
      *         false — 세션 자동 승인 처리됨 또는 무시
      */
-    public boolean handleIncoming(WebSocketMessage msg) {
-        String chatId    = msg.getChatId();
-        String requestId = getStringData(msg, "requestId");
-        String turnReqId = msg.getReplyTo() != null ? msg.getReplyTo() : "";
-
+    public boolean handleToolApprovalIncoming(
+            String requestId, String toolName, String chatId, String turnReqId) {
         if (requestId == null || requestId.isEmpty()) {
             logger.warn("tool_approval_request missing requestId — ignored");
             return false;
@@ -109,12 +110,11 @@ public class InterruptManager {
             return false;
         }
 
-        String toolName = getStringData(msg, "toolName");
-
         if (toolName != null && sessionAutoApproveTools.contains(toolName)) {
             activeRequestIds.remove(requestId);
             logger.info("tool_approval id={} tool={} — 세션 자동 승인 적용", requestId, toolName);
-            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인", chatId, turnReqId);
+            // DC-966: autoApprove=true → Runtime SessionToolAutoApproveStore에도 등록
+            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인", chatId, turnReqId, true);
             return false;
         }
 
@@ -215,6 +215,50 @@ public class InterruptManager {
         }
     }
 
+    // ── DC-776: plan_approval lifecycle ───────────────────────────────────
+
+    /**
+     * plan_approval 수신 처리 — 중복 검사.
+     * @return true — 모달 표시 진행, false — 중복·무시
+     */
+    public boolean handlePlanApprovalIncoming(String planId) {
+        if (planId == null || planId.isEmpty()) {
+            logger.warn("plan_approval missing planId — ignored");
+            return false;
+        }
+        if (!activePlanIds.add(planId)) {
+            logger.warn("Duplicate plan_approval id={} — ignored", planId);
+            return false;
+        }
+        logger.debug("plan_approval id={} queued for display", planId);
+        return true;
+    }
+
+    /** 모달 표시 시 31초 안전망 등록. */
+    public void schedulePlanSafetyTimeout(String planId, String chatId, String turnReqId) {
+        if (planId == null || planId.isEmpty() || !activePlanIds.contains(planId)) return;
+        if (pendingPlanTimeouts.containsKey(planId)) return;
+        ScheduledFuture<?> future = timeoutScheduler.schedule(() -> {
+            if (pendingPlanTimeouts.remove(planId) != null) {
+                activePlanIds.remove(planId);
+                logger.info("plan_approval id={} safety-net timeout — auto-reject", planId);
+                wsManager.sendPlanApprovalResponse(planId, false, "자동 거부 (타임아웃)", chatId, turnReqId);
+            }
+        }, SAFETY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        pendingPlanTimeouts.put(planId, future);
+        logger.debug("plan_approval id={} safety-net scheduled ({}s)", planId, SAFETY_TIMEOUT_SECONDS);
+    }
+
+    /** JS 위젯에서 plan_approval 응답 시 타임아웃 취소. */
+    public void cancelPlanTimeout(String planId) {
+        activePlanIds.remove(planId);
+        ScheduledFuture<?> future = pendingPlanTimeouts.remove(planId);
+        if (future != null) {
+            future.cancel(false);
+            logger.debug("plan_approval id={} timeout cancelled", planId);
+        }
+    }
+
     /** 새 대화 세션 시작 시 자동 승인 목록 초기화. */
     public void clearSessionAutoApprove() {
         sessionAutoApproveTools.clear();
@@ -233,8 +277,10 @@ public class InterruptManager {
         timeoutScheduler.shutdownNow();
         pendingApprovalTimeouts.clear();
         pendingQuestionTimeouts.clear();
+        pendingPlanTimeouts.clear();
         activeRequestIds.clear();
         activeQuestionIds.clear();
+        activePlanIds.clear();
     }
 
     private String getStringData(WebSocketMessage msg, String key) {

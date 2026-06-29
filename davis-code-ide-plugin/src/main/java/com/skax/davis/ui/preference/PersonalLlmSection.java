@@ -280,6 +280,11 @@ public class PersonalLlmSection {
     boolean policyAllows = currentPolicy.enabled();
     boolean detailsBuilt = providerCombo != null && !providerCombo.isDisposed();
 
+    // DC-896: 정책 미허용 시 체크박스도 비활성화 — 켤 수 없는데 토글만 되던 버그.
+    // 저장된 enabled 상태는 그대로 보여 사용자 의도는 유지하되 회색 처리로 조작 차단.
+    // (IntelliJ는 enableCheckBox.setEnabled(false)로 이미 동일하게 동작)
+    enableCheckbox.setEnabled(policyAllows);
+
     // 정책 미허용 안내가 표시 중이면 항상 노출, 상세 컨트롤이면 체크 시에만 expand
     boolean showDetails = !policyAllows || (detailsBuilt && isEnabled);
 

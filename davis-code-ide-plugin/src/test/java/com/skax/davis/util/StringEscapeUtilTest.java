@@ -40,6 +40,12 @@ class StringEscapeUtilTest {
         assertEquals("path\\\\to\\\\file", StringEscapeUtil.escapeJavaScript("path\\to\\file"));
     }
 
+    @Test
+    public void escapeJavaScript_lineSeparators() {
+        assertEquals("a\\u2028b", StringEscapeUtil.escapeJavaScript("a" + (char) 0x2028 + "b"));
+        assertEquals("a\\u2029b", StringEscapeUtil.escapeJavaScript("a" + (char) 0x2029 + "b"));
+    }
+
     // === escapeJson ===
 
     @Test

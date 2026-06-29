@@ -61,12 +61,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				"Debug로그 기록",
 				getFieldEditorParent()));
 
-		// Runtime I/F 로그 활성화 체크박스
-		addField(new BooleanFieldEditor(
-				DavisPreferenceConstants.RUNTIME_IF_LOG_ENABLED,
-				"Runtime-I/F로그 기록 (Debug로그 기록이 활성화된 경우만 해당)",
-				getFieldEditorParent()));
-
 		addSpacing(getFieldEditorParent());
 
 		// 자동 컨텍스트 수집 활성화 체크박스
