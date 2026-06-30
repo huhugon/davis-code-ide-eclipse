@@ -202,4 +202,17 @@ public class DavisPreferenceUtil {
 		return getStore().getBoolean(DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED);
 	}
 
+	/**
+	 * Get the chat panel title. Falls back to the default ("채팅") when blank.
+	 * 사용자가 직접 변경 가능하며, 3개 IDE 간 동일 기본값으로 일관성을 유지한다 (DC-1043).
+	 * @return chat panel title (never blank)
+	 */
+	public static String getChatTitle() {
+		String value = getStore().getString(DavisPreferenceConstants.CHAT_TITLE);
+		if (value == null || value.isBlank()) {
+			return DavisPreferenceConstants.DEFAULT_CHAT_TITLE;
+		}
+		return value.trim();
+	}
+
 }
