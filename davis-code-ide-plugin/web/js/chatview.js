@@ -2866,6 +2866,42 @@ function getTurnRailMarkerCenterY(messageElement, child) {
 // Thinking 블록 함수(startThinkingBlock/appendThinkingChunk/endThinkingBlock/toggleThinkingBlock)는
 // web/js/chatview.render.js 로 분리됨
 
+// DC-1043 — 채팅 세션 제목 이름변경 모달 제어.
+function openRenameModal() {
+    var modal = document.getElementById('renameModal');
+    var input = document.getElementById('renameInput');
+    var subtitleEl = document.getElementById('subtitle');
+    if (!modal || !input) { return; }
+    input.value = subtitleEl ? (subtitleEl.textContent || '') : '';
+    modal.style.display = 'flex';
+    // 입력 포커스 + 전체 선택
+    setTimeout(function() { input.focus(); input.select(); }, 0);
+    input.onkeydown = function(e) {
+        if (e.key === 'Enter') { e.preventDefault(); confirmRename(); }
+        else if (e.key === 'Escape') { e.preventDefault(); closeRenameModal(); }
+    };
+}
+
+function closeRenameModal() {
+    var modal = document.getElementById('renameModal');
+    if (modal) { modal.style.display = 'none'; }
+}
+
+function confirmRename() {
+    var input = document.getElementById('renameInput');
+    if (!input) { return; }
+    var title = (input.value || '').trim();
+    if (title) {
+        // optimistic 헤더 갱신 — 런타임 chat_history_title echo 로 최종 확정됨
+        var subtitleEl = document.getElementById('subtitle');
+        if (subtitleEl) { subtitleEl.textContent = title; }
+        if (typeof davisRenameChatSession === 'function') {
+            davisRenameChatSession(title);
+        }
+    }
+    closeRenameModal();
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', function() {
     // 뷰 재오픈 시 ProgressAdapter.completed 미발화 → Java init 폴백
@@ -3115,6 +3151,18 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             davisClearChat(); // Call Java method to clear chat state
         };
+    }
+
+    // DC-1043 — 세션 제목(#subtitle) 우클릭 → "타이틀 변경" 모달.
+    // 전역 contextmenu 차단(disableBrowserRestrictions)으로 기본 메뉴는 막히고 우리 모달만 뜬다.
+    var subtitleForRename = document.getElementById('subtitle');
+    if (subtitleForRename) {
+        subtitleForRename.style.cursor = 'context-menu';
+        subtitleForRename.title = '우클릭하여 타이틀 변경';
+        subtitleForRename.addEventListener('contextmenu', function(e) {
+            e.preventDefault();
+            openRenameModal();
+        });
     }
 
     // Add event listener for new chat with keep session button
