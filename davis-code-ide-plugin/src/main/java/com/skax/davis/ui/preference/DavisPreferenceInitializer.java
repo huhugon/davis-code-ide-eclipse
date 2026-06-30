@@ -39,6 +39,9 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		// 공지사항 푸시 알림 수신 (기본 활성화)
 		store.setDefault(DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED, true);
 
+		// 채팅 패널 타이틀 (사용자 지정 가능, 3개 IDE 일관 기본값 — DC-1043)
+		store.setDefault(DavisPreferenceConstants.CHAT_TITLE, DavisPreferenceConstants.DEFAULT_CHAT_TITLE);
+
 		// Personal LLM 설정 (기본 비활성화)
 		store.setDefault("personalLlm.enabled", false);
 		store.setDefault("personalLlm.provider_type", "");

@@ -36,4 +36,8 @@ public class DavisPreferenceConstants {
 	// 공지사항 푸시 알림 수신 여부
 	public static final String ANNOUNCEMENT_PUSH_ENABLED = "davis.announcement.push.enabled";
 
+	// 채팅 패널 타이틀 (사용자 지정, 3개 IDE 일관성 — DC-1043)
+	public static final String CHAT_TITLE = "davis.chat.title";
+	public static final String DEFAULT_CHAT_TITLE = "채팅";
+
 }

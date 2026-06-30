@@ -49,6 +49,14 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(getFieldEditorParent());
 
+		// 채팅 패널 타이틀 (사용자 지정, 비우면 '채팅' — DC-1043)
+		addField(new StringFieldEditor(
+				DavisPreferenceConstants.CHAT_TITLE,
+				"채팅 패널 타이틀 (비우면 기본값 '채팅'):",
+				getFieldEditorParent()));
+
+		addSpacing(getFieldEditorParent());
+
 		// Dark Theme 체크박스
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.DAVIS_DARK_THEME,

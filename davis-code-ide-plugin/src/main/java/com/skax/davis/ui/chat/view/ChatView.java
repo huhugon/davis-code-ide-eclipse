@@ -19,14 +19,18 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.jface.action.IStatusLineManager;
+import org.eclipse.jface.util.IPropertyChangeListener;
+import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.ui.IMemento;
 import org.eclipse.ui.IViewSite;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.part.ViewPart;
 
+import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.StringEscapeUtil;
 
@@ -70,10 +74,17 @@ public class ChatView extends ViewPart {
 	// DC-777: StatusLine contribution for active isolated worktree
 	private com.skax.davis.ui.statusline.StatusLineWorktreeContribution worktreeStatusLineContribution;
 
+	// DC-1043: 채팅 패널 타이틀 설정 변경 리스너 (설정 변경 시 setPartName 즉시 반영)
+	private IPropertyChangeListener chatTitleListener;
+
 	@Override
 	public void init(IViewSite site, IMemento memento) throws PartInitException {
 		super.init(site, memento);
 		this.savedMemento = memento;
+
+		// DC-1043: 사용자가 지정한 채팅 패널 타이틀 적용 (plugin.xml view name 보다 우선).
+		setPartName(DavisPreferenceUtil.getChatTitle());
+		registerChatTitleListener();
 
 		// Restore message history from memento
 		if (memento != null) {
@@ -89,6 +100,22 @@ public class ChatView extends ViewPart {
 		}
 
 		logger.debug("ChatView init with memento");
+	}
+
+	/**
+	 * DC-1043: 채팅 패널 타이틀 설정(CHAT_TITLE) 변경을 감지해 즉시 setPartName 으로 반영한다.
+	 * Preference 저장은 비-UI 스레드에서 올 수 있으므로 Display 스레드에서 갱신한다.
+	 */
+	private void registerChatTitleListener() {
+		chatTitleListener = new IPropertyChangeListener() {
+			@Override
+			public void propertyChange(PropertyChangeEvent event) {
+				if (DavisPreferenceConstants.CHAT_TITLE.equals(event.getProperty())) {
+					Display.getDefault().asyncExec(() -> setPartName(DavisPreferenceUtil.getChatTitle()));
+				}
+			}
+		};
+		DavisCodeUI.getDefault().getPreferenceStore().addPropertyChangeListener(chatTitleListener);
 	}
 
 	@Override
@@ -751,6 +778,12 @@ public class ChatView extends ViewPart {
 	@Override
 	public void dispose() {
 		logger.debug("ChatView dispose");
+
+		// DC-1043: 채팅 타이틀 설정 리스너 해제
+		if (chatTitleListener != null) {
+			DavisCodeUI.getDefault().getPreferenceStore().removePropertyChangeListener(chatTitleListener);
+			chatTitleListener = null;
+		}
 
 		// Dispose status line contribution
 		if (statusLineContribution != null) {
