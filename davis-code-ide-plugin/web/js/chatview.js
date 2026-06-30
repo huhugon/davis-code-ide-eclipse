@@ -8443,9 +8443,14 @@ function renderTurnReview(reviewJson) {
         container.setAttribute('data-status', review.status || '');
         container.innerHTML = html;
 
-        // 현재 스트리밍 중인 AI 메시지 내부에 추가 (V1과 동일 정책)
+        // 박스를 발생한 턴 메시지 아래에 앵커. 런타임이 보낸 그 턴의 streamId 로 해당 메시지를
+        // data-stream-id 속성으로 찾는다(정확). 없을 때만 현재 스트리밍 메시지로 폴백 —
+        // 추측 매칭이 깨져 박스가 하단으로 떨어지는 것을 방지한다.
         var targetMsg = null;
-        if (_currentStreamingMessageId) {
+        if (review.streamId) {
+            targetMsg = document.querySelector('[data-stream-id="' + review.streamId + '"]');
+        }
+        if (!targetMsg && _currentStreamingMessageId) {
             targetMsg = document.getElementById('message-' + _currentStreamingMessageId) || document.getElementById(_currentStreamingMessageId);
         }
 

@@ -18,6 +18,8 @@ public class TurnReview {
     private String workspaceId;
     private String chatId;
     private String turnId;
+    /** 런타임이 turn_changes envelope에 실어 보낸 그 턴의 streamId. 박스를 정확한 턴에 앵커한다. */
+    private String streamId;
     /** rpc-contract §2.1의 TurnTransaction 상태 enum 값 (예: PENDING_DECISION) */
     private String status;
     private int totalFiles;
@@ -45,6 +47,9 @@ public class TurnReview {
 
     public String getTurnId() { return turnId; }
     public void setTurnId(String turnId) { this.turnId = turnId; }
+
+    public String getStreamId() { return streamId; }
+    public void setStreamId(String streamId) { this.streamId = streamId; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

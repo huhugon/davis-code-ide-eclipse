@@ -75,6 +75,8 @@ public class DiffEngineClient {
                 wsMessage.getReplyTo(), wsMessage.getStreamId(), data != null ? data.keySet() : null);
             TurnReview review = parseTurnReviewFromData(data);
             if (review != null) {
+                // 런타임 envelope의 streamId를 박스 앵커로 주입 — UI가 도착 시점 추측 대신 정확한 턴에 고정.
+                review.setStreamId(wsMessage.getStreamId());
                 logger.warn("[DC-603-IDE] diff client turn_changes parsed: turnId={} status={} finalized={} files={} actions={}",
                     review.getTurnId(), review.getStatus(), review.isFinalized(), review.getFiles().size(),
                     review.getActions());
