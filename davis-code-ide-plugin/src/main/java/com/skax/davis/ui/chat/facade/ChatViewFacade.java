@@ -134,6 +134,18 @@ public class ChatViewFacade {
 	}
 
 	/**
+	 * DC-1043 — 현재 활성 채팅 세션의 제목을 사용자 지정 값으로 변경한다.
+	 * chat_id 는 Java(매니저) 측에서 활성 세션으로 해석하므로 title 만 전달한다.
+	 * 런타임이 chat_history_title 로 echo 하면 #subtitle 이 자동 갱신된다.
+	 *
+	 * <p>Used by: RenameChatSessionFunction</p>
+	 */
+	public void renameChatSession(String title) {
+		logger.debug("Rename chat session");
+		webSocketFacade.sendChatHistoryRename(null, title);
+	}
+
+	/**
 	 * Cancels the current streaming response.
 	 *
 	 * <p>This operation:</p>

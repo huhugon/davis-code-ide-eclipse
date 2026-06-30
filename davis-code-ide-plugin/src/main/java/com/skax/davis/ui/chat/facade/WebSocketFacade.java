@@ -197,6 +197,21 @@ public class WebSocketFacade {
 			logger.warn("Cannot send remove Chat Session request : WebSocket manager is null");
 		}
 	}
+
+	/**
+	 * DC-1043 — Sends a chat history rename(사용자 지정 제목) message.
+	 *
+	 * @param chatSessionId the chat session id (null/empty면 manager가 활성 세션으로 해석)
+	 * @param title the new user-defined title
+	 */
+	public void sendChatHistoryRename(String chatSessionId, String title) {
+		if (manager != null) {
+			manager.sendChatHistoryRename(chatSessionId, title);
+			logger.debug("Rename Chat Session request sent");
+		} else {
+			logger.warn("Cannot send rename Chat Session request : WebSocket manager is null");
+		}
+	}
 	
 	/**
 	 * Sends a history load message.

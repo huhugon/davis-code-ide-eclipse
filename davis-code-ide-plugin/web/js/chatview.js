@@ -2866,6 +2866,69 @@ function getTurnRailMarkerCenterY(messageElement, child) {
 // Thinking 블록 함수(startThinkingBlock/appendThinkingChunk/endThinkingBlock/toggleThinkingBlock)는
 // web/js/chatview.render.js 로 분리됨
 
+// DC-1043 — 채팅 세션 제목 인라인 편집 (Cursor/claude.ai 표준: 제자리 편집).
+// blur 저장과 Enter/Esc 키 처리가 겹쳐 중복 commit 되는 것을 막는 가드.
+var subtitleEditClosing = false;
+
+function startSubtitleEdit() {
+    var wrap = document.getElementById('subtitle-wrap');
+    var subtitleEl = document.getElementById('subtitle');
+    var input = document.getElementById('subtitle-edit-input');
+    if (!subtitleEl || !input) { return; }
+    subtitleEditClosing = false;
+    input.value = subtitleEl.textContent || '';
+    if (wrap) { wrap.classList.add('editing'); }
+    subtitleEl.style.display = 'none';
+    input.style.display = '';
+    // 입력 포커스 + 전체 선택
+    setTimeout(function() { input.focus(); input.select(); }, 0);
+}
+
+function endSubtitleEdit() {
+    var wrap = document.getElementById('subtitle-wrap');
+    var subtitleEl = document.getElementById('subtitle');
+    var input = document.getElementById('subtitle-edit-input');
+    if (input) { input.style.display = 'none'; }
+    if (subtitleEl) { subtitleEl.style.display = ''; }
+    if (wrap) { wrap.classList.remove('editing'); }
+}
+
+function commitSubtitleEdit() {
+    if (subtitleEditClosing) { return; }
+    subtitleEditClosing = true;
+    var subtitleEl = document.getElementById('subtitle');
+    var input = document.getElementById('subtitle-edit-input');
+    var title = input ? (input.value || '').trim() : '';
+    var current = subtitleEl ? (subtitleEl.textContent || '') : '';
+    if (title && title !== current) {
+        // optimistic 헤더 갱신 — 런타임 chat_history_title echo 로 최종 확정됨
+        if (subtitleEl) { subtitleEl.textContent = title; }
+        if (typeof davisRenameChatSession === 'function') {
+            davisRenameChatSession(title);
+        }
+    }
+    endSubtitleEdit();
+}
+
+function cancelSubtitleEdit() {
+    subtitleEditClosing = true;
+    endSubtitleEdit();
+}
+
+// DC-1043 — `/rename 새 제목` 슬래시 커맨드: Runtime 전송 대신 현재 세션 제목 변경.
+// 제목 인자가 없으면(`/rename` 단독) 입력을 유지(미전송)해 사용자가 이어서 입력하게 둔다.
+// 처리했으면 true 반환(전송 차단), 아니면 false.
+function handleRenameSlashCommand(text) {
+    if (text !== '/rename' && text.indexOf('/rename ') !== 0) { return false; }
+    var title = text.slice('/rename'.length).trim();
+    if (title && typeof davisRenameChatSession === 'function') {
+        var subtitleEl = document.getElementById('subtitle');
+        if (subtitleEl) { subtitleEl.textContent = title; }
+        davisRenameChatSession(title);
+    }
+    return true;
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', function() {
     // 뷰 재오픈 시 ProgressAdapter.completed 미발화 → Java init 폴백
@@ -3005,6 +3068,10 @@ document.addEventListener('DOMContentLoaded', function() {
                         davisClearChat();
                         return;
                     }
+                    // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
+                    if (handleRenameSlashCommand(text)) {
+                        return;
+                    }
                     if (typeof davisHtmlSendMessage === 'function') {
                         davisHtmlSendMessage(text, mode.id);
                     }
@@ -3089,6 +3156,10 @@ document.addEventListener('DOMContentLoaded', function() {
                         davisClearChat();
                         return;
                     }
+                    // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
+                    if (handleRenameSlashCommand(text)) {
+                        return;
+                    }
                     davisHtmlSendMessage(text, mode.id);
                 }
             }
@@ -3115,6 +3186,36 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             davisClearChat(); // Call Java method to clear chat state
         };
+    }
+
+    // DC-1043 — 세션 제목 인라인 편집: 더블클릭/연필 버튼/우클릭으로 진입(Cursor/claude.ai 표준).
+    // 전역 contextmenu 차단(disableBrowserRestrictions)으로 기본 메뉴는 막히고 우리 편집만 뜬다.
+    var subtitleForRename = document.getElementById('subtitle');
+    if (subtitleForRename) {
+        subtitleForRename.title = '더블클릭하여 이름 변경';
+        subtitleForRename.addEventListener('dblclick', function(e) {
+            e.preventDefault();
+            startSubtitleEdit();
+        });
+        subtitleForRename.addEventListener('contextmenu', function(e) {
+            e.preventDefault();
+            startSubtitleEdit();
+        });
+    }
+    var subtitleEditBtn = document.getElementById('subtitle-edit-btn');
+    if (subtitleEditBtn) {
+        subtitleEditBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            startSubtitleEdit();
+        });
+    }
+    var subtitleEditInput = document.getElementById('subtitle-edit-input');
+    if (subtitleEditInput) {
+        subtitleEditInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') { e.preventDefault(); commitSubtitleEdit(); }
+            else if (e.key === 'Escape') { e.preventDefault(); cancelSubtitleEdit(); }
+        });
+        subtitleEditInput.addEventListener('blur', function() { commitSubtitleEdit(); });
     }
 
     // Add event listener for new chat with keep session button

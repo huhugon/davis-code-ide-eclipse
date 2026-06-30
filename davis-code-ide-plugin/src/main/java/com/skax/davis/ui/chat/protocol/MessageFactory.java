@@ -532,7 +532,7 @@ public class MessageFactory {
      */
     public static WebSocketMessage createChatHistoryRemove(String chatSessionId) {
     	Map<String, Object> data = new HashMap<>() {{
-    		put("chat_id", chatSessionId);	
+    		put("chat_id", chatSessionId);
     	}};
         return WebSocketMessage.builder()
                 .kind(MessageKind.CHAT_HISTORY)
@@ -541,7 +541,23 @@ public class MessageFactory {
                 .data(data)
                 .build();
     }
-    
+
+    /**
+     * DC-1043 — 사용자 지정 세션 제목 변경(chat_history_rename) 메시지 생성.
+     */
+    public static WebSocketMessage createChatHistoryRename(String chatSessionId, String title) {
+    	Map<String, Object> data = new HashMap<>() {{
+    		put("chat_id", chatSessionId);
+    		put("title", title);
+    	}};
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_RENAME)
+                .reqId(PluginUniqueId.createReqId())
+                .data(data)
+                .build();
+    }
+
     /**
      * Create history load request message
      */

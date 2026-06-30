@@ -1908,7 +1908,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         WebSocketMessage message = MessageFactory.createChatHistoryRemove(chatSessionId);
         sendWebSocketMessage(message);
     }
-    
+
+    /**
+     * DC-1043 — 사용자 지정 세션 제목 변경 메시지 전송.
+     * chatId 가 비어 있으면 현재 활성 세션({@link #chatSessionId})으로 해석한다(웹뷰는 활성 세션 id를
+     * 신뢰성 있게 알지 못하므로 Java 측에서 결정).
+     */
+    public void sendChatHistoryRename(String chatId, String title) {
+        String id = (chatId == null || chatId.isEmpty()) ? this.chatSessionId : chatId;
+        WebSocketMessage message = MessageFactory.createChatHistoryRename(id, title);
+        sendWebSocketMessage(message);
+    }
+
     /**
      * Send history load message
      */
