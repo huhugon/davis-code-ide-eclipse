@@ -10,7 +10,12 @@
 	<div id="header">
 		<div id="header-left">
 			<div id="title" role="heading" aria-level="1">AXGentic Code</div>
-			<div id="subtitle">새 채팅</div>
+			<!-- DC-1043 — 세션 제목 인라인 편집: 더블클릭/연필/우클릭 진입, Enter 저장·Esc 취소·blur 저장 -->
+			<div id="subtitle-wrap">
+				<div id="subtitle">새 채팅</div>
+				<button id="subtitle-edit-btn" title="이름 변경" aria-label="이름 변경"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2L6 12l-2.5.5L4 10l7.5-7.5z"/></svg></button>
+				<input id="subtitle-edit-input" type="text" maxlength="50" placeholder="새 채팅" style="display:none;" />
+			</div>
 		</div>
 		<div id="header-actions">
 			<button id="new-chat-btn" title="새 채팅"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2z"/></svg></button>
@@ -300,21 +305,6 @@
 			</div>
 			<div class="ann-modal-footer">
 				<button class="ann-modal-btn" onclick="closeAnnouncementModal()">확인</button>
-			</div>
-		</div>
-	</div>
-
-	<!-- DC-1043 — 채팅 세션 제목 이름변경 모달 -->
-	<div id="renameModal" class="ann-modal-overlay" style="display:none;" onclick="closeRenameModal()">
-		<div class="ann-modal-card" onclick="event.stopPropagation()">
-			<div class="ann-modal-body">
-				<div class="ann-modal-title">채팅 타이틀 변경</div>
-				<input id="renameInput" type="text" maxlength="50" placeholder="새 채팅"
-					style="width:100%; box-sizing:border-box; margin-top:10px; padding:6px 8px; font-size:13px;" />
-			</div>
-			<div class="ann-modal-footer">
-				<button class="ann-modal-btn" onclick="closeRenameModal()">취소</button>
-				<button class="ann-modal-btn" onclick="confirmRename()">저장</button>
 			</div>
 		</div>
 	</div>
