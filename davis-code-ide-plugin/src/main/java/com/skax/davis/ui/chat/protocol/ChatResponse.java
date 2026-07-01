@@ -35,6 +35,23 @@ public class ChatResponse {
     @JsonProperty("segmentId")
     private Integer segmentId;
 
+    // DC-823: turn 경계 메타 (turn_start / turn_end)
+    /** 턴 식별자. HIL resume 시 같은 값 재사용. */
+    @JsonProperty("turnId")
+    private String turnId;
+    /** 턴 시작 epoch ms (turn_start). resume에서도 최초값 유지. */
+    @JsonProperty("startedAt")
+    private Long startedAt;
+    /** 턴 시작부터 누적 경과 ms (turn_end, HIL 대기 포함). 인터럽트 턴은 영영 null. */
+    @JsonProperty("durationMs")
+    private Long durationMs;
+    /** best-effort step 힌트 (turn_end). 헤더 N step은 IDE가 직접 셈 — 참고용. */
+    @JsonProperty("stepCount")
+    private Integer stepCount;
+    /** 턴 종료 여부 (turn_end). true=턴 진짜 종료(fold), false=HIL 멈춤(컨테이너 유지). */
+    @JsonProperty("terminal")
+    private Boolean terminal;
+
     // error-related fields
     private String errorCode;  // Error code (e.g., UNAUTHORIZED, BAD_REQUEST)
     private String additionalErrorMessage;
@@ -372,6 +389,47 @@ public class ChatResponse {
 		this.segmentId = segmentId;
 	}
 
+	// DC-823: turn 경계 메타 getters/setters
+	public String getTurnId() {
+		return turnId;
+	}
+
+	public void setTurnId(String turnId) {
+		this.turnId = turnId;
+	}
+
+	public Long getStartedAt() {
+		return startedAt;
+	}
+
+	public void setStartedAt(Long startedAt) {
+		this.startedAt = startedAt;
+	}
+
+	public Long getDurationMs() {
+		return durationMs;
+	}
+
+	public void setDurationMs(Long durationMs) {
+		this.durationMs = durationMs;
+	}
+
+	public Integer getStepCount() {
+		return stepCount;
+	}
+
+	public void setStepCount(Integer stepCount) {
+		this.stepCount = stepCount;
+	}
+
+	public Boolean getTerminal() {
+		return terminal;
+	}
+
+	public void setTerminal(Boolean terminal) {
+		this.terminal = terminal;
+	}
+
 	public static class Type {
         public static final String CHAT_REQUEST = "chat_request";
         public static final String CHAT_MESSAGE = "chat_message";
@@ -386,6 +444,10 @@ public class ChatResponse {
 
         // DC-822: text 버블의 semanticType 사후 정정 통보
         public static final String TYPE_REVISION = "type_revision";
+
+        // DC-823: turn 경계 (stream_chunk + messageType=turn_start/turn_end 으로 도착)
+        public static final String TURN_START = "turn_start";
+        public static final String TURN_END = "turn_end";
 
         // Think 상태 표시용
         public static final String THINKING_START = "thinking_start";

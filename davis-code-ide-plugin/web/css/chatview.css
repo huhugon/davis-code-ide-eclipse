@@ -1,4 +1,4 @@
-﻿/* ChatView Custom Styles */
+/* ChatView Custom Styles */
 
 /* Design Tokens */
 :root {
@@ -93,14 +93,65 @@ body {
     flex-shrink: 0;
 }
 
+/* DC-1043 — 세션 제목 + 인라인 이름변경 affordance */
+#subtitle-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 10px;
+    min-width: 0;
+}
+
 #subtitle {
     color: var(--text-secondary, #8b949e);
     font-size: 12px;
-    margin-left: 10px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 300px;
+    cursor: text;
+}
+
+/* hover 시에만 노출되는 연필 affordance (Cursor/claude.ai 패턴) */
+#subtitle-edit-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary, #8b949e);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease, background-color 0.12s ease;
+    flex-shrink: 0;
+}
+
+#subtitle-wrap:hover #subtitle-edit-btn,
+#subtitle-edit-btn:focus-visible {
+    opacity: 0.7;
+}
+
+#subtitle-edit-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+/* 헤더 인라인 편집 input */
+#subtitle-edit-input {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 300px;
+    padding: 2px 6px;
+    font-size: 12px;
+    color: var(--text-primary, #d6d9de);
+    background: var(--code-bg, #161b22);
+    border: 1px solid var(--accent-blue, #58a6ff);
+    border-radius: 4px;
+    outline: none;
 }
 
 #header-actions {
@@ -490,6 +541,66 @@ body {
 
 /* 연속된 에이전트 버블에서는 두 번째부터 레이블 숨김 */
 .chat-bubble.you + .chat-bubble.you::before {
+    display: none;
+}
+
+/* ===== DC-823: Turn 컨테이너 (헤더 + fold/unfold + reply) ===== */
+/* 턴 버블은 ::before 라벨 대신 실제 .cc-turn-header 로 에이전트명을 표시한다. */
+.chat-bubble.you.cc-turn::before {
+    content: none;
+}
+
+.cc-turn-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 12px;
+    font-size: var(--dc-font-label);
+    letter-spacing: 0.3px;
+    color: #7d8590;
+    user-select: none;
+}
+/* 토글은 종료/인터럽트로 step 이 있는(토글 가능) 턴에서만 클릭/표시 */
+.cc-turn--toggleable > .cc-turn-header {
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+.cc-turn--toggleable > .cc-turn-header:hover {
+    color: #d6d9de;
+}
+.cc-turn-toggle {
+    display: none;
+    width: 8px;
+    font-size: 10px;
+    line-height: 1;
+    opacity: 0.7;
+    transform: rotate(90deg);
+    transform-origin: center;
+    transition: transform 120ms ease;
+}
+.cc-turn--toggleable > .cc-turn-header > .cc-turn-toggle {
+    display: inline-block;
+}
+.cc-turn--toggleable.cc-turn-collapsed > .cc-turn-header > .cc-turn-toggle {
+    transform: rotate(0deg);
+}
+.cc-turn-agent {
+    font-weight: 600;
+    color: inherit;
+}
+.cc-turn-step-count,
+.cc-turn-time {
+    font-weight: 400;
+    font-size: calc(var(--dc-font-label) - 1px);
+}
+.cc-turn-step-count::before,
+.cc-turn-time::before {
+    content: '· ';
+    opacity: 1;
+}
+
+/* 접힘: step 노드만 숨긴다. 헤더·reply·interrupted 라벨은 항상 보인다. */
+.chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-turn-step-node {
     display: none;
 }
 
@@ -5977,6 +6088,10 @@ body.theme-light .taz-counter {
 }
 
 body.theme-light .taz-counter:hover {
+    color: #374151;
+}
+
+body.theme-light .cc-turn--toggleable > .cc-turn-header:hover {
     color: #374151;
 }
 

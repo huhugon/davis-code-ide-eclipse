@@ -1,4 +1,4 @@
-﻿/* ChatView Custom Styles - Light Theme */
+/* ChatView Custom Styles - Light Theme */
 
 :root {
     /* Davis Progress - Light Theme */
@@ -76,14 +76,63 @@ body {
     flex-shrink: 0;
 }
 
+/* DC-1043 — 세션 제목 + 인라인 이름변경 affordance (light) */
+#subtitle-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 10px;
+    min-width: 0;
+}
+
 #subtitle {
     color: #57606a;
     font-size: 12px;
-    margin-left: 10px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 300px;
+    cursor: text;
+}
+
+#subtitle-edit-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: #57606a;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease, background-color 0.12s ease;
+    flex-shrink: 0;
+}
+
+#subtitle-wrap:hover #subtitle-edit-btn,
+#subtitle-edit-btn:focus-visible {
+    opacity: 0.7;
+}
+
+#subtitle-edit-btn:hover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.06);
+}
+
+#subtitle-edit-input {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 300px;
+    padding: 2px 6px;
+    font-size: 12px;
+    color: #1f2328;
+    background: #ffffff;
+    border: 1px solid #58a6ff;
+    border-radius: 4px;
+    outline: none;
 }
 
 #header-actions {
@@ -469,6 +518,20 @@ body {
 /* DC-821: 연속된 에이전트 버블에서는 두 번째부터 레이블 숨김 (dark와 parity) */
 .chat-bubble.you + .chat-bubble.you::before {
     display: none;
+}
+
+/* DC-823: 턴 버블은 ::before 라벨 대신 .cc-turn-header 사용 (dark와 parity) */
+.chat-bubble.you.cc-turn::before {
+    content: none;
+}
+
+.cc-turn--toggleable > .cc-turn-header {
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+
+.cc-turn--toggleable > .cc-turn-header:hover {
+    color: #343a40;
 }
 
 /* DC-821: rail(x=8) 중앙에 노드 도트 (모든 assistant 버블) */
