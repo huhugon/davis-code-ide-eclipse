@@ -544,6 +544,66 @@ body {
     display: none;
 }
 
+/* ===== DC-823: Turn 컨테이너 (헤더 + fold/unfold + reply) ===== */
+/* 턴 버블은 ::before 라벨 대신 실제 .cc-turn-header 로 에이전트명을 표시한다. */
+.chat-bubble.you.cc-turn::before {
+    content: none;
+}
+
+.cc-turn-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 12px;
+    font-size: var(--dc-font-label);
+    letter-spacing: 0.3px;
+    color: #7d8590;
+    user-select: none;
+}
+/* 토글은 종료/인터럽트로 step 이 있는(토글 가능) 턴에서만 클릭/표시 */
+.cc-turn--toggleable > .cc-turn-header {
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+.cc-turn--toggleable > .cc-turn-header:hover {
+    color: #d6d9de;
+}
+.cc-turn-toggle {
+    display: none;
+    width: 8px;
+    font-size: 10px;
+    line-height: 1;
+    opacity: 0.7;
+    transform: rotate(90deg);
+    transform-origin: center;
+    transition: transform 120ms ease;
+}
+.cc-turn--toggleable > .cc-turn-header > .cc-turn-toggle {
+    display: inline-block;
+}
+.cc-turn--toggleable.cc-turn-collapsed > .cc-turn-header > .cc-turn-toggle {
+    transform: rotate(0deg);
+}
+.cc-turn-agent {
+    font-weight: 600;
+    color: inherit;
+}
+.cc-turn-step-count,
+.cc-turn-time {
+    font-weight: 400;
+    font-size: calc(var(--dc-font-label) - 1px);
+}
+.cc-turn-step-count::before,
+.cc-turn-time::before {
+    content: '· ';
+    opacity: 1;
+}
+
+/* 접힘: step 노드만 숨긴다. 헤더·reply·interrupted 라벨은 항상 보인다. */
+.chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-turn-step-node {
+    display: none;
+}
+
 /* DC-821: rail(x=8) 중앙에 노드 도트 (모든 assistant 버블) */
 .chat-bubble.you::after {
     content: '';
@@ -6028,6 +6088,10 @@ body.theme-light .taz-counter {
 }
 
 body.theme-light .taz-counter:hover {
+    color: #374151;
+}
+
+body.theme-light .cc-turn--toggleable > .cc-turn-header:hover {
     color: #374151;
 }
 

@@ -38,7 +38,9 @@ function appendTurnNode(container, node) {
         container.insertBefore(node, anchor);
     } else {
         container.appendChild(node);
-    }}
+    }
+    updateTurnHeaderMeta(container);
+}
 
 /** segment 노드에서 cc-assistant-message--* 클래스만 교체(나머지 클래스는 유지). */
 function setSegmentSemanticType(node, semanticType) {
@@ -575,6 +577,7 @@ function updateTazCounter(toolArea) {
     var currentDiv = toolArea.querySelector('.taz-current');
     var counterDiv = toolArea.querySelector('.taz-counter');
     if (!expandedDiv || !counterDiv) return;
+    var bubble = toolArea.closest('[data-role="assistant"]');
 
     // data-end-time 관리: 실행 중 항목 없으면 시각 고정(토글 시 값 고정), 있으면 해제(실시간).
     var hasRunning = toolArea.querySelector('.taz-item.taz-running') !== null;
@@ -593,7 +596,8 @@ function updateTazCounter(toolArea) {
     toolArea.classList.add(total < 2 ? 'taz-area--single' : 'taz-area--group');
 
     // 펼침/접힘·도구 추가/완료로 taz 높이가 바뀌면 bg rail 높이를 다시 계산(끊김 방지).
-    scheduleAssistantRailRefresh(toolArea.closest('[data-role="assistant"]'));
+    scheduleAssistantRailRefresh(bubble);
+    updateTurnHeaderMeta(bubble);
 
     if (total < 2) {
         // 단일 도구: 카운터 숨김, 목록은 보이게(그 도구만 그대로 표시).
@@ -621,7 +625,9 @@ function updateTazCounter(toolArea) {
     var label = hasRunning ? (total + '개 작업 진행 중…') : (total + '개 작업 완료');
     counterDiv.innerHTML = '<span class="taz-counter-icon">' + (collapsed ? '▶' : '▼') + '</span> ' +
         label + (elapsed ? ' <span class="taz-counter-time">' + elapsed + '</span>' : '');
-    counterDiv.style.display = '';}
+    counterDiv.style.display = '';
+    updateTurnHeaderMeta(bubble);
+}
 
 function toggleTazExpand(counterEl) {
     var toolArea = counterEl.closest('.taz-area');
@@ -1266,14 +1272,8 @@ function updateAgentTaskToolResult(messageId, taskId, toolCallId, result, succes
 /**
  * Toggle sub-agent accordion (header click).
  */
-function refreshAssistantRailForAgentTask(taskId) {
-    var container = document.getElementById('inline-agent-task-' + taskId);
-    if (!container) {
-        return;
-    }
-    var messageElement = container.closest('[data-role="assistant"]');
-    scheduleAssistantRailRefresh(messageElement);
-}
+/* DC-XXX: 폐기된 JS rail 잔재 — no-op (chatview.js scheduleAssistantRailRefresh 주석 참조). */
+function refreshAssistantRailForAgentTask(taskId) {}
 
 function toggleAgentTask(taskId) {
     var taskContent = document.getElementById('task-content-' + taskId);
@@ -1324,6 +1324,319 @@ function replaceAgentTaskMarkers(messageElement, agentTaskMap) {
             item.node.parentNode.replaceChild(container, item.node);
         }
     });
-	
+
 	debouncedScroll();
+}
+
+// ============================================================================
+// DC-823: Turn 컨테이너 (헤더 + fold/unfold + reply 분리 + 경과시간) & 인터럽트
+// ----------------------------------------------------------------------------
+// 어시스턴트 버블(message-{reqId}_ai)을 "턴 컨테이너"로 승격한다. 런타임 turn 경계
+// (turn_start/turn_end)에서 받은 메타(turnId/startedAt/durationMs/terminal)를 버블의
+// data-attribute 로 저장하고, 그 값으로 헤더(에이전트명·N step·경과시간·토글)와
+// 접힘/펼침, reply 분리를 구동한다.
+//
+// ★ 설계: "DOM 이동 금지, 클래스 기반 접기". step 노드를 wrapper 로 옮기지 않고
+//   .cc-turn-step-node 클래스만 부여하고, 버블 .cc-turn-collapsed 일 때 CSS 로 숨긴다.
+//   (per-node rail(::before/::after)·하이라이트·스크롤이 버블 직속 children 구조에
+//    의존하므로 노드 이동은 이들을 깨뜨린다 — 이동하지 않는다.) reply 는 정상 턴에서 이미 맨 아래라
+//   이동 불필요. 헤더는 firstChild 로 삽입(기존 ::before 'AXGentic Code' 라벨은 CSS 로 숨김).
+// ============================================================================
+
+var TURN_AGENT_NAME = 'AXGentic Code';
+
+/** §6-1 경과시간 포맷: Ns / NmSs. ms 가 없으면 빈 문자열. */
+function formatTurnDuration(ms) {
+    if (ms === null || ms === undefined || isNaN(ms) || ms < 0) return '';
+    var secs = Math.max(1, Math.floor(ms / 1000));
+    if (secs < 60) return secs + 's';
+    return Math.floor(secs / 60) + 'm' + (secs % 60) + 's';
+}
+
+/**
+ * §6-2 헤더에 표시할 경과시간(ms) 결정.
+ *   durationMs(고정값) 있으면 → 그대로
+ *   없고 스트리밍 중(미종료·미인터럽트·비히스토리)이면 → now - startedAt (실시간)
+ *   그 외(끝났는데 값 없음) → null (미표시) — ★B8 거대값 방지
+ */
+function turnDisplayDurationMs(bubble) {
+    if (!bubble) return null;
+    var durAttr = bubble.getAttribute('data-turn-duration-ms');
+    if (durAttr && durAttr !== 'null') {
+        var d = parseInt(durAttr, 10);
+        if (!isNaN(d) && d >= 0) return d;
+    }
+    var terminal = bubble.getAttribute('data-turn-terminal') === 'true';
+    var interrupted = bubble.hasAttribute('data-turn-interrupted');
+    var streaming = !terminal && !interrupted;
+    if (streaming && !window.__davisHistoryLoading) {
+        var s = parseInt(bubble.getAttribute('data-turn-started-at'), 10);
+        if (!isNaN(s)) return Math.max(0, Date.now() - s);
+    }
+    return null;
+}
+
+/**
+ * §6-3 인터럽트 턴 경과시간 동결. durationMs 가 이미 있으면 유지.
+ * 라이브면 now - startedAt 으로 고정. 히스토리(__davisHistoryLoading)면 동결 불가
+ * (DOM 에 per-node timestamp 없음) → 미설정(미표시)로 둔다 — ★B5/B8.
+ */
+function freezeTurnDuration(bubble) {
+    if (!bubble) return;
+    var durAttr = bubble.getAttribute('data-turn-duration-ms');
+    if (durAttr && durAttr !== 'null') return;        // 이미 고정값 있음
+    if (window.__davisHistoryLoading) return;          // 히스토리 → 미표시
+    var s = parseInt(bubble.getAttribute('data-turn-started-at'), 10);
+    if (!isNaN(s)) {
+        bubble.setAttribute('data-turn-duration-ms', String(Math.max(0, Date.now() - s)));
+    }
+}
+
+/** 텍스트 segment 래퍼가 렌더 가능한 내용(텍스트 또는 media)을 가졌는지. */
+function turnSegmentHasContent(seg) {
+    if (!seg) return false;
+    var blocks = seg.querySelectorAll('.text-block');
+    for (var i = 0; i < blocks.length; i++) {
+        var t = (blocks[i].textContent || '').replace(/\u200b/g, '').trim();
+        if (t) return true;
+        if (blocks[i].querySelector('img, video, canvas, svg, pre, code, table')) return true;
+    }
+    return false;
+}
+
+/**
+ * §5-1/§5-2 버블 직속 자식 중 "렌더 가능한 step 노드"를 도착 순서대로 반환.
+ * 포함: 텍스트 segment(내용 有), 도구 그룹(taz, 도구 ≥1), 서브에이전트, code diff, thinking.
+ * 제외(chrome): 헤더, interrupted 라벨, 스트리밍 인디케이터, diff 패널, 액션 버튼.
+ */
+function getTurnStepNodes(bubble) {
+    if (!bubble) return [];
+    var out = [];
+    var kids = bubble.children;
+    for (var i = 0; i < kids.length; i++) {
+        var c = kids[i];
+        if (!c.classList) continue;
+        if (c.classList.contains('cc-turn-header') ||
+            c.classList.contains('cc-interrupted-label') ||
+            c.classList.contains('taz-thinking') ||
+            c.classList.contains('diff-engine-panel') ||
+            c.classList.contains('message-actions')) {
+            continue;
+        }
+        if (c.classList.contains('cc-assistant-message')) {
+            if (turnSegmentHasContent(c)) out.push(c);
+            continue;
+        }
+        if (c.classList.contains('taz-area')) {
+            if (c.querySelector('.taz-item')) out.push(c);
+            continue;
+        }
+        if (c.classList.contains('agent-task-container') ||
+            c.classList.contains('code-diff-container') ||
+            c.classList.contains('thinking-block')) {
+            out.push(c);
+        }
+        // 그 외 알 수 없는 노드는 안전하게 무시(chrome 취급).
+    }
+    return out;
+}
+
+/** §7-1 정상 턴 reply 노드 선정: 마지막 reply 텍스트 segment, 없으면 마지막 텍스트 segment. */
+function pickReplyNode(nodes) {
+    var lastText = null, lastReply = null;
+    for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        if (n.classList && n.classList.contains('cc-assistant-message')) {
+            lastText = n;
+            if (n.classList.contains('cc-assistant-message--reply')) lastReply = n;
+        }
+    }
+    return lastReply || lastText;
+}
+
+function getTurnHeaderStepCount(bubble) {
+    var marked = bubble.querySelectorAll(':scope > .cc-turn-step-node').length;
+    if (marked > 0 || bubble.getAttribute('data-turn-finalized') === '1') {
+        return marked;
+    }
+
+    var nodes = getTurnStepNodes(bubble);
+    if (nodes.length === 0) return 0;
+
+    var hasNonTextStep = nodes.some(function (n) {
+        return !(n.classList && n.classList.contains('cc-assistant-message'));
+    });
+    if (!hasNonTextStep) return 0;
+
+    var reply = pickReplyNode(nodes);
+    return nodes.filter(function (n) { return n !== reply; }).length;
+}
+
+/** 턴 헤더(에이전트명·step수·시간·토글)를 버블 firstChild 로 만들거나 반환. */
+function ensureTurnHeader(bubble) {
+    if (!bubble) return null;
+    bubble.classList.add('cc-turn');
+    var header = bubble.querySelector(':scope > .cc-turn-header');
+    if (header) return header;
+    header = document.createElement('div');
+    header.className = 'cc-turn-header';
+    header.setAttribute('onclick', "toggleTurn('" + getMessageDomId(bubble) + "')");
+    header.innerHTML =
+        '<span class="cc-turn-agent">' + escapeHtml(TURN_AGENT_NAME) + '</span>' +
+        '<span class="cc-turn-step-count" style="display:none;"></span>' +
+        '<span class="cc-turn-time" style="display:none;"></span>' +
+        '<span class="cc-turn-toggle" aria-hidden="true">&gt;</span>';
+    bubble.insertBefore(header, bubble.firstChild);
+    return header;
+}
+
+/** 헤더의 'N step' / 경과시간 텍스트 갱신. */
+function updateTurnHeaderMeta(bubble) {
+    if (!bubble) return;
+    var header = bubble.querySelector(':scope > .cc-turn-header');
+    if (!header) return;
+    var stepEl = header.querySelector('.cc-turn-step-count');
+    var timeEl = header.querySelector('.cc-turn-time');
+    if (stepEl) {
+        var stepCount = getTurnHeaderStepCount(bubble);
+        if (stepCount >= 1) {
+            stepEl.textContent = stepCount + ' step';
+            stepEl.style.display = '';
+        } else {
+            stepEl.textContent = '';
+            stepEl.style.display = 'none';
+        }
+    }
+    if (timeEl) {
+        var ms = turnDisplayDurationMs(bubble);
+        var txt = (ms !== null) ? formatTurnDuration(ms) : '';
+        timeEl.textContent = txt;
+        timeEl.style.display = txt ? '' : 'none';
+    }
+}
+
+/** 토글 아이콘은 텍스트 '>' 로 고정하고, 펼침/접힘 방향은 CSS 회전으로 표현한다. */
+function setTurnToggleIcon(bubble) {
+    var t = bubble.querySelector(':scope > .cc-turn-header .cc-turn-toggle');
+    if (!t) return;
+    t.textContent = '>';
+}
+
+function startTurnTicker(bubble) {
+    stopTurnTicker(bubble);
+    bubble.__turnTicker = window.setInterval(function () {
+        if (bubble.getAttribute('data-turn-terminal') === 'true' ||
+            bubble.hasAttribute('data-turn-interrupted')) {
+            stopTurnTicker(bubble);
+            return;
+        }
+        updateTurnHeaderMeta(bubble);
+    }, 1000);
+}
+
+function stopTurnTicker(bubble) {
+    if (bubble && bubble.__turnTicker) {
+        window.clearInterval(bubble.__turnTicker);
+        bubble.__turnTicker = null;
+    }
+}
+
+/** §4 turn_start — 버블에 turn 메타 부착 + 헤더 생성 + 스트리밍(unfold) + 실시간 ticker. */
+function onTurnStart(messageId, turnId, startedAt) {
+    var bubble = getTurnContainer(messageId);
+    if (!bubble) return;
+    if (turnId) bubble.setAttribute('data-turn-id', turnId);
+    if (startedAt) bubble.setAttribute('data-turn-started-at', String(startedAt));
+    // 스트리밍 재개(HIL resume 등) — 종료/접힘/수동토글/finalize 상태 초기화하고 다시 진행 노출.
+    bubble.removeAttribute('data-turn-terminal');
+    bubble.removeAttribute('data-turn-finalized');
+    bubble.removeAttribute('data-turn-manual-toggle');
+    bubble.classList.remove('cc-turn-collapsed');
+    ensureTurnHeader(bubble);
+    updateTurnHeaderMeta(bubble);
+    setTurnToggleIcon(bubble);
+    startTurnTicker(bubble);
+}
+
+/** §4 turn_end — turn 메타 저장. terminal=false 는 HIL 멈춤(컨테이너 유지). terminal=true 면 ticker 정지(restructure 는 STREAM_END 뒤 finalizeTurn). */
+function onTurnEnd(messageId, turnId, durationMs, terminal) {
+    var bubble = getTurnContainer(messageId);
+    if (!bubble) return;
+    if (durationMs !== null && durationMs !== undefined && !isNaN(durationMs)) {
+        bubble.setAttribute('data-turn-duration-ms', String(durationMs));
+    }
+    if (terminal) {
+        bubble.setAttribute('data-turn-terminal', 'true');
+        stopTurnTicker(bubble);
+    }
+    updateTurnHeaderMeta(bubble);
+}
+
+/**
+ * §5/§7/§8 턴 확정 — step/reply 결정, 헤더 step수·시간 갱신, 자동 접힘.
+ * 정상 종료(Java STREAM_END 최종 렌더 뒤) 또는 인터럽트(markStreamInterrupted)에서 호출.
+ * DOM 이동 없이 step 노드에 .cc-turn-step-node 마킹만 한다.
+ */
+function finalizeTurn(messageId) {
+    var bubble = getTurnContainer(messageId);
+    if (!bubble) return;
+    stopTurnTicker(bubble);
+    ensureTurnHeader(bubble);
+
+    var interrupted = bubble.hasAttribute('data-turn-interrupted') ||
+        !!bubble.querySelector(':scope > .cc-interrupted-label');
+    if (interrupted) {
+        bubble.setAttribute('data-turn-interrupted', '1');
+        freezeTurnDuration(bubble);
+    } else {
+        bubble.setAttribute('data-turn-terminal', 'true');
+    }
+
+    // 이전 마킹 제거(재-finalize 안전성).
+    var prev = bubble.querySelectorAll(':scope > .cc-turn-step-node');
+    Array.prototype.forEach.call(prev, function (n) { n.classList.remove('cc-turn-step-node'); });
+
+    var nodes = getTurnStepNodes(bubble);
+    var steps;
+    if (interrupted) {
+        // §8 reply 추출 안 함. 노드 ≤1 → step 없음(그 노드 그대로 보임); ≥2 → 전부 step(도착순).
+        steps = (nodes.length <= 1) ? [] : nodes;
+    } else {
+        var reply = pickReplyNode(nodes);
+        steps = nodes.filter(function (n) { return n !== reply; });
+    }
+    steps.forEach(function (n) { n.classList.add('cc-turn-step-node'); });
+
+    var toggleable = steps.length >= 1;
+    bubble.classList.toggle('cc-turn--toggleable', toggleable);
+    updateTurnHeaderMeta(bubble);
+    setTurnToggleIcon(bubble);
+    bubble.setAttribute('data-turn-finalized', '1');
+
+    if (toggleable && !bubble.hasAttribute('data-turn-manual-toggle')) {
+        // §7-2 350ms 후 자동 접힘(수동토글 안 했을 때만).
+        window.setTimeout(function () {
+            if (!bubble.hasAttribute('data-turn-manual-toggle')) {
+                bubble.classList.add('cc-turn-collapsed');
+                setTurnToggleIcon(bubble);
+                scheduleAssistantRailRefresh(bubble);
+            }
+        }, 350);
+    } else if (!toggleable) {
+        bubble.classList.remove('cc-turn-collapsed');
+    }
+    scheduleAssistantRailRefresh(bubble);
+}
+
+/** 헤더 클릭/토글 — 종료된(토글 가능) 턴에서만 접힘/펼침 수동 전환. */
+function toggleTurn(messageId) {
+    var bubble = getTurnContainer(messageId);
+    if (!bubble || !bubble.classList.contains('cc-turn--toggleable')) return;
+    bubble.setAttribute('data-turn-manual-toggle', '1');
+    bubble.classList.toggle('cc-turn-collapsed');
+    setTurnToggleIcon(bubble);
+    refreshAssistantRailAfterTransition(
+        bubble.querySelector(':scope > .cc-turn-step-node'),
+        bubble
+    );
 }

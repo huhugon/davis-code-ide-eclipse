@@ -2706,162 +2706,13 @@ function removeEmptyAssistantMessage(messageElement) {
     return true;
 }
 
-var __assistantRailRefreshScheduled = null;
-var __assistantRailRefreshTarget = null;
+/* DC-XXX: rail 은 이제 per-node CSS ::before/::after 세그먼트(chatview.base.css)로만 그린다.
+   과거 JS 단일 rail(--assistant-rail-height)은 폐기됐고 이 함수들은 no-op 으로 남긴다.
+   (호출부가 스트리밍/토글 경로 곳곳에 있어 시그니처만 유지 — 실제 rail 계산/DOM 측정은 하지 않는다.) */
+function scheduleAssistantRailRefresh(messageElement) {}
 
-/** 레이아웃 반영 후 rail 높이 재계산 (스트리밍·서브턴 공통) */
-function scheduleAssistantRailRefresh(messageElement) {
-    if (!messageElement) return;
-    __assistantRailRefreshTarget = messageElement;
-    if (__assistantRailRefreshScheduled) return;
-    __assistantRailRefreshScheduled = requestAnimationFrame(function() {
-        requestAnimationFrame(function() {
-            __assistantRailRefreshScheduled = null;
-            var target = __assistantRailRefreshTarget;
-            __assistantRailRefreshTarget = null;
-            if (target) updateAssistantRailHeight(target);
-        });
-    });
-}
-
-/**
- * Expander의 max-height 애니메이션 동안 다음 노드 위치가 계속 변하므로,
- * 시작 직후와 transition 종료 시점에 main rail을 다시 계산한다.
- */
-function refreshAssistantRailAfterTransition(expander, messageElement) {
-    if (!messageElement) return;
-    scheduleAssistantRailRefresh(messageElement);
-    if (!expander) return;
-
-    var completed = false;
-    var finish = function() {
-        if (completed) return;
-        completed = true;
-        expander.removeEventListener('transitionend', onTransitionEnd);
-        scheduleAssistantRailRefresh(messageElement);
-    };
-    var onTransitionEnd = function(event) {
-        if (event.target === expander &&
-            (event.propertyName === 'max-height' || event.propertyName === 'padding')) {
-            finish();
-        }
-    };
-    expander.addEventListener('transitionend', onTransitionEnd);
-    window.setTimeout(finish, 400);
-}
-
-
-function updateAssistantRailHeight(messageElement) {
-    if (!messageElement || messageElement.getAttribute('data-role') !== 'assistant') {
-        return;
-    }
-
-    // rail 시작 y — hollow 시작 도트(top:14, size 8 → 아래 22) 아래 3px gap(노드 도트 헤일로와 동일).
-    var railTop = 25;
-    var railEnd = 0;
-    var fallbackContentBottom = 0;
-    var children = messageElement.children;
-    var railNodes = [];
-    for (var i = 0; i < children.length; i++) {
-        var child = children[i];
-        if (!child.classList) continue;
-        if (child.classList.contains('taz-thinking') ||
-            child.classList.contains('diff-engine-panel') ||
-            child.classList.contains('cc-interrupted-label')) {
-            continue;
-        }
-        var bottom = child.offsetTop + child.offsetHeight;
-        if (bottom > fallbackContentBottom) fallbackContentBottom = bottom;
-        var markerCenter = getTurnRailMarkerCenterY(messageElement, child);
-        if (markerCenter !== null) {
-            railNodes.push({
-                child: child,
-                markerCenter: markerCenter,
-                bottom: bottom
-            });
-        }
-    }
-
-    // DC-822: rail은 로딩 인디케이터(.taz-thinking)까지 연장하지 않는다.
-    // rail은 실제 노드(텍스트 버블/도구)에만 이어지고, 다음 노드가 들어오면 그 노드까지 함께 그려진다.
-
-    if (railNodes.length) {
-        var lastRailNode = railNodes[railNodes.length - 1];
-
-        // VS Code cc-rail-end parity: plan/tool_summary(마지막·열린 segment)만 bottom 기준.
-        // taz-area·agent-task-container·reply 등은 markerCenter(taz expander 와 동일).
-        if (!isOpenEndedRailNode(lastRailNode.child)) {
-            railEnd = lastRailNode.markerCenter;
-        } else {
-            railEnd = lastRailNode.bottom - 12;
-        }
-    }
-
-    if (!railEnd && fallbackContentBottom) {
-        railEnd = fallbackContentBottom - 8;
-    }
-
-    if (!railEnd) {
-        messageElement.style.removeProperty('--assistant-rail-height');
-        return;
-    }
-
-    var railHeight = Math.max(0, railEnd - railTop);
-    messageElement.style.setProperty('--assistant-rail-height', railHeight + 'px');
-}
-
-/** 마지막 rail 노드가 본문까지 rail 을 이어 받아야 하는 "열린" segment 인지 (plan/tool_summary). */
-function isOpenEndedRailNode(child) {
-    if (!child || !child.classList) return false;
-    return child.classList.contains('cc-assistant-message--plan') ||
-        child.classList.contains('cc-assistant-message--tool_summary');
-}
-
-/** 노드의 rail 앵커 Y(도트 있으면 도트 중심, 없으면 도트가 놓일 자리)를 반환. 마지막 노드까지 세로선을 잇는다. */
-function getTurnRailMarkerCenterY(messageElement, child) {
-    if (!child || !child.classList) return null;
-
-    if (child.classList.contains('cc-assistant-message')) {
-        // plan/tool_summary 는 도트(::after)가 없지만, rail 은 이 노드까지 이어져야 한다.
-        // (도트 없는 노드도 rail 앵커로 잡아 다음 노드가 들어오면 즉시 함께 rail 이 그려지게 함.)
-        var markerTop = child.classList.contains('cc-assistant-message--reflection') ? 3 :
-            child.classList.contains('cc-assistant-message--error') ? 5 : 6;
-        var markerSize = child.classList.contains('cc-assistant-message--reflection') ? 12 : 8;
-        return child.offsetTop + markerTop + (markerSize / 2);
-    }
-
-    if (child.classList.contains('taz-area')) {
-        // 마커(아이콘/도트/카운터)는 CSS상 항상 노드 상단(offsetTop +21 이내)에 위치한다.
-        // 단독 툴이 짧은 채로 인디케이터 바로 위에 있을 때 markerCenter가 노드 바닥쪽으로
-        // 측정돼 rail이 본문을 타고 인디케이터까지 내려가는 버그가 있어, 상단으로 상한 제한한다.
-        var topCap = child.offsetTop + 22;   // 마커 중심의 정상 상한(노드 상단)
-        var marker = child.querySelector('.taz-counter-icon, .taz-tool-icon, .taz-dot');
-        if (marker && messageElement.getBoundingClientRect) {
-            var messageRect = messageElement.getBoundingClientRect();
-            var markerRect = marker.getBoundingClientRect();
-            if (markerRect.height > 0) {
-                var center = (markerRect.top - messageRect.top) + (markerRect.height / 2);
-                // 아래로 밀린 비정상 측정은 노드 상단으로 제한(정상값은 그대로 통과).
-                return Math.min(center, topCap);
-            }
-        }
-        // 측정 실패 → 콘텐츠 바닥 fallback이 아니라 노드 상단으로 앵커.
-        return Math.min(child.offsetTop + 16, topCap);
-    }
-
-    // DC-836: 서브 에이전트(agent-task-container)도 메인 rail 노드로 인식 — rail 이 라벨(헤더) 세로 중심까지
-    // 닿게 해서, 서브가 턴의 마지막 노드여도 rail→ㄴ 꼬리가 끊기지 않고 이어진다. (서브 내부 rail 과 무관)
-    if (child.classList.contains('agent-task-container')) {
-        var header = child.querySelector('.agent-task-header');
-        if (header && messageElement.getBoundingClientRect) {
-            var mRect = messageElement.getBoundingClientRect();
-            var hRect = header.getBoundingClientRect();
-            return (hRect.top - mRect.top) + (hRect.height / 2);
-        }
-    }
-
-    return null;
-}
+/** DC-XXX: 폐기된 JS rail 의 잔재 — no-op (위 scheduleAssistantRailRefresh 주석 참조). */
+function refreshAssistantRailAfterTransition(expander, messageElement) {}
 
 // Thinking 블록 함수(startThinkingBlock/appendThinkingChunk/endThinkingBlock/toggleThinkingBlock)는
 // web/js/chatview.render.js 로 분리됨
@@ -4477,10 +4328,18 @@ function markStreamInterrupted(messageId) {
         label.textContent = 'interrupted';
         container.appendChild(label);
     }
+    // DC-823 §8: 인터럽트 마킹 + 경과시간 동결(라이브: now-startedAt, 히스토리: 미표시). ticker 정지.
+    container.setAttribute('data-turn-interrupted', '1');
+    if (typeof stopTurnTicker === 'function') stopTurnTicker(container);
+    if (typeof freezeTurnDuration === 'function') freezeTurnDuration(container);
     // 히스토리 재생 후 UI가 "요청중" 상태로 굳는 것을 방지
     cancelRunningTools(messageId);
     if (typeof window.davisOnStreamEnd === 'function') {
         window.davisOnStreamEnd(messageId);
+    }
+    // DC-823 §8: 멈춘 자리 그대로 턴 확정(reply 추출 안 함, 노드 1개/2개+ 규칙, 도착순 보존).
+    if (typeof finalizeTurn === 'function') {
+        finalizeTurn(messageId);
     }
 }
 

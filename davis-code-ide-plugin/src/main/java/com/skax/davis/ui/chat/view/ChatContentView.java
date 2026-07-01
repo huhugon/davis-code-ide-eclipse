@@ -3039,6 +3039,43 @@ public class ChatContentView implements
 				break;
 			}
 
+			case ChatResponse.Type.TURN_START: {
+				// DC-823: 턴 시작 경계 — 현재 reqId 버블에 turn 메타 부착 + 헤더/티커 시작.
+				// 취소 후 늦게 도착한 프레임은 드롭(streamCancelled).
+				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				final String tsReqId = this.stateManager.getCurrentReqId();
+				if (tsReqId != null && chatResponse.getTurnId() != null) {
+					final String tsTurnId = StringEscapeUtil.escapeJavaScript(chatResponse.getTurnId());
+					final long tsStartedAt = chatResponse.getStartedAt() != null
+						? chatResponse.getStartedAt() : System.currentTimeMillis();
+					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+						this.browser.execute("onTurnStart('" + tsReqId + "_ai', '" + tsTurnId + "', " + tsStartedAt + ");");
+					}, this.browser);
+				}
+				break;
+			}
+
+			case ChatResponse.Type.TURN_END: {
+				// DC-823: 턴 종료 경계 — turn 메타(durationMs/terminal) 저장. terminal=false 는 HIL 멈춤(컨테이너 유지).
+				// 실제 finalize(헤더 step수·fold·reply 분리)는 STREAM_END 최종 렌더 뒤에 수행한다(아래 STREAM_END 참고).
+				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				final String teReqId = this.stateManager.getCurrentReqId();
+				if (teReqId != null && chatResponse.getTurnId() != null) {
+					final String teTurnId = StringEscapeUtil.escapeJavaScript(chatResponse.getTurnId());
+					final String teDuration = chatResponse.getDurationMs() != null
+						? chatResponse.getDurationMs().toString() : "null";
+					final boolean teTerminal = Boolean.TRUE.equals(chatResponse.getTerminal());
+					SwtUtils.invokeOnDisplayThreadAsync(() -> {
+						this.browser.execute("onTurnEnd('" + teReqId + "_ai', '" + teTurnId + "', " + teDuration + ", " + teTerminal + ");");
+					}, this.browser);
+				}
+				break;
+			}
+
 			case ChatResponse.Type.STREAM_END: {
 				// DC-865: terminal 플래그를 먼저 판정한다. terminal=false 는 run_command/HIL 승인 등으로
 				// generator 가 끝난 "세그먼트 종료"이지 턴 종료가 아니다(곧 같은 reply_to 로 다음
@@ -3245,6 +3282,9 @@ public class ChatContentView implements
 							// DC-822 E: 취소 시 턴 말미 interrupted 라벨
 							if (wasCancelled && cancelledReqId != null) {
 								this.browser.execute("markStreamInterrupted('" + cancelledReqId + "_ai');");
+							} else if (cancelledReqId != null) {
+								// DC-823: 정상 종료 턴 — 최종 렌더 뒤 턴 컨테이너 확정(헤더 step수·fold·reply 분리).
+								this.browser.execute("finalizeTurn('" + cancelledReqId + "_ai');");
 							}
 						}, this.browser);
 					} else {
@@ -3272,6 +3312,9 @@ public class ChatContentView implements
 							// DC-822 E: 취소 시 턴 말미 interrupted 라벨 (tool-only 경로)
 							if (wasCancelled && cancelledReqId != null) {
 								this.browser.execute("markStreamInterrupted('" + cancelledReqId + "_ai');");
+							} else if (cancelledReqId != null) {
+								// DC-823: 정상 종료 턴 (tool-only 등 본문 없는 경로) — 턴 컨테이너 확정.
+								this.browser.execute("finalizeTurn('" + cancelledReqId + "_ai');");
 							}
 							this.browser.execute("debouncedScroll();");
 						}, this.browser);

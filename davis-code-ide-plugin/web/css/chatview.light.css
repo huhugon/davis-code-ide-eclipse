@@ -520,6 +520,20 @@ body {
     display: none;
 }
 
+/* DC-823: 턴 버블은 ::before 라벨 대신 .cc-turn-header 사용 (dark와 parity) */
+.chat-bubble.you.cc-turn::before {
+    content: none;
+}
+
+.cc-turn--toggleable > .cc-turn-header {
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+
+.cc-turn--toggleable > .cc-turn-header:hover {
+    color: #343a40;
+}
+
 /* DC-821: rail(x=8) 중앙에 노드 도트 (모든 assistant 버블) */
 .chat-bubble.you::after {
     content: '';

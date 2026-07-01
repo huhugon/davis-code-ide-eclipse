@@ -373,11 +373,50 @@ public class MessageFactory {
             applySemanticFields(message, response);
             return response;
 
+        } else if ("turn_start".equals(messageType)) {
+            // DC-823: 턴 시작 경계 — reset_turn 직후, 콘텐츠보다 먼저 도착.
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TURN_START, "");
+            response.setTurnId(message.getDataString("turnId"));
+            response.setStartedAt(toLong(message.getDataValue("startedAt")));
+            return response;
+
+        } else if ("turn_end".equals(messageType)) {
+            // DC-823: 턴 종료 경계 — 마지막 콘텐츠 뒤. terminal=false 는 HIL 멈춤(컨테이너 유지).
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TURN_END, "");
+            response.setTurnId(message.getDataString("turnId"));
+            response.setDurationMs(toLong(message.getDataValue("durationMs")));
+            Object stepCountObj = message.getDataValue("stepCount");
+            if (stepCountObj instanceof Number) {
+                response.setStepCount(((Number) stepCountObj).intValue());
+            }
+            Object terminalObj = message.getDataValue("terminal");
+            if (terminalObj instanceof Boolean) {
+                response.setTerminal((Boolean) terminalObj);
+            } else if (terminalObj != null) {
+                response.setTerminal(Boolean.valueOf(terminalObj.toString()));
+            }
+            return response;
+
         } else {
             ChatResponse fallback = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
             applyStreamChunkLaneFields(message, fallback);
             return fallback;
         }
+    }
+
+    /** DC-823: epoch ms 등 정수 페이로드를 null-safe 하게 Long 으로 변환. 파싱 불가/없음이면 null. */
+    private static Long toLong(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value != null) {
+            try {
+                return Long.valueOf(value.toString().trim());
+            } catch (NumberFormatException ignored) {
+                // 파싱 불가한 값은 무시 (구버전/비정상 페이로드 하위호환)
+            }
+        }
+        return null;
     }
 
     /** DC-836: stream_chunk payload taskId·streamRole → ChatResponse (IDE lane demux). */
