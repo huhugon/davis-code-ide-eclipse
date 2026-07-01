@@ -7374,19 +7374,74 @@ function removeAttachedImage(index) {
 
 /**
  * Shows a lightbox overlay with the full-size image.
+ * Supports closing via ESC key or clicking on the overlay background.
  */
 function showImageLightbox(dataUri) {
+    // 기존 라이트박스 있으면 먼저 닫기 (중복 방지)
+    if (window._davisLightboxOverlay) {
+        closeImageLightbox();
+    }
+
     var overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;' +
         'background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;' +
         'z-index:9999;cursor:pointer;';
+    
     var img = document.createElement('img');
     img.src = dataUri;
     img.style.cssText = 'max-width:90%;max-height:90%;object-fit:contain;border-radius:4px;cursor:default;';
-    img.onclick = function(e) { e.stopPropagation(); };
-    overlay.onclick = function() { document.body.removeChild(overlay); };
+    
+    // 이미지 클릭 시 이벤트 전파 차단 (오버레이 클릭 방지)
+    img.onclick = function(e) { 
+        e.stopPropagation(); 
+    };
+    
+    // 오버레이 배경 클릭 시 닫기
+    overlay.onclick = function(e) { 
+        // 이미지 클릭은 제외
+        if (e.target === overlay) {
+            closeImageLightbox();
+        }
+    };
+    
+    // ESC 키 핸들러 등록
+    var escHandler = function(e) {
+        if (e.key === 'Escape' || e.keyCode === 27) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeImageLightbox();
+        }
+    };
+    document.addEventListener('keydown', escHandler);
+    
+    // 전역 참조 저장 (닫기용)
+    overlay._escHandler = escHandler;
+    window._davisLightboxOverlay = overlay;
+    
     overlay.appendChild(img);
     document.body.appendChild(overlay);
+}
+
+/**
+ * Closes the image lightbox overlay and cleans up event handlers.
+ */
+function closeImageLightbox() {
+    var overlay = window._davisLightboxOverlay;
+    if (!overlay) return;
+    
+    // ESC 키 핸들러 제거
+    if (overlay._escHandler) {
+        document.removeEventListener('keydown', overlay._escHandler);
+        overlay._escHandler = null;
+    }
+    
+    // 오버레이 제거
+    if (overlay.parentNode) {
+        overlay.parentNode.removeChild(overlay);
+    }
+    
+    // 전역 참조 초기화
+    window._davisLightboxOverlay = null;
 }
 
 /**
