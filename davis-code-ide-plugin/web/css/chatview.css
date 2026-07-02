@@ -7284,17 +7284,18 @@ body.theme-light .tool-approval-row { border-bottom-color: #eaecef; }
 body.theme-light .tool-approval-label { color: #656d76; }
 body.theme-light .tool-approval-value { color: #24292f; }
 body.theme-light .tool-approval-args { color: #24292f; background: #f6f8fa; border-color: #d0d7de; }
-.tool-approval-auto-row {
+.tool-approval-followup-group {
     display: flex;
-    align-items: center;
-    gap: 6px;
+    flex-direction: column;
+    gap: 4px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--border-muted, #21262d);
 }
-.tool-approval-auto-check { margin: 0; cursor: pointer; accent-color: var(--accent-green, #3fb950); }
-.tool-approval-auto-label { font-size: 12px; color: var(--text-secondary, #8b949e); cursor: pointer; }
-body.theme-light .tool-approval-auto-row { border-bottom-color: #eaecef; }
-body.theme-light .tool-approval-auto-label { color: #57606a; }
+.tool-approval-followup-row { display: flex; align-items: center; gap: 6px; }
+.tool-approval-followup-radio { margin: 0; cursor: pointer; accent-color: var(--accent-green, #3fb950); }
+.tool-approval-followup-label { font-size: 12px; color: var(--text-secondary, #8b949e); cursor: pointer; }
+body.theme-light .tool-approval-followup-group { border-bottom-color: #eaecef; }
+body.theme-light .tool-approval-followup-label { color: #57606a; }
 
 /* DC-976: Turn Review 파일 단위 undo 버튼 */
 .turn-review-file-undo {

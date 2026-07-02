@@ -1527,9 +1527,6 @@ function clearChat() {
     if (typeof _userQuestionQueue !== 'undefined') {
         _userQuestionQueue = [];
     }
-    if (typeof _clearSessionAutoApproveTools === 'function') {
-        _clearSessionAutoApproveTools();
-    }
     if (typeof dismissToolApproval === 'function') {
         dismissToolApproval();
     }
@@ -7997,22 +7994,6 @@ function submitUserAnswer(questionId, answer) {
 var _toolApprovalCountdownTimer = null;
 /** DC-723: 병렬 tool_approval_request FIFO 큐 — 모달은 한 번에 하나만 표시 */
 var _toolApprovalQueue = [];
-/** DC-723: 이 세션 동안 자동 승인 도구명 (JS 큐 drain용 — Java InterruptManager와 동기) */
-var _sessionAutoApproveTools = {};
-
-function _isSessionAutoApproveTool(toolName) {
-    return !!(toolName && _sessionAutoApproveTools[toolName]);
-}
-
-function _registerSessionAutoApproveTool(toolName) {
-    if (toolName) {
-        _sessionAutoApproveTools[toolName] = true;
-    }
-}
-
-function _clearSessionAutoApproveTools() {
-    _sessionAutoApproveTools = {};
-}
 
 function _finishToolApprovalHilIfDone() {
     if (document.getElementById('tool-approval-overlay')) {
@@ -8027,12 +8008,29 @@ function _finishToolApprovalHilIfDone() {
     }
 }
 
-function _autoSubmitToolApproval(item) {
+/** DC-660: 같은 tool_name 으로 이미 큐에 대기 중이던 항목을 session_allow followUp 으로 일괄 승인.
+ *  (신규 도착 요청에 대한 fast-path 아님 — Runtime이 session_allow 룰을 chat_id 단위로 직접
+ *  억제하므로 새 요청은 애초에 여기로 오지 않는다. 같은 turn에 병렬로 이미 큐잉된 요청만 대상.) */
+function _autoApproveQueuedItem(item) {
     if (typeof davisToolApprovalResponse === 'function') {
         davisToolApprovalResponse(
-            item.requestId, 'true', item.chatId || '', item.toolName || '', 'false', item.turnReqId || ''
+            item.requestId, 'true', item.chatId || '', item.toolName || '', 'session', item.turnReqId || ''
         );
     }
+}
+
+function _drainQueuedSessionAutoApprovals(toolName) {
+    if (!toolName) return;
+    var remaining = [];
+    for (var qi = 0; qi < _toolApprovalQueue.length; qi++) {
+        var queued = _toolApprovalQueue[qi];
+        if (queued.toolName === toolName) {
+            _autoApproveQueuedItem(queued);
+        } else {
+            remaining.push(queued);
+        }
+    }
+    _toolApprovalQueue = remaining;
 }
 
 function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
@@ -8049,10 +8047,6 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
         displayName: displayName,
         primaryText: primaryText
     };
-    if (_isSessionAutoApproveTool(toolName)) {
-        _autoSubmitToolApproval(item);
-        return;
-    }
     _toolApprovalQueue.push(item);
     _drainToolApprovalQueue();
 }
@@ -8060,9 +8054,6 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
 function _drainToolApprovalQueue() {
     if (document.getElementById('tool-approval-overlay')) {
         return;
-    }
-    while (_toolApprovalQueue.length > 0 && _isSessionAutoApproveTool(_toolApprovalQueue[0].toolName)) {
-        _autoSubmitToolApproval(_toolApprovalQueue.shift());
     }
     if (_toolApprovalQueue.length === 0) {
         _finishToolApprovalHilIfDone();
@@ -8116,13 +8107,13 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     // 사유
     if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
 
-    // 작업 내용 — ADR-026: primaryText(핵심 본문), 줄바꿈 보존
+    // 작업 대상 — ADR-026: primaryText(핵심 본문), 줄바꿈 보존
     if (primaryText) {
         var primRow = document.createElement('div');
         primRow.className = 'tool-approval-row';
         var primLabel = document.createElement('div');
         primLabel.className = 'tool-approval-label';
-        primLabel.textContent = '작업 내용';
+        primLabel.textContent = '작업 대상';
         var primPre = document.createElement('pre');
         primPre.className = 'tool-approval-args';
         primPre.textContent = primaryText;
@@ -8165,20 +8156,36 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
 
     // 푸터
     var footer = document.createElement('div');
-    // 이 세션 동안 자동 승인 체크박스
-    var autoRow = document.createElement('div');
-    autoRow.className = 'tool-approval-auto-row';
-    var autoCheck = document.createElement('input');
-    autoCheck.type = 'checkbox';
-    autoCheck.id = 'tool-approval-auto-check';
-    autoCheck.className = 'tool-approval-auto-check';
-    var autoLabel = document.createElement('label');
-    autoLabel.htmlFor = 'tool-approval-auto-check';
-    autoLabel.className = 'tool-approval-auto-label';
-    autoLabel.textContent = '이 세션 동안 자동 승인';
-    autoRow.appendChild(autoCheck);
-    autoRow.appendChild(autoLabel);
-    widget.appendChild(autoRow);
+    // DC-660: 후속 처리 선택 — 이번만(기본) / 이 세션 동안 / 이 PC에서 항상
+    var followUpGroup = document.createElement('div');
+    followUpGroup.className = 'tool-approval-followup-group';
+    var followUpOptions = [
+        ['none', '이번만 허용', true],
+        ['session', '이 세션 동안 자동 승인', false],
+        ['local', '이 PC에서 항상 허용', false]
+    ];
+    for (var fi = 0; fi < followUpOptions.length; fi++) {
+        var optValue = followUpOptions[fi][0];
+        var optText = followUpOptions[fi][1];
+        var optChecked = followUpOptions[fi][2];
+        var optRow = document.createElement('div');
+        optRow.className = 'tool-approval-followup-row';
+        var optRadio = document.createElement('input');
+        optRadio.type = 'radio';
+        optRadio.name = 'tool-approval-followup';
+        optRadio.id = 'tool-approval-followup-' + optValue;
+        optRadio.value = optValue;
+        optRadio.className = 'tool-approval-followup-radio';
+        optRadio.checked = optChecked;
+        var optLabel = document.createElement('label');
+        optLabel.htmlFor = optRadio.id;
+        optLabel.className = 'tool-approval-followup-label';
+        optLabel.textContent = optText;
+        optRow.appendChild(optRadio);
+        optRow.appendChild(optLabel);
+        followUpGroup.appendChild(optRow);
+    }
+    widget.appendChild(followUpGroup);
 
     footer.className = 'hil-footer';
     var denyBtn = document.createElement('button');
@@ -8242,10 +8249,10 @@ function submitToolApproval(requestId, approved) {
     var chatId   = widget ? widget.getAttribute('data-chat-id')   : '';
     var toolName = widget ? widget.getAttribute('data-tool-name') : '';
     var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
-    var autoCheck = document.getElementById('tool-approval-auto-check');
-    var sessionAutoApprove = approved && autoCheck && autoCheck.checked;
-    if (sessionAutoApprove) {
-        _registerSessionAutoApproveTool(toolName);
+    var checkedRadio = document.querySelector('input[name="tool-approval-followup"]:checked');
+    var followUp = (approved && checkedRadio) ? checkedRadio.value : 'none';
+    if (followUp === 'session') {
+        _drainQueuedSessionAutoApprovals(toolName);
     }
     if (_toolApprovalCountdownTimer !== null) {
         clearInterval(_toolApprovalCountdownTimer);
@@ -8254,7 +8261,7 @@ function submitToolApproval(requestId, approved) {
     var overlay = document.getElementById('tool-approval-overlay');
     if (overlay) overlay.parentNode.removeChild(overlay);
     if (typeof davisToolApprovalResponse === 'function') {
-        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', String(sessionAutoApprove), turnReqId || '');
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '');
     }
     _drainToolApprovalQueue();
 }

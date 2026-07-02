@@ -977,23 +977,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         interruptManager.cancelUserQuestionTimeout(questionId);
     }
 
-    public void registerSessionAutoApprove(String toolName) {
-        interruptManager.registerSessionAutoApprove(toolName);
-    }
-
-    public void clearSessionAutoApprove() {
-        interruptManager.clearSessionAutoApprove();
-    }
-
     public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId) {
-        sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, false);
+        sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, null);
     }
 
     /**
-     * DC-966: autoApprove=true 시 Runtime SessionToolAutoApproveStore에 등록 요청.
-     * 이후 동일 도구 호출은 Runtime에서 interrupt 없이 바로 실행된다.
+     * DC-660/DC-921: followUp='session_allow'|'local_allow' 시 Runtime이 각각 chat_id/project_id
+     * 한정 영속 룰을 등록한다. 이후 동일 도구 호출은 Runtime이 interrupt 자체를 호출하지 않는다.
+     * (구 DC-966 autoApprove 플래그는 session_allow로 흡수 — 클라이언트 측 세션 캐시는 cross-chat
+     * 누수 위험이 있어 제거됨. followUp이 null/empty 면 "이번만" — 영속 룰 등록 없음.)
      */
-    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, boolean autoApprove) {
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, String followUp) {
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
@@ -1002,11 +996,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 .addData("requestId", requestId)
                 .addData("approved", approved)
                 .addData("comment", comment != null ? comment : "");
-        if (autoApprove) {
-            builder.addData("autoApprove", true);
+        if (followUp != null && !followUp.isEmpty()) {
+            builder.addData("followUp", followUp);
         }
         sendMessageDirect(MessageFactory.serialize(builder.build()));
-        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} autoApprove={} chatId={} reqId(turn)={}", requestId, approved, autoApprove, chatId, turnReqId);
+        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} followUp={} chatId={} reqId(turn)={}", requestId, approved, followUp, chatId, turnReqId);
     }
 
     /**
