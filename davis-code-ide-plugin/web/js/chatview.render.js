@@ -851,8 +851,8 @@ function resolveMessageElement(messageId) {
 }
 
 function getStreamInsertAnchor(messageElement) {
-    return messageElement.querySelector('.taz-thinking')
-        || messageElement.querySelector('.diff-engine-panel');
+    return messageElement.querySelector('.diff-engine-panel')
+        || messageElement.querySelector('.taz-thinking');
 }
 
 function insertStreamOrderedElement(messageElement, el) {
