@@ -2753,6 +2753,9 @@ public class ChatContentView implements
 		boolean isExternal = DavisPreferenceUtil.isRuntimeExternal();
 		browser.execute("setExternalMode(" + isExternal + ");");
 
+		// DC-993: 공지 게시판 가용 여부는 davisOpenBoard(Java)가 클릭 시점에 판정한다(반환 boolean).
+		// 뷰 init 이후 adminBackendUrl 이 설정돼도 stale 없이 반영되도록 캐시 플래그를 두지 않는다.
+
 		// 외부 모드 변경 시 실시간 반영
 		externalModeListener = new org.eclipse.jface.util.IPropertyChangeListener() {
 			@Override

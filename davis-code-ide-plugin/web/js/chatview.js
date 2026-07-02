@@ -2183,9 +2183,19 @@ var _announcementModalQueue = [];
 var _pushQueue = [];
 var _pushPhase = 'idle'; // 'idle' | 'banner' | 'modal'
 
+// DC-993: SSE 는 전 IDE 공지를 내려주므로, 다른 IDE 전용 update 공지는 이 플러그인에서 팝업하지 않는다.
+// update + release.category 가 (내 IDE 아닌) 특정 IDE 이면 억제. runtime/공용/release 없음/내 IDE 는 표시.
+var _OTHER_IDE_CATEGORIES = ['vscode', 'intellij', 'eclipse'];
+function _isOtherIdeUpdate(ann, myIde) {
+    var rc = (ann && ann.release) ? ann.release.category : null;
+    return !!ann && ann.category === 'update' && !!rc && _OTHER_IDE_CATEGORIES.indexOf(rc) !== -1 && rc !== myIde;
+}
+
 function showPushAnnouncement(json) {
     var ann;
     try { ann = JSON.parse(json); } catch (e) { return; }
+    // 다른 IDE 전용 update 공지는 팝업하지 않는다 (DC-993, board 에는 여전히 노출).
+    if (_isOtherIdeUpdate(ann, 'eclipse')) return;
     _pushQueue.push(ann);
     if (_pushPhase === 'idle') {
         _showPushBanner();
@@ -2218,7 +2228,7 @@ function _showPushBanner() {
     var inner = document.createElement('div');
     inner.id = 'push-banner-inner';
     inner.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel-bg,#1c2128);border:1px solid var(--border,#30363d);border-left:3px solid ' + accentColor + ';border-radius:8px;box-shadow:0 -2px 12px rgba(0,0,0,0.2),0 2px 8px rgba(0,0,0,0.15);cursor:pointer;opacity:0;transform:translateY(-12px);transition:transform 0.22s cubic-bezier(0.34,1.56,0.64,1),opacity 0.18s ease;';
-    inner.onclick = _openPushModal;
+    inner.onclick = _onPushBannerClick;
     inner.innerHTML =
         '<span style="color:' + accentColor + ';display:flex;align-items:center;flex-shrink:0;">' + bellIcon + '</span>' +
         '<span style="display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;letter-spacing:0.3px;flex-shrink:0;background:' + badgeBg + ';color:' + accentColor + ';border:1px solid ' + badgeBorder + ';">' + badgeText + '</span>' +
@@ -2256,6 +2266,20 @@ function _dismissPushBanner() {
     });
     _pushQueue = [];
     _pushPhase = 'idle';
+}
+
+// DC-993: 배너 클릭 분기. davisOpenBoard(Java)가 클릭 시점에 adminBackendUrl 을 재확인해
+// 게시판을 열면 true, 미설정(standalone)·실패면 false 를 반환한다. false 일 때만 기존 모달로
+// 폴백한다. 가용 여부를 클릭 시점에 Java 가 판정하므로 캐시 플래그의 stale 문제가 없다.
+// VS Code/IntelliJ 정책과 동일 — board 를 열 때 배너는 유지하며(닫기 × 로만 dismiss),
+// 게시판 별도 버튼은 두지 않는다.
+function _onPushBannerClick() {
+    if (typeof window.davisOpenBoard === 'function') {
+        var ann = _pushQueue[0];
+        var opened = window.davisOpenBoard(ann && ann.id != null ? String(ann.id) : '');
+        if (opened) return;
+    }
+    _openPushModal();
 }
 
 function _openPushModal() {
