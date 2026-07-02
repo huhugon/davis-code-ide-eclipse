@@ -496,6 +496,8 @@ public class DiffEngineClient {
             review.setWorkspaceId(getStringValue(data, "workspaceId"));
             review.setChatId(getStringValue(data, "chatId"));
             review.setTurnId(getStringValue(data, "turnId"));
+            // DC-1072: 채팅 턴 앵커. envelope streamId(setStreamId)와 달리 payload에서 온다.
+            review.setChatTurnId(getStringValue(data, "chatTurnId"));
             review.setStatus(getStringValue(data, "status"));
             review.setCommitSha(getStringValue(data, "commitSha"));
             review.setResolution(getStringValue(data, "resolution"));

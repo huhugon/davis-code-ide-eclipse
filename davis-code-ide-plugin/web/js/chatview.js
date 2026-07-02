@@ -8458,11 +8458,17 @@ function renderTurnReview(reviewJson) {
         container.setAttribute('data-status', review.status || '');
         container.innerHTML = html;
 
-        // 박스를 발생한 턴 메시지 아래에 앵커. 런타임이 보낸 그 턴의 streamId 로 해당 메시지를
-        // data-stream-id 속성으로 찾는다(정확). 없을 때만 현재 스트리밍 메시지로 폴백 —
-        // 추측 매칭이 깨져 박스가 하단으로 떨어지는 것을 방지한다.
+        // 박스를 발생한 턴 메시지 아래에 앵커.
+        // DC-1072 1순위: chatTurnId 로 턴 컨테이너의 data-turn-id 를 찾는다. 이 값은 채팅 턴 uuid 라
+        //   HIL interrupt/resume 으로 한 턴이 여러 streamId 로 쪼개져도 불변이므로 가장 정확하다.
+        // DC-1062 2순위: chatTurnId 를 못 싣는 구버전 runtime/history 호환 — envelope streamId 로
+        //   data-stream-id 를 찾는다.
+        // 3순위: 둘 다 없을 때만 현재 스트리밍 메시지로 폴백(도착 시점 추측) — 하단 추락 방지.
         var targetMsg = null;
-        if (review.streamId) {
+        if (review.chatTurnId) {
+            targetMsg = document.querySelector('[data-turn-id="' + review.chatTurnId + '"]');
+        }
+        if (!targetMsg && review.streamId) {
             targetMsg = document.querySelector('[data-stream-id="' + review.streamId + '"]');
         }
         if (!targetMsg && _currentStreamingMessageId) {
