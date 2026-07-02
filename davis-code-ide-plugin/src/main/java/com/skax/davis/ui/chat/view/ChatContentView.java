@@ -311,6 +311,10 @@ public class ChatContentView implements
 	private final RuntimeStatusEvaluator runtimeStatusEvaluator = new RuntimeStatusEvaluator();
 	/** ProgressAdapter.completed 미발화(뷰 재오픈·캐시 setText) 시 init 중복 방지 */
 	private volatile boolean browserInitCompleted = false;
+	/** WebView2 controller-ready 후 초기화 시퀀스를 1회만 실행하도록 가드 */
+	private volatile boolean browserInitSequenceStarted = false;
+	/** warm-up completed 누락 대비 강제 진행 폴백 지연(ms) */
+	private static final int BROWSER_WARMUP_READY_FALLBACK_MS = 5_000;
 	
 	/**
 	 * Constructor for ChatContentView
@@ -454,21 +458,14 @@ public class ChatContentView implements
 		// Disable right-click context menu and keyboard shortcuts
 		setupBrowserRestrictions();
 		setupExternalLinkHandler();
-		setupBrowserInitJob();
 
-		// BrowserFunction을 setText(initializeBrowser)보다 "먼저" 등록한다.
-		// SWT BrowserFunction은 페이지 로드 completed 이벤트에서 바인딩을 주입하는데,
-		// 재오픈 시 HTML이 캐시돼 setText 로드가 동기적으로 빨리 끝나면 completed가
-		// 함수 등록 전에 터져 davis* 브릿지가 영영 바인딩되지 않는다(→ 채팅 전송 무반응,
-		// 테마 변경 후 창 재오픈 시 전송 불가 버그). 등록을 먼저 하면 타이밍과 무관하게
-		// 바인딩이 주입된다.
-		initializeBrowserFunctions();
-
-		// Initialize browser content
-		initializeBrowser();
-		
-		// completed 이벤트가 누락돼도 브릿지·폴러가 기동되도록 폴백 스케줄
-		scheduleBrowserInitFallback();
+		// WebView2(SWT.EDGE) controller 콜드스타트 레이스 회피 (2단계 초기화).
+		// new Browser 직후 controller 는 async 초기화 중이라, 지금 BrowserFunction 을 만들면
+		// SWT 내부 getWebView() 가 준비를 최대 5초 동기 대기하다 타임아웃나 뷰 생성이 실패한다.
+		// 반대로 실 페이지 completed 로 등록을 미루면 재오픈 캐시 로드 시 completed 가 먼저 터져
+		// davis* 브릿지가 안 붙는 원래 버그가 재발한다. 두 요구를 모두 만족시키기 위해 warm-up
+		// 빈 페이지의 completed(= controller ready) 이후, 실 HTML setText 전에 등록한다.
+		startBrowserInitAfterControllerReady();
 
 		// DC-726 후속: tool_approval_request 모달이 SWT dialog로 떠 있는 동안
 		// webview의 davis-progress가 STREAM_END로 사라지지 않도록 lifecycle hook
@@ -1199,6 +1196,68 @@ public class ChatContentView implements
 		}
 	}
 	
+	/**
+	 * WebView2 controller 준비 이후에 BrowserFunction 등록 + 실 HTML 로드를 진행한다.
+	 * <p>{@code new Browser(SWT.EDGE)} 직후엔 WebView2 controller 초기화가 async 로 진행 중이라,
+	 * 이 시점의 BrowserFunction 생성(내부적으로 execute → getWebView 동기 대기)이 controller
+	 * 미준비 시 최대 5초 뒤 "waiting for Edge operation to terminate timed out" 으로 실패한다.
+	 * warm-up 빈 페이지 로드의 completed(= controller ready)를 신호로 삼아 그 뒤에 등록·로드한다.
+	 * ({@code setText}/navigate 는 async 라 warm-up 트리거 자체는 blocking 하지 않는다.)</p>
+	 */
+	private void startBrowserInitAfterControllerReady() {
+		final ProgressAdapter warmupListener = new ProgressAdapter() {
+			@Override
+			public void completed(ProgressEvent event) {
+				if (browser != null && !browser.isDisposed()) {
+					browser.removeProgressListener(this);
+				}
+				runBrowserInitSequence();
+			}
+		};
+		browser.addProgressListener(warmupListener);
+
+		// warm-up 트리거: 캐시 대상이 아닌 최소 문서로 controller 초기화를 강제하고 completed 를 발화시킨다.
+		browser.setText("<!DOCTYPE html><html><head></head><body></body></html>");
+
+		// completed 가 끝내 오지 않는 극단 케이스(이벤트 누락) 대비 강제 진행 폴백.
+		Display.getDefault().timerExec(BROWSER_WARMUP_READY_FALLBACK_MS, () -> {
+			if (browser != null && !browser.isDisposed() && !browserInitSequenceStarted) {
+				browser.removeProgressListener(warmupListener);
+				runBrowserInitSequence();
+			}
+		});
+	}
+
+	/**
+	 * controller-ready 확정 후 1회만 실행되는 실제 초기화 시퀀스.
+	 * 등록은 실 HTML setText "전" 이라 재오픈 캐시 로드 시에도 davis* 브릿지 바인딩이 보존된다.
+	 */
+	private void runBrowserInitSequence() {
+		if (browserInitSequenceStarted) {
+			return;
+		}
+		browserInitSequenceStarted = true;
+		if (browser == null || browser.isDisposed()) {
+			return;
+		}
+
+		// 실 페이지 로드 completed → initViewAfterBrowserLoaded 리스너
+		setupBrowserInitJob();
+
+		// BrowserFunction 등록. warm-up 후라 controller ready 이나, 잔여 콜드스타트는 graceful degrade.
+		try {
+			initializeBrowserFunctions();
+		} catch (org.eclipse.swt.SWTException e) {
+			logger.error("BrowserFunction 등록 실패 — 채팅창이 제한 동작할 수 있음", e);
+		}
+
+		// 실 HTML 로드 (→ 실 completed → 브릿지·폴러 기동)
+		initializeBrowser();
+
+		// completed 누락 대비 브릿지·폴러 기동 폴백
+		scheduleBrowserInitFallback();
+	}
+
 	private void initializeBrowser() {
 		String htmlTemplate = getHtmlTemplate();
 		this.browser.setText(htmlTemplate);
