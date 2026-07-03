@@ -2903,9 +2903,7 @@ public class ChatContentView implements
 					this.browser.execute("window.davisSetMode('requesting');");
 				}, this.browser);
 
-				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
 					// Enable auto-scroll when stream starts
 					this.browser.execute("if (typeof autoScrollEnabled !== 'undefined') { autoScrollEnabled = true; console.debug('Auto-scroll enabled (stream start)'); }");
 				}, this.browser);
@@ -2940,9 +2938,8 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.THINKING_START:
-				// Start thinking mode - show status indicator and create inline thinking block
+				// Start thinking mode - create inline thinking block
 				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("showThinkingStatus();");
 					String currentReqId = this.stateManager.getCurrentReqId();
 					if (currentReqId != null) {
 						this.browser.execute("startThinkingBlock('" + currentReqId + "_ai');");
@@ -2972,7 +2969,6 @@ public class ChatContentView implements
 			case ChatResponse.Type.THINKING_END:
 				// End thinking mode - collapse thinking block
 				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
 					String currentReqId = this.stateManager.getCurrentReqId();
 					if (currentReqId != null) {
 						this.browser.execute("endThinkingBlock('" + currentReqId + "_ai');");
@@ -3270,10 +3266,6 @@ public class ChatContentView implements
 				}
 
 				clearSubTaskStreamState();
-				// Reset thinking state and hide thinking status
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
-				}, this.browser);
 
 				// Cancel timer, clear streamId and hide cancel button
 				cancelButtonTimerCancel();
@@ -3419,11 +3411,6 @@ public class ChatContentView implements
 				// DC-714: 에러 발생 시 idle 모드로 복귀
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("window.davisSetMode('idle');");
-				}, this.browser);
-
-				// Reset thinking state and hide thinking status
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
 				}, this.browser);
 
 				// Re-enable input and finalize message
@@ -3690,11 +3677,6 @@ public class ChatContentView implements
 						}
 
 					}
-
-					// 도구 실행 완료 시 상태바 스피너 숨김
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("hideThinkingStatus();");
-					}, this.browser);
 				}
 				break;
 
@@ -3775,13 +3757,6 @@ public class ChatContentView implements
 					}, this.browser);
 				}
 
-				// Show thinking indicator in status area with agent task message (always, VSCode parity)
-				String thinkingMsg = (finalTaskStartMessage != null && !finalTaskStartMessage.isEmpty())
-					? finalTaskStartMessage : "Processing...";
-				final String escapedThinkingMsg = StringEscapeUtil.escapeJavaScript(thinkingMsg);
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("showThinkingStatusWithMessage('" + escapedThinkingMsg + "');");
-				}, this.browser);
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_END:
@@ -4260,9 +4235,6 @@ public class ChatContentView implements
 		// Enable input
 		if(!DavisPreferenceUtil.isUseServerSession()) setInputEnabled(true);
 
-		// Hide any thinking status
-		this.browser.execute("hideThinkingStatus();");
-
 		// Hide cancel button if visible
 		hideCancelButton();
 
@@ -4302,7 +4274,6 @@ public class ChatContentView implements
 		try {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("resetChatForLicenseChange();");
-				this.browser.execute("hideThinkingStatus();");
 			}
 		} catch (Exception e) {
 			logger.warn("resetChatForLicenseChange UI step failed", e);
@@ -4339,14 +4310,9 @@ public class ChatContentView implements
 		}
 
 		if (!isConnected) {
-			// 연결 끊김: thinking 상태 숨기기, workspace_sync 가드 리셋
+			// 연결 끊김: workspace_sync 가드 리셋
 			workspaceSyncSentAfterAuth = false;
 			this.isChatSessionRequestPending = false;
-			SwtUtils.invokeOnDisplayThread(() -> {
-				if (this.browser != null && !this.browser.isDisposed()) {
-					this.browser.execute("hideThinkingStatus();");
-				}
-			}, this.browser);
 
 			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
 			if (false && !isProcessingMessage) {
@@ -5908,11 +5874,6 @@ public class ChatContentView implements
 		if (browser == null || browser.isDisposed()) return;
 
 		boolean wsConnected = websocketManager != null && websocketManager.isConnected();
-
-		// Hide thinking indicator on runtime error or when runtime is not running (VSCode parity)
-		if (status == RuntimeStatus.AUTH_FAILED || status == RuntimeStatus.ERROR || status == RuntimeStatus.DEGRADED || status == RuntimeStatus.STOPPED || status == RuntimeStatus.NOT_INSTALLED) {
-			browser.execute("hideThinkingStatus();");
-		}
 
 		// Determine action based on status
 		String action;

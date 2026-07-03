@@ -2119,47 +2119,6 @@ function escapeHtml(text) {
 }
 
 
-// Thinking status control functions
-var baseRuntimeStatus = '';
-
-function showThinkingStatus() {
-    var runtimeStatus = document.getElementById('runtime-status');
-    if (runtimeStatus) {
-        // Store base status if not already stored
-        if (!baseRuntimeStatus) {
-            baseRuntimeStatus = runtimeStatus.textContent;
-        }
-        // Add thinking indicator to runtime status
-        runtimeStatus.textContent = baseRuntimeStatus + ' 생각중...';
-    }
-}
-
-function showThinkingStatusWithMessage(message) {
-    var indicator = document.getElementById('thinking-status-indicator');
-    var textEl = indicator ? indicator.querySelector('.thinking-status-text') : null;
-    if (indicator && textEl) {
-        var msg = (message && typeof message === 'string' && message.trim()) ? message : 'Processing...';
-        textEl.textContent = msg;
-        indicator.style.display = '';
-    }
-}
-
-function hideThinkingStatus() {
-    var runtimeStatus = document.getElementById('runtime-status');
-    if (runtimeStatus && baseRuntimeStatus) {
-        // Restore base runtime status
-        runtimeStatus.textContent = baseRuntimeStatus;
-    }
-    var indicator = document.getElementById('thinking-status-indicator');
-    var textEl = indicator ? indicator.querySelector('.thinking-status-text') : null;
-    if (indicator) {
-        indicator.style.display = 'none';
-        if (textEl) {
-            textEl.textContent = '';
-        }
-    }
-}
-
 // ========== Mode System (Quick / Edit / Agent) ==========
 
 var MODES = [
@@ -4379,10 +4338,6 @@ function markStreamInterrupted(messageId) {
         if (typeof appendMessage === 'function' && /_ai$/.test(messageId || '')) {
             appendMessage(messageId, 'assistant');
             container = getTurnContainer(messageId);
-        }
-        // pending 구간에 떠 있던 전역 thinking 인디케이터 정리
-        if (typeof hideThinkingStatus === 'function') {
-            hideThinkingStatus();
         }
     }
     if (!container) return;
