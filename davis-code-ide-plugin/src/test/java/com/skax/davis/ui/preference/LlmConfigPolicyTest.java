@@ -62,4 +62,37 @@ class LlmConfigPolicyTest {
     LlmConfigPolicy policy = new LlmConfigPolicy(true, "vllm");
     assertFalse(policy.isProviderAllowed(null));
   }
+
+  @Test
+  @DisplayName("isProviderAllowed() returns false for empty provider string")
+  void testIsProviderAllowedEmptyProvider() {
+    LlmConfigPolicy policy = new LlmConfigPolicy(true, "vllm");
+    assertFalse(policy.isProviderAllowed(""));
+    assertFalse(policy.isProviderAllowed("   "));
+  }
+
+  @Test
+  @DisplayName("isProviderAllowed() with null allowedProviders allows all")
+  void testIsProviderAllowedWithNullAllowedProviders() {
+    LlmConfigPolicy policy = new LlmConfigPolicy(true, null);
+    assertTrue(policy.isProviderAllowed("vllm"));
+    assertTrue(policy.isProviderAllowed("openai"));
+  }
+
+  @Test
+  @DisplayName("toString() returns proper string representation")
+  void testToString() {
+    LlmConfigPolicy policy = new LlmConfigPolicy(true, "vllm,openai");
+    String str = policy.toString();
+    assertNotNull(str);
+    assertTrue(str.contains("enabled=true"));
+    assertTrue(str.contains("vllm,openai"));
+  }
+
+  @Test
+  @DisplayName("constructor with null allowedProviders defaults to empty string")
+  void testConstructorWithNullAllowedProviders() {
+    LlmConfigPolicy policy = new LlmConfigPolicy(true, null);
+    assertEquals("", policy.allowedProviders());
+  }
 }
