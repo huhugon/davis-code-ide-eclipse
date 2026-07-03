@@ -19,7 +19,7 @@
 
 /** 턴 컨테이너(.chat-bubble.you, 어시스턴트 버블) element 반환. messageId = reqId_ai. */
 function getTurnContainer(messageId) {
-    return document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    return document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
 }
 
 /**
@@ -170,7 +170,7 @@ function finalizeLastSegment(messageId, segmentId, finalHtml) {
  * The next updateLastParagraph() will create a new incomplete block automatically.
  */
 function completeParagraph(messageId) {
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!messageElement) return;
 
     console.debug('🔄 [Incremental] Complete paragraph for message:', messageId);
@@ -201,7 +201,7 @@ function completeParagraph(messageId) {
  * Uses morphdom for efficient DOM diffing to eliminate flickering
  */
 function updateLastParagraph(messageId, paragraphHtml, segmentId, semanticType) {
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!messageElement) return;
 
     console.debug('📝 [Incremental] Update last paragraph for message:', messageId);
@@ -495,7 +495,7 @@ function setToolMarkerStatus(item, statusKey) {
 }
 
 function addInlineToolStart(messageId, toolCallId, toolName, query) {
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
     messageElement.classList.remove('ai-message-empty');
 
@@ -680,7 +680,7 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
         outBlock.style.display = '';
     }
 
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (messageElement) {
         moveCurrentToolToExpanded(messageElement);
         if (!window.__davisStreamActive) {
@@ -761,7 +761,7 @@ function collapseOpenTazGroups(container) {
 // ============================================================================
 
 function startThinkingBlock(messageId) {
-    var bubble = document.getElementById('message-' + messageId);
+    var bubble = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!bubble) return;
 
     // Check if thinking block already exists
@@ -783,7 +783,7 @@ function startThinkingBlock(messageId) {
 }
 
 function appendThinkingChunk(messageId, chunk) {
-    var bubble = document.getElementById('message-' + messageId);
+    var bubble = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!bubble) return;
 
     var content = bubble.querySelector('.thinking-content');
@@ -794,7 +794,7 @@ function appendThinkingChunk(messageId, chunk) {
 }
 
 function endThinkingBlock(messageId) {
-    var bubble = document.getElementById('message-' + messageId);
+    var bubble = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!bubble) return;
 
     var block = bubble.querySelector('.thinking-block');
@@ -847,7 +847,7 @@ function toggleThinkingBlock(headerEl) {
 // ============================================================================
 
 function resolveMessageElement(messageId) {
-    return document.getElementById(messageId) || document.getElementById('message-' + messageId);
+    return document.getElementById(messageId) || document.getElementById('message-' + resolveBubbleMessageId(messageId));
 }
 
 function getStreamInsertAnchor(messageElement) {

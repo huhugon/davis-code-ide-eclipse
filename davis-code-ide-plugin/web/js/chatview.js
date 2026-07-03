@@ -352,7 +352,10 @@ window.davisHilLeave = function() {
 window.davisOnStreamStart = function(messageId) {
     window.__davisStreamActive = true;
     if (messageId) {
-        _currentStreamingMessageId = messageId;
+        // DC-1112: Java 는 이 함수를 새로 발급된(별칭이 걸렸을 수 있는) messageId로 직접 호출하므로
+        // 여기서도 원본(=최초) 버블 id로 치환해야 스트리밍 대상이 재사용된 버블에서 벗어나지 않는다.
+        _currentStreamingMessageId = (typeof resolveBubbleMessageId === 'function')
+            ? resolveBubbleMessageId(messageId) : messageId;
     }
 };
 
@@ -723,16 +726,47 @@ function showChatInterface() {
     }
 }
 
+// DC-1112: 같은 턴 안에서 run_command/서브에이전트 실행 등으로 런타임이 새 streamId(=새 messageId)를
+// 발급해도, 그 사이 새 user 메시지가 없었다면 같은 턴의 버블을 재사용하기 위한 매핑.
+// key = 새로 발급된 messageId, value = 실제로 재사용되는 원본(=최초) 버블의 messageId.
+// 리셋: 새 user 메시지가 시작될 때(appendMessage role==='user').
+var _turnBubbleAlias = {};
+var _activeTurnAssistantBubbleId = null;
+
+/** messageId를 (있다면) 실제로 재사용된 원본 버블의 messageId로 치환한다. 별칭 없으면 그대로 반환. */
+function resolveBubbleMessageId(messageId) {
+    return _turnBubbleAlias[messageId] || messageId;
+}
+
 function appendMessage(messageId, role, streamId) {
     var content = document.getElementById('content');
     if (!content) return;
 
+    if (role === 'user') {
+        // 새 user 메시지 = 새 턴 시작. 이전 턴의 버블 재사용 매핑을 리셋.
+        _activeTurnAssistantBubbleId = null;
+    }
+
     // HIL resume: 동일 턴 reqId로 STREAM_START가 다시 오면 기존 AI 버블 재사용 (빈 블록 방지)
     if (role === 'assistant') {
-        var existing = document.getElementById('message-' + messageId);
+        var existing = document.getElementById('message-' + resolveBubbleMessageId(messageId));
         if (existing) {
             resumeAssistantMessage(existing, messageId, streamId);
+            _activeTurnAssistantBubbleId = messageId;
             return;
+        }
+
+        // DC-1112: 새 messageId 지만, 그 사이 새 user 메시지가 없었다면(=같은 턴 진행 중)
+        // 기존 턴의 버블을 재사용한다. 재사용하지 않으면 서브에이전트/run_command 라운드마다
+        // 새 버블이 생겨 변경사항 박스·서브에이전트·토큰 사용량이 서로 다른 버블에 흩어지고
+        // 순서가 꼬인다(버블 내부 순서 보장 로직은 버블 경계를 넘지 못함).
+        if (_activeTurnAssistantBubbleId && _activeTurnAssistantBubbleId !== messageId) {
+            var primary = document.getElementById('message-' + _activeTurnAssistantBubbleId);
+            if (primary) {
+                _turnBubbleAlias[messageId] = _activeTurnAssistantBubbleId;
+                resumeAssistantMessage(primary, messageId, streamId);
+                return;
+            }
         }
     }
 
@@ -753,6 +787,7 @@ function appendMessage(messageId, role, streamId) {
         messageDiv.classList.add('ai-message-empty');
         showDavisingIndicator(messageDiv);
         _currentStreamingMessageId = messageId;
+        _activeTurnAssistantBubbleId = messageId;
     }
 
     // Add action buttons for user messages (edit + regenerate)
@@ -784,9 +819,10 @@ function resumeAssistantMessage(messageDiv, messageId, streamId) {
         messageDiv.classList.add('ai-message-empty');
     }
     showDavisingIndicator(messageDiv);
-    _currentStreamingMessageId = messageId;
+    // DC-1112: 재사용된(별칭) messageId 여도 스트리밍 대상은 항상 원본(=최초) 버블의 id로 고정.
+    _currentStreamingMessageId = resolveBubbleMessageId(messageId);
     if (typeof window.davisOnStreamStart === 'function') {
-        window.davisOnStreamStart(messageId);
+        window.davisOnStreamStart(_currentStreamingMessageId);
     }
     smoothScrollToBottom();
 }
@@ -835,7 +871,7 @@ function removeMessageAndSubsequent(messageId) {
 }
 
 function editMessage(messageId) {
-    var msgEl = document.getElementById('message-' + messageId);
+    var msgEl = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!msgEl) return;
 
     var textContent = getMessageText(msgEl);
@@ -857,7 +893,7 @@ function editMessage(messageId) {
  * Regenerate: re-send the same user message (removes it + subsequent, then sends)
  */
 function regenerateMessage(messageId) {
-    var msgEl = document.getElementById('message-' + messageId);
+    var msgEl = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!msgEl) return;
 
     var textContent = getMessageText(msgEl);
@@ -907,7 +943,7 @@ function updateMessageContent(messageId, htmlContent) {
  * Updates entire message innerHTML - causes full DOM redraw
  */
 function updateMessageContentLegacy(messageId, htmlContent) {
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (messageElement) {
         // HIL resume: STREAM_START 직후 빈 htmlContent로 기존 턴 본문을 지우지 않음
         var isEmptyHtml = !htmlContent || htmlContent.replace(/<[^>]+>/g, '').trim().length === 0;
@@ -1097,7 +1133,7 @@ function appendCodeDiffIncremental(messageId, codeDiffId, newContent, resourcePa
  * Complete current paragraph silently (without logging, for internal use)
  */
 function completeParagraphSilent(messageId) {
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!messageElement) return;
 
     var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
@@ -1486,6 +1522,13 @@ function clearChat() {
     }
     if (typeof _currentStreamingMessageId !== 'undefined') {
         _currentStreamingMessageId = null;
+    }
+    // DC-1112: 히스토리 전환 시 이전 대화의 버블 재사용 매핑이 새 대화로 새어 들어가지 않도록 리셋.
+    if (typeof _turnBubbleAlias !== 'undefined') {
+        _turnBubbleAlias = {};
+    }
+    if (typeof _activeTurnAssistantBubbleId !== 'undefined') {
+        _activeTurnAssistantBubbleId = null;
     }
 
     // Cancel any pending per-message update timers, then drop the map.
@@ -2587,7 +2630,7 @@ function updateModelBadge(modelName) {
 function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec, lastInputTokens, contextLength, contextUsageRatio) {
     if (!totalTokens || totalTokens <= 0) return;
 
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
 
     // Remove existing token usage row if any (in-bubble legacy or turn-footer sibling)
@@ -3697,7 +3740,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDi
     });
 
     // Try with 'message-' prefix first, then without
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!messageElement) {
         messageElement = document.getElementById(messageId);
     }
@@ -4273,7 +4316,7 @@ function finalizeMessageStreamingUi(messageId) {
  * Hide streaming indicator and briefly show completion badge
  */
 function hideMessageStreamingIndicator(messageId) {
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
 
     // Remove all thinking/loading indicators
@@ -4291,7 +4334,7 @@ function onResponseComplete(messageId) {
     // 모든 툴 영역의 경과 시간 고정 (이후 카운터 토글 시 값 변동 없음)
     freezeTazCountersForMessage(messageId);
 
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (messageElement) {
         // min-height 래칫 해제 — 스트리밍 종료 후 자연 높이로 복귀
         var wrappers = messageElement.querySelectorAll('.cc-assistant-message[data-seg]');
@@ -4369,7 +4412,7 @@ function markStreamInterrupted(messageId) {
  * Called when response streaming is fully complete to lock the counter display.
  */
 function freezeTazCountersForMessage(messageId) {
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
     // DC-822: 한 턴에 도구 그룹이 여러 개일 수 있으므로 전부 고정.
     var groups = getAllTazGroups(messageElement);
@@ -4423,7 +4466,7 @@ function hideCancelButton() {
  * Mark all running tools/agent-tasks as cancelled (called on stream cancel or end)
  */
 function cancelRunningTools(messageId) {
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
 
     // Mark running tools as cancelled
@@ -7473,7 +7516,7 @@ function closeImageLightbox() {
  */
 function appendUserMessageImages(messageId, images) {
     if (!images || images.length === 0) return;
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!messageElement) return;
 
     // 동일 버블에 중복 삽입 방지 (재호출 안전)

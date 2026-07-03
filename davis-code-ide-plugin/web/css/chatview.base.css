@@ -30,12 +30,14 @@
   --dc-rail-width: 1px;
   --dc-rail-gap: 1px;                            /* 마커(도트/아이콘) 앞뒤 공통 gap */
   /* 첫 노드 rail 을 turn 시작 도트(○, bubble y22) 바로 아래(gap)부터 시작시키기 위한 음수 top.
-     라벨(margin-bottom 12) 높이만큼 첫 노드 top 이 ○ 아래로 밀려서, 그만큼 끌어올린다(근사치 — 화면 보고 튜닝). */
-  --dc-rail-first-top: -13px;
+     라벨(margin-bottom 6, chatview.css .cc-turn-header) 높이만큼 첫 노드 top 이 ○ 아래로 밀려서, 그만큼 끌어올린다(근사치 — 화면 보고 튜닝). */
+  --dc-rail-first-top: -7px;
 
   /* 노드 간격 */
   --dc-node-padding-top: 2px;
-  --dc-node-gap-padding-top: 8px;
+  --dc-node-padding-bottom: 4px;
+  --dc-node-gap-padding-top: 1px;
+  --dc-node-gap-padding-bottom: 4px;
 
   /* 채팅 타임라인 폰트 계층 */
   --dc-font-label: 11px;
@@ -65,7 +67,7 @@
 .chat-bubble.you > .taz-area {
   position: relative;
   margin: 0;
-  padding: var(--dc-node-padding-top) 0 12px 0;
+  padding: var(--dc-node-padding-top) 0 var(--dc-node-padding-bottom) 0;
   /* rail(::before/::after) 을 픽셀 그리드에 스냅 — plain 노드(.cc-assistant-message contain)와
      동일 처리해서 1px rail 이 노드별 서브픽셀 위치 차이로 두껍게(안티앨리어싱) 렌더되지 않게 한다. */
   contain: layout style;
@@ -74,7 +76,7 @@
 .chat-bubble.you > .agent-task-container {
   position: relative;
   margin: 0;
-  padding: var(--dc-node-padding-top) 0 12px 0;
+  padding: var(--dc-node-padding-top) 0 var(--dc-node-padding-bottom) 0;
   contain: layout style;
 }
 
@@ -222,6 +224,7 @@
 .agent-task-container + .taz-area,
 .agent-task-container + .agent-task-container {
   --dc-node-padding-top: var(--dc-node-gap-padding-top);
+  --dc-node-padding-bottom: var(--dc-node-gap-padding-bottom);
 }
 
 /* ::before 가상요소는 형제 선택자 대상이 아니라서 gap 규칙이 미적용된다.
@@ -230,6 +233,7 @@
 .chat-bubble.you > .taz-area:first-child,
 .chat-bubble.you > .agent-task-container:first-child {
   --dc-node-padding-top: var(--dc-node-gap-padding-top);
+  --dc-node-padding-bottom: var(--dc-node-gap-padding-bottom);
 }
 
 /* 과정(plan/tool_summary/reflection/error) 공통: 12px 본문색 */
@@ -244,6 +248,9 @@
 /* 노드 첫 단락 위쪽 여백 제거 — rail 도트와 첫 줄을 세로로 맞춘다. */
 .cc-assistant-message > .text-block:first-child > :first-child {
   margin-top: 0;
+}
+.cc-assistant-message > .text-block:last-child > :last-child {
+  margin-bottom: 0;
 }
 
 /* DC-822 도트 마커: .cc-rail-dot 실제 span(render.js 에서 생성).
@@ -329,7 +336,7 @@ hr {
 .taz-tool-icon--cancelled { color: var(--dc-text-muted); }
 
 .chat-bubble.you > .taz-area {
-  padding: var(--dc-node-padding-top) 0 12px 0;
+  padding: var(--dc-node-padding-top) 0 var(--dc-node-padding-bottom) 0;
 }
 
 .chat-bubble.you > .taz-area.taz-area--single .taz-dot {

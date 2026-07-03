@@ -554,7 +554,7 @@ body {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-bottom: 12px;
+    margin-bottom: 6px;
     font-size: var(--dc-font-label);
     letter-spacing: 0.3px;
     color: #7d8590;
