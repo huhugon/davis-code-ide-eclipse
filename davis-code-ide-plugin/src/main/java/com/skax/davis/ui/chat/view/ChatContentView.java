@@ -212,7 +212,7 @@ public class ChatContentView implements
 	// DC-714: 첫 TEXT 청크 추적 (Runtime 신호용)
 	private volatile boolean firstTextChunk = true;
 
-	private static final long CANCEL_BUTTON_DELAY = 3000; // 3초 후 취소 버튼 표시
+	private static final long CANCEL_BUTTON_DELAY = 0; // 스트림 시작 즉시 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
 	// (removed local messageHistory field)
@@ -2984,6 +2984,11 @@ public class ChatContentView implements
 				if (shouldDropStreamChunk(chatResponse)) {
 					break;
 				}
+				// 히스토리 재생 시 런타임의 취소 안내 문구는 숨긴다 — interrupted 라벨이 동일 정보를 표시
+				if (this.isHistoryLoading && chatResponse.getMessage() != null
+						&& "스트리밍이 취소되었습니다.".equals(chatResponse.getMessage().trim())) {
+					break;
+				}
 				// DC-836: 서브 lane — 메인 AI 버퍼 제외 (taskId·streamRole=sub)
 				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
 					handleSubTaskChatMessage(chatResponse);
@@ -4179,12 +4184,36 @@ public class ChatContentView implements
 
 	private void finishHistoryReplay() {
 		cancelHistoryReplayFallback();
+		restoreInterruptedHistoryTurns();
 		if (this.websocketManager != null) {
 			this.websocketManager.clearPendingHistoryLoadReqId();
 		}
 		if (this.isHistoryLoading) {
 			setHistoryLoading(false);
 		}
+		// interrupted 세션은 기록에 STREAM_END가 없어 입력 재활성화(3284행) 경로를
+		// 타지 못한다 — replay 종료 시점에 입력·버튼을 명시적으로 복구 (완료 세션엔 no-op)
+		this.isProcessingMessage = false;
+		hideCancelButton();
+		setInputEnabled(true);
+	}
+
+	/**
+	 * DC-822 G 마무리: replay 종료 시점까지 STREAM_END를 못 받은(=interrupted) 스트림들을
+	 * historyReplayOpenStreams에서 꺼내 markStreamInterrupted를 호출해 화면을 정리한다.
+	 * (VSCode/IntelliJ는 이 소비 단계가 있어 정상 동작하지만 Eclipse는 누락되어 있었다.)
+	 */
+	private void restoreInterruptedHistoryTurns() {
+		if (this.historyReplayOpenStreams.isEmpty()) {
+			return;
+		}
+		java.util.Set<String> aiMessageIds = new java.util.LinkedHashSet<>(this.historyReplayOpenStreams.values());
+		this.historyReplayOpenStreams.clear();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			for (String aiMessageId : aiMessageIds) {
+				this.browser.execute("markStreamInterrupted('" + StringEscapeUtil.escapeJavaScript(aiMessageId) + "');");
+			}
+		}, this.browser);
 	}
 
 	private void scheduleHistoryReplayFallback() {
@@ -5696,6 +5725,9 @@ public class ChatContentView implements
 			this.lastConfirmedPosition = 0;
 			this.lastRenderedAiMessageId = null;
 			this.lastUpdateTime = 0;
+			// 직전 라이브 세션의 취소 상태(streamCancelled 등)가 남아 replay 메시지를
+			// 드롭시키지 않도록 세션 전환 시점에 리셋 (미리셋 시 본문·턴 헤더 미표시, 입력 잠금 고착)
+			clearStreamLaneTracking();
 			clearSubTaskStreamState();
 			scheduleHistoryReplayFallback();
 		} else {
@@ -6059,7 +6091,9 @@ public class ChatContentView implements
 	}
 
 	private boolean shouldDropStreamChunk(ChatResponse chatResponse) {
-		if (streamCancelled) {
+		// 히스토리 replay 중에는 라이브 취소 플래그를 적용하지 않는다 — 취소는 라이브
+		// 스트림에 대한 상태이지 과거 기록 재생과는 무관 (전환 시 리셋 누락 이중 방어)
+		if (streamCancelled && !isHistoryLoading) {
 			return true;
 		}
 		String streamId = chatResponse.getStreamId();
