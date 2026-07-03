@@ -54,7 +54,13 @@ jobs:
           changed=$(git diff --name-only --no-renames \
             "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
           echo "Changed files:"; printf '%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -vE '(\.md$|^docs/|^\.gitignore$|^LICENSE$)' | grep -q .; then
+          # grep -q 로 파이프하면 첫 매치에서 즉시 종료 → 상류(grep -v/printf)가 나머지를
+          # 다 쓰기 전에 SIGPIPE 를 받고, pipefail 이 이를 파이프 전체 실패로 취급해
+          # if 가 거짓으로 평가되는 레이스가 있었다(대량 diff PR 에서 code=false 오탐,
+          # required check 가 무검증 skip→success 로 새는 버그). command substitution 으로
+          # 상류를 끝까지 소비시켜 조기 종료 자체를 없앤다.
+          non_docs=$(printf '%s\n' "$changed" | grep -vE '(\.md$|^docs/|^\.gitignore$|^LICENSE$)' || true)
+          if [ -n "$non_docs" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
