@@ -1,0 +1,16 @@
+{
+  "action": "error",
+  "chatId": null,
+  "data": {
+    "code": "BAD_REQUEST",
+    "details": {
+      "field": "query",
+      "reason": "Empty query not allowed"
+    },
+    "message": "Invalid chat data"
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

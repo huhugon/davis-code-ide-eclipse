@@ -1,0 +1,19 @@
+{
+  "action": "turn_changes",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "diff": "--- a/main.py\n+++ b/main.py\n@@ -1 +1 @@\n-    pass\n+    print('Hello')",
+    "filePath": "/home/fixture/workspace/main.py",
+    "message": "",
+    "messageType": "code_diff",
+    "modifiedCode": "def main():\n    print('Hello')",
+    "operation": "modify",
+    "originalCode": "def main():\n    pass",
+    "streamRole": null,
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

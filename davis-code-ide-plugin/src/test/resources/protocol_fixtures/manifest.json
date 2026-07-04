@@ -1,0 +1,31 @@
+{
+  "count": 24,
+  "fixtures": [
+    "auth.auth_request.c2s.json",
+    "auth.auth_state.s2c.json",
+    "chat.chat_request.c2s.json",
+    "chat.stream_cancel.c2s.json",
+    "chat.stream_chunk.s2c.json",
+    "chat.stream_end.s2c.json",
+    "chat.stream_start.s2c.json",
+    "checkpoint.turn_ack.c2s.json",
+    "checkpoint.turn_changes.s2c.json",
+    "checkpoint.turn_reject.c2s.json",
+    "config.config_reload.c2s.json",
+    "config.llm_config_set.c2s.json",
+    "error.error.s2c.json",
+    "hil.plan_approval.s2c.json",
+    "hil.plan_approval_response.c2s.json",
+    "hil.tool_approval_request.s2c.json",
+    "hil.tool_approval_response.c2s.json",
+    "hil.user_answer.c2s.json",
+    "hil.user_question.s2c.json",
+    "system.connected.s2c.json",
+    "system.ping.c2s.json",
+    "system.pong.s2c.json",
+    "workspace.workspace_state.s2c.json",
+    "workspace.workspace_sync.c2s.json"
+  ],
+  "generatedAt": "2026-01-01T00:00:00Z",
+  "version": "unversioned"
+}

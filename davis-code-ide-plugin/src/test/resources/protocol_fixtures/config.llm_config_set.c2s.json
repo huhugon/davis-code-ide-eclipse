@@ -1,0 +1,16 @@
+{
+  "action": "llm_config_set",
+  "chatId": null,
+  "data": {
+    "api_key": null,
+    "api_version": null,
+    "base_url": null,
+    "enabled": false,
+    "model": "llama-2-70b",
+    "provider_type": null
+  },
+  "kind": "llm_config",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

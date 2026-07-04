@@ -1,0 +1,16 @@
+{
+  "action": "stream_end",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "message": "Solution complete.",
+    "messageType": "text",
+    "segmentId": null,
+    "semanticType": null,
+    "streamRole": null,
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

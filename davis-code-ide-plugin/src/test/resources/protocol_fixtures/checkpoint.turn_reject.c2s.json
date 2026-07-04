@@ -1,0 +1,33 @@
+{
+  "action": "turn_reject",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "activeEditor": null,
+    "activeProject": null,
+    "answer": null,
+    "approved": null,
+    "autoApplyCodeDiff": false,
+    "autoApprove": null,
+    "autoContext": [],
+    "comment": null,
+    "contextFiles": [],
+    "debug": false,
+    "diffId": null,
+    "dirtyFiles": [],
+    "expectedAfterHash": null,
+    "followUp": null,
+    "images": [],
+    "openEditors": [],
+    "planApproved": null,
+    "planComment": null,
+    "planId": null,
+    "query": null,
+    "questionId": null,
+    "reason": "Changes not suitable for this context",
+    "requestId": null
+  },
+  "kind": "chat",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

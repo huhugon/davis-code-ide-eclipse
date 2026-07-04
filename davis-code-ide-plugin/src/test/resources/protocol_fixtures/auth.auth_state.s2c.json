@@ -1,0 +1,18 @@
+{
+  "action": "auth_request",
+  "chatId": null,
+  "data": {
+    "authErrorCode": null,
+    "authInfo": {
+      "deviceId": "fixture-device-001",
+      "userId": "fixture-user"
+    },
+    "message": "Authentication successful",
+    "state": "valid",
+    "tokenExpiresAt": "2026-02-01T00:00:00Z"
+  },
+  "kind": "auth",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
