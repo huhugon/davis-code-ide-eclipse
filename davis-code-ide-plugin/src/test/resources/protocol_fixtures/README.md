@@ -48,34 +48,36 @@ Naming convention: `{kind}.{action}.{direction}.json`
 
 ### C2S (IDE → Runtime) — 9 Fixtures
 
-| Fixture | Action | Purpose | Implemented |
-|---------|--------|---------|-------------|
-| auth.auth_request.c2s.json | auth_request | License key authentication | ✓ |
-| chat.chat_request.c2s.json | chat_request | User message + editor context | ✓ |
-| chat.stream_cancel.c2s.json | stream_cancel | Cancel in-flight streaming | ✓ |
-| chat.plan_approval_response.c2s.json | plan_approval_response | HIL plan decision | ✓ |
-| chat.tool_approval_response.c2s.json | tool_approval_response | HIL tool approval | ✓ |
-| chat.user_answer.c2s.json | user_answer | HIL question answer | ✓ |
-| system.ping.c2s.json | ping | Keep-alive probe | ✓ |
-| workspace.workspace_sync.c2s.json | workspace_sync | Project state sync | ✓ |
-| (3 skipped) | turn_ack, turn_reject, config_* | v2 features, not yet implemented | ✗ |
+| Fixture | Action | Kind | Purpose | Implemented |
+|---------|--------|------|---------|-------------|
+| auth.auth_request.c2s.json | auth_request | auth | License key authentication | ✓ |
+| chat.chat_request.c2s.json | chat_request | chat | User message + editor context | ✓ |
+| chat.stream_cancel.c2s.json | stream_cancel | chat | Cancel in-flight streaming | ✓ |
+| checkpoint.turn_ack.c2s.json | turn_ack | **diff** | Diff acceptance checkpoint | ✓ |
+| checkpoint.turn_reject.c2s.json | turn_reject | **diff** | Diff rejection checkpoint | ✓ |
+| chat.plan_approval_response.c2s.json | plan_approval_response | chat | HIL plan decision | ✓ |
+| chat.tool_approval_response.c2s.json | tool_approval_response | chat | HIL tool approval | ✓ |
+| chat.user_answer.c2s.json | user_answer | chat | HIL question answer | ✓ |
+| system.ping.c2s.json | ping | system | Keep-alive probe | ✓ |
+| workspace.workspace_sync.c2s.json | workspace_sync | workspace | Project state sync | ✓ |
+| (2 skipped) | config_reload, llm_config_set | config/llm_config | Not yet implemented in Eclipse | ✗ |
 
 ### S2C (Runtime → IDE) — 12 Fixtures
 
-| Fixture | Action | Purpose |
-|---------|--------|---------|
-| auth.auth_request.s2c.json | auth_request | Auth response (confusing name; actually auth_state) |
-| chat.stream_start.s2c.json | stream_start | Stream begin signal |
-| chat.stream_chunk.s2c.json | stream_chunk | Content chunk (text/tool_call/etc) |
-| chat.stream_end.s2c.json | stream_end | Stream end signal |
-| chat.error.s2c.json | error | Error message |
-| chat.user_question.s2c.json | user_question | HIL question from LLM |
-| chat.tool_approval_request.s2c.json | tool_approval_request | HIL tool approval request |
-| chat.plan_approval.s2c.json | plan_approval | HIL plan approval request |
-| chat.turn_changes.s2c.json | turn_changes | Diff engine turn notification |
-| system.connected.s2c.json | connected | Connection established |
-| system.pong.s2c.json | pong | Ping response |
-| workspace.workspace_state.s2c.json | workspace_state | Workspace status update |
+| Fixture | Action | Kind | Purpose |
+|---------|--------|------|---------|
+| auth.auth_request.s2c.json | auth_request | auth | Auth response (confusing name; actually auth_state) |
+| chat.stream_start.s2c.json | stream_start | chat | Stream begin signal |
+| chat.stream_chunk.s2c.json | stream_chunk | chat | Content chunk (text/tool_call/etc) |
+| chat.stream_end.s2c.json | stream_end | chat | Stream end signal |
+| error.error.s2c.json | error | error | Error message |
+| chat.user_question.s2c.json | user_question | chat | HIL question from LLM |
+| chat.tool_approval_request.s2c.json | tool_approval_request | chat | HIL tool approval request |
+| hil.plan_approval.s2c.json | plan_approval | hil | HIL plan approval request |
+| checkpoint.turn_changes.s2c.json | turn_changes | **diff** | Diff engine turn notification (DC-1168) |
+| system.connected.s2c.json | connected | system | Connection established |
+| system.pong.s2c.json | pong | system | Ping response |
+| workspace.workspace_state.s2c.json | workspace_state | workspace | Workspace status update |
 
 ## Null Field Rules
 
@@ -139,12 +141,13 @@ Fixtures representing unimplemented IDE features (skipped during contract test):
 
 | Fixture | Status | Reason |
 |---------|--------|--------|
-| chat.turn_ack.c2s.json | SKIP | Diff engine v2 feature (ADR-002) |
-| chat.turn_reject.c2s.json | SKIP | Soft reject v2 feature |
-| agent_config.config_reload.c2s.json | SKIP | Not yet supported in Eclipse plugin |
-| llm_config.llm_config_set.c2s.json | SKIP | Not yet supported in Eclipse plugin |
+| config.config_reload.c2s.json | SKIP | Not yet supported in Eclipse plugin |
+| config.llm_config_set.c2s.json | SKIP | Not yet supported in Eclipse plugin |
 
-Test class documents these in `UNIMPLEMENTED_C2S` constant.
+**DC-1168 Update**: `checkpoint.turn_ack.c2s.json` and `checkpoint.turn_reject.c2s.json` are now implemented
+via `MessageFactory.createTurnAck()` and `createTurnReject()` and no longer skipped.
+
+Test class documents skipped fixtures in `SKIPPED_C2S_GENERATION` constant.
 
 ## Related Documents
 

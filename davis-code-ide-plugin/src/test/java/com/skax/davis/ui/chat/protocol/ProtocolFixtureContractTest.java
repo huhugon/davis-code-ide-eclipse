@@ -236,24 +236,20 @@ class ProtocolFixtureContractTest {
                     .build();
             }
 
-            // Checkpoint (turn_ack, turn_reject) — v2 features, not yet implemented in Eclipse
-            if ("chat/turn_ack".equals(route)) {
-                // Not yet implemented
-                return null;
+            // Checkpoint (turn_ack, turn_reject) — Diff engine messages
+            if ("diff/turn_ack".equals(route)) {
+                return createTurnAck(fixtureJson);
             }
-            if ("chat/turn_reject".equals(route)) {
-                // Not yet implemented
-                return null;
+            if ("diff/turn_reject".equals(route)) {
+                return createTurnReject(fixtureJson);
             }
 
-            // Agent Config (agent_config.* messages) — not yet implemented in Eclipse
+            // Agent Config (agent_config.* messages)
             if ("agent_config/config_reload".equals(route)) {
-                // Not yet implemented
-                return null;
+                return createConfigReload();
             }
             if ("llm_config/llm_config_set".equals(route)) {
-                // Not yet implemented
-                return null;
+                return createLlmConfigSet(fixtureJson);
             }
 
             // System
@@ -353,6 +349,72 @@ class ProtocolFixtureContractTest {
             .action(ChatAction.PLAN_APPROVAL_RESPONSE)
             .reqId("req-fixture-0001")
             .chatId(chatId)
+            .data(data)
+            .build();
+    }
+
+    private WebSocketMessage createTurnAck(JsonNode fixture) {
+        String workspaceId = fixture.get("data").get("workspaceId").asText();
+        String chatId = fixture.get("data").get("chatId").asText();
+        String turnId = fixture.get("data").get("turnId").asText();
+
+        // Build directly to avoid Eclipse Platform PluginUniqueId dependency in tests
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind("diff")
+            .action("turn_ack")
+            .reqId("req-fixture-0001")
+            .addData("workspaceId", workspaceId)
+            .addData("turnId", turnId);
+        if (chatId != null) {
+            builder.chatId(chatId).addData("chatId", chatId);
+        }
+        return builder.build();
+    }
+
+    private WebSocketMessage createTurnReject(JsonNode fixture) {
+        String workspaceId = fixture.get("data").get("workspaceId").asText();
+        String chatId = fixture.get("data").get("chatId").asText();
+        String turnId = fixture.get("data").get("turnId").asText();
+        JsonNode filePathsNode = fixture.get("data").get("filePaths");
+
+        // Build directly to avoid Eclipse Platform PluginUniqueId dependency in tests
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind("diff")
+            .action("turn_reject")
+            .reqId("req-fixture-0001")
+            .addData("workspaceId", workspaceId)
+            .addData("turnId", turnId);
+        if (chatId != null) {
+            builder.chatId(chatId).addData("chatId", chatId);
+        }
+
+        // filePaths is optional; if present, add to data
+        if (filePathsNode != null && filePathsNode.isArray()) {
+            List<String> filePaths = new ArrayList<>();
+            for (JsonNode path : filePathsNode) {
+                filePaths.add(path.asText());
+            }
+            builder.addData("filePaths", filePaths);
+        }
+
+        return builder.build();
+    }
+
+    private WebSocketMessage createConfigReload() {
+        return WebSocketMessage.builder()
+            .kind("agent_config")
+            .action("config_reload")
+            .reqId("req-fixture-0001")
+            .data(new HashMap<>())  // empty data object
+            .build();
+    }
+
+    private WebSocketMessage createLlmConfigSet(JsonNode fixture) {
+        Map<String, Object> data = extractDataFromFixture(fixture);
+        return WebSocketMessage.builder()
+            .kind("llm_config")
+            .action("llm_config_set")
+            .reqId("req-fixture-0001")
             .data(data)
             .build();
     }

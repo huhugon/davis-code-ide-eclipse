@@ -58,6 +58,9 @@ class ProtocolFixtureContractTest {
     /**
      * C2S fixtures for which the IDE does NOT have a generation method (yet).
      * These are known limitations documented in the test report.
+     *
+     * DC-1168: checkpoint.turn_ack and checkpoint.turn_reject are now implemented
+     * in MessageFactory.createTurnAck() and createTurnReject().
      */
     private static final Set<String> SKIPPED_C2S_GENERATION = Set.of(
         "config.config_reload.c2s.json",

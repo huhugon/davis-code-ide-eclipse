@@ -5,6 +5,8 @@
     "credentials": {
       "licenseKey": "sk-test-license-key-fixture"
     },
+    "ide_type": "vscode",
+    "plugin_version": "1.5.0",
     "type": "license_key"
   },
   "kind": "auth",
