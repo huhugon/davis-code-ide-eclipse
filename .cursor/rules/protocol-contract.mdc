@@ -1,0 +1,19 @@
+---
+description: IDE-Runtime WebSocket protocol contract tests — fixture-driven validation.
+globs:
+  - "davis-code-ide-plugin/src/main/java/com/skax/davis/ui/chat/protocol/**"
+  - "davis-code-ide-plugin/src/test/resources/protocol_fixtures/**"
+  - "davis-code-ide-plugin/src/test/java/com/skax/davis/runtime/protocol/ProtocolFixtureContractTest.java"
+  - "davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixtureContractTest.java"
+alwaysApply: false
+---
+
+# IDE-Runtime Protocol Contract Gate
+
+프로토콜 코드 수정 시:
+
+1. **픽스처는 정본 (Runtime)**. 이 레포의 protocol_fixtures/ 는 읽기전용 사본.
+2. **mismatch 발생** → IDE 코드를 fixture에 맞춘다. Fixture 수정 금지.
+3. **프로토콜 버전업** → Runtime 먼저 수정 → sync-protocol-fixtures PR 대기 → IDE 적응.
+4. **신규 필드** → Runtime 모델 수정 → 픽스처 재생성 → IDE 코드 적응. IDE 우선 금지.
+5. **계약 테스트 실패** → 테스트 메시지에 처방 단계 명시돼 있음. 정본 추적.
