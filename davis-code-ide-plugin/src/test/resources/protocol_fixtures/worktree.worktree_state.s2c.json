@@ -1,0 +1,14 @@
+{
+  "action": "worktree_state",
+  "chatId": null,
+  "data": {
+    "created_at": "2026-01-01T00:00:00Z",
+    "id": "wt-fixture-001",
+    "path": "/tmp/fixture-worktree",
+    "status": "active"
+  },
+  "kind": "worktree",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

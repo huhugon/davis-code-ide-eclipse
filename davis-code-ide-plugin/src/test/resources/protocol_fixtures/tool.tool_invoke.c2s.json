@@ -1,0 +1,15 @@
+{
+  "action": "tool_invoke",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "chat_id": "chat-fixture-0001",
+    "tool_args": {
+      "command": "ls -la /home/fixture/workspace"
+    },
+    "tool_name": "run_command"
+  },
+  "kind": "tool",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

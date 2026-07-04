@@ -1,0 +1,11 @@
+{
+  "action": "worktree_exit",
+  "chatId": null,
+  "data": {
+    "decision": "keep"
+  },
+  "kind": "worktree",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

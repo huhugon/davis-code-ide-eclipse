@@ -1,0 +1,18 @@
+{
+  "action": "llm_config_status",
+  "chatId": null,
+  "data": {
+    "allowed_providers": "openai,azure",
+    "base_url": "",
+    "enabled": false,
+    "message": "Using project default LLM",
+    "model": "",
+    "policy_enabled": true,
+    "provider_type": "",
+    "source": "project"
+  },
+  "kind": "llm_config",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

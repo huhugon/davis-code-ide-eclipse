@@ -1,0 +1,13 @@
+{
+  "action": "chat_history_load_complete",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "chat_id": "chat-fixture-0001",
+    "message": "load complete",
+    "state": "complete"
+  },
+  "kind": "chat_history",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

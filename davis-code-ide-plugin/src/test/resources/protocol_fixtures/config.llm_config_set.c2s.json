@@ -2,12 +2,12 @@
   "action": "llm_config_set",
   "chatId": null,
   "data": {
-    "api_key": null,
+    "api_key": "sk-test-llm-key",
     "api_version": null,
-    "base_url": null,
-    "enabled": false,
-    "model": "llama-2-70b",
-    "provider_type": null
+    "base_url": "https://api.openai.com/v1",
+    "enabled": true,
+    "model": "gpt-4",
+    "provider_type": "openai"
   },
   "kind": "llm_config",
   "reqId": "req-fixture-0001",

@@ -1,0 +1,28 @@
+{
+  "action": "project_updated",
+  "chatId": null,
+  "data": {
+    "projects": [
+      {
+        "description": null,
+        "extra": null,
+        "language": "python",
+        "oldProjectName": "old-project",
+        "projectName": "updated-project",
+        "projectPath": "/home/fixture/workspace/updated-project",
+        "sourceFolders": [
+          "src",
+          "tests",
+          "docs"
+        ]
+      }
+    ],
+    "workspace": {
+      "workspacePath": "/home/fixture/workspace"
+    }
+  },
+  "kind": "workspace",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
