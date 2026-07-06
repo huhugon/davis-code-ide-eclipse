@@ -86,6 +86,8 @@ public class MessageFactory {
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
                 response.setData(message.getData());
+                // DC-1019: extract tokenUsage from data if present
+                extractTokenUsage(response, message);
                 break;
             case "chat/stream_chunk":
                 response = convertStreamChunk(message);
@@ -466,6 +468,29 @@ public class MessageFactory {
         }
 
         return response;
+    }
+
+    /**
+     * DC-1019: stream_end 메시지에서 tokenUsage를 추출해 ChatResponse에 설정한다.
+     * data.tokenUsage가 있으면 TokenUsage 객체로 역직렬화해 설정한다.
+     * 없으면 무시 (하위호환성 — 기존 stream_end는 tokenUsage 없음).
+     */
+    private static void extractTokenUsage(ChatResponse response, WebSocketMessage message) {
+        try {
+            Object tokenUsageRaw = message.getDataValue("tokenUsage");
+            if (tokenUsageRaw == null) {
+                return;
+            }
+
+            // Convert raw object to TokenUsage via ObjectMapper
+            TokenUsage tokenUsage = objectMapper.convertValue(tokenUsageRaw, TokenUsage.class);
+            if (tokenUsage != null) {
+                response.setTokenUsage(tokenUsage);
+            }
+        } catch (Exception e) {
+            // Silently ignore parsing errors — tokenUsage is optional
+            // Log at debug level if logger available, but don't break stream_end handling
+        }
     }
 
     /**

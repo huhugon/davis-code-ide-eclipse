@@ -105,6 +105,9 @@ public class ChatResponse {
     @JsonProperty("images")
     private List<Map<String, Object>> images;
 
+    // DC-1019: token usage 및 context breakdown (stream_end의 data.tokenUsage에서 추출)
+    @JsonProperty("tokenUsage")
+    private TokenUsage tokenUsage;
 
     // data object (wildcard)
     @JsonProperty("data")
@@ -370,6 +373,15 @@ public class ChatResponse {
 
 	public void setData(Map<String, Object> data) {
 		this.data = data;
+	}
+
+	// DC-1019: tokenUsage getters/setters
+	public TokenUsage getTokenUsage() {
+		return tokenUsage;
+	}
+
+	public void setTokenUsage(TokenUsage tokenUsage) {
+		this.tokenUsage = tokenUsage;
 	}
 
 	// DC-822: semantic message metadata getters/setters

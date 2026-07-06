@@ -2292,6 +2292,48 @@ function _openPushModal() {
     showNextAnnouncementModal();
 }
 
+// ===== DC-1019: Context Danger Warning Banner =====
+var _contextDangerBannerShown = false; // Session-scoped: show once per session
+
+function showContextDangerBanner() {
+    if (_contextDangerBannerShown) return; // Already shown in this session
+    _contextDangerBannerShown = true;
+
+    var area = document.getElementById('context-danger-banner-area');
+    if (!area) return;
+
+    var inner = document.createElement('div');
+    inner.id = 'context-danger-banner-inner';
+    inner.className = 'context-danger-banner-content';
+    inner.innerHTML =
+        '<span class="danger-icon">🔴</span>' +
+        '<span class="danger-message">컨텍스트가 한계에 근접했습니다. 대화 정리 또는 새 채팅 시작을 권장합니다.</span>' +
+        '<button class="danger-dismiss-btn" onclick="dismissContextDangerBanner();" title="닫기">×</button>';
+
+    area.innerHTML = '';
+    area.className = 'context-danger-banner-area';
+    area.appendChild(inner);
+
+    // Animate in
+    requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            inner.style.opacity = '1';
+            inner.style.transform = 'translateY(0)';
+        });
+    });
+}
+
+function dismissContextDangerBanner() {
+    var area = document.getElementById('context-danger-banner-area');
+    if (area) {
+        area.style.opacity = '0';
+        area.style.transform = 'translateY(-12px)';
+        setTimeout(function() {
+            area.innerHTML = '';
+        }, 200);
+    }
+}
+
 // ===== Modal Popup (urgent/critical) =====
 
 function showNextAnnouncementModal() {
@@ -2586,8 +2628,18 @@ function updateModelBadge(modelName) {
  * @param {string} modelName - Model name (optional, null if unavailable)
  * @param {number} durationSec - Processing duration in seconds (optional, 0 if unavailable)
  */
-function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec, lastInputTokens, contextLength, contextUsageRatio) {
+function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec, lastInputTokens, contextLength, contextUsageRatio, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
     if (!totalTokens || totalTokens <= 0) return;
+
+    // DC-1019: parse contextBreakdown JSON if provided
+    var contextBreakdown = null;
+    if (contextBreakdownJson && contextBreakdownJson !== 'null' && contextBreakdownJson.startsWith('{')) {
+        try {
+            contextBreakdown = JSON.parse(contextBreakdownJson);
+        } catch (e) {
+            // Silently ignore JSON parse errors
+        }
+    }
 
     var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
@@ -2652,13 +2704,75 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
         detailItems.push('처리 시간: ' + Number(durationSec).toFixed(1) + '초');
     }
 
+    // DC-1019: Add context breakdown if available
+    if (contextBreakdown && typeof contextBreakdown === 'object') {
+        var breakdownCategories = [
+            { key: 'systemPrompt', label: '시스템 프롬프트' },
+            { key: 'agent', label: '에이전트' },
+            { key: 'memory', label: '메모리' },
+            { key: 'skills', label: '스킬' },
+            { key: 'conversation', label: '대화' },
+            { key: 'toolResults', label: '도구 결과' }
+        ];
+        var totalBreakdown = 0;
+        for (var k = 0; k < breakdownCategories.length; k++) {
+            var cat = breakdownCategories[k];
+            if (contextBreakdown[cat.key] && contextBreakdown[cat.key] > 0) {
+                totalBreakdown += contextBreakdown[cat.key];
+                detailItems.push('  ┗ ' + cat.label + ': ' + Number(contextBreakdown[cat.key]).toLocaleString());
+            }
+        }
+        if (totalBreakdown > 0) {
+            detailItems.splice(detailItems.length - breakdownCategories.length, 0, '컨텍스트 분해:');
+        }
+    }
+
+    // DC-1019: Add warning level if present
+    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
+        var levelText = usageWarningLevel;
+        if (usageWarningLevel === 'caution') levelText = '주의';
+        else if (usageWarningLevel === 'danger') levelText = '위험';
+        else if (usageWarningLevel === 'normal') levelText = '정상';
+        detailItems.push('경고 수준: ' + levelText);
+    }
+
+    // DC-1019: Add effective window info if available
+    if (effectiveWorkingWindow && effectiveWorkingWindow > 0) {
+        detailItems.push('유효 작업 윈도우: ' + Number(effectiveWorkingWindow).toLocaleString() + ' 토큰');
+    }
+
     // Create token usage row
     var row = document.createElement('div');
     row.className = 'msg-token-usage';
 
+    // DC-1019: Add warning level class to row
+    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
+        if (usageWarningLevel === 'caution') {
+            row.classList.add('warning-caution');
+        } else if (usageWarningLevel === 'danger') {
+            row.classList.add('warning-danger');
+        }
+    }
+
     var summarySpan = document.createElement('span');
     summarySpan.className = 'msg-token-summary';
     summarySpan.textContent = summaryText;
+
+    // DC-1019: Add warning icon if necessary
+    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
+        var warningIcon = document.createElement('span');
+        warningIcon.className = 'msg-token-warning-icon';
+        if (usageWarningLevel === 'caution') {
+            warningIcon.innerHTML = '⚠️'; // Warning sign
+        } else if (usageWarningLevel === 'danger') {
+            warningIcon.innerHTML = '🔴'; // Red circle
+            // Show danger banner once per session
+            if (typeof showContextDangerBanner === 'function') {
+                showContextDangerBanner();
+            }
+        }
+        row.appendChild(warningIcon);
+    }
 
     var toggleIcon = document.createElement('span');
     toggleIcon.className = 'msg-token-toggle-icon';

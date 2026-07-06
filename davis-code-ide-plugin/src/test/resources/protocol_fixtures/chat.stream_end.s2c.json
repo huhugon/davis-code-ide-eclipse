@@ -2,12 +2,31 @@
   "action": "stream_end",
   "chatId": "chat-fixture-0001",
   "data": {
-    "message": "Solution complete.",
-    "messageType": "text",
-    "segmentId": null,
-    "semanticType": null,
+    "message": "stream end",
+    "messageType": null,
     "streamRole": null,
-    "taskId": null
+    "taskId": null,
+    "terminal": true,
+    "tokenUsage": {
+      "contextBreakdown": {
+        "agent": 300,
+        "conversation": 3000,
+        "memory": 200,
+        "skills": 100,
+        "systemPrompt": 800,
+        "toolResults": 600
+      },
+      "contextLength": 262144,
+      "contextUsageRatio": 0.019,
+      "effectiveWorkingWindow": 141000,
+      "inputTokens": 5000,
+      "lastInputTokens": 5000,
+      "lastOutputTokens": 1000,
+      "llmCallCount": 3,
+      "outputTokens": 1000,
+      "totalTokens": 6000,
+      "usageWarningLevel": "normal"
+    }
   },
   "kind": "chat",
   "replyTo": "req-fixture-0001",

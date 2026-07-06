@@ -3267,6 +3267,10 @@ public class ChatContentView implements
 				Object lastInputTokens = null;
 				Object contextLength = null;
 				Object contextUsageRatio = null;
+				// DC-1019: context breakdown, warning level, effective window
+				Map<String, Object> contextBreakdown = null;
+				Object usageWarningLevel = null;
+				Object effectiveWorkingWindow = null;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
 					promptTokens = data.get("prompt_tokens");
@@ -3278,6 +3282,7 @@ public class ChatContentView implements
 
 					// DC-426: tokenUsage 필드 추가 파싱
 					// DC-747: lastInputTokens / contextLength / contextUsageRatio 함께 파싱
+					// DC-1019: contextBreakdown / usageWarningLevel / effectiveWorkingWindow 파싱
 					Object tokenUsageObj = data.get("tokenUsage");
 					if (tokenUsageObj instanceof Map) {
 						@SuppressWarnings("unchecked")
@@ -3299,6 +3304,16 @@ public class ChatContentView implements
 						lastInputTokens = tokenUsage.get("lastInputTokens");
 						contextLength = tokenUsage.get("contextLength");
 						contextUsageRatio = tokenUsage.get("contextUsageRatio");
+
+						// DC-1019: Extract context breakdown (systemPrompt, agent, memory, skills, conversation, toolResults)
+						Object breakdownObj = tokenUsage.get("contextBreakdown");
+						if (breakdownObj instanceof Map) {
+							@SuppressWarnings("unchecked")
+							Map<String, Object> breakdown = (Map<String, Object>) breakdownObj;
+							contextBreakdown = new java.util.HashMap<>(breakdown);
+						}
+						usageWarningLevel = tokenUsage.get("usageWarningLevel");
+						effectiveWorkingWindow = tokenUsage.get("effectiveWorkingWindow");
 					}
 				}
 
@@ -3354,6 +3369,10 @@ public class ChatContentView implements
 				final Object fLastInputTokens = lastInputTokens;
 				final Object fContextLength = contextLength;
 				final Object fContextUsageRatio = contextUsageRatio;
+				// DC-1019: context breakdown and warning levels
+				final Map<String, Object> fContextBreakdown = contextBreakdown;
+				final Object fUsageWarningLevel = usageWarningLevel;
+				final Object fEffectiveWorkingWindow = effectiveWorkingWindow;
 				// DC-822 E: 취소 여부를 람다 밖에서 캡처 (streamCancelled는 다음 STREAM_START에서 리셋)
 				final boolean wasCancelled = this.streamCancelled;
 				final String cancelledReqId = this.stateManager.getCurrentReqId();
@@ -3389,6 +3408,20 @@ public class ChatContentView implements
 							if (fTotalTokens != null) {
 								String msgId = this.stateManager.getCurrentReqId() + "_ai";
 								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
+
+								// DC-1019: serialize context breakdown to JSON string
+								String contextBreakdownJson = "null";
+								if (fContextBreakdown != null && !fContextBreakdown.isEmpty()) {
+									try {
+										com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+										String json = mapper.writeValueAsString(fContextBreakdown);
+										contextBreakdownJson = "'" + StringEscapeUtil.escapeJavaScript(json) + "'";
+									} catch (Exception e) {
+										// Silently fallback to null on serialization error
+									}
+								}
+								String warningLevelStr = fUsageWarningLevel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fUsageWarningLevel)) + "'" : "null";
+
 								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
 									(fPromptTokens != null ? fPromptTokens : 0) + "," +
 									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
@@ -3398,7 +3431,10 @@ public class ChatContentView implements
 									(fDuration != null ? fDuration : 0) + "," +
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
-									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
+									(fContextUsageRatio != null ? fContextUsageRatio : 0) + "," +
+									contextBreakdownJson + "," +
+									warningLevelStr + "," +
+									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
 							}
 							// DC-822 E: 취소 시 턴 말미 interrupted 라벨
 							if (wasCancelled && cancelledReqId != null) {
@@ -3419,6 +3455,20 @@ public class ChatContentView implements
 							if (fTotalTokens != null && this.stateManager.getCurrentReqId() != null) {
 								String msgId = this.stateManager.getCurrentReqId() + "_ai";
 								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
+
+								// DC-1019: serialize context breakdown to JSON string
+								String contextBreakdownJson = "null";
+								if (fContextBreakdown != null && !fContextBreakdown.isEmpty()) {
+									try {
+										com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+										String json = mapper.writeValueAsString(fContextBreakdown);
+										contextBreakdownJson = "'" + StringEscapeUtil.escapeJavaScript(json) + "'";
+									} catch (Exception e) {
+										// Silently fallback to null on serialization error
+									}
+								}
+								String warningLevelStr = fUsageWarningLevel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fUsageWarningLevel)) + "'" : "null";
+
 								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
 									(fPromptTokens != null ? fPromptTokens : 0) + "," +
 									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
@@ -3428,7 +3478,10 @@ public class ChatContentView implements
 									(fDuration != null ? fDuration : 0) + "," +
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
-									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
+									(fContextUsageRatio != null ? fContextUsageRatio : 0) + "," +
+									contextBreakdownJson + "," +
+									warningLevelStr + "," +
+									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
 							}
 							// DC-822 E: 취소 시 턴 말미 interrupted 라벨 (tool-only 경로)
 							if (wasCancelled && cancelledReqId != null) {
