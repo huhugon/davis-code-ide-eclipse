@@ -72,4 +72,52 @@ class TurnReviewChatTurnIdTest {
 		// streamId 폴백(DC-1062)은 여전히 유효.
 		assertEquals("stream-1", json.get("streamId").asText());
 	}
+
+	@Test
+	@DisplayName("ADR-037 — verification 필드가 JSON 에 실리고 웹뷰에서 배지 렌더 가능")
+	void verification_isSerializedForBadge() throws Exception {
+		TurnReview r = review("turn-1", "chat-turn-1", "stream-1");
+		TurnReview.VerificationInfo ver = new TurnReview.VerificationInfo();
+		ver.setStatus("verified");
+		ver.setReason(null);
+		ver.setCommands(java.util.Arrays.asList("pytest tests/ -q"));
+		ver.setBasis("pattern:pytest");
+		r.setVerification(ver);
+
+		JsonNode json = MAPPER.readTree(MAPPER.writeValueAsString(r));
+
+		assertTrue(json.has("verification"), "직렬화 JSON 에 verification 키가 있어야 함");
+		assertEquals("verified", json.get("verification").get("status").asText());
+		assertEquals(1, json.get("verification").get("commands").size());
+		assertEquals("pytest tests/ -q", json.get("verification").get("commands").get(0).asText());
+		assertEquals("pattern:pytest", json.get("verification").get("basis").asText());
+	}
+
+	@Test
+	@DisplayName("ADR-037 — unverified 상태도 reason 과 함께 직렬화")
+	void verification_unverified_withReason() throws Exception {
+		TurnReview r = review("turn-2", "chat-turn-2", "stream-2");
+		TurnReview.VerificationInfo ver = new TurnReview.VerificationInfo();
+		ver.setStatus("unverified");
+		ver.setReason("No test files found");
+		ver.setCommands(new java.util.ArrayList<>());
+		r.setVerification(ver);
+
+		JsonNode json = MAPPER.readTree(MAPPER.writeValueAsString(r));
+
+		assertEquals("unverified", json.get("verification").get("status").asText());
+		assertEquals("No test files found", json.get("verification").get("reason").asText());
+	}
+
+	@Test
+	@DisplayName("ADR-037 — verification 필드 없음(하위호환)")
+	void verification_absent() throws Exception {
+		TurnReview r = review("turn-3", "chat-turn-3", "stream-3");
+		// verification 을 설정하지 않음
+
+		JsonNode json = MAPPER.readTree(MAPPER.writeValueAsString(r));
+
+		// null 이거나 아예 없어야 한다 — JS 의 `if (review.verification)` 에서 falsy 로 처리
+		assertTrue(!json.hasNonNull("verification"), "verification 은 null 이어야 함");
+	}
 }

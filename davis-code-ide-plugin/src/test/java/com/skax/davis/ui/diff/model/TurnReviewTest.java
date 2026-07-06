@@ -131,6 +131,40 @@ public class TurnReviewTest {
         assertEquals(3, turnReview.getDecisionCount());
     }
 
+    @Test
+    public void verification_getSet() {
+        TurnReview.VerificationInfo verInfo = new TurnReview.VerificationInfo();
+        verInfo.setStatus("verified");
+        verInfo.setReason(null);
+        verInfo.setCommands(Arrays.asList("pytest tests/ -q"));
+        verInfo.setBasis("pattern:pytest");
+        turnReview.setVerification(verInfo);
+
+        assertNotNull(turnReview.getVerification());
+        assertEquals("verified", turnReview.getVerification().getStatus());
+        assertEquals(1, turnReview.getVerification().getCommands().size());
+        assertEquals("pattern:pytest", turnReview.getVerification().getBasis());
+    }
+
+    @Test
+    public void verification_unverified() {
+        TurnReview.VerificationInfo verInfo = new TurnReview.VerificationInfo();
+        verInfo.setStatus("unverified");
+        verInfo.setReason("No tests found");
+        verInfo.setCommands(new ArrayList<>());
+        turnReview.setVerification(verInfo);
+
+        assertEquals("unverified", turnReview.getVerification().getStatus());
+        assertEquals("No tests found", turnReview.getVerification().getReason());
+        assertTrue(turnReview.getVerification().getCommands().isEmpty());
+    }
+
+    @Test
+    public void verification_null() {
+        turnReview.setVerification(null);
+        assertNull(turnReview.getVerification());
+    }
+
     // === Business Logic: isProvisional ===
 
     @Test

@@ -8712,6 +8712,23 @@ function buildTurnReviewHtml(review) {
 
     var html = '<div class="diff-panel-header">';
     html += '<span class="diff-panel-title">변경 사항</span>';
+
+    // ADR-037: verification 배지 (verified/unverified)
+    if (review.verification) {
+        var ver = review.verification;
+        if (ver.status === 'verified' || ver.status === 'unverified') {
+            var badgeClass = 'turn-review-verification-' + ver.status;
+            var badgeLabel = ver.status === 'verified' ? '검증됨' : '미검증';
+            var tooltip = '';
+            if (ver.status === 'verified' && ver.commands && ver.commands.length > 0) {
+                tooltip = ' title="' + escapeHtml(ver.commands.join('\n')) + '"';
+            } else if (ver.status === 'unverified') {
+                tooltip = ' title="' + (ver.reason ? escapeHtml(ver.reason) : '사유 미상') + '"';
+            }
+            html += '<span class="turn-review-verification ' + badgeClass + '"' + tooltip + '>' + badgeLabel + '</span>';
+        }
+    }
+
     html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
     html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
     html += '</div>';

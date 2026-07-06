@@ -4442,6 +4442,27 @@ kbd {
     opacity: 0.85;
 }
 
+/* ADR-037: verification 배지 (verified/unverified) */
+.turn-review-verification {
+    display: inline-block;
+    padding: 2px 8px;
+    margin-left: 8px;
+    margin-right: 4px;
+    font-size: 11px;
+    border-radius: 10px;
+    background: #eaeef2;
+    color: #57606a;
+    white-space: nowrap;
+}
+.turn-review-verification-verified {
+    background: rgba(63, 185, 80, 0.18);
+    color: #3fb950;
+}
+.turn-review-verification-unverified {
+    background: rgba(210, 153, 34, 0.18);
+    color: #9a6700;
+}
+
 .turn-review-provisional-hint {
     margin: 6px 12px;
     padding: 6px 10px;

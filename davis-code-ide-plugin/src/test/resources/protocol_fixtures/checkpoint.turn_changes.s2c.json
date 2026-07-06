@@ -34,6 +34,14 @@
       "files": 1
     },
     "turnId": "turn-fixture-001",
+    "verification": {
+      "basis": "pattern:pytest",
+      "commands": [
+        "pytest tests/ -q"
+      ],
+      "reason": null,
+      "status": "verified"
+    },
     "workspaceId": "fixture-workspace"
   },
   "kind": "diff",
