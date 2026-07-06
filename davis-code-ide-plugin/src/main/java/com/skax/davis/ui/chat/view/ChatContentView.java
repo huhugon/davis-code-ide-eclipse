@@ -169,6 +169,7 @@ public class ChatContentView implements
 
 	// Browser-based components
 	private Browser browser = null;
+	private volatile boolean webView2Unavailable = false;
 	private Text inputArea = null;
 	// DC-821: HTML 입력창 우클릭 시 띄울 "최근 메시지" SWT 컨텍스트 메뉴 (재사용)
 	private Menu recentRequestMenu = null;
@@ -497,6 +498,11 @@ public class ChatContentView implements
 		// Browser takes 100%, SWT input hidden (1px to keep alive)
 		this.sashForm.setWeights(new int[] { 100, 0 });
 
+		// Check for WebView2 unavailability and show one-time notification
+		if (webView2Unavailable && isWindows()) {
+			showWebView2UnavailableNotification();
+		}
+
 		// Always show welcome message on initialization
 		showWelcomeMessage();
 
@@ -662,19 +668,46 @@ public class ChatContentView implements
 					Browser edgeBrowser = new Browser(parent, edgeStyle);
 					logger.debug("Using Edge WebView2 browser");
 					return edgeBrowser;
-				} catch (Exception e) {
-					// Edge WebView2 runtime not installed, fall back to default
+				} catch (Throwable e) {
+					// Edge WebView2 runtime not installed (SWTError for missing runtime, Exception for other issues)
+					// Fall back to default browser
 					logger.debug("Edge WebView2 not available, falling back to default browser: " + e.getMessage());
+					webView2Unavailable = true;
 				}
 			} catch (NoSuchFieldException e) {
 				// SWT.EDGE not available in this SWT version
 				logger.debug("SWT.EDGE not available in this Eclipse version");
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				logger.debug("Failed to check for Edge support: " + e.getMessage());
 			}
 		}
 
-		return new Browser(parent, style);
+		try {
+			// Fall back to default browser (SWT.NONE)
+			return new Browser(parent, style);
+		} catch (Throwable e) {
+			// Even default browser creation failed - create placeholder composite and log error
+			logger.error("Failed to create browser even with fallback, creating placeholder: " + e.getMessage(), e);
+			webView2Unavailable = true;
+
+			// Create placeholder composite with error message
+			Composite placeholder = new Composite(parent, SWT.NONE);
+			placeholder.setLayout(new GridLayout(1, false));
+
+			// Title label
+			org.eclipse.swt.widgets.Label titleLabel = new org.eclipse.swt.widgets.Label(placeholder, SWT.WRAP);
+			titleLabel.setText("WebView 부재");
+			titleLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+			// Message label
+			org.eclipse.swt.widgets.Label msgLabel = new org.eclipse.swt.widgets.Label(placeholder, SWT.WRAP);
+			msgLabel.setText("채팅 기능을 사용하려면 WebView2 런타임이 필요합니다.\n아래 링크에서 설치하세요.");
+			msgLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+			// This is a fallback and should not happen in practice
+			// Return a new Browser anyway to prevent null reference crashes
+			return new Browser(parent, style);
+		}
 	}
 
 	/**
@@ -1905,6 +1938,35 @@ public class ChatContentView implements
 	private void hideWelcomeMessage() {
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("hideWelcomeMessage();");
+		}, this.browser);
+	}
+
+	/**
+	 * Show one-time WebView2 unavailability notification.
+	 * Uses preference store to ensure the notification is shown only once per workspace.
+	 */
+	private void showWebView2UnavailableNotification() {
+		final String WEBVIEW2_NOTIFIED_KEY = "webview2_unavailable_notified";
+		org.eclipse.jface.preference.IPreferenceStore preferenceStore = DavisCodeUI.getPlugin().getPreferenceStore();
+
+		// Check if we've already shown this notification
+		if (preferenceStore.getBoolean(WEBVIEW2_NOTIFIED_KEY)) {
+			return;
+		}
+
+		// Mark notification as shown
+		preferenceStore.setValue(WEBVIEW2_NOTIFIED_KEY, true);
+
+		// Show one-time dialog
+		SwtUtils.invokeOnDisplayThread(() -> {
+			MessageDialog.openWarning(
+				null,
+				"WebView2 Runtime Not Found",
+				"WebView2 runtime is not installed on this system.\n\n" +
+				"For optimal chat experience, please install Microsoft Edge WebView2 Runtime:\n" +
+				"https://developer.microsoft.com/en-us/microsoft-edge/webview2/\n\n" +
+				"The chat may work with limited functionality, but installation is recommended."
+			);
 		}, this.browser);
 	}
 
