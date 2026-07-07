@@ -2706,165 +2706,79 @@ function removeEmptyAssistantMessage(messageElement) {
     return true;
 }
 
-var __assistantRailRefreshScheduled = null;
-var __assistantRailRefreshTarget = null;
+/* DC-XXX: rail 은 이제 per-node CSS ::before/::after 세그먼트(chatview.base.css)로만 그린다.
+   과거 JS 단일 rail(--assistant-rail-height)은 폐기됐고 이 함수들은 no-op 으로 남긴다.
+   (호출부가 스트리밍/토글 경로 곳곳에 있어 시그니처만 유지 — 실제 rail 계산/DOM 측정은 하지 않는다.) */
+function scheduleAssistantRailRefresh(messageElement) {}
 
-/** 레이아웃 반영 후 rail 높이 재계산 (스트리밍·서브턴 공통) */
-function scheduleAssistantRailRefresh(messageElement) {
-    if (!messageElement) return;
-    __assistantRailRefreshTarget = messageElement;
-    if (__assistantRailRefreshScheduled) return;
-    __assistantRailRefreshScheduled = requestAnimationFrame(function() {
-        requestAnimationFrame(function() {
-            __assistantRailRefreshScheduled = null;
-            var target = __assistantRailRefreshTarget;
-            __assistantRailRefreshTarget = null;
-            if (target) updateAssistantRailHeight(target);
-        });
-    });
-}
-
-/**
- * Expander의 max-height 애니메이션 동안 다음 노드 위치가 계속 변하므로,
- * 시작 직후와 transition 종료 시점에 main rail을 다시 계산한다.
- */
-function refreshAssistantRailAfterTransition(expander, messageElement) {
-    if (!messageElement) return;
-    scheduleAssistantRailRefresh(messageElement);
-    if (!expander) return;
-
-    var completed = false;
-    var finish = function() {
-        if (completed) return;
-        completed = true;
-        expander.removeEventListener('transitionend', onTransitionEnd);
-        scheduleAssistantRailRefresh(messageElement);
-    };
-    var onTransitionEnd = function(event) {
-        if (event.target === expander &&
-            (event.propertyName === 'max-height' || event.propertyName === 'padding')) {
-            finish();
-        }
-    };
-    expander.addEventListener('transitionend', onTransitionEnd);
-    window.setTimeout(finish, 400);
-}
-
-
-function updateAssistantRailHeight(messageElement) {
-    if (!messageElement || messageElement.getAttribute('data-role') !== 'assistant') {
-        return;
-    }
-
-    // rail 시작 y — hollow 시작 도트(top:14, size 8 → 아래 22) 아래 3px gap(노드 도트 헤일로와 동일).
-    var railTop = 25;
-    var railEnd = 0;
-    var fallbackContentBottom = 0;
-    var children = messageElement.children;
-    var railNodes = [];
-    for (var i = 0; i < children.length; i++) {
-        var child = children[i];
-        if (!child.classList) continue;
-        if (child.classList.contains('taz-thinking') ||
-            child.classList.contains('diff-engine-panel') ||
-            child.classList.contains('cc-interrupted-label')) {
-            continue;
-        }
-        var bottom = child.offsetTop + child.offsetHeight;
-        if (bottom > fallbackContentBottom) fallbackContentBottom = bottom;
-        var markerCenter = getTurnRailMarkerCenterY(messageElement, child);
-        if (markerCenter !== null) {
-            railNodes.push({
-                child: child,
-                markerCenter: markerCenter,
-                bottom: bottom
-            });
-        }
-    }
-
-    // DC-822: rail은 로딩 인디케이터(.taz-thinking)까지 연장하지 않는다.
-    // rail은 실제 노드(텍스트 버블/도구)에만 이어지고, 다음 노드가 들어오면 그 노드까지 함께 그려진다.
-
-    if (railNodes.length) {
-        var lastRailNode = railNodes[railNodes.length - 1];
-
-        // VS Code cc-rail-end parity: plan/tool_summary(마지막·열린 segment)만 bottom 기준.
-        // taz-area·agent-task-container·reply 등은 markerCenter(taz expander 와 동일).
-        if (!isOpenEndedRailNode(lastRailNode.child)) {
-            railEnd = lastRailNode.markerCenter;
-        } else {
-            railEnd = lastRailNode.bottom - 12;
-        }
-    }
-
-    if (!railEnd && fallbackContentBottom) {
-        railEnd = fallbackContentBottom - 8;
-    }
-
-    if (!railEnd) {
-        messageElement.style.removeProperty('--assistant-rail-height');
-        return;
-    }
-
-    var railHeight = Math.max(0, railEnd - railTop);
-    messageElement.style.setProperty('--assistant-rail-height', railHeight + 'px');
-}
-
-/** 마지막 rail 노드가 본문까지 rail 을 이어 받아야 하는 "열린" segment 인지 (plan/tool_summary). */
-function isOpenEndedRailNode(child) {
-    if (!child || !child.classList) return false;
-    return child.classList.contains('cc-assistant-message--plan') ||
-        child.classList.contains('cc-assistant-message--tool_summary');
-}
-
-/** 노드의 rail 앵커 Y(도트 있으면 도트 중심, 없으면 도트가 놓일 자리)를 반환. 마지막 노드까지 세로선을 잇는다. */
-function getTurnRailMarkerCenterY(messageElement, child) {
-    if (!child || !child.classList) return null;
-
-    if (child.classList.contains('cc-assistant-message')) {
-        // plan/tool_summary 는 도트(::after)가 없지만, rail 은 이 노드까지 이어져야 한다.
-        // (도트 없는 노드도 rail 앵커로 잡아 다음 노드가 들어오면 즉시 함께 rail 이 그려지게 함.)
-        var markerTop = child.classList.contains('cc-assistant-message--reflection') ? 3 :
-            child.classList.contains('cc-assistant-message--error') ? 5 : 6;
-        var markerSize = child.classList.contains('cc-assistant-message--reflection') ? 12 : 8;
-        return child.offsetTop + markerTop + (markerSize / 2);
-    }
-
-    if (child.classList.contains('taz-area')) {
-        // 마커(아이콘/도트/카운터)는 CSS상 항상 노드 상단(offsetTop +21 이내)에 위치한다.
-        // 단독 툴이 짧은 채로 인디케이터 바로 위에 있을 때 markerCenter가 노드 바닥쪽으로
-        // 측정돼 rail이 본문을 타고 인디케이터까지 내려가는 버그가 있어, 상단으로 상한 제한한다.
-        var topCap = child.offsetTop + 22;   // 마커 중심의 정상 상한(노드 상단)
-        var marker = child.querySelector('.taz-counter-icon, .taz-tool-icon, .taz-dot');
-        if (marker && messageElement.getBoundingClientRect) {
-            var messageRect = messageElement.getBoundingClientRect();
-            var markerRect = marker.getBoundingClientRect();
-            if (markerRect.height > 0) {
-                var center = (markerRect.top - messageRect.top) + (markerRect.height / 2);
-                // 아래로 밀린 비정상 측정은 노드 상단으로 제한(정상값은 그대로 통과).
-                return Math.min(center, topCap);
-            }
-        }
-        // 측정 실패 → 콘텐츠 바닥 fallback이 아니라 노드 상단으로 앵커.
-        return Math.min(child.offsetTop + 16, topCap);
-    }
-
-    // DC-836: 서브 에이전트(agent-task-container)도 메인 rail 노드로 인식 — rail 이 라벨(헤더) 세로 중심까지
-    // 닿게 해서, 서브가 턴의 마지막 노드여도 rail→ㄴ 꼬리가 끊기지 않고 이어진다. (서브 내부 rail 과 무관)
-    if (child.classList.contains('agent-task-container')) {
-        var header = child.querySelector('.agent-task-header');
-        if (header && messageElement.getBoundingClientRect) {
-            var mRect = messageElement.getBoundingClientRect();
-            var hRect = header.getBoundingClientRect();
-            return (hRect.top - mRect.top) + (hRect.height / 2);
-        }
-    }
-
-    return null;
-}
+/** DC-XXX: 폐기된 JS rail 의 잔재 — no-op (위 scheduleAssistantRailRefresh 주석 참조). */
+function refreshAssistantRailAfterTransition(expander, messageElement) {}
 
 // Thinking 블록 함수(startThinkingBlock/appendThinkingChunk/endThinkingBlock/toggleThinkingBlock)는
 // web/js/chatview.render.js 로 분리됨
+
+// DC-1043 — 채팅 세션 제목 인라인 편집 (Cursor/claude.ai 표준: 제자리 편집).
+// blur 저장과 Enter/Esc 키 처리가 겹쳐 중복 commit 되는 것을 막는 가드.
+var subtitleEditClosing = false;
+
+function startSubtitleEdit() {
+    var wrap = document.getElementById('subtitle-wrap');
+    var subtitleEl = document.getElementById('subtitle');
+    var input = document.getElementById('subtitle-edit-input');
+    if (!subtitleEl || !input) { return; }
+    subtitleEditClosing = false;
+    input.value = subtitleEl.textContent || '';
+    if (wrap) { wrap.classList.add('editing'); }
+    subtitleEl.style.display = 'none';
+    input.style.display = '';
+    // 입력 포커스 + 전체 선택
+    setTimeout(function() { input.focus(); input.select(); }, 0);
+}
+
+function endSubtitleEdit() {
+    var wrap = document.getElementById('subtitle-wrap');
+    var subtitleEl = document.getElementById('subtitle');
+    var input = document.getElementById('subtitle-edit-input');
+    if (input) { input.style.display = 'none'; }
+    if (subtitleEl) { subtitleEl.style.display = ''; }
+    if (wrap) { wrap.classList.remove('editing'); }
+}
+
+function commitSubtitleEdit() {
+    if (subtitleEditClosing) { return; }
+    subtitleEditClosing = true;
+    var subtitleEl = document.getElementById('subtitle');
+    var input = document.getElementById('subtitle-edit-input');
+    var title = input ? (input.value || '').trim() : '';
+    var current = subtitleEl ? (subtitleEl.textContent || '') : '';
+    if (title && title !== current) {
+        // optimistic 헤더 갱신 — 런타임 chat_history_title echo 로 최종 확정됨
+        if (subtitleEl) { subtitleEl.textContent = title; }
+        if (typeof davisRenameChatSession === 'function') {
+            davisRenameChatSession(title);
+        }
+    }
+    endSubtitleEdit();
+}
+
+function cancelSubtitleEdit() {
+    subtitleEditClosing = true;
+    endSubtitleEdit();
+}
+
+// DC-1043 — `/rename 새 제목` 슬래시 커맨드: Runtime 전송 대신 현재 세션 제목 변경.
+// 제목 인자가 없으면(`/rename` 단독) 입력을 유지(미전송)해 사용자가 이어서 입력하게 둔다.
+// 처리했으면 true 반환(전송 차단), 아니면 false.
+function handleRenameSlashCommand(text) {
+    if (text !== '/rename' && text.indexOf('/rename ') !== 0) { return false; }
+    var title = text.slice('/rename'.length).trim();
+    if (title && typeof davisRenameChatSession === 'function') {
+        var subtitleEl = document.getElementById('subtitle');
+        if (subtitleEl) { subtitleEl.textContent = title; }
+        davisRenameChatSession(title);
+    }
+    return true;
+}
 
 // Initialize
 document.addEventListener('DOMContentLoaded', function() {
@@ -3005,6 +2919,10 @@ document.addEventListener('DOMContentLoaded', function() {
                         davisClearChat();
                         return;
                     }
+                    // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
+                    if (handleRenameSlashCommand(text)) {
+                        return;
+                    }
                     if (typeof davisHtmlSendMessage === 'function') {
                         davisHtmlSendMessage(text, mode.id);
                     }
@@ -3089,6 +3007,10 @@ document.addEventListener('DOMContentLoaded', function() {
                         davisClearChat();
                         return;
                     }
+                    // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
+                    if (handleRenameSlashCommand(text)) {
+                        return;
+                    }
                     davisHtmlSendMessage(text, mode.id);
                 }
             }
@@ -3115,6 +3037,36 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             davisClearChat(); // Call Java method to clear chat state
         };
+    }
+
+    // DC-1043 — 세션 제목 인라인 편집: 더블클릭/연필 버튼/우클릭으로 진입(Cursor/claude.ai 표준).
+    // 전역 contextmenu 차단(disableBrowserRestrictions)으로 기본 메뉴는 막히고 우리 편집만 뜬다.
+    var subtitleForRename = document.getElementById('subtitle');
+    if (subtitleForRename) {
+        subtitleForRename.title = '더블클릭하여 이름 변경';
+        subtitleForRename.addEventListener('dblclick', function(e) {
+            e.preventDefault();
+            startSubtitleEdit();
+        });
+        subtitleForRename.addEventListener('contextmenu', function(e) {
+            e.preventDefault();
+            startSubtitleEdit();
+        });
+    }
+    var subtitleEditBtn = document.getElementById('subtitle-edit-btn');
+    if (subtitleEditBtn) {
+        subtitleEditBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            startSubtitleEdit();
+        });
+    }
+    var subtitleEditInput = document.getElementById('subtitle-edit-input');
+    if (subtitleEditInput) {
+        subtitleEditInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') { e.preventDefault(); commitSubtitleEdit(); }
+            else if (e.key === 'Escape') { e.preventDefault(); cancelSubtitleEdit(); }
+        });
+        subtitleEditInput.addEventListener('blur', function() { commitSubtitleEdit(); });
     }
 
     // Add event listener for new chat with keep session button
@@ -4376,10 +4328,18 @@ function markStreamInterrupted(messageId) {
         label.textContent = 'interrupted';
         container.appendChild(label);
     }
+    // DC-823 §8: 인터럽트 마킹 + 경과시간 동결(라이브: now-startedAt, 히스토리: 미표시). ticker 정지.
+    container.setAttribute('data-turn-interrupted', '1');
+    if (typeof stopTurnTicker === 'function') stopTurnTicker(container);
+    if (typeof freezeTurnDuration === 'function') freezeTurnDuration(container);
     // 히스토리 재생 후 UI가 "요청중" 상태로 굳는 것을 방지
     cancelRunningTools(messageId);
     if (typeof window.davisOnStreamEnd === 'function') {
         window.davisOnStreamEnd(messageId);
+    }
+    // DC-823 §8: 멈춘 자리 그대로 턴 확정(reply 추출 안 함, 노드 1개/2개+ 규칙, 도착순 보존).
+    if (typeof finalizeTurn === 'function') {
+        finalizeTurn(messageId);
     }
 }
 
@@ -7414,19 +7374,74 @@ function removeAttachedImage(index) {
 
 /**
  * Shows a lightbox overlay with the full-size image.
+ * Supports closing via ESC key or clicking on the overlay background.
  */
 function showImageLightbox(dataUri) {
+    // 기존 라이트박스 있으면 먼저 닫기 (중복 방지)
+    if (window._davisLightboxOverlay) {
+        closeImageLightbox();
+    }
+
     var overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;' +
         'background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;' +
         'z-index:9999;cursor:pointer;';
+    
     var img = document.createElement('img');
     img.src = dataUri;
     img.style.cssText = 'max-width:90%;max-height:90%;object-fit:contain;border-radius:4px;cursor:default;';
-    img.onclick = function(e) { e.stopPropagation(); };
-    overlay.onclick = function() { document.body.removeChild(overlay); };
+    
+    // 이미지 클릭 시 이벤트 전파 차단 (오버레이 클릭 방지)
+    img.onclick = function(e) { 
+        e.stopPropagation(); 
+    };
+    
+    // 오버레이 배경 클릭 시 닫기
+    overlay.onclick = function(e) { 
+        // 이미지 클릭은 제외
+        if (e.target === overlay) {
+            closeImageLightbox();
+        }
+    };
+    
+    // ESC 키 핸들러 등록
+    var escHandler = function(e) {
+        if (e.key === 'Escape' || e.keyCode === 27) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeImageLightbox();
+        }
+    };
+    document.addEventListener('keydown', escHandler);
+    
+    // 전역 참조 저장 (닫기용)
+    overlay._escHandler = escHandler;
+    window._davisLightboxOverlay = overlay;
+    
     overlay.appendChild(img);
     document.body.appendChild(overlay);
+}
+
+/**
+ * Closes the image lightbox overlay and cleans up event handlers.
+ */
+function closeImageLightbox() {
+    var overlay = window._davisLightboxOverlay;
+    if (!overlay) return;
+    
+    // ESC 키 핸들러 제거
+    if (overlay._escHandler) {
+        document.removeEventListener('keydown', overlay._escHandler);
+        overlay._escHandler = null;
+    }
+    
+    // 오버레이 제거
+    if (overlay.parentNode) {
+        overlay.parentNode.removeChild(overlay);
+    }
+    
+    // 전역 참조 초기화
+    window._davisLightboxOverlay = null;
 }
 
 /**
@@ -8443,9 +8458,14 @@ function renderTurnReview(reviewJson) {
         container.setAttribute('data-status', review.status || '');
         container.innerHTML = html;
 
-        // 현재 스트리밍 중인 AI 메시지 내부에 추가 (V1과 동일 정책)
+        // 박스를 발생한 턴 메시지 아래에 앵커. 런타임이 보낸 그 턴의 streamId 로 해당 메시지를
+        // data-stream-id 속성으로 찾는다(정확). 없을 때만 현재 스트리밍 메시지로 폴백 —
+        // 추측 매칭이 깨져 박스가 하단으로 떨어지는 것을 방지한다.
         var targetMsg = null;
-        if (_currentStreamingMessageId) {
+        if (review.streamId) {
+            targetMsg = document.querySelector('[data-stream-id="' + review.streamId + '"]');
+        }
+        if (!targetMsg && _currentStreamingMessageId) {
             targetMsg = document.getElementById('message-' + _currentStreamingMessageId) || document.getElementById(_currentStreamingMessageId);
         }
 

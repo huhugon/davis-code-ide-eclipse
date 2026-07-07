@@ -1,5 +1,6 @@
 package com.skax.davis.ui.chat.autocomplete;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
 
@@ -224,7 +225,10 @@ public class AutocompleteManager {
 			if (activeTrigger == '@') {
 				results = fileSearchProvider.search(query);
 			} else if (activeTrigger == '/') {
-				results = skillsSearchProvider.search(query);
+				// DC-1043: 클라이언트가 직접 처리하는 빌트인 슬래시 커맨드를 런타임 스킬 앞에 노출.
+				results = new ArrayList<>();
+				results.addAll(builtinSlashCommands(query));
+				results.addAll(skillsSearchProvider.search(query));
 			} else {
 				return;
 			}
@@ -233,6 +237,21 @@ public class AutocompleteManager {
 		};
 
 		display.timerExec(activeTrigger == '@' ? 80 : 30, pendingSearch);
+	}
+
+	/**
+	 * DC-1043: 클라이언트가 직접 처리하는 빌트인 슬래시 커맨드(런타임 미전송) 목록.
+	 * 선택 시 handleSelection 이 후행 공백을 붙여 인자를 이어 입력하게 한다.
+	 */
+	private List<AutocompleteItem> builtinSlashCommands(String query) {
+		List<AutocompleteItem> builtins = new ArrayList<>();
+		String name = "rename";
+		String desc = "현재 채팅 제목 변경 — /rename 새 제목";
+		String lower = query == null ? "" : query.toLowerCase();
+		if (lower.isEmpty() || name.contains(lower) || desc.toLowerCase().contains(lower)) {
+			builtins.add(new AutocompleteItem(name, desc, "/" + name, null, AutocompleteItem.ItemType.COMMAND));
+		}
+		return builtins;
 	}
 
 	private void showPopup(List<AutocompleteItem> items) {

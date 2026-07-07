@@ -32,6 +32,7 @@ public class ChatAction {
     public static final String CHAT_HISTORY_LIST = "chat_history_list";
 	public static final String CHAT_HISTORY_ADD = "chat_history_add";
     public static final String CHAT_HISTORY_REMOVE = "chat_history_remove";
+	public static final String CHAT_HISTORY_RENAME = "chat_history_rename"; // DC-1043 — 사용자 지정 세션 제목 변경
 	public static final String CHAT_HISTORY_LOAD = "chat_history_load";
 	public static final String CHAT_HISTORY_TITLE = "chat_history_title";
 	public static final String CHAT_HISTORY_LOAD_COMPLETE = "chat_history_load_complete";

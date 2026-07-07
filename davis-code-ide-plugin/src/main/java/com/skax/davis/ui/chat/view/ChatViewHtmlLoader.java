@@ -204,7 +204,15 @@ public class ChatViewHtmlLoader {
 
 			// Phase 1: 한 번에 모든 바이트 읽기 (15-20% 성능 향상)
 			byte[] bytes = is.readAllBytes();
-			return new String(bytes, StandardCharsets.UTF_8);
+			String content = new String(bytes, StandardCharsets.UTF_8);
+
+			// 선두 UTF-8 BOM(U+FEFF) 제거. 여러 CSS/JS 리소스를 하나의 문자열로
+			// 이어붙여 주입하므로, BOM 이 스트림 중간에 남으면 바로 뒤 CSS 규칙(:root 등)
+			// 셀렉터가 무효화되어 디자인 토큰 블록 전체가 드롭된다.
+			if (!content.isEmpty() && content.charAt(0) == '\uFEFF') {
+				content = content.substring(1);
+			}
+			return content;
 
 		} catch (Exception e) {
 			logger.error("Failed to load resource: " + filename, e);

@@ -39,17 +39,17 @@
 
   /* 채팅 타임라인 폰트 계층 */
   --dc-font-label: 11px;
-  --dc-font-meta: 12px;
-  --dc-font-body: 13px;
-  --dc-font-reply: 14px;
+  --dc-font-meta: 11px;
+  --dc-font-body: 12px;
+  --dc-font-reply: 13px;
   --dc-process-font-size: var(--dc-font-body);   /* 과정(plan/tool_summary/reflection/error) */
   --dc-reply-font-size: var(--dc-font-reply);    /* 결론(reply) */
-  --dc-process-h1-font-size: 16px;
-  --dc-process-h2-font-size: 15px;
-  --dc-process-h3-font-size: 14px;
-  --dc-reply-h1-font-size: 17px;
-  --dc-reply-h2-font-size: 16px;
-  --dc-reply-h3-font-size: 15px;
+  --dc-process-h1-font-size: 15px;
+  --dc-process-h2-font-size: 14px;
+  --dc-process-h3-font-size: 13px;
+  --dc-reply-h1-font-size: 16px;
+  --dc-reply-h2-font-size: 15px;
+  --dc-reply-h3-font-size: 14px;
 }
 
 /* ========================================================================
@@ -66,12 +66,16 @@
   position: relative;
   margin: 0;
   padding: var(--dc-node-padding-top) 0 12px 0;
+  /* rail(::before/::after) 을 픽셀 그리드에 스냅 — plain 노드(.cc-assistant-message contain)와
+     동일 처리해서 1px rail 이 노드별 서브픽셀 위치 차이로 두껍게(안티앨리어싱) 렌더되지 않게 한다. */
+  contain: layout style;
 }
 
 .chat-bubble.you > .agent-task-container {
   position: relative;
   margin: 0;
   padding: var(--dc-node-padding-top) 0 12px 0;
+  contain: layout style;
 }
 
 /* DC-XXX: per-node rail 세그먼트 — 단일 background rail + 헤일로 트릭을 대체한다.
@@ -150,7 +154,15 @@
 .chat-bubble.you > .cc-assistant-message:first-child:not(.cc-assistant-message--reply):not(.cc-assistant-message--error):not(.cc-assistant-message--reflection)::before {
   top: var(--dc-rail-first-top);
 }
+.chat-bubble.you > .cc-turn-header + .agent-task-container::before,
+.chat-bubble.you > .cc-turn-header + .cc-assistant-message:not(.cc-assistant-message--reply):not(.cc-assistant-message--error):not(.cc-assistant-message--reflection)::before {
+  top: var(--dc-rail-first-top);
+}
 .chat-bubble.you > .taz-area:first-child::before {
+  top: var(--dc-rail-first-top);
+  height: calc(var(--dc-node-padding-top) + 6px - var(--dc-rail-gap) - var(--dc-rail-first-top));
+}
+.chat-bubble.you > .cc-turn-header + .taz-area::before {
   top: var(--dc-rail-first-top);
   height: calc(var(--dc-node-padding-top) + 6px - var(--dc-rail-gap) - var(--dc-rail-first-top));
 }
@@ -160,7 +172,27 @@
   top: var(--dc-rail-first-top);
   height: calc(var(--dc-node-padding-top) + 5px - var(--dc-rail-gap) - var(--dc-rail-first-top));
 }
+.chat-bubble.you > .cc-turn-header + .cc-assistant-message--reply::before,
+.chat-bubble.you > .cc-turn-header + .cc-assistant-message--error::before {
+  top: var(--dc-rail-first-top);
+  height: calc(var(--dc-node-padding-top) + 5px - var(--dc-rail-gap) - var(--dc-rail-first-top));
+}
 .chat-bubble.you > .cc-assistant-message--reflection:first-child::before {
+  top: var(--dc-rail-first-top);
+  height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap) - var(--dc-rail-first-top));
+}
+.chat-bubble.you > .cc-turn-header + .cc-assistant-message--reflection::before {
+  top: var(--dc-rail-first-top);
+  height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap) - var(--dc-rail-first-top));
+}
+
+/* 접힌 턴에서는 숨겨진 step 노드 뒤의 reply가 첫 visible rail 노드다. */
+.chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-assistant-message--reply::before,
+.chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-assistant-message--error::before {
+  top: var(--dc-rail-first-top);
+  height: calc(var(--dc-node-padding-top) + 5px - var(--dc-rail-gap) - var(--dc-rail-first-top));
+}
+.chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-assistant-message--reflection::before {
   top: var(--dc-rail-first-top);
   height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap) - var(--dc-rail-first-top));
 }
@@ -326,7 +358,7 @@ hr {
   width: 10px;
   text-align: center;
   line-height: 1;
-  color: var(--dc-text-muted);
+  color: #7d8590;
 }
 
 /* ===================================================================
@@ -336,11 +368,12 @@ hr {
   margin-top: 4px;
   font-size: 13px;
   font-style: italic;
-  color: var(--dc-text-muted);
+  color: #7d8590;
 }
 .cc-turn-interrupted-label {
   /* 도트 위치(turn-dot-left)에 맞춰 좌측 정렬 — bubble의 padding-left만큼 역으로 당긴다 */
   margin: 4px 0 12px calc(var(--turn-dot-left, 4px) - var(--turn-body-padding-left, 22px));
+  color: #7d8590;
 }
 
 /* ===================================================================
@@ -393,7 +426,7 @@ hr {
 }
 
 /* DC-836: sub-agent expander — taz-expanded(.taz-area) 와 동일한 max-height/opacity/margin 트랜지션.
-   rail 끝은 taz-area 와 같이 markerCenter(헤더) 기준 — isOpenEndedRailNode 예외 없음. */
+   rail(::before) 은 bottom:0 이라 펼침 높이를 따라 자동 연장된다. */
 .agent-task-content {
   overflow: hidden;
   max-height: 2000px;
