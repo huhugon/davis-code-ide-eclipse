@@ -2,7 +2,7 @@
 <feature
       id="com.skax.davis.feature"
       label="AXGentic Code"
-      version="3.4.1.qualifier"
+      version="3.4.2.qualifier"
       provider-name="SKAX"
       plugin="com.skax.davis.ui"
       image="feature.png">
