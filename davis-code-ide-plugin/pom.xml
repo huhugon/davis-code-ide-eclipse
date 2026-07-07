@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.skax.davis</groupId>
         <artifactId>davis-code-ide-eclipse-parent</artifactId>
-        <version>3.4.1-SNAPSHOT</version>
+        <version>3.4.2-SNAPSHOT</version>
     </parent>
 
     <artifactId>com.skax.davis.ui</artifactId>
@@ -103,6 +103,28 @@
                         <phase>test</phase>
                         <goals>
                             <goal>test</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- 커버리지 계측 — surefire 가 plain JVM(OSGi 밖) 에서 도니 표준 jacoco 그대로 적용 가능 -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.13</version>
+                <executions>
+                    <execution>
+                        <id>jacoco-prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>jacoco-report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
                         </goals>
                     </execution>
                 </executions>

@@ -1,0 +1,14 @@
+{
+  "action": "tool_result",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "denied": true,
+    "deny_reason": "User rejected the tool invocation",
+    "result": "",
+    "tool_name": "run_command"
+  },
+  "kind": "tool",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

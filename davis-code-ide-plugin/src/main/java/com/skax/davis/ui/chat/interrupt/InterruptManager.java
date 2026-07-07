@@ -49,10 +49,6 @@ public class InterruptManager {
     private final Set<String> activePlanIds =
             java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
 
-    /** DC-631 ADR-011 §5 MVP: 이 세션 동안 자동 승인할 도구명 집합 (in-memory) */
-    private final java.util.Set<String> sessionAutoApproveTools =
-            java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
-
     private final ChatWebSocketManager wsManager;
 
     public InterruptManager(ChatWebSocketManager wsManager) {
@@ -92,12 +88,17 @@ public class InterruptManager {
     }
 
     /**
-     * tool_approval_request 수신 처리 — 세션 자동 승인·중복 검사만 수행.
+     * tool_approval_request 수신 처리 — 중복 검사만 수행.
      * ChatContentView에서 history 가드 이후 호출 (user_question 과 동일 패턴, DC-866).
      * 31초 안전망은 모달 표시 시 {@link #scheduleSafetyTimeout}에서 등록 (DC-723).
      *
+     * DC-660: 구 DC-966의 클라이언트 측 세션 자동 승인 fast-path(도구명 집합 캐시)는 제거됨 —
+     * Runtime이 session_allow 룰을 chat_id 단위로 직접 억제하므로, 이미 session_allow가
+     * 적용된 도구는 애초에 이 메서드로 다시 도달하지 않는다. 클라이언트 캐시는 새 대화에도
+     * 새는(cross-chat 누수) 구조적 위험이 있어 재도입하지 않는다.
+     *
      * @return true  — 사용자 확인 필요 (위젯 표시)
-     *         false — 세션 자동 승인 처리됨 또는 무시
+     *         false — 중복 요청으로 무시
      */
     public boolean handleToolApprovalIncoming(
             String requestId, String toolName, String chatId, String turnReqId) {
@@ -107,14 +108,6 @@ public class InterruptManager {
         }
         if (!activeRequestIds.add(requestId)) {
             logger.warn("Duplicate tool_approval_request id={} — ignored", requestId);
-            return false;
-        }
-
-        if (toolName != null && sessionAutoApproveTools.contains(toolName)) {
-            activeRequestIds.remove(requestId);
-            logger.info("tool_approval id={} tool={} — 세션 자동 승인 적용", requestId, toolName);
-            // DC-966: autoApprove=true → Runtime SessionToolAutoApproveStore에도 등록
-            wsManager.sendToolApprovalResponse(requestId, true, "세션 자동 승인", chatId, turnReqId, true);
             return false;
         }
 
@@ -256,20 +249,6 @@ public class InterruptManager {
         if (future != null) {
             future.cancel(false);
             logger.debug("plan_approval id={} timeout cancelled", planId);
-        }
-    }
-
-    /** 새 대화 세션 시작 시 자동 승인 목록 초기화. */
-    public void clearSessionAutoApprove() {
-        sessionAutoApproveTools.clear();
-        logger.debug("세션 자동 승인 목록 초기화");
-    }
-
-    /** 세션 자동 승인 도구 등록. */
-    public void registerSessionAutoApprove(String toolName) {
-        if (toolName != null && !toolName.isEmpty()) {
-            sessionAutoApproveTools.add(toolName);
-            logger.info("tool={} 이 세션 동안 자동 승인 등록", toolName);
         }
     }
 

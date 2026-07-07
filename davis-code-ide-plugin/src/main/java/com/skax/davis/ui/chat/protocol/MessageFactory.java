@@ -11,6 +11,7 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
 import com.skax.davis.ui.chat.protocol.DiffAction;
+import org.osgi.framework.FrameworkUtil;
 
 /**
  * Factory for WebSocket message serialization/deserialization
@@ -85,6 +86,8 @@ public class MessageFactory {
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
                 response.setData(message.getData());
+                // DC-1019: extract tokenUsage from data if present
+                extractTokenUsage(response, message);
                 break;
             case "chat/stream_chunk":
                 response = convertStreamChunk(message);
@@ -468,6 +471,29 @@ public class MessageFactory {
     }
 
     /**
+     * DC-1019: stream_end 메시지에서 tokenUsage를 추출해 ChatResponse에 설정한다.
+     * data.tokenUsage가 있으면 TokenUsage 객체로 역직렬화해 설정한다.
+     * 없으면 무시 (하위호환성 — 기존 stream_end는 tokenUsage 없음).
+     */
+    private static void extractTokenUsage(ChatResponse response, WebSocketMessage message) {
+        try {
+            Object tokenUsageRaw = message.getDataValue("tokenUsage");
+            if (tokenUsageRaw == null) {
+                return;
+            }
+
+            // Convert raw object to TokenUsage via ObjectMapper
+            TokenUsage tokenUsage = objectMapper.convertValue(tokenUsageRaw, TokenUsage.class);
+            if (tokenUsage != null) {
+                response.setTokenUsage(tokenUsage);
+            }
+        } catch (Exception e) {
+            // Silently ignore parsing errors — tokenUsage is optional
+            // Log at debug level if logger available, but don't break stream_end handling
+        }
+    }
+
+    /**
      * DC-949: chat_request.data.images 를 null-safe 하게 List&lt;Map&lt;String,Object&gt;&gt; 로 변환한다.
      * Runtime 재생 페이로드는 [{data: base64, mediaType: ...}] 형태. 형식이 어긋나면 null 반환.
      */
@@ -636,6 +662,8 @@ public class MessageFactory {
         Map<String, Object> data = new HashMap<>();
         data.put("type", "license_key");
         data.put("credentials", credentials);
+        data.put("ide_type", "eclipse");
+        data.put("plugin_version", getPluginVersion());
 
         return WebSocketMessage.builder()
                 .kind(MessageKind.AUTH)
@@ -643,6 +671,23 @@ public class MessageFactory {
                 .reqId(PluginUniqueId.createReqId())
                 .data(data)
                 .build();
+    }
+
+    /**
+     * 현재 플러그인 번들 버전을 반환한다. OSGi 런타임이 없는 순수 유닛 테스트
+     * 환경에서는 null 을 반환한다 (auth 흐름에 영향 없음 — Runtime 옵션 필드).
+     *
+     * @return 번들 버전 문자열 또는 null
+     */
+    private static String getPluginVersion() {
+        // Throwable 로 방어: 비-OSGi 순수 유닛 테스트 환경에서 FrameworkUtil/Platform 초기화가
+        // ExceptionInInitializerError(Error) 를 던질 수 있다. 버전 취득 실패는 null 로 흡수한다.
+        try {
+            var bundle = FrameworkUtil.getBundle(MessageFactory.class);
+            return bundle != null ? bundle.getVersion().toString() : null;
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
 

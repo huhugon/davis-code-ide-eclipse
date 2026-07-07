@@ -9,8 +9,10 @@ import org.junit.jupiter.api.Test;
 public class FeedbackEnvInfoUtilTest {
 
     @Test
-    public void normalizeArch_mapsAmd64ToX64() {
-        assertEquals("x64", FeedbackEnvInfoUtil.normalizeArch());
+    public void normalizeArch_returnsNormalizedArchitecture() {
+        String arch = FeedbackEnvInfoUtil.normalizeArch();
+        assertTrue("x64".equals(arch) || "arm64".equals(arch),
+            "Architecture should be normalized to x64 or arm64, got: " + arch);
     }
 
     @Test

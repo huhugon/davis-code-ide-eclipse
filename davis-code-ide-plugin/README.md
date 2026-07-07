@@ -5,9 +5,9 @@ AXGentic Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하
 ## 프로젝트 정보
 
 - **Bundle-SymbolicName**: `com.skax.davis.ui`
-- **현재 버전**: `2.0.0.qualifier`
-- **최소 Eclipse 버전**: 2020-09 (4.17)
-- **Java 버전**: JavaSE-11
+- **현재 버전**: `3.4.1.qualifier`
+- **Eclipse 버전**: 2023-12 이상 (빌드 대상), 권장: 2024-12 (개발)
+- **Java 버전**: JavaSE-11 (컴파일 타겟), JDK 17 (CI 빌드)
 
 ## 주요 기능
 
@@ -29,8 +29,8 @@ AXGentic Code는 Eclipse IDE에서 AI 기반 코딩 어시스턴트를 제공하
 - Java 프로젝트 메타데이터 추출
 
 ## 시스템 요구사항
-- **Eclipse IDE**: 2020-09 (4.17) 이상
-- **Java**: JDK 11 이상
+- **Eclipse IDE**: 2023-12 이상 (빌드 대상), 권장: 2024-12
+- **Java**: JDK 11 이상 (컴파일 타겟), CI 빌드용 JDK 17
 - **OS**: Windows (SWT Browser가 IE11 렌더링 엔진 사용)
 - **WebSocket 서버**: AXGentic Code Runtime 서버
 
@@ -166,8 +166,8 @@ davis-code-ide-plugin/
 - **SWT Browser** - Web Browser 렌더링 엔진
 
 ## 개발 환경
-- **Eclipse IDE for RCP and RAP Developers** (2024-12)
-- **JDK 11** 이상
+- **Eclipse IDE for RCP and RAP Developers** (2023-12 이상, 권장: 2024-12)
+- **JDK 11** 이상 (컴파일 타겟), JDK 17 권장 (CI 빌드)
 - **PDE (Plug-in Development Environment)**
 
 ## 빌드 방법

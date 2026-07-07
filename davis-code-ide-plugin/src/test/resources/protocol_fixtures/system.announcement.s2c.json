@@ -1,0 +1,11 @@
+{
+  "action": "announcement",
+  "data": {
+    "level": "warning",
+    "link": "https://internal.example.com/announcements/001",
+    "message": "Runtime will be restarted for maintenance",
+    "title": "System Maintenance"
+  },
+  "kind": "system",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

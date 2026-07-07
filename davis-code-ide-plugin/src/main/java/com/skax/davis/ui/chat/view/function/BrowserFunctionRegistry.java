@@ -69,6 +69,9 @@ public class BrowserFunctionRegistry {
 		// Announcement functions
 		new DismissAnnouncementFunction(browser, "davisDismissAnnouncement");
 
+		// DC-993: 공지 게시판 열기 (JS 배너 클릭 → Java SWT Browser)
+		new OpenBoardFunction(browser, "davisOpenBoard");
+
 		// Edit mode function (legacy DC-426)
 		new SetEditModeFunction(browser, "davisSetEditMode", view);
 

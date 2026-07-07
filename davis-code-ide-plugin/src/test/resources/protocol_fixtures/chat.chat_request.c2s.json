@@ -1,0 +1,43 @@
+{
+  "action": "chat_request",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "activeEditor": {
+      "filePath": "/home/fixture/workspace/main.py",
+      "selection": null,
+      "type": "file"
+    },
+    "activeProject": null,
+    "answer": null,
+    "approved": null,
+    "autoApplyCodeDiff": false,
+    "autoApprove": null,
+    "autoContext": [],
+    "comment": null,
+    "contextFiles": [
+      {
+        "filePath": "/home/fixture/workspace/main.py",
+        "selection": null,
+        "type": "file"
+      }
+    ],
+    "debug": false,
+    "diffId": null,
+    "dirtyFiles": [],
+    "expectedAfterHash": null,
+    "followUp": null,
+    "images": [],
+    "openEditors": [],
+    "planApproved": null,
+    "planComment": null,
+    "planId": null,
+    "query": "Write a hello world function",
+    "questionId": null,
+    "reason": null,
+    "requestId": null
+  },
+  "kind": "chat",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

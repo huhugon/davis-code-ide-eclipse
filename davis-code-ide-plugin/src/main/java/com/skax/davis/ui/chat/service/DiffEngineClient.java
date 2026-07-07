@@ -496,6 +496,8 @@ public class DiffEngineClient {
             review.setWorkspaceId(getStringValue(data, "workspaceId"));
             review.setChatId(getStringValue(data, "chatId"));
             review.setTurnId(getStringValue(data, "turnId"));
+            // DC-1072: 채팅 턴 앵커. envelope streamId(setStreamId)와 달리 payload에서 온다.
+            review.setChatTurnId(getStringValue(data, "chatTurnId"));
             review.setStatus(getStringValue(data, "status"));
             review.setCommitSha(getStringValue(data, "commitSha"));
             review.setResolution(getStringValue(data, "resolution"));
@@ -557,6 +559,25 @@ public class DiffEngineClient {
                 for (Object a : (List<Object>) allowedActionsObj) {
                     if (a != null) review.getActions().add(String.valueOf(a));
                 }
+            }
+
+            // ADR-037: verification 필드 파싱 (하위호환: 필드 없거나 null이면 무시)
+            Object verificationObj = data.get("verification");
+            if (verificationObj instanceof Map) {
+                Map<String, Object> verMap = (Map<String, Object>) verificationObj;
+                TurnReview.VerificationInfo verInfo = new TurnReview.VerificationInfo();
+                verInfo.setStatus(getStringValue(verMap, "status"));
+                verInfo.setReason(getStringValue(verMap, "reason"));
+                verInfo.setBasis(getStringValue(verMap, "basis"));
+                Object commandsObj = verMap.get("commands");
+                if (commandsObj instanceof List) {
+                    java.util.List<String> commandsList = new ArrayList<>();
+                    for (Object cmd : (List<Object>) commandsObj) {
+                        if (cmd != null) commandsList.add(String.valueOf(cmd));
+                    }
+                    verInfo.setCommands(commandsList);
+                }
+                review.setVerification(verInfo);
             }
 
             // turnId가 없으면 의미 있는 review가 아님 → null로 무시

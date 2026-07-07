@@ -3,7 +3,7 @@
    <description name="AXGentic Code Update Site" url="http://www.example.com/updatesite/">
       Update site for AXGentic Code - AI-powered coding assistant for Eclipse IDE.
    </description>
-   <feature url="features/com.skax.davis.feature_2.5.1.202604071641.jar" id="com.skax.davis.feature" version="2.5.1.202604071641">
+   <feature url="features/com.skax.davis.feature_3.4.1.qualifier.jar" id="com.skax.davis.feature" version="3.4.1.qualifier">
       <category name="axgentic-wire"/>
    </feature>
    <category-def name="axgentic-wire" label="AXGentic Wire">

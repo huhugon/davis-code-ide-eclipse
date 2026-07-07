@@ -1,0 +1,21 @@
+{
+  "action": "diff_parse",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "file_path": "/home/fixture/workspace/main.py",
+    "hunks": [
+      {
+        "end_line": 1,
+        "hunk_id": "hunk-001",
+        "modified": "def hello_world():",
+        "original": "def hello():",
+        "start_line": 1
+      }
+    ],
+    "success": true
+  },
+  "kind": "diff",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

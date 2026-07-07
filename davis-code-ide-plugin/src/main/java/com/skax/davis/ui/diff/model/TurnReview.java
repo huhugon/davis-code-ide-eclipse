@@ -20,6 +20,12 @@ public class TurnReview {
     private String turnId;
     /** 런타임이 turn_changes envelope에 실어 보낸 그 턴의 streamId. 박스를 정확한 턴에 앵커한다. */
     private String streamId;
+    /**
+     * DC-1072: 런타임 turn_changes.data.chatTurnId (= turn_start.turnId, DC-823 채팅 턴 uuid).
+     * HIL interrupt/resume으로 한 턴이 여러 streamId로 쪼개져도 불변이므로 streamId보다 우선하는
+     * 위치 앵커. RPC(decide/reject/open)에는 여전히 {@link #turnId}를 쓴다.
+     */
+    private String chatTurnId;
     /** rpc-contract §2.1의 TurnTransaction 상태 enum 값 (예: PENDING_DECISION) */
     private String status;
     private int totalFiles;
@@ -36,8 +42,36 @@ public class TurnReview {
     private boolean isFinalized;
     /** 사용자가 Accept/Reject toggle한 횟수 (UI 안내용). */
     private int decisionCount;
+    /** 변경사항 검증 상태 (ADR-037): verified | unverified | not_required */
+    private VerificationInfo verification;
 
     public TurnReview() {}
+
+    /**
+     * 변경사항 검증 정보. "검증됨" / "미검증" 배지 표시용.
+     */
+    public static class VerificationInfo {
+        private String status;  // "verified" | "unverified" | "not_required"
+        private String reason;  // unverified 사유 (null 가능)
+        private java.util.List<String> commands;  // 관측된 검증 커맨드
+        private String basis;   // 분류 근거 (null 가능)
+
+        public VerificationInfo() {}
+
+        public String getStatus() { return status; }
+        public void setStatus(String status) { this.status = status; }
+
+        public String getReason() { return reason; }
+        public void setReason(String reason) { this.reason = reason; }
+
+        public java.util.List<String> getCommands() { return commands; }
+        public void setCommands(java.util.List<String> commands) {
+            this.commands = commands != null ? commands : new ArrayList<>();
+        }
+
+        public String getBasis() { return basis; }
+        public void setBasis(String basis) { this.basis = basis; }
+    }
 
     public String getWorkspaceId() { return workspaceId; }
     public void setWorkspaceId(String workspaceId) { this.workspaceId = workspaceId; }
@@ -50,6 +84,9 @@ public class TurnReview {
 
     public String getStreamId() { return streamId; }
     public void setStreamId(String streamId) { this.streamId = streamId; }
+
+    public String getChatTurnId() { return chatTurnId; }
+    public void setChatTurnId(String chatTurnId) { this.chatTurnId = chatTurnId; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
@@ -84,6 +121,9 @@ public class TurnReview {
 
     public int getDecisionCount() { return decisionCount; }
     public void setDecisionCount(int decisionCount) { this.decisionCount = decisionCount; }
+
+    public VerificationInfo getVerification() { return verification; }
+    public void setVerification(VerificationInfo verification) { this.verification = verification; }
 
     /**
      * provisional 상태: ACCEPTED/REJECTED 진입 후 아직 확정되지 않아 toggle 가능한 상태.

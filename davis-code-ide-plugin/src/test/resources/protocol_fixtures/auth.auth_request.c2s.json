@@ -1,0 +1,16 @@
+{
+  "action": "auth_request",
+  "chatId": null,
+  "data": {
+    "credentials": {
+      "licenseKey": "sk-test-license-key-fixture"
+    },
+    "ide_type": "vscode",
+    "plugin_version": "1.5.0",
+    "type": "license_key"
+  },
+  "kind": "auth",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

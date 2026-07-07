@@ -352,7 +352,10 @@ window.davisHilLeave = function() {
 window.davisOnStreamStart = function(messageId) {
     window.__davisStreamActive = true;
     if (messageId) {
-        _currentStreamingMessageId = messageId;
+        // DC-1112: Java 는 이 함수를 새로 발급된(별칭이 걸렸을 수 있는) messageId로 직접 호출하므로
+        // 여기서도 원본(=최초) 버블 id로 치환해야 스트리밍 대상이 재사용된 버블에서 벗어나지 않는다.
+        _currentStreamingMessageId = (typeof resolveBubbleMessageId === 'function')
+            ? resolveBubbleMessageId(messageId) : messageId;
     }
 };
 
@@ -723,16 +726,47 @@ function showChatInterface() {
     }
 }
 
+// DC-1112: 같은 턴 안에서 run_command/서브에이전트 실행 등으로 런타임이 새 streamId(=새 messageId)를
+// 발급해도, 그 사이 새 user 메시지가 없었다면 같은 턴의 버블을 재사용하기 위한 매핑.
+// key = 새로 발급된 messageId, value = 실제로 재사용되는 원본(=최초) 버블의 messageId.
+// 리셋: 새 user 메시지가 시작될 때(appendMessage role==='user').
+var _turnBubbleAlias = {};
+var _activeTurnAssistantBubbleId = null;
+
+/** messageId를 (있다면) 실제로 재사용된 원본 버블의 messageId로 치환한다. 별칭 없으면 그대로 반환. */
+function resolveBubbleMessageId(messageId) {
+    return _turnBubbleAlias[messageId] || messageId;
+}
+
 function appendMessage(messageId, role, streamId) {
     var content = document.getElementById('content');
     if (!content) return;
 
+    if (role === 'user') {
+        // 새 user 메시지 = 새 턴 시작. 이전 턴의 버블 재사용 매핑을 리셋.
+        _activeTurnAssistantBubbleId = null;
+    }
+
     // HIL resume: 동일 턴 reqId로 STREAM_START가 다시 오면 기존 AI 버블 재사용 (빈 블록 방지)
     if (role === 'assistant') {
-        var existing = document.getElementById('message-' + messageId);
+        var existing = document.getElementById('message-' + resolveBubbleMessageId(messageId));
         if (existing) {
             resumeAssistantMessage(existing, messageId, streamId);
+            _activeTurnAssistantBubbleId = messageId;
             return;
+        }
+
+        // DC-1112: 새 messageId 지만, 그 사이 새 user 메시지가 없었다면(=같은 턴 진행 중)
+        // 기존 턴의 버블을 재사용한다. 재사용하지 않으면 서브에이전트/run_command 라운드마다
+        // 새 버블이 생겨 변경사항 박스·서브에이전트·토큰 사용량이 서로 다른 버블에 흩어지고
+        // 순서가 꼬인다(버블 내부 순서 보장 로직은 버블 경계를 넘지 못함).
+        if (_activeTurnAssistantBubbleId && _activeTurnAssistantBubbleId !== messageId) {
+            var primary = document.getElementById('message-' + _activeTurnAssistantBubbleId);
+            if (primary) {
+                _turnBubbleAlias[messageId] = _activeTurnAssistantBubbleId;
+                resumeAssistantMessage(primary, messageId, streamId);
+                return;
+            }
         }
     }
 
@@ -753,6 +787,7 @@ function appendMessage(messageId, role, streamId) {
         messageDiv.classList.add('ai-message-empty');
         showDavisingIndicator(messageDiv);
         _currentStreamingMessageId = messageId;
+        _activeTurnAssistantBubbleId = messageId;
     }
 
     // Add action buttons for user messages (edit + regenerate)
@@ -784,9 +819,10 @@ function resumeAssistantMessage(messageDiv, messageId, streamId) {
         messageDiv.classList.add('ai-message-empty');
     }
     showDavisingIndicator(messageDiv);
-    _currentStreamingMessageId = messageId;
+    // DC-1112: 재사용된(별칭) messageId 여도 스트리밍 대상은 항상 원본(=최초) 버블의 id로 고정.
+    _currentStreamingMessageId = resolveBubbleMessageId(messageId);
     if (typeof window.davisOnStreamStart === 'function') {
-        window.davisOnStreamStart(messageId);
+        window.davisOnStreamStart(_currentStreamingMessageId);
     }
     smoothScrollToBottom();
 }
@@ -835,7 +871,7 @@ function removeMessageAndSubsequent(messageId) {
 }
 
 function editMessage(messageId) {
-    var msgEl = document.getElementById('message-' + messageId);
+    var msgEl = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!msgEl) return;
 
     var textContent = getMessageText(msgEl);
@@ -857,7 +893,7 @@ function editMessage(messageId) {
  * Regenerate: re-send the same user message (removes it + subsequent, then sends)
  */
 function regenerateMessage(messageId) {
-    var msgEl = document.getElementById('message-' + messageId);
+    var msgEl = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!msgEl) return;
 
     var textContent = getMessageText(msgEl);
@@ -907,7 +943,7 @@ function updateMessageContent(messageId, htmlContent) {
  * Updates entire message innerHTML - causes full DOM redraw
  */
 function updateMessageContentLegacy(messageId, htmlContent) {
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (messageElement) {
         // HIL resume: STREAM_START 직후 빈 htmlContent로 기존 턴 본문을 지우지 않음
         var isEmptyHtml = !htmlContent || htmlContent.replace(/<[^>]+>/g, '').trim().length === 0;
@@ -1097,7 +1133,7 @@ function appendCodeDiffIncremental(messageId, codeDiffId, newContent, resourcePa
  * Complete current paragraph silently (without logging, for internal use)
  */
 function completeParagraphSilent(messageId) {
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!messageElement) return;
 
     var incompleteBlock = messageElement.querySelector('.text-block.incomplete');
@@ -1487,6 +1523,13 @@ function clearChat() {
     if (typeof _currentStreamingMessageId !== 'undefined') {
         _currentStreamingMessageId = null;
     }
+    // DC-1112: 히스토리 전환 시 이전 대화의 버블 재사용 매핑이 새 대화로 새어 들어가지 않도록 리셋.
+    if (typeof _turnBubbleAlias !== 'undefined') {
+        _turnBubbleAlias = {};
+    }
+    if (typeof _activeTurnAssistantBubbleId !== 'undefined') {
+        _activeTurnAssistantBubbleId = null;
+    }
 
     // Cancel any pending per-message update timers, then drop the map.
     if (typeof messageUpdateTimers !== 'undefined' && messageUpdateTimers) {
@@ -1526,9 +1569,6 @@ function clearChat() {
     }
     if (typeof _userQuestionQueue !== 'undefined') {
         _userQuestionQueue = [];
-    }
-    if (typeof _clearSessionAutoApproveTools === 'function') {
-        _clearSessionAutoApproveTools();
     }
     if (typeof dismissToolApproval === 'function') {
         dismissToolApproval();
@@ -2079,47 +2119,6 @@ function escapeHtml(text) {
 }
 
 
-// Thinking status control functions
-var baseRuntimeStatus = '';
-
-function showThinkingStatus() {
-    var runtimeStatus = document.getElementById('runtime-status');
-    if (runtimeStatus) {
-        // Store base status if not already stored
-        if (!baseRuntimeStatus) {
-            baseRuntimeStatus = runtimeStatus.textContent;
-        }
-        // Add thinking indicator to runtime status
-        runtimeStatus.textContent = baseRuntimeStatus + ' 생각중...';
-    }
-}
-
-function showThinkingStatusWithMessage(message) {
-    var indicator = document.getElementById('thinking-status-indicator');
-    var textEl = indicator ? indicator.querySelector('.thinking-status-text') : null;
-    if (indicator && textEl) {
-        var msg = (message && typeof message === 'string' && message.trim()) ? message : 'Processing...';
-        textEl.textContent = msg;
-        indicator.style.display = '';
-    }
-}
-
-function hideThinkingStatus() {
-    var runtimeStatus = document.getElementById('runtime-status');
-    if (runtimeStatus && baseRuntimeStatus) {
-        // Restore base runtime status
-        runtimeStatus.textContent = baseRuntimeStatus;
-    }
-    var indicator = document.getElementById('thinking-status-indicator');
-    var textEl = indicator ? indicator.querySelector('.thinking-status-text') : null;
-    if (indicator) {
-        indicator.style.display = 'none';
-        if (textEl) {
-            textEl.textContent = '';
-        }
-    }
-}
-
 // ========== Mode System (Quick / Edit / Agent) ==========
 
 var MODES = [
@@ -2186,9 +2185,19 @@ var _announcementModalQueue = [];
 var _pushQueue = [];
 var _pushPhase = 'idle'; // 'idle' | 'banner' | 'modal'
 
+// DC-993: SSE 는 전 IDE 공지를 내려주므로, 다른 IDE 전용 update 공지는 이 플러그인에서 팝업하지 않는다.
+// update + release.category 가 (내 IDE 아닌) 특정 IDE 이면 억제. runtime/공용/release 없음/내 IDE 는 표시.
+var _OTHER_IDE_CATEGORIES = ['vscode', 'intellij', 'eclipse'];
+function _isOtherIdeUpdate(ann, myIde) {
+    var rc = (ann && ann.release) ? ann.release.category : null;
+    return !!ann && ann.category === 'update' && !!rc && _OTHER_IDE_CATEGORIES.indexOf(rc) !== -1 && rc !== myIde;
+}
+
 function showPushAnnouncement(json) {
     var ann;
     try { ann = JSON.parse(json); } catch (e) { return; }
+    // 다른 IDE 전용 update 공지는 팝업하지 않는다 (DC-993, board 에는 여전히 노출).
+    if (_isOtherIdeUpdate(ann, 'eclipse')) return;
     _pushQueue.push(ann);
     if (_pushPhase === 'idle') {
         _showPushBanner();
@@ -2221,7 +2230,7 @@ function _showPushBanner() {
     var inner = document.createElement('div');
     inner.id = 'push-banner-inner';
     inner.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel-bg,#1c2128);border:1px solid var(--border,#30363d);border-left:3px solid ' + accentColor + ';border-radius:8px;box-shadow:0 -2px 12px rgba(0,0,0,0.2),0 2px 8px rgba(0,0,0,0.15);cursor:pointer;opacity:0;transform:translateY(-12px);transition:transform 0.22s cubic-bezier(0.34,1.56,0.64,1),opacity 0.18s ease;';
-    inner.onclick = _openPushModal;
+    inner.onclick = _onPushBannerClick;
     inner.innerHTML =
         '<span style="color:' + accentColor + ';display:flex;align-items:center;flex-shrink:0;">' + bellIcon + '</span>' +
         '<span style="display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;letter-spacing:0.3px;flex-shrink:0;background:' + badgeBg + ';color:' + accentColor + ';border:1px solid ' + badgeBorder + ';">' + badgeText + '</span>' +
@@ -2261,12 +2270,68 @@ function _dismissPushBanner() {
     _pushPhase = 'idle';
 }
 
+// DC-993: 배너 클릭 분기. davisOpenBoard(Java)가 클릭 시점에 adminBackendUrl 을 재확인해
+// 게시판을 열면 true, 미설정(standalone)·실패면 false 를 반환한다. false 일 때만 기존 모달로
+// 폴백한다. 가용 여부를 클릭 시점에 Java 가 판정하므로 캐시 플래그의 stale 문제가 없다.
+// VS Code/IntelliJ 정책과 동일 — board 를 열 때 배너는 유지하며(닫기 × 로만 dismiss),
+// 게시판 별도 버튼은 두지 않는다.
+function _onPushBannerClick() {
+    if (typeof window.davisOpenBoard === 'function') {
+        var ann = _pushQueue[0];
+        var opened = window.davisOpenBoard(ann && ann.id != null ? String(ann.id) : '');
+        if (opened) return;
+    }
+    _openPushModal();
+}
+
 function _openPushModal() {
     var area = document.getElementById('push-banner-area');
     if (area) area.innerHTML = '';
     _pushPhase = 'modal';
     _announcementModalQueue.push(_pushQueue.shift());
     showNextAnnouncementModal();
+}
+
+// ===== DC-1019: Context Danger Warning Banner =====
+var _contextDangerBannerShown = false; // Session-scoped: show once per session
+
+function showContextDangerBanner() {
+    if (_contextDangerBannerShown) return; // Already shown in this session
+    _contextDangerBannerShown = true;
+
+    var area = document.getElementById('context-danger-banner-area');
+    if (!area) return;
+
+    var inner = document.createElement('div');
+    inner.id = 'context-danger-banner-inner';
+    inner.className = 'context-danger-banner-content';
+    inner.innerHTML =
+        '<span class="danger-icon">🔴</span>' +
+        '<span class="danger-message">컨텍스트가 한계에 근접했습니다. 대화 정리 또는 새 채팅 시작을 권장합니다.</span>' +
+        '<button class="danger-dismiss-btn" onclick="dismissContextDangerBanner();" title="닫기">×</button>';
+
+    area.innerHTML = '';
+    area.className = 'context-danger-banner-area';
+    area.appendChild(inner);
+
+    // Animate in
+    requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            inner.style.opacity = '1';
+            inner.style.transform = 'translateY(0)';
+        });
+    });
+}
+
+function dismissContextDangerBanner() {
+    var area = document.getElementById('context-danger-banner-area');
+    if (area) {
+        area.style.opacity = '0';
+        area.style.transform = 'translateY(-12px)';
+        setTimeout(function() {
+            area.innerHTML = '';
+        }, 200);
+    }
 }
 
 // ===== Modal Popup (urgent/critical) =====
@@ -2563,10 +2628,20 @@ function updateModelBadge(modelName) {
  * @param {string} modelName - Model name (optional, null if unavailable)
  * @param {number} durationSec - Processing duration in seconds (optional, 0 if unavailable)
  */
-function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec, lastInputTokens, contextLength, contextUsageRatio) {
+function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec, lastInputTokens, contextLength, contextUsageRatio, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
     if (!totalTokens || totalTokens <= 0) return;
 
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    // DC-1019: parse contextBreakdown JSON if provided
+    var contextBreakdown = null;
+    if (contextBreakdownJson && contextBreakdownJson !== 'null' && contextBreakdownJson.startsWith('{')) {
+        try {
+            contextBreakdown = JSON.parse(contextBreakdownJson);
+        } catch (e) {
+            // Silently ignore JSON parse errors
+        }
+    }
+
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
 
     // Remove existing token usage row if any (in-bubble legacy or turn-footer sibling)
@@ -2629,13 +2704,75 @@ function updateMessageTokenUsage(messageId, promptTokens, completionTokens, tota
         detailItems.push('처리 시간: ' + Number(durationSec).toFixed(1) + '초');
     }
 
+    // DC-1019: Add context breakdown if available
+    if (contextBreakdown && typeof contextBreakdown === 'object') {
+        var breakdownCategories = [
+            { key: 'systemPrompt', label: '시스템 프롬프트' },
+            { key: 'agent', label: '에이전트' },
+            { key: 'memory', label: '메모리' },
+            { key: 'skills', label: '스킬' },
+            { key: 'conversation', label: '대화' },
+            { key: 'toolResults', label: '도구 결과' }
+        ];
+        var totalBreakdown = 0;
+        for (var k = 0; k < breakdownCategories.length; k++) {
+            var cat = breakdownCategories[k];
+            if (contextBreakdown[cat.key] && contextBreakdown[cat.key] > 0) {
+                totalBreakdown += contextBreakdown[cat.key];
+                detailItems.push('  ┗ ' + cat.label + ': ' + Number(contextBreakdown[cat.key]).toLocaleString());
+            }
+        }
+        if (totalBreakdown > 0) {
+            detailItems.splice(detailItems.length - breakdownCategories.length, 0, '컨텍스트 분해:');
+        }
+    }
+
+    // DC-1019: Add warning level if present
+    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
+        var levelText = usageWarningLevel;
+        if (usageWarningLevel === 'caution') levelText = '주의';
+        else if (usageWarningLevel === 'danger') levelText = '위험';
+        else if (usageWarningLevel === 'normal') levelText = '정상';
+        detailItems.push('경고 수준: ' + levelText);
+    }
+
+    // DC-1019: Add effective window info if available
+    if (effectiveWorkingWindow && effectiveWorkingWindow > 0) {
+        detailItems.push('유효 작업 윈도우: ' + Number(effectiveWorkingWindow).toLocaleString() + ' 토큰');
+    }
+
     // Create token usage row
     var row = document.createElement('div');
     row.className = 'msg-token-usage';
 
+    // DC-1019: Add warning level class to row
+    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
+        if (usageWarningLevel === 'caution') {
+            row.classList.add('warning-caution');
+        } else if (usageWarningLevel === 'danger') {
+            row.classList.add('warning-danger');
+        }
+    }
+
     var summarySpan = document.createElement('span');
     summarySpan.className = 'msg-token-summary';
     summarySpan.textContent = summaryText;
+
+    // DC-1019: Add warning icon if necessary
+    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
+        var warningIcon = document.createElement('span');
+        warningIcon.className = 'msg-token-warning-icon';
+        if (usageWarningLevel === 'caution') {
+            warningIcon.innerHTML = '⚠️'; // Warning sign
+        } else if (usageWarningLevel === 'danger') {
+            warningIcon.innerHTML = '🔴'; // Red circle
+            // Show danger banner once per session
+            if (typeof showContextDangerBanner === 'function') {
+                showContextDangerBanner();
+            }
+        }
+        row.appendChild(warningIcon);
+    }
 
     var toggleIcon = document.createElement('span');
     toggleIcon.className = 'msg-token-toggle-icon';
@@ -3676,7 +3813,7 @@ function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDi
     });
 
     // Try with 'message-' prefix first, then without
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!messageElement) {
         messageElement = document.getElementById(messageId);
     }
@@ -4252,7 +4389,7 @@ function finalizeMessageStreamingUi(messageId) {
  * Hide streaming indicator and briefly show completion badge
  */
 function hideMessageStreamingIndicator(messageId) {
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
 
     // Remove all thinking/loading indicators
@@ -4270,7 +4407,7 @@ function onResponseComplete(messageId) {
     // 모든 툴 영역의 경과 시간 고정 (이후 카운터 토글 시 값 변동 없음)
     freezeTazCountersForMessage(messageId);
 
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (messageElement) {
         // min-height 래칫 해제 — 스트리밍 종료 후 자연 높이로 복귀
         var wrappers = messageElement.querySelectorAll('.cc-assistant-message[data-seg]');
@@ -4316,10 +4453,6 @@ function markStreamInterrupted(messageId) {
             appendMessage(messageId, 'assistant');
             container = getTurnContainer(messageId);
         }
-        // pending 구간에 떠 있던 전역 thinking 인디케이터 정리
-        if (typeof hideThinkingStatus === 'function') {
-            hideThinkingStatus();
-        }
     }
     if (!container) return;
     if (!container.querySelector('.cc-interrupted-label')) {
@@ -4348,7 +4481,7 @@ function markStreamInterrupted(messageId) {
  * Called when response streaming is fully complete to lock the counter display.
  */
 function freezeTazCountersForMessage(messageId) {
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
     // DC-822: 한 턴에 도구 그룹이 여러 개일 수 있으므로 전부 고정.
     var groups = getAllTazGroups(messageElement);
@@ -4402,7 +4535,7 @@ function hideCancelButton() {
  * Mark all running tools/agent-tasks as cancelled (called on stream cancel or end)
  */
 function cancelRunningTools(messageId) {
-    var messageElement = document.getElementById('message-' + messageId) || document.getElementById(messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
     if (!messageElement) return;
 
     // Mark running tools as cancelled
@@ -7452,7 +7585,7 @@ function closeImageLightbox() {
  */
 function appendUserMessageImages(messageId, images) {
     if (!images || images.length === 0) return;
-    var messageElement = document.getElementById('message-' + messageId);
+    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
     if (!messageElement) return;
 
     // 동일 버블에 중복 삽입 방지 (재호출 안전)
@@ -7997,22 +8130,6 @@ function submitUserAnswer(questionId, answer) {
 var _toolApprovalCountdownTimer = null;
 /** DC-723: 병렬 tool_approval_request FIFO 큐 — 모달은 한 번에 하나만 표시 */
 var _toolApprovalQueue = [];
-/** DC-723: 이 세션 동안 자동 승인 도구명 (JS 큐 drain용 — Java InterruptManager와 동기) */
-var _sessionAutoApproveTools = {};
-
-function _isSessionAutoApproveTool(toolName) {
-    return !!(toolName && _sessionAutoApproveTools[toolName]);
-}
-
-function _registerSessionAutoApproveTool(toolName) {
-    if (toolName) {
-        _sessionAutoApproveTools[toolName] = true;
-    }
-}
-
-function _clearSessionAutoApproveTools() {
-    _sessionAutoApproveTools = {};
-}
 
 function _finishToolApprovalHilIfDone() {
     if (document.getElementById('tool-approval-overlay')) {
@@ -8027,12 +8144,29 @@ function _finishToolApprovalHilIfDone() {
     }
 }
 
-function _autoSubmitToolApproval(item) {
+/** DC-660: 같은 tool_name 으로 이미 큐에 대기 중이던 항목을 session_allow followUp 으로 일괄 승인.
+ *  (신규 도착 요청에 대한 fast-path 아님 — Runtime이 session_allow 룰을 chat_id 단위로 직접
+ *  억제하므로 새 요청은 애초에 여기로 오지 않는다. 같은 turn에 병렬로 이미 큐잉된 요청만 대상.) */
+function _autoApproveQueuedItem(item) {
     if (typeof davisToolApprovalResponse === 'function') {
         davisToolApprovalResponse(
-            item.requestId, 'true', item.chatId || '', item.toolName || '', 'false', item.turnReqId || ''
+            item.requestId, 'true', item.chatId || '', item.toolName || '', 'session', item.turnReqId || ''
         );
     }
+}
+
+function _drainQueuedSessionAutoApprovals(toolName) {
+    if (!toolName) return;
+    var remaining = [];
+    for (var qi = 0; qi < _toolApprovalQueue.length; qi++) {
+        var queued = _toolApprovalQueue[qi];
+        if (queued.toolName === toolName) {
+            _autoApproveQueuedItem(queued);
+        } else {
+            remaining.push(queued);
+        }
+    }
+    _toolApprovalQueue = remaining;
 }
 
 function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
@@ -8049,10 +8183,6 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
         displayName: displayName,
         primaryText: primaryText
     };
-    if (_isSessionAutoApproveTool(toolName)) {
-        _autoSubmitToolApproval(item);
-        return;
-    }
     _toolApprovalQueue.push(item);
     _drainToolApprovalQueue();
 }
@@ -8060,9 +8190,6 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
 function _drainToolApprovalQueue() {
     if (document.getElementById('tool-approval-overlay')) {
         return;
-    }
-    while (_toolApprovalQueue.length > 0 && _isSessionAutoApproveTool(_toolApprovalQueue[0].toolName)) {
-        _autoSubmitToolApproval(_toolApprovalQueue.shift());
     }
     if (_toolApprovalQueue.length === 0) {
         _finishToolApprovalHilIfDone();
@@ -8116,13 +8243,13 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     // 사유
     if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
 
-    // 작업 내용 — ADR-026: primaryText(핵심 본문), 줄바꿈 보존
+    // 작업 대상 — ADR-026: primaryText(핵심 본문), 줄바꿈 보존
     if (primaryText) {
         var primRow = document.createElement('div');
         primRow.className = 'tool-approval-row';
         var primLabel = document.createElement('div');
         primLabel.className = 'tool-approval-label';
-        primLabel.textContent = '작업 내용';
+        primLabel.textContent = '작업 대상';
         var primPre = document.createElement('pre');
         primPre.className = 'tool-approval-args';
         primPre.textContent = primaryText;
@@ -8165,20 +8292,36 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
 
     // 푸터
     var footer = document.createElement('div');
-    // 이 세션 동안 자동 승인 체크박스
-    var autoRow = document.createElement('div');
-    autoRow.className = 'tool-approval-auto-row';
-    var autoCheck = document.createElement('input');
-    autoCheck.type = 'checkbox';
-    autoCheck.id = 'tool-approval-auto-check';
-    autoCheck.className = 'tool-approval-auto-check';
-    var autoLabel = document.createElement('label');
-    autoLabel.htmlFor = 'tool-approval-auto-check';
-    autoLabel.className = 'tool-approval-auto-label';
-    autoLabel.textContent = '이 세션 동안 자동 승인';
-    autoRow.appendChild(autoCheck);
-    autoRow.appendChild(autoLabel);
-    widget.appendChild(autoRow);
+    // DC-660: 후속 처리 선택 — 이번만(기본) / 이 세션 동안 / 이 PC에서 항상
+    var followUpGroup = document.createElement('div');
+    followUpGroup.className = 'tool-approval-followup-group';
+    var followUpOptions = [
+        ['none', '이번만 허용', true],
+        ['session', '이 세션 동안 자동 승인', false],
+        ['local', '이 PC에서 항상 허용', false]
+    ];
+    for (var fi = 0; fi < followUpOptions.length; fi++) {
+        var optValue = followUpOptions[fi][0];
+        var optText = followUpOptions[fi][1];
+        var optChecked = followUpOptions[fi][2];
+        var optRow = document.createElement('div');
+        optRow.className = 'tool-approval-followup-row';
+        var optRadio = document.createElement('input');
+        optRadio.type = 'radio';
+        optRadio.name = 'tool-approval-followup';
+        optRadio.id = 'tool-approval-followup-' + optValue;
+        optRadio.value = optValue;
+        optRadio.className = 'tool-approval-followup-radio';
+        optRadio.checked = optChecked;
+        var optLabel = document.createElement('label');
+        optLabel.htmlFor = optRadio.id;
+        optLabel.className = 'tool-approval-followup-label';
+        optLabel.textContent = optText;
+        optRow.appendChild(optRadio);
+        optRow.appendChild(optLabel);
+        followUpGroup.appendChild(optRow);
+    }
+    widget.appendChild(followUpGroup);
 
     footer.className = 'hil-footer';
     var denyBtn = document.createElement('button');
@@ -8242,10 +8385,10 @@ function submitToolApproval(requestId, approved) {
     var chatId   = widget ? widget.getAttribute('data-chat-id')   : '';
     var toolName = widget ? widget.getAttribute('data-tool-name') : '';
     var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
-    var autoCheck = document.getElementById('tool-approval-auto-check');
-    var sessionAutoApprove = approved && autoCheck && autoCheck.checked;
-    if (sessionAutoApprove) {
-        _registerSessionAutoApproveTool(toolName);
+    var checkedRadio = document.querySelector('input[name="tool-approval-followup"]:checked');
+    var followUp = (approved && checkedRadio) ? checkedRadio.value : 'none';
+    if (followUp === 'session') {
+        _drainQueuedSessionAutoApprovals(toolName);
     }
     if (_toolApprovalCountdownTimer !== null) {
         clearInterval(_toolApprovalCountdownTimer);
@@ -8254,7 +8397,7 @@ function submitToolApproval(requestId, approved) {
     var overlay = document.getElementById('tool-approval-overlay');
     if (overlay) overlay.parentNode.removeChild(overlay);
     if (typeof davisToolApprovalResponse === 'function') {
-        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', String(sessionAutoApprove), turnReqId || '');
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '');
     }
     _drainToolApprovalQueue();
 }
@@ -8458,11 +8601,17 @@ function renderTurnReview(reviewJson) {
         container.setAttribute('data-status', review.status || '');
         container.innerHTML = html;
 
-        // 박스를 발생한 턴 메시지 아래에 앵커. 런타임이 보낸 그 턴의 streamId 로 해당 메시지를
-        // data-stream-id 속성으로 찾는다(정확). 없을 때만 현재 스트리밍 메시지로 폴백 —
-        // 추측 매칭이 깨져 박스가 하단으로 떨어지는 것을 방지한다.
+        // 박스를 발생한 턴 메시지 아래에 앵커.
+        // DC-1072 1순위: chatTurnId 로 턴 컨테이너의 data-turn-id 를 찾는다. 이 값은 채팅 턴 uuid 라
+        //   HIL interrupt/resume 으로 한 턴이 여러 streamId 로 쪼개져도 불변이므로 가장 정확하다.
+        // DC-1062 2순위: chatTurnId 를 못 싣는 구버전 runtime/history 호환 — envelope streamId 로
+        //   data-stream-id 를 찾는다.
+        // 3순위: 둘 다 없을 때만 현재 스트리밍 메시지로 폴백(도착 시점 추측) — 하단 추락 방지.
         var targetMsg = null;
-        if (review.streamId) {
+        if (review.chatTurnId) {
+            targetMsg = document.querySelector('[data-turn-id="' + review.chatTurnId + '"]');
+        }
+        if (!targetMsg && review.streamId) {
             targetMsg = document.querySelector('[data-stream-id="' + review.streamId + '"]');
         }
         if (!targetMsg && _currentStreamingMessageId) {
@@ -8563,6 +8712,23 @@ function buildTurnReviewHtml(review) {
 
     var html = '<div class="diff-panel-header">';
     html += '<span class="diff-panel-title">변경 사항</span>';
+
+    // ADR-037: verification 배지 (verified/unverified)
+    if (review.verification) {
+        var ver = review.verification;
+        if (ver.status === 'verified' || ver.status === 'unverified') {
+            var badgeClass = 'turn-review-verification-' + ver.status;
+            var badgeLabel = ver.status === 'verified' ? '검증됨' : '미검증';
+            var tooltip = '';
+            if (ver.status === 'verified' && ver.commands && ver.commands.length > 0) {
+                tooltip = ' title="' + escapeHtml(ver.commands.join('\n')) + '"';
+            } else if (ver.status === 'unverified') {
+                tooltip = ' title="' + (ver.reason ? escapeHtml(ver.reason) : '사유 미상') + '"';
+            }
+            html += '<span class="turn-review-verification ' + badgeClass + '"' + tooltip + '>' + badgeLabel + '</span>';
+        }
+    }
+
     html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
     html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
     html += '</div>';
