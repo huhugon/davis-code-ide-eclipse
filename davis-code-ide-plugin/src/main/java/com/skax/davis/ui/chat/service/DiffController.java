@@ -81,6 +81,18 @@ public class DiffController implements DiffEngineListener {
     private String activeWorkspaceId;
     // V2 후속 (DC-603): 활성 turn에 대응하는 inline diff 시각화 manager. turn finalize 시 detach.
     private com.skax.davis.ui.chat.editor.v2.TurnInlineDiffManager activeTurnInlineDiff;
+    // turnId → TurnReview 캐시. 확정된/과거 턴의 파일을 열 때도 변경 위치 이동 및
+    // inline diff 표시를 위해 최근 수신한 turn_changes 를 turnId 별로 보관한다 (access-order LRU).
+    // 저장하는 review 는 mutable — onTurnStatus 의 in-place 갱신(finalized/status)이 캐시에도 반영되며
+    // (확정 상태 표시 의도), 표시 여부는 조회처의 shouldShowInlineDiffForOpen(files 유무)으로 검증한다.
+    private static final int MAX_CACHED_TURN_REVIEWS = 50;
+    private final java.util.Map<String, TurnReview> turnReviewCache = java.util.Collections.synchronizedMap(
+        new java.util.LinkedHashMap<String, TurnReview>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(java.util.Map.Entry<String, TurnReview> eldest) {
+                return size() > MAX_CACHED_TURN_REVIEWS;
+            }
+        });
     private final ObjectMapper objectMapper = new ObjectMapper();
     private volatile List<CheckpointInfo> lastCheckpoints = java.util.Collections.emptyList();
 
@@ -1730,6 +1742,11 @@ public class DiffController implements DiffEngineListener {
     public void onTurnChanges(TurnReview review) {
         if (review == null) return;
         activeTurnReview = review;
+        // turnId 별로 review(변경 파일 + diffText)를 캐시해, 다음 턴/세션으로 넘어간 뒤
+        // 이 턴의 파일을 열어도 변경 위치 이동 + inline diff 를 복원할 수 있게 한다.
+        if (review.getTurnId() != null) {
+            turnReviewCache.put(review.getTurnId(), review);
+        }
         activeTurnId = review.getTurnId();
         activeChatId = review.getChatId();
         activeWorkspaceId = review.getWorkspaceId();
@@ -2333,8 +2350,11 @@ public class DiffController implements DiffEngineListener {
                         .getActiveWorkbenchWindow().getActivePage();
                     if (page != null) {
                         org.eclipse.ui.IEditorPart part = IDE.openEditor(page, file);
-                        // V2 inline diff 부착 (열림 직후): turn이 활성이고 파일이 review에 포함되면.
-                        attachInlineDiffForOpenedFile(part, absolutePath);
+                        // 요청한 turnId 의 review 를 캐시에서 조회(활성/과거/확정 무관) → 첫 변경
+                        // 위치로 이동 후 inline diff 부착. 파일클릭 경로는 확정된 턴도 표시(read-only 시각화).
+                        TurnReview reviewForTurn = resolveReviewForTurn(turnId);
+                        revealFirstChange(part, reviewForTurn, absolutePath);
+                        attachInlineDiffForOpenedFile(part, absolutePath, reviewForTurn);
                     }
                 } catch (Exception e) {
                     logger.error("[DiffCtrl] openTurnReviewFile failed for {}: {}", absolutePath, e.getMessage());
@@ -2382,12 +2402,81 @@ public class DiffController implements DiffEngineListener {
     }
 
     /**
+     * 파일 경로 클릭으로 여는 경로의 표시 조건. 활성/미확정 제약을 두지 않고,
+     * review 에 표시할 변경 파일이 있으면 확정된(finalized) 턴도 read-only 로 표시한다.
+     * (자동 부착 경로 {@link #shouldShowInlineDiff}와 분리 — 스트리밍 중 자동 표시는 기존 조건 유지.)
+     */
+    private boolean shouldShowInlineDiffForOpen(TurnReview review) {
+        return review != null && review.getFiles() != null && !review.getFiles().isEmpty();
+    }
+
+    /**
+     * 파일 클릭 시 넘어온 turnId 로 캐시된 review 를 조회한다. 캐시에 없으면
+     * (구버전 runtime/history 등) 활성 review 로 폴백한다.
+     */
+    private TurnReview resolveReviewForTurn(String turnId) {
+        if (turnId != null) {
+            TurnReview cached = turnReviewCache.get(turnId);
+            if (cached != null) return cached;
+        }
+        return activeTurnReview;
+    }
+
+    /**
+     * 파일을 연 직후 첫 변경 hunk 위치로 커서/스크롤을 이동한다. 변경이 파일 아래쪽
+     * 수천 줄에 있어도 바로 변경점이 보이게 한다. 데이터가 없거나 실패하면 최상단 유지(no-op).
+     */
+    private void revealFirstChange(org.eclipse.ui.IEditorPart part, TurnReview review, String absolutePath) {
+        if (!(part instanceof org.eclipse.ui.texteditor.ITextEditor) || review == null) return;
+        com.skax.davis.ui.diff.model.TurnFileChange match = null;
+        for (com.skax.davis.ui.diff.model.TurnFileChange f : review.getFilesUnmodifiable()) {
+            if (absolutePath.equals(f.getPath())) { match = f; break; }
+        }
+        if (match == null) return;
+        int firstLine0 = computeFirstChangeLine0(match.getDiffText());
+        if (firstLine0 < 0) return;
+        org.eclipse.ui.texteditor.ITextEditor textEditor = (org.eclipse.ui.texteditor.ITextEditor) part;
+        try {
+            org.eclipse.jface.text.IDocument doc =
+                textEditor.getDocumentProvider().getDocument(textEditor.getEditorInput());
+            if (doc == null) return;
+            int line = Math.min(firstLine0, Math.max(0, doc.getNumberOfLines() - 1));
+            int offset = doc.getLineOffset(line);
+            textEditor.selectAndReveal(offset, 0);
+            logger.info("revealFirstChange: path={} line0={} offset={}", absolutePath, line, offset);
+        } catch (Exception e) {
+            logger.warn("revealFirstChange 실패 path={} err={}", absolutePath, e.getMessage());
+        }
+    }
+
+    /**
+     * unified diff 에서 첫 변경 라인(0-based, new 파일 기준)을 계산한다. 첫 hunk 의
+     * 첫 insert 라인을 우선 쓰고, delete-only hunk 면 header.newStart 로 폴백한다. 없으면 -1.
+     */
+    private int computeFirstChangeLine0(String diffText) {
+        java.util.List<com.skax.davis.ui.diff.model.HunkInfo> hunks =
+            com.skax.davis.ui.chat.editor.v2.UnifiedDiffParser.parseHunks(diffText);
+        if (hunks.isEmpty()) return -1;
+        com.skax.davis.ui.diff.model.HunkInfo first = hunks.get(0);
+        for (com.skax.davis.ui.diff.model.ChangeInfo c : first.getChanges()) {
+            if ("insert".equals(c.getType()) && c.getNewLineNumber() != null) {
+                return Math.max(0, c.getNewLineNumber() - 1);
+            }
+        }
+        if (first.getHeader() != null) {
+            return Math.max(0, first.getHeader().getNewStart() - 1);
+        }
+        return -1;
+    }
+
+    /**
      * V2 후속 (DC-603): turn review 활성 + 파일이 review에 포함된 경우, 열린 ITextEditor에
      * inline diff 시각화를 부착한다. activeTurnReview가 없거나 파일이 review 외이면 no-op.
      */
-    private void attachInlineDiffForOpenedFile(org.eclipse.ui.IEditorPart part, String absolutePath) {
-        TurnReview review = activeTurnReview;
-        if (!shouldShowInlineDiff(review)) {
+    private void attachInlineDiffForOpenedFile(org.eclipse.ui.IEditorPart part, String absolutePath, TurnReview review) {
+        // 파일클릭으로 여는 경로는 확정된(finalized) 턴도 표시한다. TurnInlineDiffManager 는
+        // hunk Accept/Reject 버튼 없이 +/- 시각화만 하므로 확정 후 read-only 표시로 안전하다.
+        if (!shouldShowInlineDiffForOpen(review)) {
             logger.info("[DC-603-IDE] inline attach opened skip: path={} reason=status reviewStatus={} finalized={}",
                 absolutePath, review != null ? review.getStatus() : null, review != null && review.isFinalized());
             return;
