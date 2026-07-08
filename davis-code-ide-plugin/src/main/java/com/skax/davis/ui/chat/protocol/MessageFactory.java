@@ -153,9 +153,35 @@ public class MessageFactory {
             if (message.getStreamId() != null) {
                 response.setStreamId(message.getStreamId());
             }
+            // DC-1206: envelope chatId 보존 (활성 턴 응답만)
+            // 제외 대상: chat_history/*, error, auth/*, workspace/*, system/connected|disconnected, ping
+            if (isActiveResponseForChatIdRecovery(messageType)) {
+                if (message.getChatId() != null) {
+                    response.setChatId(message.getChatId());
+                }
+            }
         }
 
         return response;
+    }
+
+    /**
+     * DC-1206: 활성 턴 응답인지 판정.
+     * envelope chatId를 회수할 수 있는 메시지 타입 판별.
+     * 제외: chat_history/*, error, auth/*, workspace/*, system/connected|disconnected|ping.
+     */
+    private static boolean isActiveResponseForChatIdRecovery(String messageType) {
+        if (messageType == null) {
+            return false;
+        }
+        // Denylist: 제어/히스토리/인증 메시지
+        if (messageType.startsWith("chat_history/")) return false;
+        if (messageType.startsWith("auth/")) return false;
+        if (messageType.startsWith("workspace/")) return false;
+        if (messageType.startsWith("system/")) return false;
+        if (messageType.contains("error")) return false;
+        // 나머지 chat/* 메시지는 활성 응답
+        return messageType.startsWith("chat/");
     }
 
     private static ChatResponse convertPermissionModeChanged(WebSocketMessage message) {
