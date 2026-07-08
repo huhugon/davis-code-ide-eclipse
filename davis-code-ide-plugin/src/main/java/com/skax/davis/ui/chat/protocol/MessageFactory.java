@@ -3,6 +3,7 @@ package com.skax.davis.ui.chat.protocol;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
@@ -54,6 +55,36 @@ public class MessageFactory {
         } catch (Exception e) {
             throw new MessageSerializeException("Failed to serialize WebSocket message: " + message, e);
         }
+    }
+
+    public static WebSocketMessage createToolInvoke(
+            String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
+        Map<String, Object> data = new HashMap<>();
+        Map<String, Object> args = toolArgs != null ? toolArgs : new HashMap<>();
+        data.put("tool_name", toolName);
+        data.put("tool_args", args);
+        if (chatId != null && !chatId.trim().isEmpty()) {
+            data.put("chat_id", chatId);
+        }
+        // VSCode: requiresRuntimeApproval = (validation decision === 'ask')
+        // Tells Runtime whether to enforce HIL approval gate for this invocation.
+        if (requiresRuntimeApproval) {
+            data.put("requires_runtime_approval", true);
+        }
+
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.TOOL)
+            .action(ChatAction.TOOL_INVOKE)
+            .reqId(UUID.randomUUID().toString())
+            .data(data);
+        if (chatId != null && !chatId.trim().isEmpty()) {
+            builder.chatId(chatId);
+        }
+        return builder.build();
+    }
+
+    public static WebSocketMessage createToolInvoke(String toolName, Map<String, Object> toolArgs, String chatId) {
+        return createToolInvoke(toolName, toolArgs, chatId, false);
     }
 
 
@@ -125,6 +156,11 @@ public class MessageFactory {
             	break;
             case "chat_history/chat_history_load_complete":
                 response = new ChatResponse(ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE, null);
+                break;
+            case "tool/tool_result":
+                // Run & Send 결과 — Runtime이 TOOL_INVOKE에 대한 응답으로 전송
+                // replyTo = 원 TOOL_INVOKE의 reqId (= IDE의 toolCallId)
+                response = convertToolResult(message);
                 break;
             case "auth/ack":
             case "workspace/ack":
@@ -476,6 +512,26 @@ public class MessageFactory {
                 // 파싱 불가한 segmentId는 무시 (구버전/비정상 페이로드 하위호환)
             }
         }
+    }
+
+    /**
+     * tool/tool_result — IDE가 보낸 TOOL_INVOKE(Run & Send)에 대한 Runtime의 응답.
+     * ToolResultData 필드: tool_name, result, denied, deny_reason
+     * toolCallId는 원 TOOL_INVOKE의 reqId가 replyTo로 echoed back됨.
+     */
+    private static ChatResponse convertToolResult(WebSocketMessage message) {
+        ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, "");
+        response.setToolName(message.getDataString("tool_name"));
+        response.setStatus("end");
+        response.setResult(message.getDataValue("result"));
+        response.setToolCallId(message.getReplyTo());
+        Object denied = message.getDataValue("denied");
+        boolean isDenied = denied instanceof Boolean && (Boolean) denied;
+        response.setSuccess(!isDenied);
+        if (isDenied) {
+            response.setError(message.getDataString("deny_reason"));
+        }
+        return response;
     }
 
     private static ChatResponse convertError(WebSocketMessage message) {

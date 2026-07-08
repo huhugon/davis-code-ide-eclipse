@@ -1,6 +1,7 @@
 package com.skax.davis.runtime.protocol;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.Map;
@@ -18,6 +19,7 @@ public class SystemData {
 
     /** WebSocket 세션 ID (Runtime 생성). */
     @JsonProperty("sessionId")
+    @JsonAlias("session_id")
     private String sessionId;
 
     /** 메시지 생성 시각 (ISO 8601). */

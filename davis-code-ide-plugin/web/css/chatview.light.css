@@ -642,43 +642,120 @@ body {
 .codeBlock {
     margin: 8px 0;
     position: relative;
+    overflow: visible;
+    border-radius: 0;
+    background: transparent;
+    border: none;
+}
+
+.code-block-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    background: #f6f8fa;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 6px 6px 0 0;
+}
+
+.code-block-lang {
+    color: #57606a;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: lowercase;
 }
 
 .codeBlockButtons {
-    position: absolute;
-    top: 1px;
-    right: 1px;
-    display: flex;
-    gap: 6px;
-    background-color: rgba(246, 248, 250, 0.9);
-    padding: 3px 4px;
-    border-radius: 0 5px 0 6px;
-    backdrop-filter: blur(8px);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    background: transparent;
+    padding: 0;
+    border-radius: 0;
     opacity: 1;
 }
 
 .codeBlockButtons button {
-    background-color: #f6f8fa;
-    border: 1px solid #d0d7de;
+    background: none;
+    border: none;
     border-radius: 4px;
-    color: #24292f;
+    color: #57606a;
     cursor: pointer;
-    font-size: 10.5px;
-    padding: 3px 7px;
-    font-weight: 500;
-    opacity: 0.6;
-    transition: all 0.15s ease;
+    font-size: 11px;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    padding: 2px 6px;
+    font-weight: 400;
+    transition: color 0.15s, background 0.15s;
 }
 
 .codeBlockButtons button:hover {
-    opacity: 1;
-    background-color: #e7eaed;
-    border-color: #afb8c1;
-    color: #000000;
+    background: rgba(0, 0, 0, 0.06);
+    color: #24292f;
 }
 
 .codeBlockButtons button:active {
     transform: translateY(1px);
+}
+
+.code-block-actions {
+    align-items: center;
+}
+
+.code-block-actions .code-block-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+.code-block-actions .code-block-action-btn svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    pointer-events: none;
+}
+
+.code-block-action-tooltip {
+    position: relative;
+    display: inline-flex;
+}
+
+.code-block-action-tooltip[data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 10000;
+    max-width: 260px;
+    width: max-content;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(36, 41, 47, 0.96);
+    border: 1px solid rgba(27, 31, 36, 0.15);
+    color: #ffffff;
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: normal;
+    box-shadow: 0 8px 24px rgba(27, 31, 36, 0.18);
+    pointer-events: none;
+}
+
+.code-block-action-tooltip.is-disabled .code-block-action-btn {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.code-block-copy-btn.copied,
+.code-block-action-btn.copied {
+    color: var(--color-success, #1a7f37);
+}
+
+.code-block-action-tooltip.is-disabled {
+    cursor: not-allowed;
 }
 
 .new-file-btn {

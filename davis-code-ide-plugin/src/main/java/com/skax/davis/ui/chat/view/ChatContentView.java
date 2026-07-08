@@ -7,6 +7,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -80,6 +81,11 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.commands.ActiveProjectInfo;
+import com.skax.davis.commands.ActiveProjectResolver;
+import com.skax.davis.commands.CommandValidationDecision;
+import com.skax.davis.commands.CommandValidator;
+import com.skax.davis.commands.EclipseCommandExecutor;
 import com.skax.davis.ui.chat.dnd.DropResult;
 import com.skax.davis.ui.chat.dnd.TransferHandlerFactory;
 import com.skax.davis.ui.chat.facade.ChatBrowserOperations;
@@ -141,6 +147,12 @@ public class ChatContentView implements
 		ChatResourceOperations {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
+	private final CommandValidator commandValidator = new CommandValidator();
+	private final ActiveProjectResolver activeProjectResolver = new ActiveProjectResolver();
+	private final EclipseCommandExecutor commandExecutor = new EclipseCommandExecutor();
+	private final java.util.Set<String> inFlightRunAndSendCommands =
+		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+	private final Map<String, String> runAndSendKeysByToolCallId = new java.util.concurrent.ConcurrentHashMap<>();
 
 	// Parent container reference
 	private ChatView parentView;
@@ -3719,6 +3731,11 @@ public class ChatContentView implements
 					// 입력바 위 thinking indicator는 채팅 버블 내 tool display와 중복되므로 생략.
 
 				} else if ("end".equalsIgnoreCase(status)) {
+					// Peek before remove to extract parentReqId + command stored by runAndSend
+					String runAndSendStored = runAndSendKeysByToolCallId.get(toolCallId);
+					boolean wasRunAndSend = runAndSendStored != null;
+					completeRunAndSend(toolCallId);
+
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
 						(chatResponse.getMessage() != null ? chatResponse.getMessage() : "");
@@ -3742,71 +3759,98 @@ public class ChatContentView implements
 						}
 					}
 
-					// Find the display tool ID using tracking key with replyTo context
-					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
-					String storedValue = toolMessageIds.get(trackingKey);
+					if (wasRunAndSend) {
+						// Parse stored "parentReqId|projectName:command"
+						String[] storedParts = runAndSendStored.split("\\|", 2);
+						String parentReqId = storedParts[0].isEmpty() ? targetReplyTo : storedParts[0];
+						String storedKey = storedParts.length > 1 ? storedParts[1] : "";
+						// key format: "projectName:command" — extract command after first ':'
+						String runCmd = storedKey.contains(":") ? storedKey.substring(storedKey.indexOf(':') + 1) : storedKey;
 
-					logger.debug("🔍 Looking up tool result: trackingKey={}, storedValue={}, toolMessageIds={}",
-						trackingKey, storedValue, toolMessageIds);
-
-					if (storedValue != null) {
-						String[] parts = storedValue.split(":");
-						String displayToolId = parts[0];
-						String storedReplyTO = parts.length > 1 ? parts[1] : targetReplyTo;
-
+						final String finalParentReqId = parentReqId != null ? parentReqId : targetReplyTo;
+						final String finalTcId = toolCallId;
+						final String finalCmd = runCmd;
 						final String finalResult = resultString;
 						final boolean finalSuccess = isSuccess;
 
-						final String finalStoredReplyTo = storedReplyTO;
-						final String finalDisplayToolId = displayToolId;
 						SwtUtils.invokeOnDisplayThread(() -> {
-							executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
+							// Retroactively create tool start element, then fill result
+							browser.execute(String.format(
+								"appendToolStartIncremental('%s', '%s', 'run_command', '%s');",
+								StringEscapeUtil.escapeJavaScript(finalParentReqId + "_ai"),
+								StringEscapeUtil.escapeJavaScript(finalTcId),
+								StringEscapeUtil.escapeJavaScript(finalCmd)
+							));
+							executeToolEndInBrowser(finalParentReqId, finalTcId, finalResult, finalSuccess);
 						}, this.browser);
 
-						// Remove from tracking map
-						toolMessageIds.remove(trackingKey);
+						logger.debug("ℹ️ Run&Send tool bubble displayed: toolCallId={}, parentReqId={}", toolCallId, finalParentReqId);
 					} else {
-						logger.warn("⚠️ Tool result received but no matching tool call found: toolCallId={}, replyTo={}",
-							toolCallId, replyTo);
+						// Find the display tool ID using tracking key with replyTo context
+						String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
+						String storedValue = toolMessageIds.get(trackingKey);
 
-						// Try to find by toolCallId only (without replyTo)
-						boolean found = false;
-						for (Map.Entry<String, String> entry : toolMessageIds.entrySet()) {
-							if (entry.getKey().endsWith(":" + toolCallId) || entry.getKey().equals(toolCallId)) {
-								logger.debug("🔎 Found tool by ID only: key={}, value={}", entry.getKey(), entry.getValue());
+						logger.debug("🔍 Looking up tool result: trackingKey={}, storedValue={}, toolMessageIds={}",
+							trackingKey, storedValue, toolMessageIds);
 
-								String[] parts = entry.getValue().split(":");
-								String displayToolId = parts[0];
-								String storedReplyTo = parts.length > 1 ? parts[1] : targetReplyTo;
+						if (storedValue != null) {
+							String[] parts = storedValue.split(":");
+							String displayToolId = parts[0];
+							String storedReplyTO = parts.length > 1 ? parts[1] : targetReplyTo;
 
-								final String finalResult = resultString;
-								final boolean finalSuccess = isSuccess;
-								final String finalStoredReplyTo = storedReplyTo;
-								final String finalDisplayToolId = displayToolId;
-
-								SwtUtils.invokeOnDisplayThread(() -> {
-									executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
-								}, this.browser);
-
-								// Remove from tracking map
-								toolMessageIds.remove(entry.getKey());
-								found = true;
-								break;
-							}
-						}
-
-						if (!found && targetReplyTo != null) {
 							final String finalResult = resultString;
 							final boolean finalSuccess = isSuccess;
-							final String orphanReplyTo = targetReplyTo;
-							final String orphanToolId = toolCallId;
-							SwtUtils.invokeOnDisplayThread(() -> {
-								executeToolEndInBrowser(orphanReplyTo, orphanToolId, finalResult, finalSuccess);
-							}, this.browser);
-						}
 
+							final String finalStoredReplyTo = storedReplyTO;
+							final String finalDisplayToolId = displayToolId;
+							SwtUtils.invokeOnDisplayThread(() -> {
+								executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
+							}, this.browser);
+
+							// Remove from tracking map
+							toolMessageIds.remove(trackingKey);
+						} else {
+							logger.warn("⚠️ Tool result received but no matching tool call found: toolCallId={}, replyTo={}",
+								toolCallId, replyTo);
+
+							// Try to find by toolCallId only (without replyTo)
+							boolean found = false;
+							for (Map.Entry<String, String> entry : toolMessageIds.entrySet()) {
+								if (entry.getKey().endsWith(":" + toolCallId) || entry.getKey().equals(toolCallId)) {
+									logger.debug("🔎 Found tool by ID only: key={}, value={}", entry.getKey(), entry.getValue());
+
+									String[] parts = entry.getValue().split(":");
+									String displayToolId = parts[0];
+									String storedReplyTo = parts.length > 1 ? parts[1] : targetReplyTo;
+
+									final String finalResult = resultString;
+									final boolean finalSuccess = isSuccess;
+									final String finalStoredReplyTo = storedReplyTo;
+									final String finalDisplayToolId = displayToolId;
+
+									SwtUtils.invokeOnDisplayThread(() -> {
+										executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
+									}, this.browser);
+
+									// Remove from tracking map
+									toolMessageIds.remove(entry.getKey());
+									found = true;
+									break;
+								}
+							}
+
+							if (!found && targetReplyTo != null) {
+								final String finalResult = resultString;
+								final boolean finalSuccess = isSuccess;
+								final String orphanReplyTo = targetReplyTo;
+								final String orphanToolId = toolCallId;
+								SwtUtils.invokeOnDisplayThread(() -> {
+									executeToolEndInBrowser(orphanReplyTo, orphanToolId, finalResult, finalSuccess);
+								}, this.browser);
+							}
+						}
 					}
-				}
+				} // end of "end" status
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_START:
@@ -4448,6 +4492,9 @@ public class ChatContentView implements
 			workspaceSyncSentAfterAuth = false;
 			// DC-1206: 연결 끊김 이벤트에서도 세션 요청 상태·타이머를 정리 (리소스 누수 방지)
 			resetChatSessionRequestState();
+			// Run & Send 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
+			// key를 유지하면 동일 명령 재실행 불가 및 맵 누수 발생
+			clearRunAndSendState();
 
 			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
 			if (false && !isProcessingMessage) {
@@ -4612,7 +4659,141 @@ public class ChatContentView implements
 			this.browser.execute("addToolSection('" + toolId + "', " + sectionJson + ");");
 		}, this.browser);
 	}
-	
+
+	public void handleCodeCommandAction(String command, String mode, String sourceMessageId) {
+		String normalizedCommand = command != null ? command.trim() : "";
+		if (normalizedCommand.isEmpty()) {
+			showCommandWarning("실행할 명령이 없습니다.");
+			return;
+		}
+
+		ActiveProjectInfo projectInfo = activeProjectResolver.resolve();
+		if (projectInfo == null) {
+			showCommandWarning("명령을 실행할 프로젝트를 찾을 수 없습니다.");
+			return;
+		}
+		if (websocketManager == null || !websocketManager.isConnected()) {
+			showCommandError("명령을 검증할 수 없어 실행하지 않았습니다. Runtime 연결을 확인해주세요.");
+			return;
+		}
+
+		String executionMode = "tool".equals(mode) ? "tool" : "terminal";
+		CommandValidationDecision decision = commandValidator.validate(
+			websocketManager.getRuntimeHttpUrl(),
+			websocketManager.getRuntimeSessionId(),
+			normalizedCommand,
+			executionMode,
+			projectInfo.getName()
+		);
+		if (decision == null) {
+			return;
+		}
+		if (decision.isDeny()) {
+			showCommandError(nonBlank(decision.getMessage(), "이 명령은 보안 정책상 실행할 수 없습니다."));
+			return;
+		}
+
+		if ("tool".equals(executionMode)) {
+			// VSCode: requiresRuntimeApproval = (decision === 'ask') — pass to Runtime
+			runAndSend(normalizedCommand, projectInfo, decision.isAsk(), sourceMessageId);
+			return;
+		}
+
+		// Terminal paste: isAsk() = potentially dangerous, require confirmation before pasting.
+		if (decision.isAsk() && !confirmTerminalExecution(normalizedCommand, decision)) {
+			return;
+		}
+		commandExecutor.runInTerminal(normalizedCommand, projectInfo);
+	}
+
+	private void runAndSend(String command, ActiveProjectInfo projectInfo, boolean requiresRuntimeApproval,
+			String sourceMessageId) {
+		String key = projectInfo.getName() + ":" + command;
+		if (!inFlightRunAndSendCommands.add(key)) {
+			showCommandWarning("이미 실행 중인 명령입니다.");
+			return;
+		}
+		try {
+			Map<String, Object> args = new HashMap<>();
+			args.put("command", command);
+			args.put("project", projectInfo.getName());
+			String toolCallId = websocketManager.invokeTool(
+				"run_command", args, websocketManager.getChatSessionId(), requiresRuntimeApproval);
+			if (toolCallId != null && !toolCallId.trim().isEmpty()) {
+				// Store "parentReqId|key" so the result handler can attach the bubble to the right message.
+				// Prefer the reqId captured from the clicked code block's own bubble (sourceMessageId) over
+				// the globally "current" turn, which may have moved on by the time TOOL_RESULT arrives.
+				String parentReqId = sourceMessageId != null && !sourceMessageId.trim().isEmpty()
+					? sourceMessageId
+					: this.stateManager.getCurrentReqId();
+				runAndSendKeysByToolCallId.put(toolCallId, (parentReqId != null ? parentReqId : "") + "|" + key);
+			} else {
+				inFlightRunAndSendCommands.remove(key);
+			}
+		} catch (RuntimeException e) {
+			inFlightRunAndSendCommands.remove(key);
+			throw e;
+		}
+	}
+
+	private void completeRunAndSend(String toolCallId) {
+		if (toolCallId == null || toolCallId.trim().isEmpty()) {
+			return;
+		}
+		String stored = runAndSendKeysByToolCallId.remove(toolCallId);
+		if (stored != null) {
+			// Stored format: "parentReqId|projectName:command" (new) or "projectName:command" (legacy)
+			String key = stored.contains("|") ? stored.split("\\|", 2)[1] : stored;
+			inFlightRunAndSendCommands.remove(key);
+		}
+	}
+
+	private boolean confirmTerminalExecution(String command, CommandValidationDecision decision) {
+		final boolean[] approved = { false };
+		Display.getDefault().syncExec(() -> {
+			String reason = nonBlank(decision.getMessage(), "잠재적으로 위험한 명령입니다.");
+			String message = "[주의] " + reason
+				+ "\n\n명령어: " + command
+				+ "\n\n터미널에 붙여넣기만 합니다. 실행은 사용자가 Enter를 눌러야 합니다.";
+			approved[0] = MessageDialog.openQuestion(
+				Display.getDefault().getActiveShell(),
+				"⚠ 명령 확인 필요",
+				message
+			);
+		});
+		return approved[0];
+	}
+
+	public void showCommandError(String message) {
+		showCommandDialog("AXGentic Code", nonBlank(message, "명령 실행 중 오류가 발생했습니다."), true);
+	}
+
+	private void showCommandWarning(String message) {
+		showCommandDialog("AXGentic Code", message, false);
+	}
+
+	private void showCommandDialog(String title, String message, boolean error) {
+		Display.getDefault().asyncExec(() -> {
+			if (error) {
+				MessageDialog.openError(Display.getDefault().getActiveShell(), title, message);
+			} else {
+				MessageDialog.openWarning(Display.getDefault().getActiveShell(), title, message);
+			}
+		});
+	}
+
+	private static String nonBlank(String value, String fallback) {
+		return value != null && !value.trim().isEmpty() ? value : fallback;
+	}
+
+	/** WebSocket 단절 또는 세션 초기화 시 Run & Send 진행 중 상태를 초기화한다.
+	 *  TOOL_RESULT가 도착하지 않은 채 단절되면 두 맵이 영구 누수되고
+	 *  재연결 후 동일 명령을 재실행할 수 없게 된다. */
+	private void clearRunAndSendState() {
+		runAndSendKeysByToolCallId.clear();
+		inFlightRunAndSendCommands.clear();
+	}
+
 
 	//////////////////////////////////////////////////////
 	// WebSocket Management (delegated to WebSocketFacade since v2.0.0)
@@ -5516,6 +5697,11 @@ public class ChatContentView implements
 		if (!getWebSocketManager().handleToolApprovalIncoming(requestId, toolName, chatId, turnReqId)) {
 			return;
 		}
+
+		// Run & Send 도 일반 AI 도구 호출과 동일하게 HIL 모달(이번만/세션/항상)을 표시한다.
+		// VSCode: tool mode ask → requiresRuntimeApproval:true → Runtime이 tool_approval_request 전송
+		//         → HIL 모달 표시 (PreValidationApprover 팝업 없음, 단 HIL 모달은 있음)
+		// 과거 자동 승인 블록은 삭제: 사용자가 "이 세션 동안" 선택 시 Runtime이 알아서 억제함
 
 		String argsJson = "null";
 		Object argsObj = data.get("args");

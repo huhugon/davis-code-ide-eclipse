@@ -26,6 +26,9 @@ public class MessageKind {
 	/** Diff domain - for diff and changeset operations */
 	public static final String DIFF = "diff";
 
+	/** Tool domain - for direct external tool invocations. */
+	public static final String TOOL = "tool";
+
 	/** Runtime → IDE tool execution approval request */
 	public static final String TOOL_APPROVAL_REQUEST = "tool_approval_request";
 

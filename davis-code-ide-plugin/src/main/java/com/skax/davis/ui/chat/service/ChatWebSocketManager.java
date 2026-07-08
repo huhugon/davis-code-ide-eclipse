@@ -134,6 +134,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private com.skax.davis.ui.chat.interrupt.InterruptManager interruptManager;
 
 	private String chatSessionId = "";
+	private volatile String runtimeSessionId = "";
 	
 	/** chat_history_load 요청 reqId — chat_history_load_complete replyTo 매칭용 */
 	private String pendingHistoryLoadReqId = null;
@@ -358,7 +359,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                 int runtimePort = RuntimeManager.getInstance().getRuntimePort();
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
-
                 client = new WebSocketClient(new URI(serverUri + currentCsid)) {
                     @Override
                     public void onOpen(ServerHandshake handshake) {
@@ -368,7 +368,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         // DCI-676: capability gating — 첫 ping 수신 시 자동 시작.
                         // (구버전 runtime 호환을 위해 onOpen에서 미리 시작하지 않음)
                         onConnectionEvent(true);
-
                         // Send pending message if exists
                         if (pendingMessage != null) {
                             logger.debug("Sending pending message after reconnection: {}", pendingMessage);
@@ -387,6 +386,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onClose(int code, String reason, boolean remote) {
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
+                        runtimeSessionId = "";
                         // DCI-676: 연결 종료 시 watchdog 정리
                         cancelPingWatchdog();
                         onConnectionEvent(false);
@@ -754,6 +754,29 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     public void sendWebSocketMessage(WebSocketMessage message) {
         String rawMessage = MessageFactory.serialize(message);
         sendMessageDirect(rawMessage);
+    }
+
+    public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId) {
+        return invokeTool(toolName, toolArgs, chatId, false);
+    }
+
+    public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
+        String resolvedChatId = (chatId != null && !chatId.trim().isEmpty()) ? chatId : chatSessionId;
+        WebSocketMessage message = MessageFactory.createToolInvoke(toolName, toolArgs, resolvedChatId, requiresRuntimeApproval);
+        sendWebSocketMessage(message);
+        return message.getReqId();
+    }
+
+    public String getRuntimeHttpUrl() {
+        return RuntimeManager.getInstance().getRuntimeUrl();
+    }
+
+    public String getRuntimeSessionId() {
+        return runtimeSessionId;
+    }
+
+    public String getChatSessionId() {
+        return chatSessionId;
     }
 
     /**
@@ -1177,7 +1200,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         try {
             // Parse as WebSocketMessage and convert to legacy ChatResponse for compatibility
             WebSocketMessage wsMessage = MessageFactory.parse(message);
-
             if(!DavisPreferenceUtil.isUseServerSession()) {
             	// 히스토리 저장 (WebSocketMessage 원본 저장)
             	// 단, 히스토리 복원 중에는 저장하지 않음 (중복 방지)
@@ -1210,6 +1232,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     logger.debug("Failed to process announcement push: {}", e.getMessage());
                 }
                 return; // Don't process as chat message
+            }
+
+            if ("system".equals(wsMessage.getKind()) && "connected".equals(wsMessage.getAction())) {
+                handleSystemConnected(wsMessage);
+                return; // System handshake only updates connection metadata.
+            }
+
+            if ("system".equals(wsMessage.getKind()) && "disconnected".equals(wsMessage.getAction())) {
+                runtimeSessionId = "";
+                return;
             }
 
             // Diff Engine 메시지 직접 라우팅
@@ -1280,11 +1312,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         try {
             Map<String, Object> dataMap = wsMessage.getData();
             if (dataMap == null) {
+                logger.warn("ChatWebSocketManager: system/connected received without data");
                 return;
             }
             // WebSocketMessage.data는 Map<String, Object>로 파싱되어 있으므로 ObjectMapper로 재변환
             ObjectMapper mapper = new ObjectMapper();
             SystemData data = mapper.convertValue(dataMap, SystemData.class);
+            if (data.getSessionId() != null && !data.getSessionId().trim().isEmpty()) {
+                this.runtimeSessionId = data.getSessionId();
+                logger.info("ChatWebSocketManager: runtime session ID received: {}...", abbreviate(data.getSessionId(), 8));
+            } else {
+                logger.warn("ChatWebSocketManager: system/connected has no sessionId. data={}", dataMap);
+            }
 
             CompatResult result = ProtocolCompatibility.checkCompatibility(
                     ProtocolCompatibility.IDE_PROTOCOL_VERSION,
@@ -1315,6 +1354,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         for (ChatEventListener listener : listeners) {
             listener.onConnectionError(ex);
         }
+    }
+
+    private static String abbreviate(String value, int max) {
+        if (value == null) return "";
+        return value.length() <= max ? value : value.substring(0, max);
     }
     
     private void onReconnectFailed() {
@@ -1502,7 +1546,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                         final String csidForCallback = currentCsid;
-                        final int currentAttempt = attempt;
                         client = new WebSocketClient(new URI(serverUri + currentCsid)) {
                             @Override
                             public void onOpen(ServerHandshake handshake) {
