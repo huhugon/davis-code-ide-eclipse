@@ -8827,6 +8827,15 @@ function deactivatePriorTurnReviewPanels(newPanelId) {
         if (hint) {
             hint.parentNode.removeChild(hint);
         }
+        // 이전(비활성) turn 의 파일단위 되돌리기 버튼 제거 — 되돌리기 창구는 현재 활성
+        // turn(마지막 대화)에서만 열린다 (ADR-025 §2 비차단 undo). 파일 경로 링크(diff
+        // 열기)는 유지되어 이전 turn 변경 확인에는 영향이 없다.
+        var undoButtons = p.querySelectorAll('.turn-review-file-undo');
+        for (var j = 0; j < undoButtons.length; j++) {
+            if (undoButtons[j].parentNode) {
+                undoButtons[j].parentNode.removeChild(undoButtons[j]);
+            }
+        }
     }
 }
 
