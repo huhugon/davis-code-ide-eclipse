@@ -2063,10 +2063,8 @@ public class DiffController implements DiffEngineListener {
                     }
                 }
                 // 인라인 diff 카드만 떼고 activeTurnReview 는 유지한다.
-                // post-ack-reject-flip: provisional REJECTED 후에도 같은 turn 에
-                // turn/ack 재호출이 가능해야 하므로 active 참조를 비우면 안 된다.
-                // 다음 turn 시작 시점에 Runtime 의 _finalize_prior_pending_turns 가
-                // notification 으로 finalize 알리고 IDE 가 그 시점에 active 를 정리한다.
+                // 전체 거부가 아니라 부분 거부인 경우, 사용자가 남은 파일들을 계속 거부할 수 있어야
+                // 하므로 active 참조를 비우면 안 된다. 전체 거부(turnFinalized=true)일 때만 정리.
                 detachActiveTurnInlineDiff();
             }).exceptionally(ex -> {
                 logger.error("[ADR-0002-IDE] turn/reject failed: {}", ex.getMessage());

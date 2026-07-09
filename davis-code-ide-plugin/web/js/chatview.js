@@ -8809,8 +8809,7 @@ function renderTurnReview(reviewJson) {
 
 /**
  * 새 turn panel 이 추가될 때 기존 turn-review-panel 들의 footer 를
- * 결과 라벨만 남기도록 다운그레이드한다. post-ack-reject-flip: 마지막 turn 한정
- * 적용/거부 버튼 활성 (옵션 1, DOM 기반).
+ * 결과 라벨만 남기도록 다운그레이드한다. 마지막 turn 한정 적용/거부 버튼 활성.
  */
 function deactivatePriorTurnReviewPanels(newPanelId) {
     var panels = document.querySelectorAll('.turn-review-panel');
@@ -8932,13 +8931,10 @@ function buildTurnReviewFooterInner(review) {
         return '<span class="turn-review-result">' + turnReviewStatusLabel(status, isFinalized) + '</span>';
     }
 
-    // ADR-0002 post-ack-reject-flip: provisional 상태 (ACCEPTED/REJECTED + isFinalized=false)
-    // 에선 반대 결정 버튼을 활성화한다. 현재 선택은 ` is-current` + disabled 표시.
-    //
-    // DC-976 / ADR-025: accept/reject 라벨을 "유지(기본)/되돌리기"로 격하.
+    // ADR-025 / ADR-037: 편집 턴 결정은 즉시 확정됨.
+    // accept/reject 라벨을 "유지(기본)/되돌리기"로 표시.
     // 기본값은 "유지" (accept → USER_ACKED)로, 파일 단위 또는 전체 "되돌리기"(reject)는
-    // 비차단 소프트 리젝트(turn/reject)로 변경된다.
-    // 하위호환을 위해 기존 accept/reject RPC 대신 turn/ack + turn/reject (ADR-0002)을 사용.
+    // 비차단 소프트 리젝트(turn/reject)로 구현된다.
     var html = '';
     var acceptIsCurrent = status === 'ACCEPTED' || status === 'USER_ACKED';
     var rejectIsCurrent = status === 'REJECTED';
@@ -9192,9 +9188,6 @@ function davisChatRewound(chatId, targetTurnId) {
 function turnReviewStatusClass(review) {
     var statusLower = (review && review.status || '').toLowerCase();
     var cls = 'turn-review-status turn-review-status-' + statusLower;
-    if (review && !review.isFinalized && (review.status === 'ACCEPTED' || review.status === 'REJECTED')) {
-        cls += ' is-provisional';
-    }
     return cls;
 }
 
@@ -9274,9 +9267,6 @@ function turnReviewStatusLabel(status, isFinalized) {
         case 'RESOLVED_MANUALLY': base = '수동 해결됨'; break;
         case 'FAILED': base = '실패'; break;
         default: base = status || ''; break;
-    }
-    if (!isFinalized && (status === 'ACCEPTED' || status === 'REJECTED')) {
-        return base + ' (다음 턴 시 확정)';
     }
     return base;
 }

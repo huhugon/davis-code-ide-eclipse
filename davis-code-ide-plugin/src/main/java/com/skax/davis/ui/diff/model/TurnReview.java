@@ -38,7 +38,7 @@ public class TurnReview {
     private String commitSha;
     /** "normal" | "accept_current" | "manual" — rpc-contract §2.4 */
     private String resolution;
-    /** True이면 결정이 확정되어 더 이상 번복 불가 (다음 턴 시작 시 또는 conflict 해결 시 set). */
+    /** True이면 결정이 즉시 확정되어 turn 종료 (ACCEPTED/REJECTED 시 즉시 set). */
     private boolean isFinalized;
     /** 사용자가 Accept/Reject toggle한 횟수 (UI 안내용). */
     private int decisionCount;
@@ -126,7 +126,8 @@ public class TurnReview {
     public void setVerification(VerificationInfo verification) { this.verification = verification; }
 
     /**
-     * provisional 상태: ACCEPTED/REJECTED 진입 후 아직 확정되지 않아 toggle 가능한 상태.
+     * @deprecated ADR-0002 — ACCEPTED/REJECTED는 즉시 확정되므로 이 상태는 발생하지 않음.
+     * 레거시 호환성을 위해 보존.
      */
     public boolean isProvisional() {
         return !isFinalized && ("ACCEPTED".equals(status) || "REJECTED".equals(status));
