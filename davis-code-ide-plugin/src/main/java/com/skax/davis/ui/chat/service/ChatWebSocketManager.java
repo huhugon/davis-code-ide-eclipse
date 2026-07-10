@@ -37,6 +37,7 @@ import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
+import com.skax.davis.ui.chat.protocol.OutboundResendCache;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.protocol.WorktreeAction;
 import com.skax.davis.worktree.WorktreeStatusBroker;
@@ -135,9 +136,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
 	private String chatSessionId = "";
 	private volatile String runtimeSessionId = "";
-	
+
 	/** chat_history_load 요청 reqId — chat_history_load_complete replyTo 매칭용 */
 	private String pendingHistoryLoadReqId = null;
+
+	/** Cache for outbound messages by reqId (for auth rejection resend) */
+	private final OutboundResendCache outboundResendCache = new OutboundResendCache();
 
     /**
      * Constructor for instance-based usage (recommended)
@@ -544,7 +548,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 3. Preference 리스너는 disconnect()에서 제거하지 않음 — 라이선스 키 2회 이상 변경 시에도
         //    propertyChange가 계속 호출되도록 유지. 리스너 해제는 close()에서만 수행.
 
-        // 4. 기타 리소스 정리
+        // 4. 캐시 정리
+        outboundResendCache.clear();
+
+        // 5. 기타 리소스 정리
         isConnected = false;
         scheduler.shutdownNow();  // 중단
     }
@@ -1167,6 +1174,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private void sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
             logger.debug("[rawSendMessage >>>] {}", rawMessage);
+            outboundResendCache.remember(rawMessage);
             client.send(rawMessage);
         }
     }
@@ -2069,6 +2077,31 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public void clearPendingHistoryLoadReqId() {
         this.pendingHistoryLoadReqId = null;
+    }
+
+    /**
+     * Retrieve cached outbound message by reqId (for auth rejection resend).
+     *
+     * @param reqId the request ID from replyTo field of auth failure response
+     * @return cached JSON string, or null if not found
+     */
+    public String getOutboundResendMessage(String reqId) {
+        return outboundResendCache.get(reqId);
+    }
+
+    /**
+     * Resend a previously cached raw message as-is (auth rejection recovery).
+     * Must NOT go through sendMessage()/sendChatMessage() — those wrap the given
+     * string into a brand-new chat_request, so the recovered JSON would be sent
+     * as chat text instead of replaying the original envelope.
+     *
+     * @param rawMessage cached serialized JSON returned by getOutboundResendMessage
+     */
+    public void resendRawMessage(String rawMessage) {
+        if (rawMessage == null || rawMessage.trim().isEmpty()) {
+            return;
+        }
+        sendMessageDirect(rawMessage);
     }
     
     
