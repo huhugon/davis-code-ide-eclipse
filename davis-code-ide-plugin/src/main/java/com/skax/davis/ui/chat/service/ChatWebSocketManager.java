@@ -134,6 +134,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private com.skax.davis.ui.chat.interrupt.InterruptManager interruptManager;
 
 	private String chatSessionId = "";
+	private volatile String runtimeSessionId = "";
 	
 	/** chat_history_load 요청 reqId — chat_history_load_complete replyTo 매칭용 */
 	private String pendingHistoryLoadReqId = null;
@@ -358,7 +359,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                 int runtimePort = RuntimeManager.getInstance().getRuntimePort();
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
-
                 client = new WebSocketClient(new URI(serverUri + currentCsid)) {
                     @Override
                     public void onOpen(ServerHandshake handshake) {
@@ -368,7 +368,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         // DCI-676: capability gating — 첫 ping 수신 시 자동 시작.
                         // (구버전 runtime 호환을 위해 onOpen에서 미리 시작하지 않음)
                         onConnectionEvent(true);
-
                         // Send pending message if exists
                         if (pendingMessage != null) {
                             logger.debug("Sending pending message after reconnection: {}", pendingMessage);
@@ -387,6 +386,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onClose(int code, String reason, boolean remote) {
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
+                        runtimeSessionId = "";
                         // DCI-676: 연결 종료 시 watchdog 정리
                         cancelPingWatchdog();
                         onConnectionEvent(false);
@@ -756,6 +756,29 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         sendMessageDirect(rawMessage);
     }
 
+    public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId) {
+        return invokeTool(toolName, toolArgs, chatId, false);
+    }
+
+    public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
+        String resolvedChatId = (chatId != null && !chatId.trim().isEmpty()) ? chatId : chatSessionId;
+        WebSocketMessage message = MessageFactory.createToolInvoke(toolName, toolArgs, resolvedChatId, requiresRuntimeApproval);
+        sendWebSocketMessage(message);
+        return message.getReqId();
+    }
+
+    public String getRuntimeHttpUrl() {
+        return RuntimeManager.getInstance().getRuntimeUrl();
+    }
+
+    public String getRuntimeSessionId() {
+        return runtimeSessionId;
+    }
+
+    public String getChatSessionId() {
+        return chatSessionId;
+    }
+
     /**
      * DC-810 — chat/apply_proposed_diff 송신 후 Runtime(DC-809) 응답을 비동기로 대기한다.
      * 응답은 {@link #receiveMessage}에서 replyTo(=보낸 reqId)로 매칭되어 future 를 완료한다.
@@ -902,6 +925,97 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             logger.debug("llm_config_status sent");
         } catch (Exception e) {
             logger.error("Failed to send llm_config_status: {}", e.getMessage());
+        }
+    }
+
+    // ── DC-1225: Personal MCP Server Credentials (stdio only) ──
+
+    /**
+     * DC-1225: Send mcp_config_set to Runtime (apply or clear one server's personal credentials).
+     * enabled=false or empty credentials clears the server's stored personal credentials.
+     *
+     * <p>Returns the request's reqId so the caller can match the async ack/error response —
+     * unlike llm_config (single global config), mcp_config responses don't reliably carry
+     * server_name, so callers with multiple servers in flight must track by reqId.
+     *
+     * @param serverName MCP server name
+     * @param credentials personal credential key→value map
+     * @param enabled apply (true) or clear (false)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendMcpConfigSet(String serverName, java.util.Map<String, String> credentials, boolean enabled) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("mcp_config")
+                .action("mcp_config_set")
+                .reqId(reqId)
+                .addData("server_name", serverName)
+                .addData("enabled", enabled)
+                .addData("credentials", credentials != null ? credentials : new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("mcp_config_set sent: server={}, enabled={}", serverName, enabled);
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send mcp_config_set: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1225: Send mcp_config_test to Runtime (one-off connection test, not persisted).
+     *
+     * @param serverName MCP server name
+     * @param credentials personal credential key→value map to test with
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendMcpConfigTest(String serverName, java.util.Map<String, String> credentials) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("mcp_config")
+                .action("mcp_config_test")
+                .reqId(reqId)
+                .addData("server_name", serverName)
+                .addData("enabled", true)
+                .addData("credentials", credentials != null ? credentials : new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("mcp_config_test sent: server={}", serverName);
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send mcp_config_test: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1225: Send mcp_config_status request to Runtime (query personal-eligible server
+     * list + credential schema + policy).
+     *
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendMcpConfigStatus() {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("mcp_config")
+                .action("mcp_config_status")
+                .reqId(reqId)
+                .addData("server_name", null)
+                .addData("enabled", true)
+                .addData("credentials", new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("mcp_config_status sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send mcp_config_status: {}", e.getMessage());
+            return null;
         }
     }
 
@@ -1177,7 +1291,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         try {
             // Parse as WebSocketMessage and convert to legacy ChatResponse for compatibility
             WebSocketMessage wsMessage = MessageFactory.parse(message);
-
             if(!DavisPreferenceUtil.isUseServerSession()) {
             	// 히스토리 저장 (WebSocketMessage 원본 저장)
             	// 단, 히스토리 복원 중에는 저장하지 않음 (중복 방지)
@@ -1189,6 +1302,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             // DC-878: Handle personal LLM configuration messages (status, success, error)
             if ("llm_config".equals(wsMessage.getKind())) {
                 handleLlmConfigMessage(wsMessage);
+                return; // Don't process as chat message
+            }
+
+            // DC-1225: Handle personal MCP credential messages (status, success, error)
+            if ("mcp_config".equals(wsMessage.getKind())) {
+                handleMcpConfigMessage(wsMessage);
                 return; // Don't process as chat message
             }
 
@@ -1210,6 +1329,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     logger.debug("Failed to process announcement push: {}", e.getMessage());
                 }
                 return; // Don't process as chat message
+            }
+
+            if ("system".equals(wsMessage.getKind()) && "connected".equals(wsMessage.getAction())) {
+                handleSystemConnected(wsMessage);
+                return; // System handshake only updates connection metadata.
+            }
+
+            if ("system".equals(wsMessage.getKind()) && "disconnected".equals(wsMessage.getAction())) {
+                runtimeSessionId = "";
+                return;
             }
 
             // Diff Engine 메시지 직접 라우팅
@@ -1280,11 +1409,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         try {
             Map<String, Object> dataMap = wsMessage.getData();
             if (dataMap == null) {
+                logger.warn("ChatWebSocketManager: system/connected received without data");
                 return;
             }
             // WebSocketMessage.data는 Map<String, Object>로 파싱되어 있으므로 ObjectMapper로 재변환
             ObjectMapper mapper = new ObjectMapper();
             SystemData data = mapper.convertValue(dataMap, SystemData.class);
+            if (data.getSessionId() != null && !data.getSessionId().trim().isEmpty()) {
+                this.runtimeSessionId = data.getSessionId();
+                logger.info("ChatWebSocketManager: runtime session ID received: {}...", abbreviate(data.getSessionId(), 8));
+            } else {
+                logger.warn("ChatWebSocketManager: system/connected has no sessionId. data={}", dataMap);
+            }
 
             CompatResult result = ProtocolCompatibility.checkCompatibility(
                     ProtocolCompatibility.IDE_PROTOCOL_VERSION,
@@ -1315,6 +1451,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         for (ChatEventListener listener : listeners) {
             listener.onConnectionError(ex);
         }
+    }
+
+    private static String abbreviate(String value, int max) {
+        if (value == null) return "";
+        return value.length() <= max ? value : value.substring(0, max);
     }
     
     private void onReconnectFailed() {
@@ -1502,7 +1643,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                         final String csidForCallback = currentCsid;
-                        final int currentAttempt = attempt;
                         client = new WebSocketClient(new URI(serverUri + currentCsid)) {
                             @Override
                             public void onOpen(ServerHandshake handshake) {
@@ -2146,6 +2286,66 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 listener.onLlmConfigMessage(action, msg);
             } catch (Exception e) {
                 logger.warn("LlmConfigListener 처리 실패: {}", e.getMessage());
+            }
+        }
+    }
+
+    private void handleMcpConfigMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            Object data = wsMessage.getData();
+
+            if (data == null) {
+                logger.warn("mcp_config message has no data payload");
+                return;
+            }
+
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.skax.davis.ui.chat.protocol.McpConfigMessage msg =
+                mapper.convertValue(data, com.skax.davis.ui.chat.protocol.McpConfigMessage.class);
+
+            if ("mcp_config_status".equals(action)) {
+                logger.info("MCP config status: servers={}, policy_enabled={}",
+                    msg.servers != null ? msg.servers.size() : 0, msg.policyEnabled);
+            } else if ("error".equals(action)) {
+                logger.error("MCP config error: {}", msg.message != null ? msg.message : "Unknown error");
+            }
+
+            notifyMcpConfigListeners(action, wsMessage.getReplyTo(), msg);
+        } catch (Exception e) {
+            logger.warn("Failed to handle mcp_config message: {}", e.getMessage());
+        }
+    }
+
+    // ── DC-1225: 설정 UI용 mcp_config 응답 리스너 ──────────────────────
+    // 응답이 어느 매니저(채팅 탭)로 오든 설정 페이지가 받을 수 있도록 static 보관.
+    // llm_config와 달리 replyTo를 함께 전달한다 — 서버가 여러 개라 응답 payload만으로는
+    // 어느 서버에 대한 ack/error인지 알 수 없어, 리스너가 reqId 기준으로 매칭해야 한다.
+
+    public interface McpConfigListener {
+        void onMcpConfigMessage(String action, String replyTo, com.skax.davis.ui.chat.protocol.McpConfigMessage msg);
+    }
+
+    private static final java.util.List<McpConfigListener> mcpConfigListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addMcpConfigListener(McpConfigListener listener) {
+        if (listener != null && !mcpConfigListeners.contains(listener)) {
+            mcpConfigListeners.add(listener);
+        }
+    }
+
+    public static void removeMcpConfigListener(McpConfigListener listener) {
+        mcpConfigListeners.remove(listener);
+    }
+
+    private static void notifyMcpConfigListeners(
+            String action, String replyTo, com.skax.davis.ui.chat.protocol.McpConfigMessage msg) {
+        for (McpConfigListener listener : mcpConfigListeners) {
+            try {
+                listener.onMcpConfigMessage(action, replyTo, msg);
+            } catch (Exception e) {
+                logger.warn("McpConfigListener 처리 실패: {}", e.getMessage());
             }
         }
     }

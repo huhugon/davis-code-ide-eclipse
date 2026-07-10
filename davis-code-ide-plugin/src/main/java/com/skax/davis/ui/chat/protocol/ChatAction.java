@@ -49,6 +49,9 @@ public class ChatAction {
 	/** IDE → Runtime tool approval response */
 	public static final String TOOL_APPROVAL_RESPONSE = "tool_approval_response";
 
+	/** IDE → Runtime external tool invocation. */
+	public static final String TOOL_INVOKE = "tool_invoke";
+
 	/** DC-776 HIL — IDE → Runtime plan approval response */
 	public static final String PLAN_APPROVAL_RESPONSE = "plan_approval_response";
 

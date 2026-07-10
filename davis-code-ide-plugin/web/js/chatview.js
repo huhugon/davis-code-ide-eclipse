@@ -1389,55 +1389,174 @@ function syncHasTazAreaClasses() {
     });
 }
 
-// Extract button creation to reduce code duplication
+// DC-1069: VSCode/IntelliJ parity override for shell code block actions.
+function extractLanguageFromCodeBlockForActions(pre) {
+    var code = pre ? pre.querySelector('code') : null;
+    if (!code) return '';
+    var classes = code.className ? code.className.split(/\s+/) : [];
+    for (var i = 0; i < classes.length; i++) {
+        var cls = classes[i];
+        if (cls.indexOf('language-') === 0) return cls.substring('language-'.length).toLowerCase();
+        if (cls.indexOf('lang-') === 0) return cls.substring('lang-'.length).toLowerCase();
+    }
+    return '';
+}
+
+function isShellCodeBlockLanguage(language) {
+    if (!language) return false;
+    return ['bash', 'sh', 'shell', 'zsh', 'fish', 'powershell', 'ps1', 'cmd', 'bat'].indexOf(language.toLowerCase()) !== -1;
+}
+
+function getCodeBlockCommand(pre) {
+    var code = pre ? pre.querySelector('code') : null;
+    return code ? code.textContent : (pre ? pre.innerText : '');
+}
+
+var CODE_ACTION_ICONS = {
+    copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path></svg>',
+    check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
+    terminal: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>',
+    ai: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"></path><path d="M19 14l.9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14z"></path></svg>'
+};
+
+function createCodeActionButton(label, tooltip, disabled, onclick, action, iconHtml, text) {
+    var wrapper = document.createElement('span');
+    wrapper.className = 'code-block-action-tooltip' + (disabled ? ' is-disabled' : '');
+    wrapper.setAttribute('data-tooltip', tooltip || label);
+
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'code-block-action-btn';
+    if (iconHtml) {
+        button.innerHTML = iconHtml + (text ? ' ' + text : '');
+    } else {
+        button.textContent = text || label;
+    }
+    button.setAttribute('aria-label', label);
+    button.title = tooltip || label;
+    if (action) {
+        button.setAttribute('data-action', action);
+    }
+    button.disabled = !!disabled;
+    if (!disabled) {
+        button.onclick = onclick;
+    }
+    wrapper.appendChild(button);
+    return wrapper;
+}
+
+function runCodeBlockCommand(pre, mode) {
+    if (window.__davisStreamActive) {
+        showToast('스트리밍 중에는 실행할 수 없습니다.');
+        return;
+    }
+    if (currentPermissionMode === 'plan') {
+        showToast('Plan mode에서는 코드 실행을 사용할 수 없습니다.');
+        return;
+    }
+    if (typeof davisRunCodeCommand !== 'function') {
+        showToast('코드 실행 기능을 사용할 수 없습니다.');
+        return;
+    }
+    davisRunCodeCommand(JSON.stringify({
+        command: getCodeBlockCommand(pre),
+        mode: mode,
+        messageId: getMessageTurnId(pre)
+    }));
+}
+
+// Walk up from a code block to the enclosing chat bubble and return its turn id
+// (e.g. "message-42_ai" -> "42"). There is no ".message" CSS class on bubbles —
+// only the "message-" id prefix — so this cannot use closest('.message').
+function getMessageTurnId(node) {
+    while (node && node !== document) {
+        if (node.id && node.id.indexOf('message-') === 0) {
+            var messageId = node.id.substring('message-'.length);
+            return messageId.endsWith('_ai') ? messageId.substring(0, messageId.length - 3) : messageId;
+        }
+        node = node.parentElement;
+    }
+    return '';
+}
+
+// Update disabled state of existing run buttons without rebuilding DOM.
+function updateCodeActionButtonState() {
+    var runDisabled = currentPermissionMode === 'plan';
+    var disabledTooltip = 'Plan 모드에서는 명령 실행을 사용할 수 없습니다.';
+    var runTerminalTooltip = '터미널에 명령을 입력합니다. 실행은 Enter로 직접 합니다.';
+    var runSendTooltip = 'Runtime run_command로 실행하고 결과를 AI에 전달합니다.';
+    var wrappers = document.querySelectorAll('.code-block-action-tooltip');
+    Array.prototype.slice.call(wrappers).forEach(function(wrapper) {
+        var button = wrapper.querySelector('.code-block-action-btn');
+        if (!button) return;
+        var action = button.getAttribute('data-action') || '';
+        if (action !== 'run-terminal' && action !== 'run-send') return;
+        var enabledTooltip = action === 'run-send' ? runSendTooltip : runTerminalTooltip;
+        button.disabled = runDisabled;
+        wrapper.classList.toggle('is-disabled', runDisabled);
+        wrapper.setAttribute('data-tooltip', runDisabled ? disabledTooltip : enabledTooltip);
+    });
+}
+
 function addCodeActionButtons(pre) {
+    var language = extractLanguageFromCodeBlockForActions(pre);
+    var showRunActions = isShellCodeBlockLanguage(language) && !window.__davisStreamActive;
+    var runDisabled = currentPermissionMode === 'plan';
+
+    var headerDiv = document.createElement('div');
+    headerDiv.className = 'code-block-header';
+    var langSpan = document.createElement('span');
+    langSpan.className = 'code-block-lang';
+    langSpan.textContent = language || '';
+    headerDiv.appendChild(langSpan);
+
     var buttonsDiv = document.createElement('div');
-    buttonsDiv.className = 'codeBlockButtons';
+    buttonsDiv.className = 'codeBlockButtons code-block-actions';
 
-    var copyBtn = document.createElement('button');
-    copyBtn.textContent = 'Copy';
-    copyBtn.title = '코드 복사';
-    copyBtn.onclick = function() { davisCopyCode(pre.innerText); showToast('복사됨!'); };
+    if (showRunActions) {
+        var disabledTooltip = 'Plan 모드에서는 명령 실행을 사용할 수 없습니다.';
+        buttonsDiv.appendChild(createCodeActionButton(
+            'Run in Terminal',
+            runDisabled ? disabledTooltip : '터미널에 명령을 입력합니다. 실행은 Enter로 직접 합니다.',
+            runDisabled,
+            function() { runCodeBlockCommand(pre, 'terminal'); },
+            'run-terminal',
+            CODE_ACTION_ICONS.terminal,
+            'Run'
+        ));
+        buttonsDiv.appendChild(createCodeActionButton(
+            'Run & Send',
+            runDisabled ? disabledTooltip : 'Runtime run_command로 실행하고 결과를 AI에 전달합니다.',
+            runDisabled,
+            function() { runCodeBlockCommand(pre, 'tool'); },
+            'run-send',
+            CODE_ACTION_ICONS.ai
+        ));
+    }
 
-    var insertBtn = document.createElement('button');
-    insertBtn.textContent = 'Insert';
-    insertBtn.title = '현재 에디터에 삽입';
-    insertBtn.onclick = function() { davisInsertCode(pre.innerText); };
-
-	/*
-    var diffBtn = document.createElement('button');
-    diffBtn.textContent = 'Diff-Pop';
-    diffBtn.title = '비교팝업';
-    diffBtn.onclick = function() { davisDiffCode("dialog", pre.innerText); };
-
-    var diffExtBtn = document.createElement('button');
-    diffExtBtn.textContent = 'Diff-Edit';
-    diffExtBtn.title = '비교에디터';
-    diffExtBtn.onclick = function() { davisDiffCode("editor", pre.innerText); };
-
-    var newFileBtn = document.createElement('button');
-    newFileBtn.textContent = 'New File';
-    newFileBtn.title = '새 파일로 생성';
-    newFileBtn.className = 'new-file-btn';
-    newFileBtn.onclick = function() {
-        var language = extractLanguageFromCodeBlock(pre);
-        davisCreateNewFile(pre.innerText, language);
-    };
-	*/
-
-    buttonsDiv.appendChild(copyBtn);
-    buttonsDiv.appendChild(insertBtn);
-    //buttonsDiv.appendChild(diffBtn);
-    //buttonsDiv.appendChild(diffExtBtn);
-    //buttonsDiv.appendChild(newFileBtn);
+    buttonsDiv.appendChild(createCodeActionButton('Copy', '코드 복사', false, function(event) {
+        davisCopyCode(getCodeBlockCommand(pre));
+        var button = event && event.currentTarget ? event.currentTarget : null;
+        if (button) {
+            button.classList.add('copied');
+            button.innerHTML = CODE_ACTION_ICONS.check + ' Copied';
+            button.title = 'Copied!';
+            setTimeout(function() {
+                button.classList.remove('copied');
+                button.innerHTML = CODE_ACTION_ICONS.copy + ' Copy';
+                button.title = 'Copy code';
+            }, 2000);
+        }
+        showToast('복사됨');
+    }, 'copy', CODE_ACTION_ICONS.copy, 'Copy'));
 
     var codeBlock = document.createElement('div');
     codeBlock.className = 'codeBlock';
     pre.parentNode.insertBefore(codeBlock, pre);
-    codeBlock.appendChild(buttonsDiv);
+    headerDiv.appendChild(buttonsDiv);
+    codeBlock.appendChild(headerDiv);
     codeBlock.appendChild(pre);
 }
-
 // Check if user is at the bottom of scroll
 function isScrolledToBottom() {
     var content = document.getElementById('content');
@@ -4421,6 +4540,48 @@ function onResponseComplete(messageId) {
                 catch(e) { codeEl.classList.add('highlighted'); }
             });
         }
+
+        // 스트리밍 종료 후 (__davisStreamActive=false 상태) Run 버튼 보강
+        // addCodeActionButtons 는 스트리밍 중에는 showRunActions=false 로 Run 버튼을 생략하므로
+        // 스트림이 끝난 뒤 셸 코드 블록에 Run 버튼을 추가한다.
+        var preEls = messageElement.querySelectorAll('pre');
+        Array.prototype.forEach.call(preEls, function(pre) {
+            if (pre.classList.contains('code-diff-code')) return;
+            var language = typeof extractLanguageFromCodeBlockForActions === 'function'
+                ? extractLanguageFromCodeBlockForActions(pre) : '';
+            if (!isShellCodeBlockLanguage(language)) return;
+            var existing = pre.parentNode && pre.parentNode.querySelector
+                ? pre.parentNode.querySelector('.codeBlockButtons')
+                : pre.querySelector('.codeBlockButtons');
+            if (existing && existing.querySelector('button[data-action="run-terminal"]')) return; // 이미 있음
+            if (existing) {
+                // Copy만 있는 codeBlockButtons에 Run 버튼을 앞에 추가
+                var runDisabled = currentPermissionMode === 'plan';
+                var disabledTooltip = 'Plan 모드에서는 명령 실행을 사용할 수 없습니다.';
+                existing.insertBefore(
+                    createCodeActionButton('Run & Send',
+                        runDisabled ? disabledTooltip : 'Runtime run_command로 실행하고 결과를 AI에 전달합니다.',
+                        runDisabled,
+                        function() { runCodeBlockCommand(pre, 'tool'); },
+                        'run-send',
+                        CODE_ACTION_ICONS.ai),
+                    existing.firstChild
+                );
+                existing.insertBefore(
+                    createCodeActionButton('Run in Terminal',
+                        runDisabled ? disabledTooltip : '터미널에 명령을 입력합니다. 실행은 Enter로 직접 합니다.',
+                        runDisabled,
+                        function() { runCodeBlockCommand(pre, 'terminal'); },
+                        'run-terminal',
+                        CODE_ACTION_ICONS.terminal,
+                        'Run'),
+                    existing.firstChild
+                );
+            } else {
+                // 버튼 자체가 없으면 새로 추가
+                addCodeActionButtons(pre);
+            }
+        });
     }
 
     // falling edge 재스크롤 — 강조 재렌더로 높이 증가 후 마지막 줄 잘림 방지
@@ -6811,6 +6972,8 @@ function selectPermissionMode(mode) {
     var popup = document.getElementById('permissionModePopup');
     if (popup) popup.style.display = 'none';
 
+    updateCodeActionButtonState();
+
     // Notify Java side to send workspace/set_permission_mode to runtime
     if (typeof davisSetPermissionMode === 'function') {
         davisSetPermissionMode(mode);
@@ -6864,6 +7027,8 @@ window.davisOnPermissionModeChanged = function(mode) {
             if (check) check.style.visibility = 'hidden';
         }
     });
+
+    updateCodeActionButtonState();
 };
 
 // Close permission mode popup on outside click
@@ -8644,8 +8809,7 @@ function renderTurnReview(reviewJson) {
 
 /**
  * 새 turn panel 이 추가될 때 기존 turn-review-panel 들의 footer 를
- * 결과 라벨만 남기도록 다운그레이드한다. post-ack-reject-flip: 마지막 turn 한정
- * 적용/거부 버튼 활성 (옵션 1, DOM 기반).
+ * 결과 라벨만 남기도록 다운그레이드한다. 마지막 turn 한정 적용/거부 버튼 활성.
  */
 function deactivatePriorTurnReviewPanels(newPanelId) {
     var panels = document.querySelectorAll('.turn-review-panel');
@@ -8662,6 +8826,15 @@ function deactivatePriorTurnReviewPanels(newPanelId) {
         var hint = p.querySelector('.turn-review-provisional-hint');
         if (hint) {
             hint.parentNode.removeChild(hint);
+        }
+        // 이전(비활성) turn 의 파일단위 되돌리기 버튼 제거 — 되돌리기 창구는 현재 활성
+        // turn(마지막 대화)에서만 열린다 (ADR-025 §2 비차단 undo). 파일 경로 링크(diff
+        // 열기)는 유지되어 이전 turn 변경 확인에는 영향이 없다.
+        var undoButtons = p.querySelectorAll('.turn-review-file-undo');
+        for (var j = 0; j < undoButtons.length; j++) {
+            if (undoButtons[j].parentNode) {
+                undoButtons[j].parentNode.removeChild(undoButtons[j]);
+            }
         }
     }
 }
@@ -8767,13 +8940,10 @@ function buildTurnReviewFooterInner(review) {
         return '<span class="turn-review-result">' + turnReviewStatusLabel(status, isFinalized) + '</span>';
     }
 
-    // ADR-0002 post-ack-reject-flip: provisional 상태 (ACCEPTED/REJECTED + isFinalized=false)
-    // 에선 반대 결정 버튼을 활성화한다. 현재 선택은 ` is-current` + disabled 표시.
-    //
-    // DC-976 / ADR-025: accept/reject 라벨을 "유지(기본)/되돌리기"로 격하.
+    // ADR-025 / ADR-037: 편집 턴 결정은 즉시 확정됨.
+    // accept/reject 라벨을 "유지(기본)/되돌리기"로 표시.
     // 기본값은 "유지" (accept → USER_ACKED)로, 파일 단위 또는 전체 "되돌리기"(reject)는
-    // 비차단 소프트 리젝트(turn/reject)로 변경된다.
-    // 하위호환을 위해 기존 accept/reject RPC 대신 turn/ack + turn/reject (ADR-0002)을 사용.
+    // 비차단 소프트 리젝트(turn/reject)로 구현된다.
     var html = '';
     var acceptIsCurrent = status === 'ACCEPTED' || status === 'USER_ACKED';
     var rejectIsCurrent = status === 'REJECTED';
@@ -9027,9 +9197,6 @@ function davisChatRewound(chatId, targetTurnId) {
 function turnReviewStatusClass(review) {
     var statusLower = (review && review.status || '').toLowerCase();
     var cls = 'turn-review-status turn-review-status-' + statusLower;
-    if (review && !review.isFinalized && (review.status === 'ACCEPTED' || review.status === 'REJECTED')) {
-        cls += ' is-provisional';
-    }
     return cls;
 }
 
@@ -9109,9 +9276,6 @@ function turnReviewStatusLabel(status, isFinalized) {
         case 'RESOLVED_MANUALLY': base = '수동 해결됨'; break;
         case 'FAILED': base = '실패'; break;
         default: base = status || ''; break;
-    }
-    if (!isFinalized && (status === 'ACCEPTED' || status === 'REJECTED')) {
-        return base + ' (다음 턴 시 확정)';
     }
     return base;
 }

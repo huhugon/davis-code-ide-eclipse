@@ -23,6 +23,7 @@ public class BrowserFunctionRegistry {
 		new InsertCodeFunction(browser, "davisInsertCode", view);
 		new DiffCodeFunction(browser, "davisDiffCode", view);
 		new DiffCodeAutoSaveFunction(browser, "davisDiffCodeAutoSave", view);
+		new RunCodeCommandFunction(browser, "davisRunCodeCommand", view);
 
 		// Chat control functions
 		new ClearChatFunction(browser, "davisClearChat", view);

@@ -24,7 +24,10 @@ public class SecureLicenseKeyFieldEditor extends StringFieldEditor {
 	@Override
 	protected void doLoad() {
 		if (getTextControl() != null) {
-			getTextControl().setText(DavisSecureStorageUtil.getLicenseKey());
+			String value = DavisSecureStorageUtil.getLicenseKey();
+			getTextControl().setText(value);
+			// 초기 로드 시 변경 감지를 위해 valueChanged 호출
+			valueChanged();
 		}
 	}
 

@@ -1,0 +1,15 @@
+{
+  "action": "mcp_config_test",
+  "chatId": null,
+  "data": {
+    "credentials": {
+      "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp-test-token-for-testing"
+    },
+    "enabled": true,
+    "server_name": "github"
+  },
+  "kind": "mcp_config",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

@@ -1,0 +1,22 @@
+{
+  "action": "mcp_config_set",
+  "chatId": null,
+  "data": {
+    "message": "'github' \uac1c\uc778 \uc790\uaca9\uc774 \uc801\uc6a9\ub418\uc5c8\uc2b5\ub2c8\ub2e4.",
+    "policy_enabled": true,
+    "servers": [
+      {
+        "configured": true,
+        "credential_keys": [
+          "GITHUB_PERSONAL_ACCESS_TOKEN"
+        ],
+        "credential_schema": [],
+        "server_name": "github"
+      }
+    ]
+  },
+  "kind": "mcp_config",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

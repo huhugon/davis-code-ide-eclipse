@@ -2,6 +2,7 @@ package com.skax.davis.ui.preference;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.ScrolledComposite;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.layout.GridData;
@@ -166,6 +167,26 @@ public class PersonalLlmSection {
       createPolicyDisabledMessage(detailsComposite);
     }
     updateDetailsVisibility();
+    updateScrolledCompositeMinSize();
+  }
+
+  /**
+   * llm_config_status는 페이지가 이미 열린 뒤 비동기로 도착해 상세 필드 유무를 바꾸므로,
+   * 페이지를 감싼 {@link ScrolledComposite}(있다면)의 스크롤 범위를 다시 계산해줘야
+   * 늘어난 내용이 창 밖으로 잘리지 않고 스크롤로 닿을 수 있다 (DC-1225에서 함께 발견/수정).
+   */
+  private void updateScrolledCompositeMinSize() {
+    Control control = sectionRoot;
+    while (control != null && !(control instanceof ScrolledComposite)) {
+      control = control.getParent();
+    }
+    if (control instanceof ScrolledComposite) {
+      ScrolledComposite scrolled = (ScrolledComposite) control;
+      Control content = scrolled.getContent();
+      if (content != null && !content.isDisposed()) {
+        scrolled.setMinSize(content.computeSize(SWT.DEFAULT, SWT.DEFAULT));
+      }
+    }
   }
 
   /** 리스너 해제 — 호출 누락 시 disposed 위젯 접근 위험 (페이지 dispose에서 반드시 호출) */
