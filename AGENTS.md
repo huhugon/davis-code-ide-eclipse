@@ -88,6 +88,7 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 - **원인**: 외부 `<link href="...">` / `<script src="...">` 는 bundleresource:// 미작동.
 - **대응**: 모든 JS/CSS를 번들 내부에 인라인하거나 `bundleresource://` 프로토콜로 로드.
   - 예: `<img src="bundleresource:///path/to/image.png">`
+- **신규 자산 등록 절차**: CSS/JS는 `ChatViewHtmlLoader`(`davis-code-ide-plugin/src/main/java/com/skax/davis/ui/chat/view/ChatViewHtmlLoader.java`)가 `${css}`/`${js}` 자리에 문자열로 inline 주입하는 것이 정식 패턴. 새 파일은 `getCssContent()`/`getLightCssContent()`/`getJsContent()`에 `loadResourceFile("web/css/<file>.css")` 호출로 등록한다 (JS는 의존 순서 주의). chatview.html에 외부 `<link>`/`<script src>`를 추가하면 silent 미로드 — 금지. (외부 tag 패턴은 VSCode/IntelliJ webview에서만 유효)
 
 ### 3. 테스트 격리 문제 (headless macOS)
 - **증상**: UI 테스트가 로컬(darwin)에서만 실패. SWT/AWT는 headless X11 불가.
@@ -108,6 +109,37 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 - **대응**: **절대 금지**. 픽스처는 Runtime 정본. 대신:
   1. IDE 코드를 fixture에 맞춘다 (직렬화/파싱 로직 수정).
   2. 또는 Runtime 정본을 먼저 수정하고 sync PR을 기다린다.
+
+### 7. 다크/라이트 테마 CSS 패리티
+- **증상**: 한쪽 테마에서만 스타일 누락·이중 렌더링 (다른 테마는 정상).
+- **원인**: 테마별 CSS가 완전 분리 — `ChatViewHtmlLoader`가 다크=`web/css/chatview.css`, 라이트=`web/css/chatview.light.css` 중 **테마당 한 파일만** 주입한다.
+- **대응**: chatview 셀렉터 추가·수정 시 두 파일을 항상 함께 수정. 입력창은 `textarea#chat-input`(글자 transparent, 커서만 표시) 위에 `div#chat-input-highlight` 미러를 겹치는 2겹 구조라 특히 패리티에 민감. 빌드 없이 실 CSS 추출 + 로컬 HTTP 서버(Playwright는 file:// 차단) 스크린샷으로 두 테마를 빠르게 검증할 수 있다.
+
+### 8. CSS concat 주입 시 UTF-8 BOM
+- **증상**: `:root`에 정의한 디자인 토큰(`--panel-bg` 등)이 적용되지 않고 인라인 `var(--x, 폴백)`의 하드코딩 폴백만 렌더링.
+- **원인**: 여러 리소스를 문자열 concat으로 주입하므로, 파일 선두의 BOM(U+FEFF)이 병합 스트림 **중간**에 남으면 바로 뒤 첫 셀렉터가 무효화되어 그 규칙 블록 전체가 드롭된다.
+- **대응**: `ChatViewHtmlLoader.loadResourceFile()`에 선두 BOM strip 가드가 내장돼 있다 — concat 주입 로더를 새로 만들면 동일 가드를 반드시 둘 것. "토큰을 정의했는데 미적용"이면 mid-stream BOM 또는 앞 파일의 안 닫힌 brace를 의심. BOM은 비가시 문자라 편집기 치환이 모호하므로 `python3` byte-replace로 제거한다.
+
+### 9. Java→JS 인라인 삽입 escape (U+2028/U+2029)
+- **증상**: `Browser.execute("show('" + data + "')")` 류 호출이 특정 데이터에서만 SyntaxError로 깨져 모달 등 UI가 무반응.
+- **원인**: U+2028/U+2029는 JS 문자열 리터럴을 끊는 line terminator인데, `\n`·quote만 escape하는 유틸은 이를 통과시킨다. 긴 본문 전달 시 노출 확률이 높다.
+- **대응**: Java→JS 문자열 삽입은 반드시 `com.skax.davis.util.StringEscapeUtil.escapeJavaScript()`를 경유한다 (U+2028/2029 처리 포함). Java 소스에 해당 문자를 리터럴로 쓰면 컴파일러 lexer가 토큰화 전에 줄바꿈으로 치환해 unterminated string 컴파일 에러가 난다 — `String.valueOf((char) 0x2028)`로 우회할 것.
+
+### 10. SWT.EDGE BrowserFunction 초기화 레이스 (Windows)
+- **증상**: 채팅 뷰가 간헐적으로 `SWTException: waiting for Edge operation to terminate timed out`으로 초기화 실패. warm 상태에서는 정상이라 재현이 어렵다.
+- **원인**: `new Browser(SWT.EDGE)` 직후의 BrowserFunction 등록은 내부적으로 WebView2 controller 준비를 최대 5초 동기 대기한다 — 콜드스타트가 5초를 넘으면 첫 함수 생성에서 타임아웃.
+- **대응**: `ChatContentView`의 2단계 warm-up이 의도된 설계다: 빈 HTML `setText` → `completed`(= controller ready) 후 BrowserFunction 등록 + 실 HTML `setText` (`completed` 누락 대비 `timerExec` 폴백 + `browserInitSequenceStarted` 1회 가드). 이 순서를 "단순화"하지 말 것 — 실 페이지의 `completed`에서 등록하면 뷰 재오픈 시 캐시 HTML 동기 로드로 `davis*` 브릿지가 안 붙는 원 버그가 재발한다.
+
+### 11. OSGi 의존 static 필드가 단위 테스트 클래스 init을 깨뜨림
+- **증상**: 순수 로직 테스트인데 `ExceptionInInitializerError` → `NoClassDefFoundError: Could not initialize class ...`로 해당 클래스의 모든 테스트가 ERROR.
+- **원인**: 대상 클래스 — 또는 **호출 체인의 어느 클래스든** — 에 `LoggerFactory.getLogger(...)` 같은 Eclipse Platform 의존 static 필드가 있으면 Tycho-surefire 환경에서 클래스 init이 실패한다. 예: `PluginUniqueId.createReqId()`를 부르는 메서드는 `PluginUniqueId`의 static logger 때문에 순수 유닛 테스트 대상이 될 수 없다.
+- **대응**: 순수 로직을 의존성 없는 클래스로 추출하고 테스트는 추출 클래스를 대상으로 한다 (선례: `VersionChecker` → `runtime/update/VersionComparator` 위임). `mvn test-compile` 통과 ≠ 테스트 통과 — static init 실패는 런타임이므로 `mvn verify`로 확인. `ExceptionInInitializerError`는 `Error`라 `catch (Exception)`으로 못 잡는다.
+
+### 12. 로컬 플러그인 업데이트 검증 시 p2 half-install
+- **증상**: 업데이트 후에도 About·Plug-ins 탭이 구버전(옛 UI 포함)인데 Check for Updates는 "이미 최신".
+- **원인**: p2 profile은 신버전으로 커밋됐지만 jar가 pool로 승격되지 않고 `bundles.info`도 미갱신 → 런타임은 구버전을 로드한다.
+- **진단**: 세 값을 대조 — `<eclipse>/configuration/org.eclipse.equinox.simpleconfigurator/bundles.info`의 `com.skax.davis.ui` 라인(실 로드 버전), `~/.p2/org.eclipse.equinox.p2.engine/profileRegistry/*.profile/*.profile.gz`의 feature 버전, `~/.p2/pool/plugins/`의 신버전 jar 존재 여부. `Unable to resolve plug-in`이면 bundles.info가 가리키는 jar **실물 존재**부터 확인.
+- **대응**: 수동 복구 시 jar는 반드시 `~/.p2/pool/plugins/`에 두고 bundles.info가 pool을 가리키게 한다 (상대경로 베이스 = install area). OSGi 캐시(`configuration/org.eclipse.osgi/.../plugins/`) 경로를 참조하면 `-clean` 재기동이 캐시와 함께 jar 실물까지 삭제한다. 영구 해결은 feature 완전 Uninstall 후 재설치 (profile/pool/bundles.info 재동기화).
 
 ## 테스트 실행
 
