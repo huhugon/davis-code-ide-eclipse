@@ -379,7 +379,7 @@ public class ChatView extends ViewPart {
 	 *       재시작 없이 새 엔드포인트로 강제 재연결만 수행한다.</li>
 	 * </ul>
 	 *
-	 * 호출자: {@code ReloadRuntimeHandler}, {@code DavisRuntimePreferencePage}.
+	 * 호출자: {@code ReloadRuntimeHandler}, {@code DavisPreferencePage}.
 	 */
 	public static void restartRuntimeAndReconnect() {
 		final boolean external = DavisPreferenceUtil.isRuntimeExternal();

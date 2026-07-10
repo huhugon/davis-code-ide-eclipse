@@ -314,10 +314,6 @@
             commandId="com.skax.davis.ui.commands.ReloadRuntime">
       </handler>
       <handler
-            class="com.skax.davis.ui.handler.OpenRuntimePreferencesHandler"
-            commandId="com.skax.davis.ui.commands.OpenRuntimePreferences">
-      </handler>
-      <handler
             class="com.skax.davis.ui.handler.OpenDavisPreferencesHandler"
             commandId="com.skax.davis.ui.commands.OpenDavisPreferences">
       </handler>
@@ -412,11 +408,6 @@
             category="com.skax.davis.ui.command"
             id="com.skax.davis.ui.commands.ReloadRuntime"
             name="Runtime 재시작">
-      </command>
-      <command
-            category="com.skax.davis.ui.command"
-            id="com.skax.davis.ui.commands.OpenRuntimePreferences"
-            name="Runtime 설정">
       </command>
       <command
             category="com.skax.davis.ui.command"
@@ -516,12 +507,6 @@
             class="com.skax.davis.ui.preference.DavisPreferencePage"
             id="com.skax.davis.ui.preference.DavisPreferencePage"
             name="AXGentic Code">
-      </page>
-      <page
-            category="com.skax.davis.ui.preference.DavisPreferencePage"
-            class="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
-            id="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
-            name="Runtime">
       </page>
    </extension>
 

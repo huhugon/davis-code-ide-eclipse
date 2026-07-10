@@ -1357,8 +1357,9 @@ public class ChatContentView implements
 		// [20260319] settings.json 읽기/쓰기 비활성화 — LoadSettings/SaveSettings BrowserFunction 제거
 
 		// Register runtime preferences browser functions
+		// (Runtime 설정은 메인 설정 페이지에 통합 — 두 JS 진입점 모두 같은 페이지를 연다)
 		new RuntimePreferencesBrowserFunction(this.browser, "davisGetRuntimePreferences");
-		new OpenRuntimePreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
+		new OpenPreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
 		new OpenPreferencesBrowserFunction(this.browser, "davisOpenPreferences");
 
 		// DC-821: HTML 입력창 우클릭 → "최근 메시지" SWT 메뉴 표시
@@ -1442,30 +1443,6 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * BrowserFunction for opening Eclipse Runtime Preferences page
-	 */
-	private class OpenRuntimePreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
-		private static final String RUNTIME_PREFERENCE_PAGE_ID = "com.skax.davis.ui.preference.DavisRuntimePreferencePage";
-
-		public OpenRuntimePreferencesBrowserFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			logger.debug("Opening Runtime preferences page from JavaScript");
-			Display.getDefault().asyncExec(() -> {
-				org.eclipse.swt.widgets.Shell shell = Display.getDefault().getActiveShell();
-				org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
-					shell, PlatformUI.getWorkbench().getPreferenceManager());
-				dialog.setSelectedNode(RUNTIME_PREFERENCE_PAGE_ID);
-				dialog.open();
-			});
-			return null;
-		}
-	}
-
-	/**
 	 * BrowserFunction for opening Eclipse DAVIS Code main Preferences page
 	 */
 	private class OpenPreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
@@ -1506,7 +1483,7 @@ public class ChatContentView implements
 					org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
 						Display.getDefault().getActiveShell(),
 						PlatformUI.getWorkbench().getPreferenceManager());
-					dialog.setSelectedNode("com.skax.davis.ui.preference.DavisRuntimePreferencePage");
+					dialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
 					dialog.open();
 				}, this.browser);
 				return;
@@ -5881,7 +5858,7 @@ public class ChatContentView implements
 					new org.eclipse.jface.preference.PreferenceDialog(
 						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 						PlatformUI.getWorkbench().getPreferenceManager());
-				prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisRuntimePreferencePage");
+				prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
 				prefDialog.open();
 			} catch (Exception e) {
 				logger.error("Failed to open runtime settings dialog after auth failure", e);
