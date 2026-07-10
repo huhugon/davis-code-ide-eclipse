@@ -1,5 +1,5 @@
 {
-  "count": 75,
+  "count": 81,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -28,6 +28,12 @@
     "config.llm_config_status.s2c.json",
     "config.llm_config_test.c2s.json",
     "config.llm_config_test.s2c.json",
+    "config.mcp_config_set.c2s.json",
+    "config.mcp_config_set.s2c.json",
+    "config.mcp_config_status.c2s.json",
+    "config.mcp_config_status.s2c.json",
+    "config.mcp_config_test.c2s.json",
+    "config.mcp_config_test.s2c.json",
     "diff.apply_proposed_diff.c2s.json",
     "diff.apply_proposed_diff.s2c.json",
     "diff.changeset_apply.c2s.json",

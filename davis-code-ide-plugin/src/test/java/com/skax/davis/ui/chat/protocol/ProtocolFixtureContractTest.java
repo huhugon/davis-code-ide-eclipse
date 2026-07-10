@@ -251,6 +251,9 @@ class ProtocolFixtureContractTest {
             if ("llm_config/llm_config_set".equals(route)) {
                 return createLlmConfigSet(fixtureJson);
             }
+            if ("mcp_config/mcp_config_set".equals(route)) {
+                return createMcpConfigSet(fixtureJson);
+            }
 
             // System
             if ("system/ping".equals(route)) {
@@ -414,6 +417,16 @@ class ProtocolFixtureContractTest {
         return WebSocketMessage.builder()
             .kind("llm_config")
             .action("llm_config_set")
+            .reqId("req-fixture-0001")
+            .data(data)
+            .build();
+    }
+
+    private WebSocketMessage createMcpConfigSet(JsonNode fixture) {
+        Map<String, Object> data = extractDataFromFixture(fixture);
+        return WebSocketMessage.builder()
+            .kind("mcp_config")
+            .action("mcp_config_set")
             .reqId("req-fixture-0001")
             .data(data)
             .build();

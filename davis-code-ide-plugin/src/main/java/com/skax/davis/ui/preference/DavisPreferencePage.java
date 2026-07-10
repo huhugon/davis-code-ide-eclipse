@@ -8,6 +8,7 @@ import org.eclipse.jface.resource.JFaceResources;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.custom.ScrolledComposite;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
@@ -32,6 +33,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	/** 사용자 지정 LLM 섹션 (DC-895: 단독 페이지 → 메인 페이지 통합) */
 	private PersonalLlmSection personalLlmSection;
 
+	/** 개인 MCP 자격 섹션 (DC-1225) */
+	private PersonalMcpSection personalMcpSection;
+
 	public DavisPreferencePage() {
 		super(GRID);
 		setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
@@ -40,8 +44,15 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	@Override
 	protected Control createContents(Composite parent) {
+		// 페이지 콘텐츠(특히 개인 MCP처럼 서버 수·자격 필드에 따라 세로로 늘어나는 섹션)가
+		// Preferences 창 높이를 넘으면 하단이 잘려 접근 불가능했던 문제 수정 — 전체를
+		// ScrolledComposite로 감싸 창이 짧아도 스크롤로 모든 필드에 닿을 수 있게 한다.
+		ScrolledComposite scrolled = new ScrolledComposite(parent, SWT.V_SCROLL);
+		scrolled.setExpandHorizontal(true);
+		scrolled.setExpandVertical(true);
+
 		// FieldEditorPreferencePage가 만든 필드 에디터 컨테이너 아래에 섹션을 붙인다
-		Composite fieldEditorParent = (Composite) super.createContents(parent);
+		Composite fieldEditorParent = (Composite) super.createContents(scrolled);
 
 		personalLlmSection = new PersonalLlmSection(getPreferenceStore());
 		Control section = personalLlmSection.create(fieldEditorParent);
@@ -49,7 +60,16 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		gd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
 		section.setLayoutData(gd);
 
-		return fieldEditorParent;
+		personalMcpSection = new PersonalMcpSection(getPreferenceStore());
+		Control mcpSection = personalMcpSection.create(fieldEditorParent);
+		GridData mcpGd = new GridData(SWT.FILL, SWT.TOP, true, false);
+		mcpGd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
+		mcpSection.setLayoutData(mcpGd);
+
+		scrolled.setContent(fieldEditorParent);
+		scrolled.setMinSize(fieldEditorParent.computeSize(SWT.DEFAULT, SWT.DEFAULT));
+
+		return scrolled;
 	}
 
 	@Override
@@ -220,6 +240,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		if (personalLlmSection != null) {
 			ok = personalLlmSection.performOk() && ok;
 		}
+		if (personalMcpSection != null) {
+			ok = personalMcpSection.performOk() && ok;
+		}
 
 		// Runtime 설정 변경 시 재시작 확인 — 필드 저장(super.performOk) 결과 기준.
 		// 섹션 검증 실패로 페이지가 열려 있어도 Runtime 값은 이미 저장된 상태이기 때문.
@@ -262,6 +285,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		if (personalLlmSection != null) {
 			personalLlmSection.performDefaults();
 		}
+		if (personalMcpSection != null) {
+			personalMcpSection.performDefaults();
+		}
 	}
 
 	@Override
@@ -283,6 +309,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		if (personalLlmSection != null) {
 			personalLlmSection.dispose();
 			personalLlmSection = null;
+		}
+		if (personalMcpSection != null) {
+			personalMcpSection.dispose();
+			personalMcpSection = null;
 		}
 		super.dispose();
 	}
