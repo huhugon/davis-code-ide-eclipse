@@ -315,6 +315,8 @@ public class ChatContentView implements
 	private boolean workspaceSyncSentAfterAuth = false;
 	/** auth_required 자동 재인증 시도 카운터 (최대 3회, 신기능 2번) */
 	private AtomicInteger authRequiredRetryCount = new AtomicInteger(0);
+	/** Pending outbound message to resend after auth succeeds */
+	private String pendingResendMessage = null;
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
@@ -4110,6 +4112,17 @@ public class ChatContentView implements
 			//case ChatResponse.Type.WORKSPACE_SYNC:
 				String workspaceState = chatResponse.getState();
 				logger.debug("🔍 workspace sync state : {}", workspaceState);
+
+				// Resend cached message after workspace sync completes.
+				// Must go through resendRawMessage — sendMessage() would wrap the
+				// raw JSON into a brand-new chat_request (sent as chat text).
+				if ("ready".equals(workspaceState) && pendingResendMessage != null) {
+					String messageToResend = pendingResendMessage;
+					pendingResendMessage = null;
+					logger.debug("Workspace ready, resending cached message after auth rejection");
+					this.websocketManager.resendRawMessage(messageToResend);
+				}
+
 				// chat_id는 isUseServerSession 여부와 무관하게 항상 서버에서 발급받아야 함.
 				// 미발급 시 런타임이 턴마다 새 chat_id를 생성하여 대화 컨텍스트가 초기화된다.
 				if(!this.isChatSessionReady && !this.isChatSessionRequestPending
@@ -4415,6 +4428,7 @@ public class ChatContentView implements
 		this.isChatSessionReady = false;
 		this.isChatSessionRequestPending = false;
 		this.workspaceSyncSentAfterAuth = false;
+		this.pendingResendMessage = null;
 		this.isProcessingMessage = false;
 		this.stateManager.clearCurrentStreamId();
 		this.stateManager.clearCurrentAiMessage();
@@ -4465,8 +4479,9 @@ public class ChatContentView implements
 		}
 
 		if (!isConnected) {
-			// 연결 끊김: workspace_sync 가드 리셋
+			// 연결 끊김: workspace_sync 가드·보류 재전송 원문 리셋
 			workspaceSyncSentAfterAuth = false;
+			pendingResendMessage = null;
 			// DC-1206: 연결 끊김 이벤트에서도 세션 요청 상태·타이머를 정리 (리소스 누수 방지)
 			resetChatSessionRequestState();
 			// Run & Send 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
@@ -5475,7 +5490,8 @@ public class ChatContentView implements
 		String state = response.getState();
 		String serverMessage = response.getMessage();
 		String errorCode = response.getAuthErrorCode();
-		logger.debug("🔐 Auth state received: {} {} (errorCode={})", state, serverMessage != null ? serverMessage : "", errorCode);
+		String replyTo = response.getReplyTo();
+		logger.debug("🔐 Auth state received: {} {} (errorCode={}, replyTo={})", state, serverMessage != null ? serverMessage : "", errorCode, replyTo);
 
 		// AUTH_REQUIRED: 미인증 세션에서 요청 시 Runtime이 반환 → 자동 재인증 (신기능 2번)
 		if (ChatResponse.AuthErrorCode.AUTH_REQUIRED.equals(errorCode)) {
@@ -5497,6 +5513,17 @@ public class ChatContentView implements
 		} else {
 			// invalid: unauthenticated / auth failed -> send auth_request
 			// expired: JWT expired -> resend auth_request (reauthentication, protocol B-3)
+			// Try to recover the original request if this is a rejection
+			if (replyTo != null && !replyTo.isEmpty()) {
+				String cachedMessage = this.websocketManager.getOutboundResendMessage(replyTo);
+				if (cachedMessage != null) {
+					pendingResendMessage = cachedMessage;
+					// Reset workspace sync guard so that after re-auth, proceedAfterAuth will
+					// send workspace_sync again, triggering workspace_state(ready) → resend
+					workspaceSyncSentAfterAuth = false;
+					logger.debug("Cached original request for resend: reqId={}", replyTo);
+				}
+			}
 			if (ChatResponse.AuthState.EXPIRED.equals(state)) {
 				logger.debug("Token expired, re-authenticating: {}", serverMessage != null ? serverMessage : "Session token expired.");
 			} else {
@@ -5522,6 +5549,19 @@ public class ChatContentView implements
 		authRequiredRetryCount.incrementAndGet();
 		logger.debug("AUTH_REQUIRED received, auto re-authenticating (attempt {}/{})",
 			authRequiredRetryCount.get(), MAX_AUTH_REQUIRED_RETRIES);
+
+		// Try to recover the original request if this is a rejection
+		String replyTo = response.getReplyTo();
+		if (replyTo != null && !replyTo.isEmpty()) {
+			String cachedMessage = this.websocketManager.getOutboundResendMessage(replyTo);
+			if (cachedMessage != null) {
+				pendingResendMessage = cachedMessage;
+				// Reset workspace sync guard so that after re-auth, proceedAfterAuth will
+				// send workspace_sync again, triggering workspace_state(ready) → resend
+				workspaceSyncSentAfterAuth = false;
+				logger.debug("Cached original request for resend: reqId={}", replyTo);
+			}
+		}
 
 		// 백그라운드 재인증 (UI 표시 없음)
 		String licenseKey = DavisPreferenceUtil.getLicenseKey();
@@ -5816,6 +5856,8 @@ public class ChatContentView implements
 	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기
 	 */
 	private void showAuthFailureAndOpenSettings(String message) {
+		// 인증 최종 실패: 보류 중인 재전송 원문을 폐기 (다른 계정/세션으로의 유출 방지)
+		pendingResendMessage = null;
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
 				MessageDialog.openError(
@@ -5908,6 +5950,8 @@ public class ChatContentView implements
 		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
 		// DC-777: 인증 후 현재 worktree 상태 동기화 (상태바)
 		this.websocketManager.sendWorktreeStatus();
+
+		// If auth recovered a cached message, it will be resent after workspace sync completes
 	}
 
 	/**
