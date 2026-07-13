@@ -2657,14 +2657,18 @@ function updateChatInputHighlight() {
     }
     if (lastSlashCmdToken && text.startsWith(lastSlashCmdToken)) {
         mirror.innerHTML = '<span class="slash-cmd">' + escapeHtml(lastSlashCmdToken) + '</span>' + escapeHtml(text.slice(lastSlashCmdToken.length));
-        return;
-    }
-    var match = text.match(/^(\/\S+)([\s\S]*)$/);
-    if (match) {
-        mirror.innerHTML = '<span class="slash-cmd">' + escapeHtml(match[1]) + '</span>' + escapeHtml(match[2]);
     } else {
-        mirror.textContent = text;
+        var match = text.match(/^(\/\S+)([\s\S]*)$/);
+        if (match) {
+            mirror.innerHTML = '<span class="slash-cmd">' + escapeHtml(match[1]) + '</span>' + escapeHtml(match[2]);
+        } else {
+            mirror.textContent = text;
+        }
     }
+    // DC-1193: #chat-input은 텍스트가 transparent이고 실제 렌더링은 이 미러 div가 담당한다.
+    // 긴 텍스트 붙여넣기 등으로 input이 내부 스크롤되면 미러도 같이 스크롤해야
+    // 화면에 보이는 영역이 실제 커서/스크롤 위치와 일치한다 — 안 하면 위쪽 내용만 고정 표시된다.
+    mirror.scrollTop = input.scrollTop;
 }
 
 // DC-952: 입력창(chat-input) 비우기 표준 패턴 3단계를 한 번에 수행.
@@ -3080,6 +3084,13 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             updateChatInputHighlight();
+        });
+
+        // DC-1193: 내용 변경 없이 스크롤만 되는 경우(마우스 휠, 방향키 이동)도
+        // 미러(#chat-input-highlight)가 따라가도록 별도 sync.
+        chatInput.addEventListener('scroll', function() {
+            var mirror = document.getElementById('chat-input-highlight');
+            if (mirror) mirror.scrollTop = this.scrollTop;
         });
 
         // DC-947: 클립보드 이미지 붙여넣기 (Ctrl/Cmd+V) → base64|mimeType 를 Java(davisClipboardPaste)로 전달.
