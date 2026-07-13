@@ -6334,58 +6334,18 @@ public class ChatContentView implements
 	}
 
 	// ── 에러 메시지 매핑: web/config/error-messages.json에서 로드 (DC-425) ──
-
-	private static java.util.Map<String, java.util.Map<String, String>> errorMessages;
-	private static java.util.Map<String, String> defaultErrorMessage;
-
-	static {
-		loadErrorMessages();
-	}
-
-	@SuppressWarnings("unchecked")
-	private static void loadErrorMessages() {
-		try {
-			java.io.InputStream is = com.skax.davis.ui.DavisCodeUI.getDefault()
-				.getClass().getClassLoader().getResourceAsStream("web/config/error-messages.json");
-			if (is != null) {
-				com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
-				java.util.Map<String, Object> root = om.readValue(is, java.util.Map.class);
-				errorMessages = (java.util.Map<String, java.util.Map<String, String>>) root.get("errors");
-				defaultErrorMessage = (java.util.Map<String, String>) root.get("default");
-				is.close();
-			}
-		} catch (Exception e) {
-			// 로드 실패 시 빈 맵
-		}
-		if (errorMessages == null) errorMessages = new java.util.HashMap<>();
-		if (defaultErrorMessage == null) {
-			defaultErrorMessage = new java.util.HashMap<>();
-			defaultErrorMessage.put("title", "오류가 발생했습니다");
-			defaultErrorMessage.put("message", "알 수 없는 오류가 발생했습니다.\n다시 시도해주세요.");
-			defaultErrorMessage.put("severity", "error");
-		}
-	}
+	// 실제 로딩·조회 로직은 ErrorMessageResolver 로 위임 (DC-1059, StreamLaneUtil 과 동일 분리 패턴 — 단위 테스트 가능하도록 UI 클래스 밖으로 추출).
 
 	private String getUserFriendlyErrorTitle(String errorCode) {
-		if (errorCode != null && errorMessages.containsKey(errorCode)) {
-			return errorMessages.get(errorCode).getOrDefault("title", defaultErrorMessage.get("title"));
-		}
-		return defaultErrorMessage.get("title");
+		return ErrorMessageResolver.getTitle(errorCode);
 	}
 
 	private String getUserFriendlyErrorMessage(String errorCode) {
-		if (errorCode != null && errorMessages.containsKey(errorCode)) {
-			return errorMessages.get(errorCode).getOrDefault("message", defaultErrorMessage.get("message"));
-		}
-		return defaultErrorMessage.get("message");
+		return ErrorMessageResolver.getMessage(errorCode);
 	}
 
 	private NotifyMessage.Type getErrorSeverity(String errorCode) {
-		String severity = defaultErrorMessage.get("severity");
-		if (errorCode != null && errorMessages.containsKey(errorCode)) {
-			severity = errorMessages.get(errorCode).getOrDefault("severity", severity);
-		}
-		switch (severity) {
+		switch (ErrorMessageResolver.getSeverity(errorCode)) {
 			case "warning": return NotifyMessage.Type.WARNING;
 			case "info": return NotifyMessage.Type.INFO;
 			default: return NotifyMessage.Type.ERROR;
