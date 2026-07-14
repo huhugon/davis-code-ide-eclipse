@@ -1,0 +1,17 @@
+{
+  "action": "mcp_oauth_restore",
+  "chatId": null,
+  "data": {
+    "credentials": {
+      "client_id": "dcr-generated-client-id",
+      "refresh_token": "rt-test-refresh-token",
+      "token_endpoint": "https://auth.example.com/token"
+    },
+    "enabled": true,
+    "server_name": "jira-remote"
+  },
+  "kind": "mcp_config",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

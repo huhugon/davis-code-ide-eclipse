@@ -45,6 +45,27 @@ public class McpConfigMessage {
   @JsonProperty("policy_enabled")
   public boolean policyEnabled;
 
+  // DC-1227: mcp_oauth_complete push payload fields (Runtime → IDE only). Carries
+  // refresh_token/client_id/token_endpoint on success so the IDE can persist them for
+  // mcp_oauth_restore. Never present together with credential values above.
+  @JsonProperty("oauth_server_name")
+  public String oauthServerName;
+
+  @JsonProperty("oauth_success")
+  public Boolean oauthSuccess;
+
+  @JsonProperty("refresh_token")
+  public String refreshToken;
+
+  @JsonProperty("client_id")
+  public String clientId;
+
+  @JsonProperty("token_endpoint")
+  public String tokenEndpoint;
+
+  @JsonProperty("oauth_error")
+  public String oauthError;
+
   public McpConfigMessage() {}
 
   /**
