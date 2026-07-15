@@ -76,34 +76,12 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       base_version: ${{ steps.version.outputs.base_version }}
-      release_notes: ${{ steps.release-notes.outputs.notes }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           fetch-depth: 20
-
-      - name: Generate Release Notes
-        id: release-notes
-        env:
-          PR_BODY: ${{ github.event.head_commit.message }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # PR 머지 커밋이면 PR body 추출
-          if echo "$PR_BODY" | grep -q "^Merge pull request"; then
-            PR_NUM=$(echo "$PR_BODY" | grep -oP '#\K[0-9]+' | head -1)
-            if [ -n "$PR_NUM" ]; then
-              NOTES=$(gh pr view "$PR_NUM" --json body -q '.body' 2>/dev/null || echo "")
-            fi
-          fi
-          # PR body 없으면 최근 커밋 메시지
-          if [ -z "$NOTES" ] || [ "$NOTES" == "null" ]; then
-            NOTES=$(git log --oneline -10 --pretty=format:"- %s" 2>/dev/null || echo "- Initial release")
-          fi
-          echo "notes<<EOF" >> $GITHUB_OUTPUT
-          echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
@@ -219,44 +197,97 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
+      - name: Checkout code (full history + tags for release notes)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           name: update-site-${{ needs.build.outputs.version }}
 
+      # --- Production release notes: Qwen LLM 기반 고객용 노트 (DC-1359) ---
+      - name: Find previous release tag
+        id: prev_tag
+        run: |
+          # fetch 실패가 release 전체를 죽이지 않도록 — checkout(fetch-depth:0)이 태그를 이미 갖고 있음
+          git fetch --tags --prune --quiet || echo "::warning::tag fetch 실패 — 로컬 태그로 진행"
+          PREV=$(git describe --tags --match 'v*' --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          PREV_SHA=""
+          if [ -n "$PREV" ]; then
+            PREV_SHA=$(git rev-list -n 1 "$PREV" 2>/dev/null || echo "")
+          fi
+          echo "prev_tag=${PREV}"     >> "$GITHUB_OUTPUT"
+          echo "prev_sha=${PREV_SHA}" >> "$GITHUB_OUTPUT"
+          echo "직전 릴리즈 태그: ${PREV:-(없음)} (sha=${PREV_SHA:0:7})"
+
+      - name: Fetch release-notes.py from davis-code
+        env:
+          GH_TOKEN: ${{ secrets.CR_PAT || secrets.INFRA_DISPATCH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/skccmygit/davis-code/contents/tools/release-notes.py \
+            --jq '.content' -H 'Accept: application/vnd.github.v3+json' \
+            | base64 -d > /tmp/release-notes.py
+          echo "✓ release-notes.py 다운로드 ($(wc -l < /tmp/release-notes.py) lines)"
+
+      - name: Generate production release notes
+        env:
+          GH_TOKEN: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+          QWEN_ENDPOINT: ${{ secrets.QWEN_ENDPOINT }}
+          QWEN_API_KEY: ${{ secrets.QWEN_API_KEY }}
+          QWEN_MODEL: qwen3.5-122b
+          VERSION: ${{ needs.build.outputs.base_version }}
+        run: |
+          ARGS=(--repo "${{ github.repository }}"
+                --current-sha "${{ github.sha }}"
+                --version "${VERSION}"
+                --product "eclipse"
+                --audience production)
+          if [ -n "${{ steps.prev_tag.outputs.prev_sha }}" ]; then
+            ARGS+=(--prev-sha "${{ steps.prev_tag.outputs.prev_sha }}")
+          fi
+          python3 /tmp/release-notes.py "${ARGS[@]}" > /tmp/release_notes.md || {
+            echo "⚠️ release-notes.py 실패 — 최소 폴백"
+            printf -- '- v%s\n' "$VERSION" > /tmp/release_notes.md
+          }
+
+          # 생성된 고객 노트 뒤에 기존 Installation 블록 append (원본 static body 보존)
+          cat /tmp/release_notes.md > /tmp/release_final.md
+          cat >> /tmp/release_final.md <<'EOF'
+
+          ## Installation
+
+          1. In Eclipse, go to **Help > Install New Software...**
+          2. Click **Add...** and select **Archive...**
+          3. Select the downloaded `davis-plugin-update-site-${{ needs.build.outputs.version }}.zip`
+          4. Check **DAVIS Code** and click **Next**
+          5. Accept the license and complete installation
+
+          ### Requirements
+          - Eclipse 2023-09 or later
+          - Java 11 or later
+
+          ### Version Info
+          - Release: v${{ needs.build.outputs.base_version }}
+          - Build: ${{ needs.build.outputs.version }}
+          EOF
+
+          echo "----- release_final.md (head) -----"
+          head -60 /tmp/release_final.md
+
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
           name: Eclipse Plugin v${{ needs.build.outputs.base_version }}
-          generate_release_notes: true
-          body: |
-            ## Installation
-
-            1. In Eclipse, go to **Help > Install New Software...**
-            2. Click **Add...** and select **Archive...**
-            3. Select the downloaded `davis-plugin-update-site-${{ needs.build.outputs.version }}.zip`
-            4. Check **DAVIS Code** and click **Next**
-            5. Accept the license and complete installation
-
-            ### Requirements
-            - Eclipse 2023-09 or later
-            - Java 11 or later
-
-            ### Version Info
-            - Release: v${{ needs.build.outputs.base_version }}
-            - Build: ${{ needs.build.outputs.version }}
-
+          generate_release_notes: false
+          body_path: /tmp/release_final.md
           files: |
             davis-plugin-update-site-${{ needs.build.outputs.version }}.zip
           draft: false
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Checkout code (fixVersion git log)
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Extract DC issue keys for fixVersion
         id: jira_keys
@@ -319,7 +350,7 @@ jobs:
           repository: skccmygit/davis-code-infra
           event-type: deploy-eclipse
           client-payload: |-
-            {"deploy_type": "eclipse", "env": "dev", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}", "release_notes": ${{ toJSON(needs.build.outputs.release_notes) }}}
+            {"deploy_type": "eclipse", "env": "dev", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}"}
 
   deploy-staging:
     name: Dispatch Deploy (Staging)
@@ -334,7 +365,7 @@ jobs:
           repository: skccmygit/davis-code-infra
           event-type: deploy-eclipse
           client-payload: |-
-            {"deploy_type": "eclipse", "env": "staging", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}", "release_notes": ${{ toJSON(needs.build.outputs.release_notes) }}}
+            {"deploy_type": "eclipse", "env": "staging", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}"}
 
 
   # 릴리즈 태그 push 시 dev 버전 자동 범프 — 직접 push 대신 PR 생성 (브랜치 보호 준수)
