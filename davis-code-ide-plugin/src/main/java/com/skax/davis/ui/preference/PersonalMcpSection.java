@@ -49,6 +49,11 @@ public class PersonalMcpSection {
   private static final int TEST_TIMEOUT_MS = 20000;
   private static final String PREF_POLICY_ENABLED = "mcp.policy.enabled";
 
+  // DC-1227: mcp_oauth_start/restore는 Runtime의 브라우저 콜백 대기(최대 5분,
+  // app/mcp/oauth/flow.py의 _CALLBACK_TIMEOUT_SEC)보다 여유 있게 잡아야 한다 — set/test의
+  // 20초 타임아웃을 재사용하면 실제 완료 응답이 오기 전에 pending 엔트리가 지워진다.
+  private static final int OAUTH_TIMEOUT_MS = 310000;
+
   private final IPreferenceStore preferenceStore;
 
   private Composite sectionRoot;
@@ -68,11 +73,14 @@ public class PersonalMcpSection {
   private static final class ServerRow {
     final Map<String, Text> fieldTexts = new LinkedHashMap<>();
     Label testResultLabel;
+    // DC-1227: OAuth 서버 행에서만 쓰임
+    Label oauthStatusLabel;
+    Button oauthActionButton;
   }
 
   private static final class PendingRequest {
     final String serverName;
-    final String type; // "set" | "test"
+    final String type; // "set" | "test" | "oauthStart" | "oauthRestore"
 
     PendingRequest(String serverName, String type) {
       this.serverName = serverName;
@@ -113,6 +121,9 @@ public class PersonalMcpSection {
     wsRegistry = ChatWebSocketManagerRegistry.getInstance();
     if (wsRegistry != null && wsRegistry.hasActiveConnection()) {
       requestStatus();
+      // DC-1227: 설정 화면을 열 때(=이미 연결된 상태) 저장된 개인 원격 MCP OAuth 세션을
+      // 브라우저 없이 복구 시도 — Runtime 재기동으로 메모리 토큰이 유실된 경우 대비.
+      restoreOAuthSessions();
     }
 
     return group;
@@ -151,6 +162,9 @@ public class PersonalMcpSection {
           // set 거부(정책 위반 등)는 silent 무시 금지 — 명시 표시
           MessageDialog.openError(getShell(), "개인 MCP 자격", errMsg);
         }
+      } else if ("mcp_oauth_complete".equals(action)) {
+        // DC-1227: mcp_oauth_start의 비동기 후속 push 또는 mcp_oauth_restore의 직접 응답
+        handleOAuthComplete(replyTo, msg);
       }
     });
     ChatWebSocketManager.addMcpConfigListener(mcpConfigListener);
@@ -213,6 +227,11 @@ public class PersonalMcpSection {
   }
 
   private void createServerRow(Composite parent, McpServerStatus server) {
+    if (server.isOAuth()) {
+      createOAuthServerRow(parent, server);
+      return;
+    }
+
     Group serverGroup = new Group(parent, SWT.NONE);
     serverGroup.setText(server.serverName + (server.configured ? "  [설정됨]" : "  [미설정]"));
     serverGroup.setLayout(new GridLayout(2, false));
@@ -278,6 +297,153 @@ public class PersonalMcpSection {
     row.testResultLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
     serverRows.put(server.serverName, row);
+  }
+
+  // ── DC-1227: 개인 원격 MCP OAuth 2.1 로그인 ──
+
+  /** credential_schema 텍스트 필드 대신 로그인 상태 + 로그인/로그아웃 버튼만 있는 행. */
+  private void createOAuthServerRow(Composite parent, McpServerStatus server) {
+    Group serverGroup = new Group(parent, SWT.NONE);
+    serverGroup.setText(server.serverName + (server.oauthAuthenticated ? "  [로그인됨]" : "  [미로그인]"));
+    serverGroup.setLayout(new GridLayout(2, false));
+    serverGroup.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
+
+    ServerRow row = new ServerRow();
+
+    row.oauthStatusLabel = new Label(serverGroup, SWT.NONE);
+    row.oauthStatusLabel.setText(oauthStatusText(server));
+    GridData statusGd = new GridData(SWT.FILL, SWT.CENTER, true, false);
+    statusGd.horizontalSpan = 2;
+    row.oauthStatusLabel.setLayoutData(statusGd);
+
+    row.oauthActionButton = new Button(serverGroup, SWT.PUSH);
+    row.oauthActionButton.setText(server.oauthAuthenticated ? "로그아웃" : "OAuth로 로그인");
+    row.oauthActionButton.addSelectionListener(new SelectionAdapter() {
+      @Override
+      public void widgetSelected(SelectionEvent e) {
+        if (server.oauthAuthenticated) {
+          handleOAuthLogout(server.serverName);
+        } else {
+          handleOAuthLogin(server.serverName, row);
+        }
+      }
+    });
+
+    serverRows.put(server.serverName, row);
+  }
+
+  private String oauthStatusText(McpServerStatus server) {
+    if (!server.oauthAuthenticated) {
+      return "로그인이 필요합니다.";
+    }
+    if (server.oauthExpiresAt != null) {
+      java.time.Instant expiresAt = java.time.Instant.ofEpochSecond(server.oauthExpiresAt.longValue());
+      return "로그인됨 (만료: " + expiresAt + ")";
+    }
+    return "로그인됨";
+  }
+
+  private void handleOAuthLogin(String serverName, ServerRow row) {
+    ChatWebSocketManager manager = connectedManager();
+    if (manager == null) {
+      updateOAuthStatus(serverName, "Runtime 미연결", true);
+      return;
+    }
+    if (row.oauthActionButton != null && !row.oauthActionButton.isDisposed()) {
+      row.oauthActionButton.setEnabled(false);
+    }
+    updateOAuthStatus(serverName, "브라우저에서 로그인을 진행해주세요...", false);
+    String reqId = manager.sendMcpOAuthStart(serverName);
+    if (reqId == null) {
+      updateOAuthStatus(serverName, "전송 실패", true);
+      if (row.oauthActionButton != null && !row.oauthActionButton.isDisposed()) {
+        row.oauthActionButton.setEnabled(true);
+      }
+      return;
+    }
+    pendingRequests.put(reqId, new PendingRequest(serverName, "oauthStart"));
+
+    Display.getDefault().timerExec(OAUTH_TIMEOUT_MS, () -> {
+      PendingRequest pending = pendingRequests.remove(reqId);
+      if (pending != null) {
+        updateOAuthStatus(serverName, "로그인 대기 시간 초과", true);
+      }
+    });
+  }
+
+  private void handleOAuthLogout(String serverName) {
+    PersonalMcpOAuthManager.clear(serverName);
+    ChatWebSocketManager manager = connectedManager();
+    if (manager != null) {
+      manager.sendMcpOAuthLogout(serverName);
+    }
+    requestStatus();
+  }
+
+  /** 연결마다 저장된 refresh_token이 있는 서버 전부를 브라우저 없이 재인증한다. */
+  private void restoreOAuthSessions() {
+    ChatWebSocketManager manager = connectedManager();
+    if (manager == null) {
+      return;
+    }
+    for (String serverName : PersonalMcpOAuthManager.listServerNames()) {
+      PersonalMcpOAuthManager.OAuthTokenRecord record = PersonalMcpOAuthManager.get(serverName);
+      if (record == null) {
+        continue;
+      }
+      String reqId = manager.sendMcpOAuthRestore(
+          serverName, record.refreshToken, record.clientId, record.tokenEndpoint);
+      if (reqId != null) {
+        pendingRequests.put(reqId, new PendingRequest(serverName, "oauthRestore"));
+      }
+    }
+  }
+
+  private void handleOAuthComplete(String replyTo, McpConfigMessage msg) {
+    String serverName = msg != null ? msg.oauthServerName : null;
+    if (serverName == null) {
+      return;
+    }
+    PendingRequest pending = replyTo != null ? pendingRequests.remove(replyTo) : null;
+
+    boolean success = msg.oauthSuccess != null && msg.oauthSuccess;
+    if (success) {
+      if (msg.refreshToken != null && msg.clientId != null && msg.tokenEndpoint != null) {
+        PersonalMcpOAuthManager.save(serverName, msg.refreshToken, msg.clientId, msg.tokenEndpoint);
+      }
+      updateOAuthStatus(serverName, "로그인 완료", false);
+      if (pending != null && "oauthStart".equals(pending.type)) {
+        MessageDialog.openInformation(getShell(), "개인 MCP 자격", "'" + serverName + "' MCP 서버 로그인이 완료되었습니다.");
+      }
+    } else {
+      // refresh_token이 유효하지 않아 재인증에 실패한 경우 — 다음엔 브라우저 로그인부터 다시
+      // 해야 하므로 로컬에 남은 stale 토큰을 정리해 UI가 "로그인됨"으로 잘못 표시되지 않게 한다.
+      PersonalMcpOAuthManager.clear(serverName);
+      String errMsg = msg.oauthError != null ? msg.oauthError : "알 수 없는 오류";
+      updateOAuthStatus(serverName, errMsg, true);
+      if (pending != null && "oauthStart".equals(pending.type)) {
+        // 사용자가 직접 트리거한 로그인 실패만 팝업 — 조용한 백그라운드 restore 실패는 상태 라벨로만 표시
+        MessageDialog.openError(getShell(), "개인 MCP 자격", "'" + serverName + "' MCP 서버 로그인 실패: " + errMsg);
+      }
+    }
+    // 정확한 oauth_expires_at 등은 상태 재조회로 받는다 — 서버 목록/버튼 라벨을 최신화한다.
+    requestStatus();
+  }
+
+  private void updateOAuthStatus(String serverName, String message, boolean isError) {
+    Display.getDefault().asyncExec(() -> {
+      ServerRow row = serverRows.get(serverName);
+      if (row == null || row.oauthStatusLabel == null || row.oauthStatusLabel.isDisposed()) {
+        return;
+      }
+      row.oauthStatusLabel.setText(message);
+      row.oauthStatusLabel.setForeground(
+          Display.getDefault().getSystemColor(isError ? SWT.COLOR_RED : SWT.COLOR_DARK_GREEN));
+      row.oauthStatusLabel.redraw();
+      if (row.oauthActionButton != null && !row.oauthActionButton.isDisposed()) {
+        row.oauthActionButton.setEnabled(true);
+      }
+    });
   }
 
   private Map<String, String> collectFieldValues(ServerRow row) {

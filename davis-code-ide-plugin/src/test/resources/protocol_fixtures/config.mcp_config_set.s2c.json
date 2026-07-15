@@ -2,18 +2,27 @@
   "action": "mcp_config_set",
   "chatId": null,
   "data": {
+    "client_id": null,
     "message": "'github' \uac1c\uc778 \uc790\uaca9\uc774 \uc801\uc6a9\ub418\uc5c8\uc2b5\ub2c8\ub2e4.",
+    "oauth_error": null,
+    "oauth_server_name": null,
+    "oauth_success": null,
     "policy_enabled": true,
+    "refresh_token": null,
     "servers": [
       {
+        "auth_mode": "credential_schema",
         "configured": true,
         "credential_keys": [
           "GITHUB_PERSONAL_ACCESS_TOKEN"
         ],
         "credential_schema": [],
+        "oauth_authenticated": false,
+        "oauth_expires_at": null,
         "server_name": "github"
       }
-    ]
+    ],
+    "token_endpoint": null
   },
   "kind": "mcp_config",
   "replyTo": "req-fixture-0001",

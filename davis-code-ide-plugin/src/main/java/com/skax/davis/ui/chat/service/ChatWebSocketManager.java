@@ -1026,6 +1026,118 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    // ── DC-1227: 개인 원격 MCP OAuth 2.1 로그인 ──
+
+    /**
+     * DC-1227: Send mcp_oauth_start to Runtime (begin OAuth login for a remote server).
+     * Runtime acks immediately (browser opening) and pushes mcp_oauth_complete asynchronously
+     * once the callback is received.
+     *
+     * @param serverName MCP server name
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendMcpOAuthStart(String serverName) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("mcp_config")
+                .action("mcp_oauth_start")
+                .reqId(reqId)
+                .addData("server_name", serverName)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("mcp_oauth_start sent: server={}", serverName);
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send mcp_oauth_start: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1227: Send mcp_oauth_status to Runtime (query OAuth login state for eligible servers).
+     *
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendMcpOAuthStatus() {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("mcp_config")
+                .action("mcp_oauth_status")
+                .reqId(reqId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("mcp_oauth_status sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send mcp_oauth_status: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1227: Send mcp_oauth_restore to Runtime (silently re-derive an access_token from a
+     * stored refresh_token on session start, no browser).
+     *
+     * @param serverName MCP server name
+     * @param refreshToken stored refresh_token
+     * @param clientId stored client_id
+     * @param tokenEndpoint stored token_endpoint
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendMcpOAuthRestore(String serverName, String refreshToken, String clientId, String tokenEndpoint) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            java.util.Map<String, String> credentials = new java.util.HashMap<>();
+            credentials.put("refresh_token", refreshToken);
+            credentials.put("client_id", clientId);
+            credentials.put("token_endpoint", tokenEndpoint);
+
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("mcp_config")
+                .action("mcp_oauth_restore")
+                .reqId(reqId)
+                .addData("server_name", serverName)
+                .addData("credentials", credentials)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("mcp_oauth_restore sent: server={}", serverName);
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send mcp_oauth_restore: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1227: Send mcp_oauth_logout to Runtime (revoke/clear a server's OAuth token).
+     *
+     * @param serverName MCP server name
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendMcpOAuthLogout(String serverName) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("mcp_config")
+                .action("mcp_oauth_logout")
+                .reqId(reqId)
+                .addData("server_name", serverName)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("mcp_oauth_logout sent: server={}", serverName);
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send mcp_oauth_logout: {}", e.getMessage());
+            return null;
+        }
+    }
+
     // ── DC-777: Worktree status / exit ──
 
     /**

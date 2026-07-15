@@ -1,0 +1,13 @@
+{
+  "action": "mcp_oauth_status",
+  "chatId": null,
+  "data": {
+    "credentials": {},
+    "enabled": true,
+    "server_name": null
+  },
+  "kind": "mcp_config",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

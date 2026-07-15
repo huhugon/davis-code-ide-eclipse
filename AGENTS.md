@@ -141,6 +141,11 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 - **진단**: 세 값을 대조 — `<eclipse>/configuration/org.eclipse.equinox.simpleconfigurator/bundles.info`의 `com.skax.davis.ui` 라인(실 로드 버전), `~/.p2/org.eclipse.equinox.p2.engine/profileRegistry/*.profile/*.profile.gz`의 feature 버전, `~/.p2/pool/plugins/`의 신버전 jar 존재 여부. `Unable to resolve plug-in`이면 bundles.info가 가리키는 jar **실물 존재**부터 확인.
 - **대응**: 수동 복구 시 jar는 반드시 `~/.p2/pool/plugins/`에 두고 bundles.info가 pool을 가리키게 한다 (상대경로 베이스 = install area). OSGi 캐시(`configuration/org.eclipse.osgi/.../plugins/`) 경로를 참조하면 `-clean` 재기동이 캐시와 함께 jar 실물까지 삭제한다. 영구 해결은 feature 완전 Uninstall 후 재설치 (profile/pool/bundles.info 재동기화).
 
+### 13. data 모델 strict 파싱 (모르는 필드에 깨짐)
+- **증상**: 런타임이 config류 응답(mcp_config, llm_config 등)에 새 필드를 추가하면 해당 설정 UI가 빈 목록·무응답이 된다 (채팅 정상, 크래시 없음).
+- **원인**: 봉투 `WebSocketMessage`에는 `@JsonIgnoreProperties(ignoreUnknown=true)`가 있어 봉투 필드 추가는 안전하나, `data`로 역직렬화되는 도메인 모델(McpConfigMessage, McpServerStatus, LlmConfigMessage, TokenUsage, ContextBreakdown 등)에는 없다. `handleMcpConfigMessage`/`handleLlmConfigMessage`가 매 호출 기본 `new ObjectMapper()`(FAIL_ON_UNKNOWN_PROPERTIES=true)로 `convertValue(data, X.class)`를 호출 → 모르는 필드에서 예외 → try/catch가 응답을 조용히 버려 리스너 미통지.
+- **대응**: `data`로 역직렬화되는 모든 도메인 모델에 `@JsonIgnoreProperties(ignoreUnknown=true)`를 붙이거나 공용 관대 ObjectMapper를 쓴다. 런타임 프로토콜은 필드 추가(additive)를 하위호환으로 전제하므로, Eclipse도 모르는 필드를 무시해야 그 전제가 성립한다 (VSCode·IntelliJ는 이미 관대). 채팅 경로(`ChatResponse`)는 `MessageFactory`의 수동 Map 추출이라 이 함정과 무관하다.
+
 ## 테스트 실행
 
 ```bash

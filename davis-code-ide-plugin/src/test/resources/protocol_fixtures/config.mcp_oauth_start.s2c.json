@@ -1,0 +1,19 @@
+{
+  "action": "ack",
+  "chatId": null,
+  "data": {
+    "client_id": null,
+    "message": "'jira-remote' \ub85c\uadf8\uc778\uc744 \uc704\ud574 \ube0c\ub77c\uc6b0\uc800\ub97c \uc5ec\ub294 \uc911\uc785\ub2c8\ub2e4...",
+    "oauth_error": null,
+    "oauth_server_name": null,
+    "oauth_success": null,
+    "policy_enabled": false,
+    "refresh_token": null,
+    "servers": [],
+    "token_endpoint": null
+  },
+  "kind": "mcp_config",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
