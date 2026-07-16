@@ -191,18 +191,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(parent);
 
-		// Runtime 콘솔 표시 (Windows만)
-		if (System.getProperty("os.name").toLowerCase().contains("win")) {
-			addField(new BooleanFieldEditor(
-					DavisPreferenceConstants.RUNTIME_SHOW_CONSOLE,
-					"Runtime 콘솔 창 표시 (Windows)",
-					parent));
-
-			addDescription(parent, "디버깅용으로 Runtime 콘솔 창을 표시합니다.");
-		}
-
-		addSpacing(parent);
-
 		// "외부 Runtime 사용" 토글 UI는 숨김 상태를 유지한다 (DC-622). 기능 자체는 유지하므로
 		// preference key(davis.runtime.external)와 isRuntimeExternal() 호출 경로는 그대로 둔다 (default false).
 	}

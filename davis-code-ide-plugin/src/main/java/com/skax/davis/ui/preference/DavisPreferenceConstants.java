@@ -17,9 +17,6 @@ public class DavisPreferenceConstants {
 	public static final String DEFAULT_ADMIN_BACKEND_URL = "";  // 빈 값 = Standalone 모드
 	// STOP_RUNTIME_ON_EXIT 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
 
-	// Runtime 콘솔 창 표시 여부 (Windows에서만 유효)
-	public static final String RUNTIME_SHOW_CONSOLE = "davis.runtime.show.console";
-
 	// Runtime 업데이트 설정
 	public static final String RUNTIME_STABLE_ONLY = "davis.runtime.stable.only";
 	public static final String RUNTIME_AUTO_UPDATE_CHECK = "davis.runtime.auto.update.check";
