@@ -1,0 +1,24 @@
+{
+  "action": "turn_reject",
+  "chatId": null,
+  "data": {
+    "activeTurnId": null,
+    "error": null,
+    "filesRestored": [
+      "/home/fixture/workspace/main.py"
+    ],
+    "messageType": "turn_reject_result",
+    "ok": true,
+    "restoreOmissions": [
+      "scan_skipped",
+      "binary_skipped:2"
+    ],
+    "toolMessagesPatched": 1,
+    "turnFinalized": true,
+    "turnId": "turn-fixture-001"
+  },
+  "kind": "diff",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

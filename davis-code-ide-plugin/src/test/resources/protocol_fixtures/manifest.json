@@ -1,5 +1,5 @@
 {
-  "count": 92,
+  "count": 93,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -24,6 +24,7 @@
     "checkpoint.turn_fetch_content.c2s.json",
     "checkpoint.turn_fetch_content.s2c.json",
     "checkpoint.turn_reject.c2s.json",
+    "checkpoint.turn_reject.s2c.json",
     "config.config_reload.c2s.json",
     "config.llm_config_models.c2s.json",
     "config.llm_config_models.s2c.json",
