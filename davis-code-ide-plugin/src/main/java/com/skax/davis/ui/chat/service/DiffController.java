@@ -83,16 +83,10 @@ public class DiffController implements DiffEngineListener {
     private com.skax.davis.ui.chat.editor.v2.TurnInlineDiffManager activeTurnInlineDiff;
     // turnId → TurnReview 캐시. 확정된/과거 턴의 파일을 열 때도 변경 위치 이동 및
     // inline diff 표시를 위해 최근 수신한 turn_changes 를 turnId 별로 보관한다 (access-order LRU).
-    // 저장하는 review 는 mutable — onTurnStatus 의 in-place 갱신(finalized/status)이 캐시에도 반영되며
-    // (확정 상태 표시 의도), 표시 여부는 조회처의 shouldShowInlineDiffForOpen(files 유무)으로 검증한다.
-    private static final int MAX_CACHED_TURN_REVIEWS = 50;
-    private final java.util.Map<String, TurnReview> turnReviewCache = java.util.Collections.synchronizedMap(
-        new java.util.LinkedHashMap<String, TurnReview>(16, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(java.util.Map.Entry<String, TurnReview> eldest) {
-                return size() > MAX_CACHED_TURN_REVIEWS;
-            }
-        });
+    // 히스토리 재전달(isReplay) 소비 시에도 이 캐시가 재구축된다. 저장하는 review 는 mutable —
+    // onTurnStatus 의 in-place 갱신(finalized/status)이 캐시에도 반영되며 (확정 상태 표시 의도),
+    // 표시 여부는 조회처의 shouldShowInlineDiffForOpen(files 유무)으로 검증한다.
+    private final TurnReviewCache turnReviewCache = new TurnReviewCache();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private volatile List<CheckpointInfo> lastCheckpoints = java.util.Collections.emptyList();
 
@@ -1741,12 +1735,24 @@ public class DiffController implements DiffEngineListener {
     @Override
     public void onTurnChanges(TurnReview review) {
         if (review == null) return;
+
+        // 히스토리 재전달(재시작 후 과거 turn 복원) — 캐시 재구축 + read-only 박스 렌더만 수행.
+        // 활성 turn 전환/외부 브릿지 캐시/V1 정리/에디터 동기화·inline 부착은 모두 생략한다.
+        // actions는 빈 배열, isFinalized=true로 내려오므로 패널 footer는 결과 라벨만 표시되고
+        // 결정 버튼은 생기지 않는다. 파일 클릭 시 openTurnReviewFile 이 이 캐시로 read-only
+        // inline diff 를 복원한다. (status가 아니라 isReplay 플래그로 분기)
+        if (review.isReplay()) {
+            turnReviewCache.put(review);
+            logger.info("[TurnReview] replay cached: turn={} status={} files={}",
+                review.getTurnId(), review.getStatus(), review.getFiles().size());
+            renderTurnReviewPanel(review);
+            return;
+        }
+
         activeTurnReview = review;
         // turnId 별로 review(변경 파일 + diffText)를 캐시해, 다음 턴/세션으로 넘어간 뒤
         // 이 턴의 파일을 열어도 변경 위치 이동 + inline diff 를 복원할 수 있게 한다.
-        if (review.getTurnId() != null) {
-            turnReviewCache.put(review.getTurnId(), review);
-        }
+        turnReviewCache.put(review);
         activeTurnId = review.getTurnId();
         activeChatId = review.getChatId();
         activeWorkspaceId = review.getWorkspaceId();
@@ -1754,11 +1760,13 @@ public class DiffController implements DiffEngineListener {
             review.getTurnId(), review.getStatus(), review.isFinalized(),
             review.getFiles().size(), review.getActions());
         for (com.skax.davis.ui.diff.model.TurnFileChange f : review.getFilesUnmodifiable()) {
-            logger.warn("[DC-603-IDE] turn_changes file: turn={} path={} op={} +{} -{} diffLen={} originalPresent={} originalTruncated={} afterPresent={} diffId={}",
+            logger.warn("[DC-603-IDE] turn_changes file: turn={} path={} op={} +{} -{} diffLen={} originalPresent={} originalTruncated={} afterPresent={} diffId={} blocks={} baselineInline={} baselineRef={}",
                 review.getTurnId(), f.getPath(), f.getOperation(), f.getAdditions(), f.getDeletions(),
                 f.getDiffText() != null ? f.getDiffText().length() : -1,
                 f.getOriginalContent() != null, f.isOriginalTruncated(),
-                f.getAfterContent() != null, f.getDiffId());
+                f.getAfterContent() != null, f.getDiffId(),
+                f.getChangeBlocks() != null ? f.getChangeBlocks().size() : -1,
+                f.getBaselineText() != null, f.getBaselineRef() != null);
         }
 
         // DC-614.b/c: 외부 IDE bound 라면 visible_changes 를 ExternalChatBridge 에 캐시한다.
@@ -1818,9 +1826,42 @@ public class DiffController implements DiffEngineListener {
                 if (activeTurnReview != null
                         && review.getTurnId() != null
                         && review.getTurnId().equals(activeTurnReview.getTurnId())) {
-                    attachInlineDiffsForReview(review);
+                    // 구조화 페이로드의 대용량 ref(baseline)가 필요하면 해석을 마친 뒤 부착한다.
+                    resolveStructuredRefsThen(review, new Runnable() {
+                        @Override
+                        public void run() {
+                            attachInlineDiffsForReview(review);
+                        }
+                    });
                 }
             }
+        });
+    }
+
+    /**
+     * 구조화 리뷰 페이로드의 baseline ref 해석이 필요하면 turn_fetch_content 로 해석을 마친 뒤
+     * then 을 실행한다. 필요 없으면 즉시 실행. 해석 실패는 로그만 남기고 진행한다 — 해당
+     * 파일의 시각화는 diffText 재파싱으로 자연 폴백된다.
+     */
+    private void resolveStructuredRefsThen(TurnReview review, Runnable then) {
+        if (!TurnReviewRefResolver.needsResolution(review)) {
+            then.run();
+            return;
+        }
+        TurnReviewRefResolver.resolve(review, new TurnReviewRefResolver.ContentFetcher() {
+            @Override
+            public java.util.concurrent.CompletableFuture<Map<String, Object>> fetch(
+                    String workspaceId, String chatId, String turnId, String ref) {
+                return client.fetchTurnContent(workspaceId, chatId, turnId, ref);
+            }
+        }).whenComplete((result, ex) -> {
+            if (ex != null) {
+                logger.warn("[TurnReview] ref 해석 실패(전체): {}", ex.getMessage());
+            } else if (result != null && !result.isFullyResolved()) {
+                logger.warn("[TurnReview] ref 일부 미해석: requested={} resolved={} — diffText 폴백",
+                    result.getRequested(), result.getResolved());
+            }
+            then.run();
         });
     }
 
@@ -2352,7 +2393,10 @@ public class DiffController implements DiffEngineListener {
                         // 위치로 이동 후 inline diff 부착. 파일클릭 경로는 확정된 턴도 표시(read-only 시각화).
                         TurnReview reviewForTurn = resolveReviewForTurn(turnId);
                         revealFirstChange(part, reviewForTurn, absolutePath);
-                        attachInlineDiffForOpenedFile(part, absolutePath, reviewForTurn);
+                        // 구조화 페이로드의 대용량 ref(baseline)가 필요하면 해석 후 부착.
+                        // 부착은 activeTurnInlineDiff 를 만지므로 UI 스레드로 되돌린다.
+                        resolveStructuredRefsThen(reviewForTurn, () -> display.asyncExec(() ->
+                            attachInlineDiffForOpenedFile(part, absolutePath, reviewForTurn)));
                     }
                 } catch (Exception e) {
                     logger.error("[DiffCtrl] openTurnReviewFile failed for {}: {}", absolutePath, e.getMessage());
@@ -2431,7 +2475,11 @@ public class DiffController implements DiffEngineListener {
             if (absolutePath.equals(f.getPath())) { match = f; break; }
         }
         if (match == null) return;
-        int firstLine0 = computeFirstChangeLine0(match.getDiffText());
+        // 구조화 변경 블록이 있으면 직접 소비, 없으면 diffText 파싱으로 폴백.
+        int firstLine0 = com.skax.davis.ui.chat.editor.v2.StructuredChangeMapper.firstChangeLine0(match);
+        if (firstLine0 < 0) {
+            firstLine0 = computeFirstChangeLine0(match.getDiffText());
+        }
         if (firstLine0 < 0) return;
         org.eclipse.ui.texteditor.ITextEditor textEditor = (org.eclipse.ui.texteditor.ITextEditor) part;
         try {
@@ -2482,6 +2530,15 @@ public class DiffController implements DiffEngineListener {
         if (!(part instanceof org.eclipse.ui.texteditor.ITextEditor)) {
             logger.info("[DC-603-IDE] inline attach opened skip: path={} reason=notTextEditor part={}",
                 absolutePath, part != null ? part.getClass().getName() : null);
+            return;
+        }
+        // 히스토리 재전달 turn 은 진행 중인 활성 turn 의 inline 표시(manager)를 밀어내지 않는다.
+        // manager 는 turn 당 하나라 아래 교체 로직이 활성 turn 의 부착을 detach 하기 때문.
+        // 파일 열기·위치 이동·패널 read-only 박스는 그대로 동작한다.
+        if (TurnReviewDisplayPolicy.shouldSkipReplayInlineAttach(review, activeTurnReview)) {
+            logger.info("[TurnReview] inline attach opened skip: turn={} path={} reason=replayWhileActiveTurnInProgress activeTurn={}",
+                review.getTurnId(), absolutePath,
+                activeTurnReview != null ? activeTurnReview.getTurnId() : null);
             return;
         }
         com.skax.davis.ui.diff.model.TurnFileChange match = null;

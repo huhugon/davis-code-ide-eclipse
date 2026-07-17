@@ -1,5 +1,5 @@
 {
-  "count": 87,
+  "count": 92,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -19,9 +19,14 @@
     "chat_history.chat_history_rename.c2s.json",
     "chat_history.chat_history_title.s2c.json",
     "checkpoint.turn_ack.c2s.json",
+    "checkpoint.turn_changes.replay.s2c.json",
     "checkpoint.turn_changes.s2c.json",
+    "checkpoint.turn_fetch_content.c2s.json",
+    "checkpoint.turn_fetch_content.s2c.json",
     "checkpoint.turn_reject.c2s.json",
     "config.config_reload.c2s.json",
+    "config.llm_config_models.c2s.json",
+    "config.llm_config_models.s2c.json",
     "config.llm_config_set.c2s.json",
     "config.llm_config_set.s2c.json",
     "config.llm_config_status.c2s.json",

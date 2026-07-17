@@ -236,12 +236,15 @@ class ProtocolFixtureContractTest {
                     .build();
             }
 
-            // Checkpoint (turn_ack, turn_reject) — Diff engine messages
+            // Checkpoint (turn_ack, turn_reject, turn_fetch_content) — Diff engine messages
             if ("diff/turn_ack".equals(route)) {
                 return createTurnAck(fixtureJson);
             }
             if ("diff/turn_reject".equals(route)) {
                 return createTurnReject(fixtureJson);
+            }
+            if ("diff/turn_fetch_content".equals(route)) {
+                return createTurnFetchContent(fixtureJson);
             }
 
             // Agent Config (agent_config.* messages)
@@ -401,6 +404,20 @@ class ProtocolFixtureContractTest {
         }
 
         return builder.build();
+    }
+
+    private WebSocketMessage createTurnFetchContent(JsonNode fixture) {
+        JsonNode data = fixture.get("data");
+        // Build directly to avoid Eclipse Platform PluginUniqueId dependency in tests
+        return WebSocketMessage.builder()
+            .kind("diff")
+            .action("turn_fetch_content")
+            .reqId("req-fixture-0001")
+            .addData("workspaceId", data.get("workspaceId").asText())
+            .addData("chatId", data.get("chatId").asText())
+            .addData("turnId", data.get("turnId").asText())
+            .addData("ref", data.get("ref").asText())
+            .build();
     }
 
     private WebSocketMessage createConfigReload() {

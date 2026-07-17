@@ -23,8 +23,8 @@ import com.skax.davis.ui.diff.model.CheckpointInfo;
 import com.skax.davis.ui.diff.model.FileDiffInfo;
 import com.skax.davis.ui.diff.model.HunkHeaderInfo;
 import com.skax.davis.ui.diff.model.HunkInfo;
-import com.skax.davis.ui.diff.model.TurnFileChange;
 import com.skax.davis.ui.diff.model.TurnReview;
+import com.skax.davis.ui.diff.model.TurnReviewParser;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -300,6 +300,19 @@ public class DiffEngineClient {
     }
 
     /**
+     * 구조화 리뷰 페이로드의 대용량 ref 마커를 전문으로 해석한다 (turn_fetch_content).
+     *
+     * <p>baseline/modified가 {@code {ref: sha256}} 마커로 온 파일에 대해 전문이 필요할 때
+     * 호출한다. 응답 data는 {@code {ok, ref, content|error}} (turn_fetch_content_result) —
+     * ok=false면 호출부가 diffText 렌더링으로 폴백한다.</p>
+     */
+    public CompletableFuture<Map<String, Object>> fetchTurnContent(String workspaceId, String chatId,
+                                                                   String turnId, String ref) {
+        WebSocketMessage msg = MessageFactory.createTurnFetchContent(workspaceId, chatId, turnId, ref);
+        return sendAndWait(msg);
+    }
+
+    /**
      * ADR-0002 — chat/list_checkpoints: shadow git의 lifecycle:post commit 목록을 조회한다.
      * 응답에서 checkpoints 배열을 파싱해 {@link CheckpointInfo} 리스트로 변환한다.
      */
@@ -486,136 +499,11 @@ public class DiffEngineClient {
 
     /**
      * Diff Engine V2 (DC-603): turn_changes / turn_status 페이로드를 TurnReview로 파싱.
-     * 페이로드 스펙은 rpc-contract §3.1 (turn_changes) / §3.3 (turn_status) 참조.
+     * 실제 파싱은 순수 파서 {@link TurnReviewParser}에 위임한다 — 구조화 리뷰 페이로드
+     * (baseVersion/baseline/modified/changeBlocks/isReplay) 포함, 골든 픽스처 유닛 테스트 대상.
      */
-    @SuppressWarnings("unchecked")
     private TurnReview parseTurnReviewFromData(Map<String, Object> data) {
-        if (data == null) return null;
-        try {
-            TurnReview review = new TurnReview();
-            review.setWorkspaceId(getStringValue(data, "workspaceId"));
-            review.setChatId(getStringValue(data, "chatId"));
-            review.setTurnId(getStringValue(data, "turnId"));
-            // DC-1072: 채팅 턴 앵커. envelope streamId(setStreamId)와 달리 payload에서 온다.
-            review.setChatTurnId(getStringValue(data, "chatTurnId"));
-            review.setStatus(getStringValue(data, "status"));
-            review.setCommitSha(getStringValue(data, "commitSha"));
-            review.setResolution(getStringValue(data, "resolution"));
-            Object isFinalizedObj = data.get("isFinalized");
-            if (isFinalizedObj instanceof Boolean) {
-                review.setFinalized((Boolean) isFinalizedObj);
-            } else if (isFinalizedObj != null) {
-                review.setFinalized(Boolean.parseBoolean(isFinalizedObj.toString()));
-            }
-            review.setDecisionCount(getIntValue(data, "decisionCount"));
-
-            Object summaryObj = data.get("summary");
-            if (summaryObj instanceof Map) {
-                Map<String, Object> summary = (Map<String, Object>) summaryObj;
-                review.setTotalFiles(getIntValue(summary, "files"));
-                review.setTotalAdditions(getIntValue(summary, "additions"));
-                review.setTotalDeletions(getIntValue(summary, "deletions"));
-            }
-
-            Object filesObj = data.get("files");
-            if (filesObj instanceof List) {
-                List<Object> filesList = (List<Object>) filesObj;
-                for (Object fileObj : filesList) {
-                    if (fileObj instanceof Map) {
-                        review.getFiles().add(parseTurnFileChange((Map<String, Object>) fileObj));
-                    }
-                }
-            }
-
-            // conflicts는 turn_decide_result에 동봉되지만 TurnReview로 변환할 때는
-            // 각 conflict의 path를 매칭해 files[i].conflictReason에 주입한다.
-            Object conflictsObj = data.get("conflicts");
-            if (conflictsObj instanceof List) {
-                List<Object> conflicts = (List<Object>) conflictsObj;
-                for (Object cObj : conflicts) {
-                    if (!(cObj instanceof Map)) continue;
-                    Map<String, Object> c = (Map<String, Object>) cObj;
-                    String path = getStringValue(c, "path");
-                    String reason = getStringValue(c, "reason");
-                    if (path == null) continue;
-                    for (TurnFileChange f : review.getFiles()) {
-                        if (path.equals(f.getPath())) {
-                            f.setConflictReason(reason);
-                            break;
-                        }
-                    }
-                }
-            }
-
-            Object actionsObj = data.get("actions");
-            if (actionsObj instanceof List) {
-                for (Object a : (List<Object>) actionsObj) {
-                    if (a != null) review.getActions().add(String.valueOf(a));
-                }
-            }
-            // turn_decide_result에서는 actions 대신 allowedActions가 올 수 있다 (rpc-contract §3.2 conflict 응답).
-            Object allowedActionsObj = data.get("allowedActions");
-            if (allowedActionsObj instanceof List) {
-                for (Object a : (List<Object>) allowedActionsObj) {
-                    if (a != null) review.getActions().add(String.valueOf(a));
-                }
-            }
-
-            // ADR-037: verification 필드 파싱 (하위호환: 필드 없거나 null이면 무시)
-            Object verificationObj = data.get("verification");
-            if (verificationObj instanceof Map) {
-                Map<String, Object> verMap = (Map<String, Object>) verificationObj;
-                TurnReview.VerificationInfo verInfo = new TurnReview.VerificationInfo();
-                verInfo.setStatus(getStringValue(verMap, "status"));
-                verInfo.setReason(getStringValue(verMap, "reason"));
-                verInfo.setBasis(getStringValue(verMap, "basis"));
-                Object commandsObj = verMap.get("commands");
-                if (commandsObj instanceof List) {
-                    java.util.List<String> commandsList = new ArrayList<>();
-                    for (Object cmd : (List<Object>) commandsObj) {
-                        if (cmd != null) commandsList.add(String.valueOf(cmd));
-                    }
-                    verInfo.setCommands(commandsList);
-                }
-                review.setVerification(verInfo);
-            }
-
-            // turnId가 없으면 의미 있는 review가 아님 → null로 무시
-            if (review.getTurnId() == null) {
-                return null;
-            }
-            return review;
-        } catch (Exception e) {
-            logger.error("Failed to parse TurnReview", e);
-            return null;
-        }
-    }
-
-    private TurnFileChange parseTurnFileChange(Map<String, Object> map) {
-        TurnFileChange file = new TurnFileChange();
-        file.setPath(getStringValue(map, "path"));
-        file.setOperation(getStringValue(map, "operation"));
-        file.setAdditions(getIntValue(map, "additions"));
-        file.setDeletions(getIntValue(map, "deletions"));
-        file.setDiffText(getStringValue(map, "diffText"));
-        file.setConflictReason(getStringValue(map, "conflictReason"));
-        file.setOriginalContent(getStringValue(map, "originalContent"));
-        Object truncated = map.get("originalTruncated");
-        if (truncated instanceof Boolean) {
-            file.setOriginalTruncated((Boolean) truncated);
-        } else if (truncated != null) {
-            file.setOriginalTruncated(Boolean.parseBoolean(truncated.toString()));
-        }
-        Object openable = map.get("openable");
-        if (openable instanceof Boolean) {
-            file.setOpenable((Boolean) openable);
-        } else if (openable != null) {
-            file.setOpenable(Boolean.parseBoolean(openable.toString()));
-        } else {
-            // 기본값: 명시 안 됐으면 열 수 있다고 가정 (text file 가정)
-            file.setOpenable(true);
-        }
-        return file;
+        return TurnReviewParser.parse(data);
     }
 
     private ApplyFileContentNotification parseNotificationFromData(Map<String, Object> data) {

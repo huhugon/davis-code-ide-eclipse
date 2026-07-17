@@ -28,6 +28,10 @@ public class DiffAction {
     public static final String CHAT_REWIND = "chat_rewind";
     public static final String CHAT_REWOUND = "chat_rewound";
 
+    // 구조화 리뷰 페이로드
+    // - turn_fetch_content: IDE → Runtime (baseline/modified 대용량 ref 마커 → 전문 해석)
+    public static final String TURN_FETCH_CONTENT = "turn_fetch_content";
+
     // V2 decision actions (rpc-contract §2.2) — Deprecated, ADR-0002으로 대체
     public static final String DECISION_ACCEPT = "accept";
     public static final String DECISION_REJECT = "reject";

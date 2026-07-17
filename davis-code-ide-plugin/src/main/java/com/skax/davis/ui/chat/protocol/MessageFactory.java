@@ -892,6 +892,27 @@ public class MessageFactory {
     }
 
     /**
+     * 구조화 리뷰 페이로드 — turn_fetch_content 메시지 빌드.
+     *
+     * <p>turn_changes의 baseline/modified가 대용량 ref 마커({@code {ref: sha256}})로 온 경우
+     * 전문을 조회한다. 응답 data는 {@code {ok, ref, content|error}}. 식별자는 모두 data에
+     * 담는다 (wire 계약: envelope chatId는 null).</p>
+     */
+    public static WebSocketMessage createTurnFetchContent(String workspaceId, String chatId, String turnId, String ref) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.TURN_FETCH_CONTENT)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("workspaceId", workspaceId)
+            .addData("turnId", turnId)
+            .addData("ref", ref);
+        if (chatId != null) {
+            builder.addData("chatId", chatId);
+        }
+        return builder.build();
+    }
+
+    /**
      * DC-810 — chat/apply_proposed_diff 메시지 빌드 (외부 IDE 머지 판정 적용).
      *
      * <p>reviewMode='external' 외부 view 가 제안된 diff 를 적용할 때 Runtime(DC-809)으로

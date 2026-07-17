@@ -121,12 +121,21 @@ public class TurnInlineDiffManager {
             }
         }
 
-        List<HunkInfo> hunks = UnifiedDiffParser.parseHunks(file.getDiffText());
+        // 구조화 변경 블록(changeBlocks)이 있으면 직접 소비한다 — diff 텍스트 재파싱 제거.
+        // 없거나(구버전 Runtime) 삭제 원문을 확보할 수 없으면 unified diff 텍스트 파싱으로 폴백.
+        List<HunkInfo> hunks = StructuredChangeMapper.toHunks(file);
+        boolean structured = !hunks.isEmpty();
+        if (!structured) {
+            hunks = UnifiedDiffParser.parseHunks(file.getDiffText());
+        }
         if (hunks.isEmpty()) {
             logger.info("V2 inline diff: 파싱된 hunk 없음 path=" + path
+                + " blocks=" + (file.getChangeBlocks() != null ? file.getChangeBlocks().size() : 0)
                 + " diffTextLen=" + (file.getDiffText() != null ? file.getDiffText().length() : 0));
             return;
         }
+        logger.info("V2 inline diff source: path=" + path + " structured=" + structured
+            + " hunks=" + hunks.size());
 
         EditorState state = new EditorState(editor, viewer, widget, path);
         // [V2 debug] widget vs viewer 정보
