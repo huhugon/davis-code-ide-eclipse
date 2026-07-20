@@ -3,6 +3,10 @@ package com.skax.davis.ui.preference;
 import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.ScrolledComposite;
+import org.eclipse.swt.events.FocusAdapter;
+import org.eclipse.swt.events.FocusEvent;
+import org.eclipse.swt.events.MouseAdapter;
+import org.eclipse.swt.events.MouseEvent;
 import org.eclipse.swt.events.SelectionAdapter;
 import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.layout.GridData;
@@ -47,11 +51,12 @@ public class PersonalLlmSection {
   private Composite detailsComposite;
 
   private Combo providerCombo;
-  private Text modelText;
+  private Combo modelCombo;
   private Text baseUrlText;
   private Text apiKeyText;
   private Button testButton;
   private Label testResultLabel;
+  private Label modelsStatusLabel;
 
   private Label policyDisabledLabel;
 
@@ -63,6 +68,9 @@ public class PersonalLlmSection {
 
   /** 연결 테스트 응답 대기 중 여부 (ack/error 매칭용) */
   private volatile boolean testPending = false;
+
+  /** DC-1319: 모델 목록 조회 응답 대기 중 여부 (ack/error 매칭용) */
+  private volatile boolean modelsPending = false;
 
   /** llm_config 응답 수신 리스너 (dispose 시 해제) */
   private ChatWebSocketManager.LlmConfigListener llmConfigListener;
@@ -125,11 +133,21 @@ public class PersonalLlmSection {
       } else if ("ack".equals(action) && testPending) {
         testPending = false;
         updateTestResult(msg != null && msg.message != null ? msg.message : "연결 성공", false);
+      } else if ("ack".equals(action) && modelsPending) {
+        modelsPending = false;
+        applyModelsResult(msg != null ? msg.models : null);
       } else if ("error".equals(action)) {
         String errMsg = (msg != null && msg.message != null) ? msg.message : "알 수 없는 오류";
         if (testPending) {
           testPending = false;
           updateTestResult(errMsg, true);
+        } else if (modelsPending) {
+          // Runtime이 준 에러를 가공 없이 그대로 표시 (VSCode와 동일 원칙 — 이중 검증/메시지 분기 금지)
+          modelsPending = false;
+          // 이전에 성공했던 provider/URL 기준 목록이 지금 설정(잘못된 URL 등)에서도
+          // 여전히 유효한 것처럼 남아있으면 안 되므로 조회 실패 시 콤보를 비운다.
+          clearModelComboItems();
+          updateModelsStatus(errMsg, true);
         } else {
           // set 거부(정책 위반 등)는 silent 무시 금지 — 명시 표시
           org.eclipse.jface.dialogs.MessageDialog.openError(
@@ -159,11 +177,12 @@ public class PersonalLlmSection {
         child.dispose();
       }
       providerCombo = null;
-      modelText = null;
+      modelCombo = null;
       baseUrlText = null;
       apiKeyText = null;
       testButton = null;
       testResultLabel = null;
+      modelsStatusLabel = null;
       createPolicyDisabledMessage(detailsComposite);
     }
     updateDetailsVisibility();
@@ -183,7 +202,13 @@ public class PersonalLlmSection {
     if (control instanceof ScrolledComposite) {
       ScrolledComposite scrolled = (ScrolledComposite) control;
       Control content = scrolled.getContent();
-      if (content != null && !content.isDisposed()) {
+      if (content instanceof Composite && !content.isDisposed()) {
+        // Composite.computeSize는 GridLayout이 캐시해 둔 이전 preferred size를 그대로 쓸 수
+        // 있어(특히 방금 exclude=false로 바뀌어 처음 실측되는 detailsComposite처럼), 캐시를
+        // 강제로 비우는 layout(true, true)를 먼저 호출해야 늘어난 높이가 반영된다. 이걸
+        // 생략하면 setMinSize가 토글 이전 크기로 계산돼 스크롤바가 생기지 않는다.
+        // (layout(boolean, boolean)은 Control이 아니라 Composite에만 있는 메서드라 캐스팅 필요)
+        ((Composite) content).layout(true, true);
         scrolled.setMinSize(content.computeSize(SWT.DEFAULT, SWT.DEFAULT));
       }
     }
@@ -227,21 +252,7 @@ public class PersonalLlmSection {
       providerCombo.select(0);
     }
 
-    // Model Text
-    Label modelLabel = new Label(parent, SWT.NONE);
-    modelLabel.setText("모델명:");
-    modelText = new Text(parent, SWT.BORDER | SWT.SINGLE);
-    modelText.setText(currentConfig.model());
-    modelText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-
-    // Base URL Text
-    Label baseUrlLabel = new Label(parent, SWT.NONE);
-    baseUrlLabel.setText("Base URL:");
-    baseUrlText = new Text(parent, SWT.BORDER | SWT.SINGLE);
-    baseUrlText.setText(currentConfig.baseUrl());
-    baseUrlText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-
-    // API Key Text
+    // API Key Text — Base URL/모델 조회에 필요한 값이라 먼저 배치 (Admin/VSCode와 동일 순서)
     Label apiKeyLabel = new Label(parent, SWT.NONE);
     apiKeyLabel.setText("API 키:");
     Composite apiKeyRow = new Composite(parent, SWT.NONE);
@@ -256,6 +267,43 @@ public class PersonalLlmSection {
       apiKeyIndicator.setText(PersonalLlmUiHelper.getApiKeySavedMessage());
       apiKeyIndicator.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
     }
+
+    // Base URL Text
+    Label baseUrlLabel = new Label(parent, SWT.NONE);
+    baseUrlLabel.setText("Base URL:");
+    baseUrlText = new Text(parent, SWT.BORDER | SWT.SINGLE);
+    baseUrlText.setText(currentConfig.baseUrl());
+    baseUrlText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+    // Model Combo (DC-1319) — SWT.DROP_DOWN(비-READ_ONLY)이라 자유 입력 + 드롭다운 선택을
+    // 네이티브로 겸함. 포커스를 얻거나 다시 클릭할 때마다 현재 provider/Base URL/API 키
+    // 기준으로 실시간 조회한다 (VSCode·Admin과 동일 UX).
+    Label modelLabel = new Label(parent, SWT.NONE);
+    modelLabel.setText("모델명:");
+    Composite modelRow = new Composite(parent, SWT.NONE);
+    modelRow.setLayout(new GridLayout(1, false));
+    modelRow.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+    modelCombo = new Combo(modelRow, SWT.DROP_DOWN);
+    modelCombo.setText(currentConfig.model());
+    modelCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+    modelCombo.addFocusListener(new FocusAdapter() {
+      @Override
+      public void focusGained(FocusEvent e) {
+        handleFetchModels();
+      }
+    });
+    modelCombo.addMouseListener(new MouseAdapter() {
+      @Override
+      public void mouseDown(MouseEvent e) {
+        // 이미 포커스 상태에서 다시 클릭해도 재조회되도록 — focusGained는 최초 1회만 발동
+        handleFetchModels();
+      }
+    });
+
+    modelsStatusLabel = new Label(modelRow, SWT.WRAP);
+    modelsStatusLabel.setText("");
+    modelsStatusLabel.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
 
     // Test Connection Button
     Composite testRow = new Composite(parent, SWT.NONE);
@@ -315,7 +363,7 @@ public class PersonalLlmSection {
 
     if (detailsBuilt) {
       providerCombo.setEnabled(isEnabled && policyAllows);
-      modelText.setEnabled(isEnabled && policyAllows);
+      modelCombo.setEnabled(isEnabled && policyAllows);
       baseUrlText.setEnabled(isEnabled && policyAllows);
       apiKeyText.setEnabled(isEnabled && policyAllows);
       testButton.setEnabled(isEnabled && policyAllows);
@@ -327,6 +375,7 @@ public class PersonalLlmSection {
     if (sectionRoot != null && !sectionRoot.isDisposed()) {
       sectionRoot.requestLayout();
     }
+    updateScrolledCompositeMinSize();
   }
 
   private void loadConfig() {
@@ -370,7 +419,7 @@ public class PersonalLlmSection {
       updateTestResult("사용 가능한 provider가 없습니다", true);
       return;
     }
-    String model = modelText.getText().trim();
+    String model = modelCombo.getText().trim();
     String baseUrl = baseUrlText.getText().trim();
     String apiKey = apiKeyText.getText().trim();
 
@@ -408,6 +457,99 @@ public class PersonalLlmSection {
       testResultLabel.setText("");
       testResultLabel.redraw();
     }
+  }
+
+  /**
+   * DC-1319: 모델 콤보를 클릭하거나 포커스를 얻을 때마다 현재 provider/Base URL/API 키
+   * 기준으로 실시간 조회한다. provider_type/base_url 값 검증은 클라이언트에서 미리 하지
+   * 않고 항상 요청한다 — Runtime이 단일 소스로 검증해 에러를 돌려주므로(VSCode·Admin과
+   * 동일 원칙), 이중 검증으로 메시지가 갈라지는 걸 피한다.
+   */
+  private void handleFetchModels() {
+    if (modelsPending) {
+      return;
+    }
+    ChatWebSocketManager manager = connectedManager();
+    if (manager == null) {
+      updateModelsStatus("Runtime 미연결", true);
+      return;
+    }
+
+    String provider = selectedProvider();
+    String baseUrl = baseUrlText != null && !baseUrlText.isDisposed() ? baseUrlText.getText().trim() : "";
+    String apiKey = apiKeyText != null && !apiKeyText.isDisposed() ? apiKeyText.getText().trim() : "";
+
+    modelsPending = true;
+    updateModelsStatus("조회 중...", false);
+    try {
+      manager.sendLlmConfigModels(provider, baseUrl, apiKey);
+    } catch (Exception e) {
+      modelsPending = false;
+      clearModelComboItems();
+      updateModelsStatus("전송 실패: " + e.getMessage(), true);
+      return;
+    }
+
+    // 20s 내 응답 없으면 시간 초과 표시 (연결 테스트와 동일 타임아웃)
+    Display.getDefault().timerExec(20000, () -> {
+      if (modelsPending) {
+        modelsPending = false;
+        clearModelComboItems();
+        updateModelsStatus("응답 시간 초과", true);
+      }
+    });
+  }
+
+  /**
+   * 조회 실패/타임아웃 시 이전 조회 결과(다른 provider/URL 기준일 수 있음)가 지금
+   * 설정에서도 유효한 것처럼 드롭다운에 남아있지 않도록 비운다. 입력해 둔 텍스트는 유지.
+   */
+  private void clearModelComboItems() {
+    if (modelCombo == null || modelCombo.isDisposed()) {
+      return;
+    }
+    String currentText = modelCombo.getText();
+    modelCombo.removeAll();
+    modelCombo.setText(currentText);
+  }
+
+  /** 조회 응답으로 받은 모델 목록을 콤보에 채운다. 현재 입력된 텍스트는 유지한다. */
+  private void applyModelsResult(java.util.List<String> models) {
+    if (modelCombo == null || modelCombo.isDisposed()) {
+      return;
+    }
+    String currentText = modelCombo.getText();
+    modelCombo.removeAll();
+    boolean hasModels = models != null && !models.isEmpty();
+    if (!hasModels) {
+      updateModelsStatus("조회된 모델이 없습니다 — 직접 입력하세요", true);
+    } else {
+      for (String m : models) {
+        modelCombo.add(m);
+      }
+      updateModelsStatus("", false);
+    }
+    modelCombo.setText(currentText); // removeAll 이후 비워질 수 있어 입력값 복원
+    if (hasModels) {
+      // 클릭/포커스로 조회를 트리거한 것이므로, 목록이 채워지자마자 드롭다운을 펼쳐
+      // 사용자가 다시 클릭하지 않아도 바로 선택할 수 있게 한다.
+      modelCombo.setListVisible(true);
+    }
+  }
+
+  private void updateModelsStatus(String message, boolean isError) {
+    Display.getDefault().asyncExec(() -> {
+      if (modelsStatusLabel == null || modelsStatusLabel.isDisposed()) {
+        return;
+      }
+      modelsStatusLabel.setText(message);
+      if (isError) {
+        modelsStatusLabel.setForeground(Display.getDefault().getSystemColor(SWT.COLOR_RED));
+      } else {
+        modelsStatusLabel.setForeground(Display.getDefault().getSystemColor(SWT.COLOR_DARK_GREEN));
+      }
+      modelsStatusLabel.getParent().requestLayout();
+    });
   }
 
   /** 연결된 매니저로 정책/상태 조회 발송 (설정 화면 오픈 시) */
@@ -491,7 +633,7 @@ public class PersonalLlmSection {
             getShell(), "유효하지 않은 설정", "사용 가능한 provider가 없습니다");
         return false;
       }
-      String model = modelText.getText().trim();
+      String model = modelCombo.getText().trim();
       String baseUrl = baseUrlText.getText().trim();
       String apiKey = apiKeyText.getText().trim();
 
@@ -533,8 +675,12 @@ public class PersonalLlmSection {
     if (providerCombo != null && !providerCombo.isDisposed() && providerCombo.getItemCount() > 0) {
       providerCombo.select(0);
     }
-    if (modelText != null && !modelText.isDisposed()) {
-      modelText.setText("");
+    if (modelCombo != null && !modelCombo.isDisposed()) {
+      modelCombo.removeAll();
+      modelCombo.setText("");
+    }
+    if (modelsStatusLabel != null && !modelsStatusLabel.isDisposed()) {
+      modelsStatusLabel.setText("");
     }
     if (baseUrlText != null && !baseUrlText.isDisposed()) {
       baseUrlText.setText("");

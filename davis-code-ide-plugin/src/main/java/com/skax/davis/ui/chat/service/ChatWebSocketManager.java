@@ -917,6 +917,32 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * DC-1319: Send llm_config_models to Runtime (query models available at an endpoint).
+     * model/enabled 불필요 — provider_type + base_url만 필수(Runtime 검증).
+     *
+     * @param providerType LLM provider (vllm, ollama, openai, openrouter, azure)
+     * @param baseUrl endpoint base URL
+     * @param apiKey API key (optional — Ollama 등은 불필요)
+     */
+    public void sendLlmConfigModels(String providerType, String baseUrl, String apiKey) {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("llm_config")
+                .action("llm_config_models")
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("provider_type", providerType)
+                .addData("base_url", baseUrl)
+                .addData("api_key", apiKey != null ? apiKey : "")
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("llm_config_models sent: provider={}, baseUrl={}", providerType, baseUrl);
+        } catch (Exception e) {
+            logger.error("Failed to send llm_config_models: {}", e.getMessage());
+        }
+    }
+
+    /**
      * DC-878: Send llm_config_status request to Runtime.
      */
     public void sendLlmConfigStatus() {

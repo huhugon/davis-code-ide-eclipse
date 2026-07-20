@@ -1,5 +1,6 @@
 package com.skax.davis.ui.chat.protocol;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
@@ -12,7 +13,13 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * {@code {source, enabled, provider_type, model, base_url, message, policy_enabled, allowed_providers}}
  *
  * <p>API key is never included in responses.
+ *
+ * <p>ignoreUnknown: Runtime이 응답에 필드를 추가(예: error의 "code")해도 파싱이 깨지지
+ * 않아야 한다. 없으면 ChatWebSocketManager.handleLlmConfigMessage의 convertValue가
+ * UnrecognizedPropertyException을 던지고 catch에서 조용히 삼켜져 리스너가 아예 통지받지
+ * 못한다 — 그 결과 실제 에러 메시지 대신 20초 타임아웃만 보이게 된다.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class LlmConfigMessage {
   @JsonProperty("enabled")
   public boolean enabled;
@@ -41,6 +48,10 @@ public class LlmConfigMessage {
 
   @JsonProperty("allowed_providers")
   public String allowedProviders;
+
+  /** DC-1319: llm_config_models 응답 전용 — endpoint가 서빙하는 모델 id 목록. */
+  @JsonProperty("models")
+  public java.util.List<String> models;
 
   public LlmConfigMessage() {}
 

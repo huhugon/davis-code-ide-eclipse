@@ -254,6 +254,9 @@ class ProtocolFixtureContractTest {
             if ("llm_config/llm_config_set".equals(route)) {
                 return createLlmConfigSet(fixtureJson);
             }
+            if ("llm_config/llm_config_models".equals(route)) {
+                return createLlmConfigModels(fixtureJson);
+            }
             if ("mcp_config/mcp_config_set".equals(route)) {
                 return createMcpConfigSet(fixtureJson);
             }
@@ -434,6 +437,17 @@ class ProtocolFixtureContractTest {
         return WebSocketMessage.builder()
             .kind("llm_config")
             .action("llm_config_set")
+            .reqId("req-fixture-0001")
+            .data(data)
+            .build();
+    }
+
+    /** DC-1319: endpoint 모델 목록 조회 요청 계약 검증. */
+    private WebSocketMessage createLlmConfigModels(JsonNode fixture) {
+        Map<String, Object> data = extractDataFromFixture(fixture);
+        return WebSocketMessage.builder()
+            .kind("llm_config")
+            .action("llm_config_models")
             .reqId("req-fixture-0001")
             .data(data)
             .build();
