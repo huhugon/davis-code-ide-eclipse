@@ -17,6 +17,7 @@
     "expectedAfterHash": "abc123def456",
     "followUp": null,
     "images": [],
+    "model": null,
     "openEditors": [],
     "planApproved": null,
     "planComment": null,

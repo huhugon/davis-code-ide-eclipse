@@ -37,6 +37,8 @@ import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
+import com.skax.davis.ui.chat.protocol.WorkspaceAction;
+import com.skax.davis.worktree.WorkingDirStatusBroker;
 import com.skax.davis.ui.chat.protocol.OutboundResendCache;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.protocol.WorktreeAction;
@@ -1463,6 +1465,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
+            // ADR-036: 현재 세션 작업 경로 push — 작업경로 상태바 broker로 라우팅.
+            // workspace kind의 다른 액션(sync/state)은 기존 경로 유지.
+            if (MessageKind.WORKSPACE.equals(wsMessage.getKind())
+                    && WorkspaceAction.WORKING_DIR_STATE.equals(wsMessage.getAction())) {
+                handleWorkingDirMessage(wsMessage);
+                return;
+            }
+
             // Handle system announcements from Runtime (push channel)
             if ("system".equals(wsMessage.getKind()) && "announcement".equals(wsMessage.getAction())) {
                 try {
@@ -2344,6 +2354,30 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      *
      * @param wsMessage WebSocket message with kind=llm_config
      */
+    /**
+     * ADR-036: working_dir_state 메시지 처리 — 작업경로 상태바 broker로 라우팅.
+     * set_working_directory 전환/복귀 시 push되는 현재 세션 작업 경로를 반영한다.
+     */
+    private void handleWorkingDirMessage(WebSocketMessage wsMessage) {
+        try {
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+            boolean active = Boolean.TRUE.equals(data.get("active"));
+            WorkingDirStatusBroker.State state = active
+                ? new WorkingDirStatusBroker.State(
+                    true,
+                    asString(data.get("kind")),
+                    asString(data.get("path")),
+                    asString(data.get("projectName")))
+                : WorkingDirStatusBroker.State.inactive();
+            WorkingDirStatusBroker.getInstance().update(state);
+        } catch (Exception e) {
+            logger.warn("working_dir_state 처리 실패(무시): " + e.getMessage());
+        }
+    }
+
     /**
      * DC-777: worktree 메시지 처리 — 상태바 broker로 라우팅.
      * worktree_state/worktree_status → 활성 상태 갱신, worktree_exit → 결과 알림.

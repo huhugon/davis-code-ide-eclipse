@@ -17,6 +17,7 @@
     "expectedAfterHash": null,
     "followUp": null,
     "images": [],
+    "model": null,
     "openEditors": [],
     "planApproved": true,
     "planComment": "Looks good, proceed",

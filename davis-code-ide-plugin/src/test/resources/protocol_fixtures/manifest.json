@@ -1,5 +1,5 @@
 {
-  "count": 93,
+  "count": 94,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -89,6 +89,7 @@
     "workspace.project_removed.s2c.json",
     "workspace.project_updated.c2s.json",
     "workspace.project_updated.s2c.json",
+    "workspace.working_dir_state.s2c.json",
     "workspace.workspace_state.s2c.json",
     "workspace.workspace_sync.c2s.json",
     "worktree.worktree_exit.c2s.json",

@@ -1,0 +1,14 @@
+{
+  "action": "working_dir_state",
+  "chatId": null,
+  "data": {
+    "active": true,
+    "kind": "external",
+    "path": "/home/fixture/external-docs",
+    "projectName": "external:external-docs"
+  },
+  "kind": "workspace",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
