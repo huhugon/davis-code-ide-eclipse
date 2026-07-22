@@ -66,6 +66,9 @@
 			</div>
 			<div id="input-toolbar-right">
 				<button id="edit-mode-btn" class="edit-mode-btn" onclick="toggleModesPopup()" title="모드 전환 (↑+Tab)" aria-label="모드 전환" style="display:none;"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M12.854 1.146a.5.5 0 0 0-.707 0L4.5 8.793l-.354.354-.5 2.5a.5.5 0 0 0 .598.598l2.5-.5.354-.354 7.647-7.647a.5.5 0 0 0 0-.707l-1.891-1.891zM5.1 10.9l-.4 2 2-.4 7.247-7.247-1.6-1.6L5.1 10.9z"/></svg> <span id="edit-mode-label">Edit</span></button>
+				<!-- DC-1322: 채팅 요청별 모델 오버라이드 — 소스(개인/프로젝트) 판단 전까지, 또는 프로젝트 모드에서
+				     허용 목록이 비어있으면(fail-closed) JS가 이 버튼을 숨긴다(초기값 display:none). -->
+				<button id="model-selector-btn" class="model-selector-btn" onclick="toggleModelSelectorPopup()" title="이번 메시지에 한해 다른 모델 사용" aria-label="모델 선택" style="display:none;"><span id="model-selector-label"></span></button>
 				<button id="permission-mode-btn" class="permission-mode-btn" onclick="togglePermissionModePopup()" title="퍼미션 모드 전환" aria-label="퍼미션 모드 전환"><span id="permission-mode-icon">⚡</span> <span id="permission-mode-label">default</span></button>
 				<button id="send-btn" title="메시지 전송 (Enter)" aria-label="메시지 전송" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a.5.5 0 0 0 .5-.5V5.707l2.146 2.147a.5.5 0 0 0 .708-.708l-3-3a.5.5 0 0 0-.708 0l-3 3a.5.5 0 1 0 .708.708L7.5 5.707V11.5a.5.5 0 0 0 .5.5z"/></svg></button>
 			</div>
@@ -164,6 +167,18 @@
 				<span class="permission-mode-option-desc">파일 편집 도구를 자동으로 승인</span>
 			</span>
 			<span class="permission-mode-check" style="visibility:hidden;">✓</span>
+		</div>
+	</div>
+
+	<!-- Model Selector Popup (DC-1322) -->
+	<div id="modelSelectorPopup" class="model-selector-popup" style="display:none;">
+		<div class="model-selector-popup-header">
+			<span>Model</span>
+			<span class="model-selector-hint">/model</span>
+		</div>
+		<div class="model-selector-divider"></div>
+		<div id="modelSelectorList" class="model-selector-list">
+			<!-- JS(renderModelSelectorPopup)가 소스(개인/프로젝트)에 따라 항목을 동적으로 채운다 -->
 		</div>
 	</div>
 

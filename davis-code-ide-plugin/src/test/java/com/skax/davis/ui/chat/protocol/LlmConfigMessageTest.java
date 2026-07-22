@@ -294,4 +294,86 @@ class LlmConfigMessageTest {
 		assertEquals(original.policyEnabled, restored.policyEnabled);
 		assertEquals(original.allowedProviders, restored.allowedProviders);
 	}
+
+	// ── DC-1322: 채팅 요청별 모델 오버라이드 — allowed_models 필드 ──────────
+
+	@Test
+	@DisplayName("DC-1322 — 기본 생성자에서 allowedModels는 null")
+	void allowedModels_defaultNull() {
+		// Act
+		LlmConfigMessage msg = new LlmConfigMessage();
+
+		// Assert
+		assertNull(msg.allowedModels);
+	}
+
+	@Test
+	@DisplayName("DC-1322 — allowed_models JSON 필드가 allowedModels로 역직렬화된다")
+	void allowedModels_deserializesFromSnakeCaseField() throws Exception {
+		// Arrange: Runtime이 실제로 내려주는 llm_config_status data 형태(§3-3 문서 참조)
+		String json = "{\"source\":\"project\",\"enabled\":false,\"provider_type\":\"\",\"model\":\"\","
+			+ "\"base_url\":\"\",\"message\":\"Using project default LLM\",\"policy_enabled\":true,"
+			+ "\"allowed_providers\":\"openai,azure\",\"allowed_models\":\"qwen3.5-122b-fp8,gpt-4-turbo\"}";
+
+		// Act
+		ObjectMapper mapper = new ObjectMapper();
+		LlmConfigMessage msg = mapper.readValue(json, LlmConfigMessage.class);
+
+		// Assert
+		assertEquals("project", msg.source);
+		assertEquals("qwen3.5-122b-fp8,gpt-4-turbo", msg.allowedModels);
+	}
+
+	@Test
+	@DisplayName("DC-1322 — allowed_models 필드가 없어도(구버전 Runtime) 파싱이 깨지지 않는다")
+	void allowedModels_missingFieldDoesNotBreakParsing() throws Exception {
+		// Arrange: 필드 자체가 없는 구버전 응답 (오늘 Eclipse 프로토콜 픽스처와 동일한 형태)
+		String json = "{\"source\":\"project\",\"enabled\":false,\"provider_type\":\"\",\"model\":\"\","
+			+ "\"base_url\":\"\",\"message\":\"Using project default LLM\",\"policy_enabled\":true,"
+			+ "\"allowed_providers\":\"openai,azure\"}";
+
+		// Act
+		ObjectMapper mapper = new ObjectMapper();
+		LlmConfigMessage msg = mapper.readValue(json, LlmConfigMessage.class);
+
+		// Assert: fail-closed 취급의 전제 — 필드 누락은 null(빈 허용 목록과 동일하게 처리)
+		assertEquals("project", msg.source);
+		assertNull(msg.allowedModels);
+	}
+
+	@Test
+	@DisplayName("DC-1322 — JSON 라운드트립에 allowedModels가 보존된다")
+	void allowedModels_jsonRoundtrip() throws Exception {
+		// Arrange
+		LlmConfigMessage original = LlmConfigMessage.forStatusResponse(
+			"project", false, "", "", "", "Using project default LLM", true, "openai,azure"
+		);
+		original.allowedModels = "qwen3.5-122b-fp8";
+
+		// Act
+		ObjectMapper mapper = new ObjectMapper();
+		String json = mapper.writeValueAsString(original);
+		LlmConfigMessage restored = mapper.readValue(json, LlmConfigMessage.class);
+
+		// Assert
+		assertTrue(json.contains("\"allowed_models\":\"qwen3.5-122b-fp8\""));
+		assertEquals("qwen3.5-122b-fp8", restored.allowedModels);
+	}
+
+	@Test
+	@DisplayName("DC-1322 — 개인 LLM 모드(source=personal)이면 allowedModels는 항상 빈 문자열로 온다")
+	void allowedModels_emptyWhenPersonalSource() throws Exception {
+		// Arrange: 개인 LLM 모드는 제한이 없으므로 Runtime이 allowed_models를 빈 문자열로 내려준다
+		String json = "{\"source\":\"personal\",\"enabled\":true,\"provider_type\":\"openai\","
+			+ "\"model\":\"gpt-4\",\"base_url\":\"https://api.openai.com/v1\",\"message\":\"\","
+			+ "\"policy_enabled\":true,\"allowed_providers\":\"\",\"allowed_models\":\"\"}";
+
+		// Act
+		ObjectMapper mapper = new ObjectMapper();
+		LlmConfigMessage msg = mapper.readValue(json, LlmConfigMessage.class);
+
+		// Assert
+		assertEquals("personal", msg.source);
+		assertEquals("", msg.allowedModels);
+	}
 }

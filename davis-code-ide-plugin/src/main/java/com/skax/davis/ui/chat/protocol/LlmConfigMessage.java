@@ -10,7 +10,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * {@code {enabled, provider_type, model, base_url, api_key}}
  *
  * <p>Response (llm_config_status, ack, error):
- * {@code {source, enabled, provider_type, model, base_url, message, policy_enabled, allowed_providers}}
+ * {@code {source, enabled, provider_type, model, base_url, message, policy_enabled, allowed_providers, allowed_models}}
  *
  * <p>API key is never included in responses.
  *
@@ -48,6 +48,14 @@ public class LlmConfigMessage {
 
   @JsonProperty("allowed_providers")
   public String allowedProviders;
+
+  /**
+   * DC-1322: 프로젝트 LLM 모드(source=="project")일 때만 의미 있는, 채팅 요청별 모델
+   * 오버라이드 허용 목록(csv). 개인 LLM 모드면 Runtime이 항상 빈 문자열로 내려준다.
+   * 빈 문자열(또는 필드 누락) = 오버라이드 전부 불허(fail-closed).
+   */
+  @JsonProperty("allowed_models")
+  public String allowedModels;
 
   /** DC-1319: llm_config_models 응답 전용 — endpoint가 서빙하는 모델 id 목록. */
   @JsonProperty("models")

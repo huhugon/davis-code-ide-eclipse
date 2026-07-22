@@ -162,6 +162,25 @@ public class ChatContentView implements
 	// Edit mode: "ask" (default), "auto", "plan"
 	private volatile String editMode = "ask";
 
+	// DC-1322: 채팅 요청별 모델 오버라이드. null = 오버라이드 없음(설정된 모델 사용).
+	// 사용자가 다시 바꾸거나 새 채팅을 시작하기 전까지 매 handleSendMessage 호출마다 그대로 유지된다.
+	private volatile String selectedModel = null;
+
+	/** DC-1322: 채팅 모델 스위처 — 지금 개인/프로젝트 LLM 중 어느 쪽인지. llm_config_status 응답으로 갱신. */
+	private volatile String llmSource = null;
+
+	/** DC-1322: 지금 설정된 실제 모델명(오버라이드 없을 때 적용되는 모델). llm_config_status 응답으로 갱신. */
+	private volatile String llmCurrentModel = null;
+
+	/** DC-1322: 모델 변경 안내선 비교 기준 — 직전에 렌더된 사용자 턴이 실제로 사용한 모델. */
+	private volatile String lastRenderedUserModel = null;
+
+	/** DC-1322: llm_config 응답 수신 리스너 (dispose 시 해제). */
+	private ChatWebSocketManager.LlmConfigListener llmConfigListener;
+
+	/** DC-1322: 이 뷰가 자체적으로 보낸 llm_config_models(모델 스위처용) 응답 대기 중 여부. */
+	private volatile boolean modelSwitcherModelsPending = false;
+
 	/**
 	 * Incremental rendering mode feature flag
 	 *
@@ -540,6 +559,11 @@ public class ChatContentView implements
 			this.connectionAttempted = false;
 		}
 
+		// DC-1322: 채팅 모델 스위처가 소스(개인/프로젝트)·허용 모델 목록을 판단하려면
+		// llm_config_status 가 필요 — dispose에서 해제. 실제 조회 요청은 연결 성공 시점
+		// (initCommAfterConnected/proceedAfterAuth)에 트리거된다.
+		registerLlmConfigListener();
+
 		// Auto-connect to runtime on view open (initial connection).
 		// ensureOwnRuntimeBeforeConnect() inside connect() prevents connecting to a foreign runtime.
 		Job connectJob = new Job("AXGentic Agent 연결") {
@@ -794,7 +818,7 @@ public class ChatContentView implements
 				try {
 					executeJavaScript("if (typeof disableBrowserRestrictions === 'function') { disableBrowserRestrictions(); }");
 					logger.debug("Browser restrictions JavaScript injected successfully");
-					
+
 				} catch (Exception ex) {
 					logger.warn("Failed to inject browser restrictions JavaScript", ex);
 				}
@@ -2092,6 +2116,9 @@ public class ChatContentView implements
 			this.stateManager.setCurrentReqId(tempReqId);
 			this.lastRenderedAiMessageId = null;
 
+			// DC-1322: 직전 사용자 턴과 실제 적용 모델이 다르면 새 버블 앞에 전환 안내선 삽입.
+			maybeInsertModelChangeDivider(resolveEffectiveModel(this.selectedModel));
+
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
 
@@ -2112,6 +2139,8 @@ public class ChatContentView implements
 			// Set mode on WebSocket manager before sending
 			this.websocketManager.setChatMode(this.currentMode);
 			this.websocketManager.setEditMode(this.editMode);
+			// DC-1322: 요청별 모델 오버라이드 — 선택돼 있으면 이 메시지에도 그대로 실린다.
+			this.websocketManager.setSelectedModel(this.selectedModel);
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
@@ -2588,6 +2617,12 @@ public class ChatContentView implements
 			this.websocketManager.removeListener(this);
 		}
 
+		// DC-1322
+		if (this.llmConfigListener != null) {
+			ChatWebSocketManager.removeLlmConfigListener(this.llmConfigListener);
+			this.llmConfigListener = null;
+		}
+
 		// Remove and disconnect this chat session's WebSocket manager from registry
 		try {
 			DavisCodeUI.getPlugin()
@@ -2775,6 +2810,11 @@ public class ChatContentView implements
 	
 	private void initCommAfterConnected() {
 
+		// DC-1322: 로컬에 저장된 개인 LLM 설정을 Runtime에 즉시 동기화한다. 이게 없으면
+		// Runtime은 매 연결마다 "미설정(프로젝트 모드)" 상태로 시작해, 설정 화면에서 다시
+		// Apply를 눌러야만 개인 LLM이 인식되고 채팅 모델 스위처가 뜨는 버그가 있었다.
+		syncPersonalLlmConfigOnConnect();
+
 		// Diff Engine controller 초기화
 		initDiffController();
 
@@ -2808,6 +2848,9 @@ public class ChatContentView implements
 			// DC-777: 연결 시 현재 worktree 상태 동기화 (상태바)
 			this.websocketManager.sendWorktreeStatus();
 		}
+
+		// DC-1322: 연결(재연결 포함)될 때마다 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화.
+		requestLlmConfigStatusForModelSwitcher();
 	}
 
 	private void initDiffController() {
@@ -2962,6 +3005,10 @@ public class ChatContentView implements
 				String userMessage = chatResponse.getMessage();
 				if (userMessage != null) {
 					String messageId = PluginUniqueId.createReqId();	// TODO : 받은 걸로 써야 하나????/
+					// DC-1322: 저장된 요청의 model 오버라이드(chat_request.data.model)로 안내선 복원.
+					Object savedModel = chatResponse.getData() != null ? chatResponse.getData().get("model") : null;
+					maybeInsertModelChangeDivider(
+						resolveEffectiveModel(savedModel != null ? String.valueOf(savedModel) : null));
 					appendUserMessageSync(messageId, userMessage);
 					// DC-949: 첨부 이미지 복원 — 텍스트 버블 아래 썸네일 렌더
 					appendUserMessageImagesFromData(messageId, chatResponse.getImages());
@@ -5031,6 +5078,172 @@ public class ChatContentView implements
 		return currentMode;
 	}
 
+	/** DC-1322: 채팅 요청별 모델 오버라이드 설정 (HtmlSendMessageFunction 이 매 전송 직전 호출). */
+	public void setSelectedModel(String model) {
+		this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+	}
+
+	public String getSelectedModel() {
+		return this.selectedModel;
+	}
+
+	/**
+	 * DC-1322: 연결/재연결 시 로컬(secure storage)에 저장된 개인 LLM 설정을 Runtime에
+	 * 반영(핫 리로드)한다. 유효한 설정이 없으면 아무 것도 하지 않는다 — Runtime은 기존처럼
+	 * 프로젝트 공용 LLM 모드로 남는다.
+	 */
+	private void syncPersonalLlmConfigOnConnect() {
+		if (this.websocketManager == null) {
+			return;
+		}
+		com.skax.davis.ui.preference.PersonalLlmConfig config =
+			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
+		if (!config.isValid()) {
+			return;
+		}
+		try {
+			this.websocketManager.sendLlmConfigSet(
+				config, com.skax.davis.ui.preference.PersonalLlmManager.getApiKey());
+		} catch (Exception e) {
+			logger.debug("Failed to sync personal LLM config on connect: {}", e.getMessage());
+		}
+	}
+
+	/** DC-1322: 이번 요청에 실제 적용되는 모델명 — 오버라이드가 있으면 그 값, 없으면 지금 설정된 모델. */
+	private String resolveEffectiveModel(String requestModel) {
+		if (requestModel != null && !requestModel.isBlank()) {
+			return requestModel.trim();
+		}
+		return this.llmCurrentModel;
+	}
+
+	/**
+	 * DC-1322: 직전에 렌더된 사용자 턴과 이번 턴의 실제 적용 모델이 다르면, 새 user 버블 앞에
+	 * "Model changed from A to B" 안내선을 삽입한다. 라이브 전송과 히스토리 복원 양쪽에서 호출된다.
+	 */
+	private void maybeInsertModelChangeDivider(String effectiveModel) {
+		String previous = this.lastRenderedUserModel;
+		if (effectiveModel != null && !effectiveModel.isBlank()
+				&& previous != null && !previous.isBlank()
+				&& !effectiveModel.equals(previous)) {
+			String from = StringEscapeUtil.escapeJavaScript(previous);
+			String to = StringEscapeUtil.escapeJavaScript(effectiveModel);
+			SwtUtils.invokeOnDisplayThread(
+				() -> this.browser.execute("appendModelChangeDivider('" + from + "', '" + to + "');"),
+				this.browser);
+		}
+		if (effectiveModel != null && !effectiveModel.isBlank()) {
+			this.lastRenderedUserModel = effectiveModel;
+		}
+	}
+
+	// ── DC-1322: 채팅 모델 스위처 — llm_config 응답 수신 + JS 상태 push ──────────
+
+	/** 뷰가 열릴 때(재방문 포함) Runtime에 개인/프로젝트 LLM 상태를 조회한다. */
+	private void requestLlmConfigStatusForModelSwitcher() {
+		if (this.websocketManager != null && this.websocketManager.isConnected()) {
+			this.websocketManager.sendLlmConfigStatus();
+		}
+	}
+
+	private void registerLlmConfigListener() {
+		this.llmConfigListener = (action, msg) -> Display.getDefault().asyncExec(() -> {
+			if (this.browser == null || this.browser.isDisposed()) {
+				return;
+			}
+			if ("llm_config_status".equals(action)) {
+				handleLlmConfigStatusForModelSwitcher(msg);
+			} else if ("ack".equals(action) && this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(msg != null ? msg.models : null);
+			} else if ("error".equals(action) && this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(null);
+			}
+		});
+		ChatWebSocketManager.addLlmConfigListener(this.llmConfigListener);
+	}
+
+	/**
+	 * llm_config_status 응답 처리 — source(개인/프로젝트) 판단 + JS로 상태 push.
+	 * source=="personal" 이면 제한이 없으므로 그 즉시 실제 모델 목록을 조회한다(DC-1319 패턴 재사용).
+	 * source=="project" 면 allowed_models(csv)만 그대로 JS에 넘기고, 비어있으면 JS 쪽에서
+	 * fail-closed 로 스위처 버튼 자체를 숨긴다.
+	 */
+	private void handleLlmConfigStatusForModelSwitcher(com.skax.davis.ui.chat.protocol.LlmConfigMessage msg) {
+		if (msg == null) {
+			return;
+		}
+		this.llmSource = msg.source;
+		java.util.List<String> allowedModels = new ArrayList<>();
+		if (msg.allowedModels != null && !msg.allowedModels.isBlank()) {
+			for (String m : msg.allowedModels.split(",")) {
+				String trimmed = m.trim();
+				if (!trimmed.isEmpty()) {
+					allowedModels.add(trimmed);
+				}
+			}
+		}
+
+		String currentModel = msg.model != null ? msg.model : "";
+		this.llmCurrentModel = currentModel.isBlank() ? null : currentModel;
+		this.browser.execute(
+			"if (typeof window.davisOnLlmConfigStatus === 'function') window.davisOnLlmConfigStatus('"
+				+ StringEscapeUtil.escapeJavaScript(msg.source != null ? msg.source : "") + "', '"
+				+ StringEscapeUtil.escapeJavaScript(currentModel) + "', "
+				+ toJsStringArrayLiteral(allowedModels) + ");");
+
+		if ("personal".equals(msg.source)) {
+			fetchPersonalModelsForModelSwitcher(msg.providerType, msg.baseUrl);
+		}
+	}
+
+	/** DC-1319 PersonalLlmSection.handleFetchModels() 와 동일 패턴 — 저장된 API 키로 조회. */
+	private void fetchPersonalModelsForModelSwitcher(String providerType, String baseUrl) {
+		if (this.modelSwitcherModelsPending || this.websocketManager == null) {
+			return;
+		}
+		this.modelSwitcherModelsPending = true;
+		String apiKey = com.skax.davis.ui.preference.PersonalLlmManager.getApiKey();
+		try {
+			this.websocketManager.sendLlmConfigModels(providerType, baseUrl, apiKey);
+		} catch (Exception e) {
+			this.modelSwitcherModelsPending = false;
+			pushPersonalModelsToJs(null);
+			return;
+		}
+		Display.getDefault().timerExec(20000, () -> {
+			if (this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(null);
+			}
+		});
+	}
+
+	private void pushPersonalModelsToJs(java.util.List<String> models) {
+		if (this.browser == null || this.browser.isDisposed()) {
+			return;
+		}
+		this.browser.execute(
+			"if (typeof window.davisOnPersonalLlmModels === 'function') window.davisOnPersonalLlmModels("
+				+ toJsStringArrayLiteral(models) + ");");
+	}
+
+	private static String toJsStringArrayLiteral(java.util.List<String> values) {
+		if (values == null || values.isEmpty()) {
+			return "[]";
+		}
+		StringBuilder sb = new StringBuilder("[");
+		for (int i = 0; i < values.size(); i++) {
+			if (i > 0) {
+				sb.append(",");
+			}
+			sb.append("'").append(StringEscapeUtil.escapeJavaScript(values.get(i))).append("'");
+		}
+		sb.append("]");
+		return sb.toString();
+	}
+
 	@Override
 	public void clearInputArea() {
 		if (inputArea != null && !inputArea.isDisposed()) {
@@ -5044,6 +5257,8 @@ public class ChatContentView implements
 
 		this.chatSessionId = "";
 		this.isChatSessionReady = false;
+		// DC-1322: 새 채팅은 별개 대화 — 이전 세션의 모델 변경 비교 기준을 들고 오지 않는다.
+		this.lastRenderedUserModel = null;
 		// DC-1206: 이전 세션 요청 상태(pending·재시도·타이머) 정리
 		resetChatSessionRequestState();
 		if (this.websocketManager != null) {
@@ -5989,6 +6204,8 @@ public class ChatContentView implements
 		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
 		// DC-777: 인증 후 현재 worktree 상태 동기화 (상태바)
 		this.websocketManager.sendWorktreeStatus();
+		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
+		requestLlmConfigStatusForModelSwitcher();
 
 		// If auth recovered a cached message, it will be resent after workspace sync completes
 	}
@@ -6079,6 +6296,8 @@ public class ChatContentView implements
 			this.lastConfirmedPosition = 0;
 			this.lastRenderedAiMessageId = null;
 			this.lastUpdateTime = 0;
+			// DC-1322: 다른 대화를 불러오는 시점 — 모델 변경 비교 기준을 이 대화의 재생분부터 새로 쌓는다.
+			this.lastRenderedUserModel = null;
 			// 직전 라이브 세션의 취소 상태(streamCancelled 등)가 남아 replay 메시지를
 			// 드롭시키지 않도록 세션 전환 시점에 리셋 (미리셋 시 본문·턴 헤더 미표시, 입력 잠금 고착)
 			clearStreamLaneTracking();

@@ -33,7 +33,7 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 
 		// Diff Engine & External Runtime
 		store.setDefault(DavisPreferenceConstants.DIFF_AUTO_APPLY, false);
-		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, false);
+		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, true);
 
 		// 공지사항 푸시 알림 수신 (기본 활성화)
 		store.setDefault(DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED, true);

@@ -5,3 +5,6 @@ davis-code-ide-update/features/
 davis-code-ide-update/plugins/
 davis-code-ide-plugin/.settings/
 docs/
+!tests/
+!tests/docs/
+!tests/docs/*.md

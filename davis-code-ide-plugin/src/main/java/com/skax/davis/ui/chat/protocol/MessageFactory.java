@@ -110,6 +110,8 @@ public class MessageFactory {
                 response.setChatId(message.getChatId());
                 // DC-949: 첨부 이미지 복원 (null-safe). Runtime 재생 shape: [{data, media_type}]
                 response.setImages(extractImages(message.getDataValue("images")));
+                // DC-1322: 모델 변경 안내선 복원용 — 저장된 요청의 model 오버라이드값(data.model).
+                response.setData(message.getData());
                 break;
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");

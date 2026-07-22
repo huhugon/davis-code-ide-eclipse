@@ -803,6 +803,22 @@ function appendMessage(messageId, role, streamId) {
     smoothScrollToBottom();
 }
 
+// DC-1322: 직전 사용자 턴과 실제 적용 모델이 달라졌을 때, 새 user 버블 앞에 삽입하는 구분선.
+// Java(ChatContentView) 가 매 사용자 메시지 전송/히스토리 복원 시 이전 모델과 비교해 호출한다.
+function appendModelChangeDivider(fromModel, toModel) {
+    var content = document.getElementById('content');
+    if (!content) return;
+    var div = document.createElement('div');
+    div.className = 'cc-model-change-divider';
+    div.setAttribute('role', 'status');
+    div.title = 'Model changed from ' + fromModel + ' to ' + toModel;
+    var label = document.createElement('span');
+    label.className = 'cc-model-change-label';
+    label.textContent = 'Model changed from ' + fromModel + ' to ' + toModel;
+    div.appendChild(label);
+    content.appendChild(div);
+}
+
 /**
  * HIL interrupt 후 동일 턴 STREAM_START(resume) 시 기존 AI 메시지 버블에 스트리밍 재개.
  */
@@ -905,7 +921,8 @@ function regenerateMessage(messageId) {
     // Re-send the message
     if (typeof davisHtmlSendMessage === 'function') {
         var mode = (typeof getCurrentMode === 'function') ? getCurrentMode() : { id: 'chat' };
-        davisHtmlSendMessage(textContent, mode.id);
+        // DC-1322: 재생성도 현재 선택된 모델 오버라이드를 그대로 유지해 재전송한다.
+        davisHtmlSendMessage(textContent, mode.id, currentSelectedModel);
     } else {
         // Fallback: populate input so user can send manually
         if (typeof davisInsertPrompt === 'function') {
@@ -2916,12 +2933,37 @@ function autocompleteIconFor(type) {
     if (type === 'SKILL') return SVG.sparkle;
     if (type === 'MCP' || type === 'MCP_TOOL') return SVG.plug;
     if (type === 'AGENT') return SVG.person;
+    if (type === 'MODEL') return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.5" rx="5" ry="2"/><path d="M3 3.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4M3 7.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4"/></svg>';
     return SVG.file;
+}
+
+// DC-1322: '/model' 단계 — 자동완성 팝업을 툴바와 동일한 모델 목록으로 채운다.
+function renderModelSlashPopup(text) {
+    var query = text.replace(/^\/model\s*/i, '').trim().toLowerCase();
+    var items = buildModelMenuOptions(query).map(function(opt) {
+        return { name: opt.label, desc: '', type: 'MODEL', _slash: true, _kind: 'model-item', model: opt.model };
+    });
+
+    if (items.length === 0) {
+        renderSlashEmpty(llmSourceForModelSwitcher === 'personal' ? '/model — 모델 목록을 불러오는 중…' : '/model');
+        return;
+    }
+    renderSlashPopup('/model', items);
 }
 
 // DC-980: '/' 입력의 2단계 팝업을 JS 로컬에서 렌더. (Java 는 registry 공급·'@' 만 담당)
 function handleSlashInput(text) {
     if (typeof DavisSlash === 'undefined') return;
+
+    // DC-1322: model 은 Runtime 슬래시 레지스트리에 없는 클라이언트 전용 가상 카테고리라
+    // DavisSlash.parseSlashInput 보다 먼저 처리한다(그쪽엔 'model' 네임스페이스가 없어 유효하지
+    // 않은 카테고리로 판정돼 팝업이 닫혀버린다).
+    if (/^\/model(\s|$)/i.test(text)) {
+        if (modelSwitcherEligible()) renderModelSlashPopup(text);
+        else hideAutocompletePopup();
+        return;
+    }
+
     var parse = DavisSlash.parseSlashInput(text);
     var registry = window.__davisSlashRegistry || [];
 
@@ -2955,11 +2997,17 @@ function handleSlashInput(text) {
 
     if (parse.kind === 'category') {
         var cats = DavisSlash.filterCategories(parse.query);
-        if (cats.length === 0) { hideAutocompletePopup(); return; }
         var citems = cats.map(function(c) {
             return { name: c.namespace, desc: c.description, type: c.type.toUpperCase(),
                      _slash: true, _kind: 'category', namespace: c.namespace };
         });
+        // DC-1322: 'model'도 최상위 카테고리 후보로 노출(가능할 때만) — 다른 카테고리와 동일한
+        // prefix 필터 규칙 적용.
+        if (modelSwitcherEligible() && 'model'.indexOf(DavisSlash.normalize(parse.query)) === 0) {
+            citems.push({ name: 'model', desc: '이번 메시지에 한해 다른 모델 사용', type: 'MODEL',
+                          _slash: true, _kind: 'model-category', namespace: 'model' });
+        }
+        if (citems.length === 0) { hideAutocompletePopup(); return; }
         renderSlashPopup('슬래시 명령 — 범주 선택', citems);
         return;
     }
@@ -2995,12 +3043,14 @@ function renderSlashPopup(headerText, items, noAutoHighlight) {
         div.setAttribute('data-index', i);
         var icon = autocompleteIconFor(item.type);
         var drill = item._kind === 'category' ? '<span class="autocomplete-item-badge">›</span>' : '';
+        var check = (item._kind === 'model-item' && item.model === currentSelectedModel)
+            ? '<span class="autocomplete-item-badge">✓</span>' : '';
         div.innerHTML =
             '<span class="autocomplete-item-icon">' + icon + '</span>' +
             '<div class="autocomplete-item-text">' +
                 '<div class="autocomplete-item-name">' + escapeHtml(item.name) + '</div>' +
                 (item.desc ? '<div class="autocomplete-item-desc">' + escapeHtml(item.desc) + '</div>' : '') +
-            '</div>' + drill;
+            '</div>' + drill + check;
         div.addEventListener('click', (function(idx) { return function() { selectAutocompleteItem(idx); }; })(i));
         div.addEventListener('mouseenter', (function(idx) { return function() { highlightAutocompleteItem(idx); }; })(i));
         list.appendChild(div);
@@ -3199,6 +3249,20 @@ function confirmAutocompleteSelection() {
         if (item && item._slash) {
             if (item._kind === 'category') {
                 insertSlashText('/' + item.namespace + ' ', true);   // 1단계 → 후행 공백 삽입·팝업 유지→2단계
+            } else if (item._kind === 'model-category') {
+                // DC-1322: 'model' 카테고리 선택 → '/model ' 삽입 후 팝업 유지(모델 목록 단계로 재진입).
+                insertSlashText('/model ', true);
+            } else if (item._kind === 'model-item') {
+                // DC-1322: 모델 항목 선택은 텍스트를 채우는 게 아니라 selectedModel 상태를 바꾸는
+                // 것이므로, 입력창을 비우고 팝업을 닫는다(다른 슬래시 선택과 달리 Runtime 전송 없음).
+                selectModel(item.model);
+                var modelInput = document.getElementById('chat-input');
+                if (modelInput) {
+                    modelInput.value = '';
+                    modelInput.style.height = 'auto';
+                    updateChatInputHighlight();
+                }
+                hideAutocompletePopup();
             } else if (item._kind === 'mcp-tool') {
                 // 도구 고정: '/mcp {server} {tool} ' 삽입 후 닫힘 → 제출 시 resolveMcpSubmit 이 도구로 라우팅.
                 insertSlashText('/mcp ' + item.serverDisplay + ' ' + item.name + ' ', false);
@@ -3703,8 +3767,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (handleRenameSlashCommand(wire)) {
                         return;
                     }
+                    // DC-1322: `/model[ 이름]` 은 Runtime 전송 대신 모델 선택 팝업/직접 전환으로 처리.
+                    if (tryHandleModelSlashSubmit(wire)) {
+                        return;
+                    }
                     if (typeof davisHtmlSendMessage === 'function') {
-                        davisHtmlSendMessage(wire, mode.id);
+                        davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
                     }
                 }
             }
@@ -3794,7 +3862,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (handleRenameSlashCommand(wire)) {
                         return;
                     }
-                    davisHtmlSendMessage(wire, mode.id);
+                    // DC-1322: `/model[ 이름]` 은 Runtime 전송 대신 모델 선택 팝업/직접 전환으로 처리.
+                    if (tryHandleModelSlashSubmit(wire)) {
+                        return;
+                    }
+                    davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
                 }
             }
         };
@@ -7567,6 +7639,209 @@ document.addEventListener('click', function(e) {
         popup.style.display = 'none';
     }
 });
+
+// ========== DC-1322: Chat Model Selector ==========
+// 채팅 요청별 모델 오버라이드. 개인/프로젝트 LLM 경계는 넘지 않는다(ADR-045 §3-4) —
+// source=='personal'이면 제한 없이 개인 LLM 모델, source=='project'면 관리자가 정한
+// allowed_models(csv) 안에서만 선택 가능. 허용 목록이 비면(fail-closed) 버튼 자체를 숨긴다.
+
+var currentSelectedModel = null;    // null = 기본값("설정된 모델 사용")
+var llmSourceForModelSwitcher = null; // 'personal' | 'project' | null(응답 전)
+var llmAllowedModels = [];            // project 모드 허용 목록 (llm_config_status 응답)
+var llmCurrentModelForSwitcher = '';  // personal 모드일 때 실제 적용 중인 모델명
+var llmModelOptions = [];             // 팝업에 실제 표시할 목록 (source에 따라 결정)
+
+function modelSwitcherEligible() {
+    return llmSourceForModelSwitcher === 'personal' ||
+        (llmSourceForModelSwitcher === 'project' && llmAllowedModels.length > 0);
+}
+
+// 팝업(툴바/슬래시) 공용 목록 구성. "설정된 모델 사용" 같은 안내 문구 항목은 두지 않고,
+// 지금 실제로 적용 중인 모델을 목록 맨 앞의 실제 이름으로 노출한다. 그 항목의 내부 값은
+// null(= 오버라이드 해제)이라 선택하면 기본값으로 돌아가지만, 화면엔 다른 모델과 똑같이
+// 이름 그대로 보이고 체크 표시만으로 "지금 쓰는 모델"임을 구분한다.
+function buildModelMenuOptions(query) {
+    // 프로젝트 모드는 Runtime이 현재 적용 모델명을 안 주므로(허용 목록만 옴), 선택지가
+    // 하나뿐이면 그게 곧 실제 사용 모델 — 버튼 라벨(updateModelSelectorButtonLabel)과 동일 기준.
+    var current = llmCurrentModelForSwitcher || (llmModelOptions.length === 1 ? llmModelOptions[0] : '');
+    var models = current
+        ? [current].concat(llmModelOptions.filter(function(m) { return m !== current; }))
+        : llmModelOptions.slice();
+    if (query) {
+        models = models.filter(function(m) { return m.toLowerCase().indexOf(query) !== -1; });
+    }
+    return models.map(function(m) {
+        return { model: m === current ? null : m, label: m };
+    });
+}
+
+function updateModelSelectorButtonVisibility() {
+    var btn = document.getElementById('model-selector-btn');
+    if (!btn) return;
+    var eligible = modelSwitcherEligible();
+    btn.style.display = eligible ? '' : 'none';
+    if (!eligible && currentSelectedModel !== null) {
+        // 더 이상 유효하지 않은 소스/허용목록 상태로 바뀌면 오버라이드 해제
+        selectModel(null);
+    }
+}
+
+// 버튼 라벨은 아이콘이 아니라 "지금 실제로 적용되는 모델명"을 항상 보여준다.
+// 오버라이드 중이면 그 모델, 아니면 llmCurrentModelForSwitcher(설정된 실제 모델명).
+// 프로젝트 모드는 Runtime이 현재 적용 모델명을 안 보내주므로(허용 목록만 옴), 선택지가
+// 단 하나뿐이면 그게 곧 실제 사용 모델이라 그 이름을 그대로 보여준다.
+function updateModelSelectorButtonLabel() {
+    var labelEl = document.getElementById('model-selector-label');
+    if (!labelEl) return;
+    var onlyOption = llmModelOptions.length === 1 ? llmModelOptions[0] : '';
+    labelEl.textContent = currentSelectedModel || llmCurrentModelForSwitcher || onlyOption || '모델 선택';
+}
+
+// Runtime → Java(ChatContentView) → JS: llm_config_status 응답 push
+window.davisOnLlmConfigStatus = function(source, currentModel, allowedModelsArr) {
+    llmSourceForModelSwitcher = source || null;
+    llmCurrentModelForSwitcher = currentModel || '';
+    llmAllowedModels = Array.isArray(allowedModelsArr) ? allowedModelsArr : [];
+
+    if (llmSourceForModelSwitcher === 'project') {
+        llmModelOptions = llmAllowedModels;
+        if (currentSelectedModel && llmModelOptions.indexOf(currentSelectedModel) === -1) {
+            selectModel(null);
+        }
+    } else if (llmSourceForModelSwitcher !== 'personal') {
+        llmModelOptions = [];
+        if (currentSelectedModel) selectModel(null);
+    }
+    // personal 모드 실제 모델 목록은 davisOnPersonalLlmModels 로 별도 도착(비동기 조회)
+
+    updateModelSelectorButtonVisibility();
+    updateModelSelectorButtonLabel();
+    renderModelSelectorPopup();
+};
+
+// Runtime → Java(ChatContentView) → JS: llm_config_models 응답 push (personal 모드 전용)
+window.davisOnPersonalLlmModels = function(modelsArr) {
+    if (llmSourceForModelSwitcher !== 'personal') return;
+    llmModelOptions = Array.isArray(modelsArr) ? modelsArr : [];
+    if (currentSelectedModel && llmModelOptions.indexOf(currentSelectedModel) === -1) {
+        selectModel(null);
+    }
+    updateModelSelectorButtonLabel();
+    renderModelSelectorPopup();
+};
+
+function buildModelOptionRow(model, label, icon, desc, isDefault) {
+    var row = document.createElement('div');
+    row.className = 'model-selector-option' + (model === currentSelectedModel ? ' model-selector-selected' : '');
+    row.onclick = function() { selectModel(model); };
+
+    var iconEl = document.createElement('span');
+    iconEl.className = 'model-selector-option-icon';
+    iconEl.textContent = icon;
+    row.appendChild(iconEl);
+
+    var textEl = document.createElement('span');
+    textEl.className = 'model-selector-option-text';
+    var titleEl = document.createElement('span');
+    titleEl.className = 'model-selector-option-title' + (isDefault ? ' model-selector-option-title-plain' : '');
+    titleEl.textContent = label;
+    textEl.appendChild(titleEl);
+    if (desc) {
+        var descEl = document.createElement('span');
+        descEl.className = 'model-selector-option-desc';
+        descEl.textContent = desc;
+        textEl.appendChild(descEl);
+    }
+    row.appendChild(textEl);
+
+    var checkEl = document.createElement('span');
+    checkEl.className = 'model-selector-check';
+    checkEl.textContent = model === currentSelectedModel ? '✓' : '';
+    row.appendChild(checkEl);
+
+    return row;
+}
+
+function renderModelSelectorPopup() {
+    var list = document.getElementById('modelSelectorList');
+    if (!list) return;
+    list.innerHTML = '';
+
+    var options = buildModelMenuOptions('');
+    if (options.length === 0) {
+        var empty = document.createElement('div');
+        empty.className = 'model-selector-empty';
+        empty.textContent = llmSourceForModelSwitcher === 'personal'
+            ? '모델 목록을 불러오는 중…'
+            : '사용 가능한 모델이 없습니다';
+        list.appendChild(empty);
+        return;
+    }
+
+    options.forEach(function(opt) {
+        list.appendChild(buildModelOptionRow(opt.model, opt.label, '◆', '', false));
+    });
+}
+
+function toggleModelSelectorPopup() {
+    var popup = document.getElementById('modelSelectorPopup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+function selectModel(model) {
+    currentSelectedModel = model || null;
+
+    var btn = document.getElementById('model-selector-btn');
+    updateModelSelectorButtonLabel();
+    if (btn) {
+        if (currentSelectedModel) {
+            btn.classList.add('model-selector-active');
+        } else {
+            btn.classList.remove('model-selector-active');
+        }
+    }
+
+    renderModelSelectorPopup();
+
+    var popup = document.getElementById('modelSelectorPopup');
+    if (popup) popup.style.display = 'none';
+}
+
+// Close model selector popup on outside click
+document.addEventListener('click', function(e) {
+    var popup = document.getElementById('modelSelectorPopup');
+    if (!popup || popup.style.display === 'none') return;
+    var btn = document.getElementById('model-selector-btn');
+    if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
+        popup.style.display = 'none';
+    }
+});
+
+// DC-1322: 제출 직전 `/model[ 인자]` 가로채기 — 자동완성 팝업을 거치지 않고 바로 Enter/전송
+// 버튼을 눌러도(예: "/model gpt-4-turbo" 직접 타이핑 + Enter) Runtime으로 전송되지 않게 한다.
+// true 반환 시 호출측은 전송을 생략해야 한다.
+function tryHandleModelSlashSubmit(wire) {
+    var m = /^\/model(?:\s+([\s\S]*))?$/i.exec(wire);
+    if (!m) return false;
+    if (!modelSwitcherEligible()) return true; // 스위처 사용 불가 상태 — 조용히 무시(전송은 막음)
+
+    var arg = (m[1] || '').trim();
+    if (!arg) {
+        toggleModelSelectorPopup();
+        return true;
+    }
+    if (/^(설정된 모델 사용|default)$/i.test(arg)) {
+        selectModel(null);
+        return true;
+    }
+    var matched = null;
+    for (var i = 0; i < llmModelOptions.length; i++) {
+        if (llmModelOptions[i].toLowerCase() === arg.toLowerCase()) { matched = llmModelOptions[i]; break; }
+    }
+    selectModel(matched); // 매칭 실패 시 null(기본값)로 — silent 무시 대신 명확한 상태로 수렴
+    return true;
+}
 
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
 
