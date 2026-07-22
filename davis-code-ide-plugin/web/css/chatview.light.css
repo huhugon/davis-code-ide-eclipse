@@ -1659,6 +1659,85 @@ table tbody tr:hover {
     color: #24292f;
 }
 
+/* DC-987: 세션 컨텍스트 사용량 고정 바 — light theme (chatview.css는 dark 전용이라 로드되지 않으므로
+ * .msg-token-usage와 동일하게 구조 속성까지 이 파일에 전체 재선언한다) */
+.session-context-usage {
+    position: relative;
+    padding: 8px 12px;
+    border-top: 1px solid rgba(0, 0, 0, 0.1);
+    background: #ffffff;
+    font-size: 12px;
+    color: #24292f;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+.context-usage-summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 4px;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.context-usage-summary:hover {
+    background: rgba(0, 0, 0, 0.05);
+}
+
+.context-usage-summary .usage-icon {
+    font-size: 14px;
+    flex-shrink: 0;
+}
+
+.context-usage-summary .usage-text {
+    flex: 1;
+    font-weight: 500;
+}
+
+.context-usage-details {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 8px;
+    right: 8px;
+    z-index: 20;
+    padding: 8px;
+    background: #f6f8fa;
+    border-radius: 4px;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    box-shadow: 0 -1px 4px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.context-usage-details .breakdown-header {
+    font-weight: 600;
+    color: #24292f;
+    margin-bottom: 6px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    opacity: 0.8;
+}
+
+.context-usage-details .breakdown-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+    font-size: 11px;
+}
+
+.context-usage-details .breakdown-label {
+    color: #57606a;
+}
+
+.context-usage-details .breakdown-value {
+    font-weight: 500;
+    color: #24292f;
+    margin-left: 8px;
+}
+
 /* Model Badge */
 .model-badge {
     font-size: 10px;

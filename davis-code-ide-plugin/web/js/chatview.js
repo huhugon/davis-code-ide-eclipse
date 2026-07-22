@@ -1696,6 +1696,11 @@ function clearChat() {
         dismissUserQuestion();
     }
 
+    // DC-987: 새 채팅 시작 시 이전 세션의 컨텍스트 사용량 바를 초기화 (stale 값 방지)
+    if (typeof resetSessionContextUsage === 'function') {
+        resetSessionContextUsage();
+    }
+
     // New chat (or license reset) ends the resumed state -> restore default
     // placeholder + rotation. Guarded: setResumedSession may run before the
     // rotation block defines its helpers during early load, so check existence.
@@ -2451,6 +2456,107 @@ function dismissContextDangerBanner() {
             area.innerHTML = '';
         }, 200);
     }
+}
+
+// ===== DC-987: 세션 컨텍스트 사용량 고정 바 =====
+// updateMessageTokenUsage와 동일한 STREAM_END 데이터를 받아 #content 스크롤과 무관한
+// 고정 바(#session-context-usage-area)에 렌더한다. 위험 토스트는 기존
+// showContextDangerBanner()를 그대로 재사용 — 이 함수는 요약/팝오버만 담당.
+var _sessionContextUsageDetailsOpen = false;
+
+function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
+    var area = document.getElementById('session-context-usage-area');
+    if (!area) return;
+
+    if (!contextLength || contextLength <= 0) {
+        area.innerHTML = '';
+        return;
+    }
+
+    var contextBreakdown = null;
+    if (contextBreakdownJson && contextBreakdownJson !== 'null' && contextBreakdownJson.startsWith('{')) {
+        try {
+            contextBreakdown = JSON.parse(contextBreakdownJson);
+        } catch (e) {
+            // Silently ignore JSON parse errors
+        }
+    }
+
+    var fmtToken = function(n) {
+        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+        return Number(n).toLocaleString();
+    };
+
+    var percent = Math.round((inputTokens / contextLength) * 100);
+    var warningColor = null;
+    var warningIcon = '📊';
+    if (usageWarningLevel === 'danger') {
+        warningColor = '#d63838';
+        warningIcon = '⚠️';
+    } else if (usageWarningLevel === 'caution') {
+        warningColor = '#d97706';
+        warningIcon = '⚡';
+    }
+
+    var summaryText = '컨텍스트: ' + fmtToken(inputTokens) + ' / ' + fmtToken(contextLength) + ' (' + percent + '%)';
+    if (effectiveWorkingWindow && effectiveWorkingWindow > 0) {
+        var workingWindowPercent = Math.round((inputTokens / effectiveWorkingWindow) * 100);
+        summaryText += ' · 효율: ' + workingWindowPercent + '%';
+    }
+
+    var breakdownCategories = [
+        { key: 'systemPrompt', label: '시스템 프롬프트' },
+        { key: 'agent', label: '에이전트' },
+        { key: 'memory', label: '메모리' },
+        { key: 'skills', label: '스킬' },
+        { key: 'conversation', label: '대화' },
+        { key: 'toolResults', label: '도구 결과' }
+    ];
+    var detailItems = [];
+    if (contextBreakdown && typeof contextBreakdown === 'object') {
+        for (var k = 0; k < breakdownCategories.length; k++) {
+            var cat = breakdownCategories[k];
+            if (contextBreakdown[cat.key] && contextBreakdown[cat.key] > 0) {
+                detailItems.push({ label: cat.label, value: fmtToken(contextBreakdown[cat.key]) });
+            }
+        }
+    }
+    var hasDetails = detailItems.length > 0;
+
+    var html = '<div class="context-usage-summary"' + (warningColor ? ' style="color:' + warningColor + ';font-weight:600"' : '') + '>' +
+        '<span class="usage-icon">' + warningIcon + '</span>' +
+        '<span class="usage-text">' + escapeHtml(summaryText) + '</span>' +
+        '</div>';
+
+    if (hasDetails) {
+        html += '<div class="context-usage-details" style="display:' + (_sessionContextUsageDetailsOpen ? 'block' : 'none') + '">' +
+            '<div class="breakdown-header">토큰 분해</div>';
+        for (var i = 0; i < detailItems.length; i++) {
+            html += '<div class="breakdown-item"><span class="breakdown-label">' + detailItems[i].label + ':</span>' +
+                '<span class="breakdown-value">' + detailItems[i].value + '</span></div>';
+        }
+        html += '</div>';
+    }
+
+    area.innerHTML = '<div class="session-context-usage">' + html + '</div>';
+
+    if (hasDetails) {
+        var summaryEl = area.querySelector('.context-usage-summary');
+        var detailsEl = area.querySelector('.context-usage-details');
+        if (summaryEl && detailsEl) {
+            summaryEl.onclick = function() {
+                _sessionContextUsageDetailsOpen = !_sessionContextUsageDetailsOpen;
+                detailsEl.style.display = _sessionContextUsageDetailsOpen ? 'block' : 'none';
+            };
+        }
+    }
+}
+
+function resetSessionContextUsage() {
+    var area = document.getElementById('session-context-usage-area');
+    if (area) area.innerHTML = '';
+    _sessionContextUsageDetailsOpen = false;
 }
 
 // ===== Modal Popup (urgent/critical) =====

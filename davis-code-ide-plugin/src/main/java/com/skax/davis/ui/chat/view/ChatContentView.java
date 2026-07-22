@@ -3440,6 +3440,14 @@ public class ChatContentView implements
 									contextBreakdownJson + "," +
 									warningLevelStr + "," +
 									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
+
+								// DC-987: 세션 컨텍스트 사용량 고정 바 — updateMessageTokenUsage와 동일 데이터 재사용
+								this.browser.execute("updateSessionContextUsage(" +
+									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
+									(fContextLength != null ? fContextLength : 0) + "," +
+									contextBreakdownJson + "," +
+									warningLevelStr + "," +
+									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
 							}
 							// DC-822 E: 취소 시 턴 말미 interrupted 라벨
 							if (wasCancelled && cancelledReqId != null) {
@@ -3484,6 +3492,14 @@ public class ChatContentView implements
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
 									(fContextUsageRatio != null ? fContextUsageRatio : 0) + "," +
+									contextBreakdownJson + "," +
+									warningLevelStr + "," +
+									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
+
+								// DC-987: 세션 컨텍스트 사용량 고정 바 — updateMessageTokenUsage와 동일 데이터 재사용
+								this.browser.execute("updateSessionContextUsage(" +
+									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
+									(fContextLength != null ? fContextLength : 0) + "," +
 									contextBreakdownJson + "," +
 									warningLevelStr + "," +
 									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
