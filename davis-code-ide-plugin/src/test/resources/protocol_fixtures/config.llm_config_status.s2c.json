@@ -2,6 +2,7 @@
   "action": "llm_config_status",
   "chatId": null,
   "data": {
+    "allowed_models": "",
     "allowed_providers": "openai,azure",
     "base_url": "",
     "enabled": false,
