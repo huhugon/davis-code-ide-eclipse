@@ -2671,11 +2671,379 @@ function removeResourceChip(path) {
 }
 
 
+// ========== DC-980: Slash 2단계 네임스페이스 (전략 A — 클라이언트 재조립) ==========
+// slashCommands.ts 순수 로직 이식. runtime 라우팅은 무변경 — 제출 시 display→canonical 와이어로 재조립.
+// 카테고리(agent/skill/mcp/command)는 type과 1:1 고정. normalize 는 [_-]→space. toDisplay 는 {type}- 1회 제거.
+(function(global) {
+    var SLASH_CATEGORIES = [
+        { namespace: 'agent',   type: 'agent',   description: '에이전트로 실행' },
+        { namespace: 'skill',   type: 'skill',   description: '스킬 실행' },
+        { namespace: 'mcp',     type: 'mcp',     description: 'MCP 도구 호출' },
+        { namespace: 'command', type: 'command', description: '커맨드 실행' }
+    ];
+    var CATEGORY_BY_NS = {};
+    SLASH_CATEGORIES.forEach(function(c) { CATEGORY_BY_NS[c.namespace] = c; });
+
+    // §3 매칭 정규화: 대소문자·underscore↔space·연속공백. 하이픈은 [_-] 로 함께 접는다(canonical 은 별도 보존).
+    function normalize(s) {
+        return String(s == null ? '' : s)
+            .trim().toLowerCase()
+            .replace(/[_-]/g, ' ')
+            .replace(/\s+/g, ' ');
+    }
+
+    // §2 canonical → display: skill/mcp/agent 는 선행 "{type}-" 1회만 제거, command 는 원본. split('-') 금지.
+    // mcp-tool 은 canonical "mcp-{server}:{tool}" → ':' 뒤 tool 이름만.
+    function toDisplay(item) {
+        if (item.type === 'command') return item.name;
+        if (item.type === 'mcp-tool') {
+            var ci = item.name.lastIndexOf(':');
+            return ci >= 0 ? item.name.slice(ci + 1) : item.name;
+        }
+        var prefix = item.type + '-';
+        return item.name.indexOf(prefix) === 0 ? item.name.slice(prefix.length) : item.name;
+    }
+
+    // §4 caret 앞 텍스트 단계 판정. '/' 는 텍스트 맨 앞에서만.
+    function parseSlashInput(text) {
+        if (String(text).charAt(0) !== '/') return { kind: 'none' };
+        var rest = text.slice(1);
+        var sp = rest.indexOf(' ');
+        if (sp === -1) return { kind: 'category', query: rest };
+        var first = rest.slice(0, sp);
+        var cat = CATEGORY_BY_NS[normalize(first)];
+        if (!cat) return { kind: 'none' };                                  // §5-3 유효하지 않은 카테고리
+        var afterNs = rest.slice(sp + 1);
+        if (afterNs.indexOf(' ') === -1) {
+            return { kind: 'item', namespace: cat.namespace, type: cat.type, query: afterNs };
+        }
+        return { kind: 'prompt', namespace: cat.namespace, type: cat.type };
+    }
+
+    function filterCategories(query) {
+        var q = normalize(query);
+        return SLASH_CATEGORIES.filter(function(c) { return !q || c.namespace.indexOf(q) === 0; });
+    }
+
+    function itemsOfType(registry, type) {
+        return registry.filter(function(r) { return r.type === type; }).map(function(r) {
+            return { display: toDisplay(r), description: r.description || '', type: r.type, canonicalName: r.name, namespace: type };
+        });
+    }
+
+    function filterItems(registry, type, query) {
+        var q = normalize(query);
+        return itemsOfType(registry, type).filter(function(it) {
+            return !q || normalize(it.display).indexOf(q) !== -1 || normalize(it.description).indexOf(q) !== -1;
+        });
+    }
+
+    // ── MCP 3단계: 서버 확정 후 도구 힌트(발견성) + 선택적 고정 ──
+    // 특정 MCP 서버(canonical `mcp-{server}`)에 속한 도구 목록. query 로 필터.
+    function mcpToolsForServer(registry, serverCanonical, query) {
+        var q = normalize(query || '');
+        return (registry || []).filter(function(r) {
+            return r.type === 'mcp-tool' && r.server === serverCanonical;
+        }).map(function(r) {
+            return { display: toDisplay(r), description: r.description || '', type: 'mcp-tool', canonicalName: r.name, namespace: 'mcp' };
+        }).filter(function(it) {
+            return !q || normalize(it.display).indexOf(q) !== -1 || normalize(it.description).indexOf(q) !== -1;
+        });
+    }
+
+    // `/mcp {server} {toolquery}` 도구-힌트 서브단계 판정.
+    // 서버가 확정(뒤에 공백)되고, 그 뒤가 아직 단일 토큰(도구 입력 중)일 때만 힌트를 띄운다.
+    // 도구 토큰이 완성돼 공백이 더 들어오면(프롬프트/고정) null.
+    function mcpToolStage(text, registry) {
+        if (String(text).charAt(0) !== '/') return null;
+        var rest = text.slice(1);
+        var sp = rest.indexOf(' ');
+        if (sp === -1) return null;
+        if (normalize(rest.slice(0, sp)) !== 'mcp') return null;
+        var after = rest.slice(sp + 1);
+        var endsWithSpace = /\s$/.test(after);
+        var parts = after.split(/\s+/).filter(Boolean);
+        var servers = itemsOfType(registry || [], 'mcp');
+        var server = null, consumed = 0;
+        var maxS = Math.min(parts.length, MAX_ITEM_WORDS);
+        for (var k = maxS; k >= 1; k--) {
+            var cand = normalize(parts.slice(0, k).join(' '));
+            var hit = null;
+            for (var i = 0; i < servers.length; i++) {
+                if (normalize(servers[i].display) === cand) { hit = servers[i]; break; }
+            }
+            if (hit) { server = hit; consumed = k; break; }
+        }
+        if (!server) return null; // 서버 미확정
+        var restParts = parts.slice(consumed);
+        if (restParts.length === 0) {
+            return endsWithSpace ? { serverDisplay: server.display, serverCanonical: server.canonicalName, query: '' } : null;
+        }
+        if (restParts.length === 1 && !endsWithSpace) {
+            return { serverDisplay: server.display, serverCanonical: server.canonicalName, query: restParts[0] };
+        }
+        return null;
+    }
+
+    var MAX_ITEM_WORDS = 8; // 공백 포함 항목명 longest-match 상한(runtime 과 동일)
+
+    // 제출 해석(전략 A 핵심): passthrough / send(재조립) / error 분기. 프롬프트 절단 없음.
+    function resolveSubmit(text, registry) {
+        registry = registry || [];
+        if (String(text).charAt(0) !== '/') return { action: 'passthrough' };
+        var rest = text.slice(1);
+        var sp = rest.indexOf(' ');
+        var first = sp === -1 ? rest : rest.slice(0, sp);
+        var cat = CATEGORY_BY_NS[normalize(first)];
+        if (!cat) return { action: 'passthrough' };                         // 직접/구형(§5-9)/일반(§5-3) 입력은 원문 그대로
+
+        var after = sp === -1 ? '' : rest.slice(sp + 1);
+        if (normalize(after) === '') {
+            return { action: 'error', message: '「/' + cat.namespace + '」 뒤에 실행할 항목을 선택하세요.' }; // §5-4
+        }
+
+        // mcp 는 서버 + (선택) 도구 2레벨. 서버 확정 후 다음 토큰이 그 서버의 도구면 고정.
+        if (cat.type === 'mcp') return resolveMcpSubmit(after, registry);
+
+        var items = itemsOfType(registry, cat.type);
+        var tokens = after.split(/\s+/).filter(Boolean);
+
+        // longest-match: 긴 후보부터 정확 일치 탐색(공백 포함 항목명 대응). 뒤는 프롬프트.
+        var maxK = Math.min(tokens.length, MAX_ITEM_WORDS);
+        for (var k = maxK; k >= 1; k--) {
+            var candidate = normalize(tokens.slice(0, k).join(' '));
+            var hit = null;
+            for (var i = 0; i < items.length; i++) {
+                if (normalize(items[i].display) === candidate) { hit = items[i]; break; }
+            }
+            if (hit) {
+                var prompt = tokens.slice(k).join(' ');
+                return { action: 'send', wire: prompt ? '/' + hit.canonicalName + ' ' + prompt : '/' + hit.canonicalName };
+            }
+        }
+
+        // §5-7: 미선택 부분입력(프롬프트 없음)에서 유일 prefix 매칭이면 그 항목으로 전송.
+        var q = normalize(after);
+        var prefixHits = items.filter(function(it) { return normalize(it.display).indexOf(q) === 0; });
+        if (prefixHits.length === 1) {
+            return { action: 'send', wire: '/' + prefixHits[0].canonicalName };
+        }
+
+        return { action: 'error', message: '존재하지 않는 ' + cat.namespace + ': "' + after.trim() + '"' }; // §5-5/5-7
+    }
+
+    // mcp 제출 해석 — 서버 longest-match 후, 다음 토큰이 그 서버의 도구면 도구를 고정
+    // (`/mcp-{server}:{tool}`), 아니면 server-level(`/mcp-{server}`)로 전송.
+    function resolveMcpSubmit(after, registry) {
+        var servers = itemsOfType(registry, 'mcp');
+        var tokens = after.split(/\s+/).filter(Boolean);
+        var maxK = Math.min(tokens.length, MAX_ITEM_WORDS);
+        for (var k = maxK; k >= 1; k--) {
+            var cand = normalize(tokens.slice(0, k).join(' '));
+            var server = null;
+            for (var i = 0; i < servers.length; i++) {
+                if (normalize(servers[i].display) === cand) { server = servers[i]; break; }
+            }
+            if (!server) continue;
+            var restToks = tokens.slice(k);
+            // 도구 고정: 다음 토큰이 이 서버의 도구명과 일치하면 그 도구로.
+            if (restToks.length >= 1) {
+                var tools = mcpToolsForServer(registry, server.canonicalName);
+                var tool = null;
+                for (var j = 0; j < tools.length; j++) {
+                    if (normalize(tools[j].display) === normalize(restToks[0])) { tool = tools[j]; break; }
+                }
+                if (tool) {
+                    var tprompt = restToks.slice(1).join(' ');
+                    return { action: 'send', wire: tprompt ? '/' + tool.canonicalName + ' ' + tprompt : '/' + tool.canonicalName };
+                }
+            }
+            // server-level (기존 동작): 도구 미지정
+            var sprompt = restToks.join(' ');
+            return { action: 'send', wire: sprompt ? '/' + server.canonicalName + ' ' + sprompt : '/' + server.canonicalName };
+        }
+        // 서버 미확정: 유일 prefix 면 그 서버로, 아니면 에러
+        var q = normalize(after);
+        var prefixHits = servers.filter(function(s) { return normalize(s.display).indexOf(q) === 0; });
+        if (prefixHits.length === 1) return { action: 'send', wire: '/' + prefixHits[0].canonicalName };
+        return { action: 'error', message: '존재하지 않는 mcp: "' + after.trim() + '"' };
+    }
+
+    function isEmptyNamespace(registry, type) {
+        return !(registry || []).some(function(r) { return r.type === type; });
+    }
+
+    global.DavisSlash = {
+        SLASH_CATEGORIES: SLASH_CATEGORIES,
+        normalize: normalize,
+        toDisplay: toDisplay,
+        parseSlashInput: parseSlashInput,
+        filterCategories: filterCategories,
+        filterItems: filterItems,
+        mcpToolsForServer: mcpToolsForServer,
+        mcpToolStage: mcpToolStage,
+        resolveSubmit: resolveSubmit,
+        isEmptyNamespace: isEmptyNamespace
+    };
+})(window);
+
+// Java 가 push 하는 병합 레지스트리(builtin + runtime 캐시, canonical 이름).
+window.__davisSlashRegistry = window.__davisSlashRegistry || [];
+// DC-980: '/' 오픈 시 레지스트리 재요청 throttle(3초). 세션 인증 후 로드된 agent 반영용.
+var __lastSlashRegistryReq = 0;
+
+// Java → JS 레지스트리 push 진입점. 팝업이 열려 있으면 즉시 재렌더
+// (인증 후 뒤늦게 로드된 agent 가 "항목 없음" 을 채우도록).
+window.davisSlashRegistry = function(json) {
+    try { window.__davisSlashRegistry = JSON.parse(json) || []; }
+    catch (e) { window.__davisSlashRegistry = []; }
+    var input = document.getElementById('chat-input');
+    if (input && input.value.charAt(0) === '/' && isAutocompleteVisible()) {
+        handleSlashInput(input.value);
+    }
+};
+
 // ========== Autocomplete Popup Functions ==========
 
 var autocompleteSelectedIndex = 0;
 var autocompleteItems = [];
 var lastSlashCmdToken = null;
+
+// type(대문자) → 팝업 아이콘.
+function autocompleteIconFor(type) {
+    if (type === 'DIRECTORY') return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h4l2 2h6v8H2V3z"/></svg>';
+    if (type === 'COMMAND') return SVG.gear;
+    if (type === 'SKILL') return SVG.sparkle;
+    if (type === 'MCP' || type === 'MCP_TOOL') return SVG.plug;
+    if (type === 'AGENT') return SVG.person;
+    return SVG.file;
+}
+
+// DC-980: '/' 입력의 2단계 팝업을 JS 로컬에서 렌더. (Java 는 registry 공급·'@' 만 담당)
+function handleSlashInput(text) {
+    if (typeof DavisSlash === 'undefined') return;
+    var parse = DavisSlash.parseSlashInput(text);
+    var registry = window.__davisSlashRegistry || [];
+
+    // DC-980 mcp 3단계: '/mcp {server} ' 이후 그 서버 도구를 힌트로 노출(발견성). parse 는 'prompt' 로 판정됨.
+    // 자동 하이라이트 없음 → Enter=전송(server-level), ↓/클릭=도구 고정(`/mcp {server} {tool} `).
+    var mt = DavisSlash.mcpToolStage(text, registry);
+    if (mt) {
+        var tools = DavisSlash.mcpToolsForServer(registry, mt.serverCanonical, mt.query);
+        if (tools.length > 0) {
+            var thints = tools.map(function(t) {
+                return { name: t.display, desc: t.description, type: 'MCP_TOOL',
+                         _slash: true, _kind: 'mcp-tool', namespace: 'mcp',
+                         serverDisplay: mt.serverDisplay, canonicalName: t.canonicalName };
+            });
+            renderSlashPopup(mt.serverDisplay + ' 도구 · 바로 요청을 입력해도 됩니다', thints, true);
+            return;
+        }
+        // 도구 0개 → server-level 프롬프트로(팝업 닫음).
+    }
+
+    if (parse.kind === 'none' || parse.kind === 'prompt') { hideAutocompletePopup(); return; }
+
+    // DC-980: '/' 팝업이 열릴 때마다 레지스트리를 강제 재요청(3초 throttle).
+    // agent/skill 은 세션 인증·컨텍스트 로드가 끝난 뒤에야 런타임 캐시에 채워지므로(§6),
+    // 최초 fetch 가 인증 전이면 agent 만 0개로 굳는다. 도착하면 window.davisSlashRegistry() 가 즉시 재렌더한다.
+    var __now = Date.now();
+    if (__now - __lastSlashRegistryReq > 3000 && typeof davisRequestSlashRegistry === 'function') {
+        __lastSlashRegistryReq = __now;
+        try { davisRequestSlashRegistry(); } catch (e) {}
+    }
+
+    if (parse.kind === 'category') {
+        var cats = DavisSlash.filterCategories(parse.query);
+        if (cats.length === 0) { hideAutocompletePopup(); return; }
+        var citems = cats.map(function(c) {
+            return { name: c.namespace, desc: c.description, type: c.type.toUpperCase(),
+                     _slash: true, _kind: 'category', namespace: c.namespace };
+        });
+        renderSlashPopup('슬래시 명령 — 범주 선택', citems);
+        return;
+    }
+
+    // 2단계(item): 재요청은 위에서 throttle 처리, type 항목 0개면 "항목 없음"(§5-6).
+    // 뒤늦게 agent 가 도착하면 davisSlashRegistry() 재렌더가 채운다.
+    var header = '/' + parse.namespace;
+    if (DavisSlash.isEmptyNamespace(registry, parse.type)) { renderSlashEmpty(header); return; }
+    var ditems = DavisSlash.filterItems(registry, parse.type, parse.query);
+    if (ditems.length === 0) { renderSlashEmpty(header); return; }
+    var mapped = ditems.map(function(d) {
+        return { name: d.display, desc: d.description, type: d.type.toUpperCase(),
+                 _slash: true, _kind: 'item', namespace: d.namespace, canonicalName: d.canonicalName };
+    });
+    renderSlashPopup(header, mapped);
+}
+
+// noAutoHighlight: mcp 도구 힌트처럼 무선택(-1)으로 시작 → Enter 는 전송으로 흘리고 ↓/클릭으로만 선택.
+function renderSlashPopup(headerText, items, noAutoHighlight) {
+    var popup = document.getElementById('autocomplete-popup');
+    var header = document.getElementById('autocomplete-header');
+    var list = document.getElementById('autocomplete-list');
+    if (!popup || !list) return;
+    autocompleteActiveTrigger = '/';
+    autocompleteItems = items;
+    autocompleteSelectedIndex = noAutoHighlight ? -1 : 0;
+    if (header) header.innerHTML = '<span>' + escapeHtml(headerText) + '</span><span class="autocomplete-hint">Esc로 닫기</span>';
+    list.innerHTML = '';
+    for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        var div = document.createElement('div');
+        div.className = 'autocomplete-item' + (i === autocompleteSelectedIndex ? ' selected' : '');
+        div.setAttribute('data-index', i);
+        var icon = autocompleteIconFor(item.type);
+        var drill = item._kind === 'category' ? '<span class="autocomplete-item-badge">›</span>' : '';
+        div.innerHTML =
+            '<span class="autocomplete-item-icon">' + icon + '</span>' +
+            '<div class="autocomplete-item-text">' +
+                '<div class="autocomplete-item-name">' + escapeHtml(item.name) + '</div>' +
+                (item.desc ? '<div class="autocomplete-item-desc">' + escapeHtml(item.desc) + '</div>' : '') +
+            '</div>' + drill;
+        div.addEventListener('click', (function(idx) { return function() { selectAutocompleteItem(idx); }; })(i));
+        div.addEventListener('mouseenter', (function(idx) { return function() { highlightAutocompleteItem(idx); }; })(i));
+        list.appendChild(div);
+    }
+    popup.style.display = 'flex';
+}
+
+// §5-6 빈 카테고리: 선택 불가 "항목 없음" 표시.
+function renderSlashEmpty(headerText) {
+    var popup = document.getElementById('autocomplete-popup');
+    var header = document.getElementById('autocomplete-header');
+    var list = document.getElementById('autocomplete-list');
+    if (!popup || !list) return;
+    autocompleteActiveTrigger = '/';
+    autocompleteItems = [];
+    autocompleteSelectedIndex = -1;
+    if (header) header.innerHTML = '<span>' + escapeHtml(headerText) + '</span><span class="autocomplete-hint">Esc로 닫기</span>';
+    list.innerHTML = '<div class="autocomplete-empty">항목 없음</div>';
+    popup.style.display = 'flex';
+}
+
+// 슬래시 항목/카테고리 선택 시 입력창을 직접 재구성. 1단계 → 팝업 유지 후 2단계 재오픈, 2단계 → 닫힘.
+function insertSlashText(newValue, keepPopup) {
+    var input = document.getElementById('chat-input');
+    if (!input) return;
+    input.value = newValue;
+    var pos = newValue.length;
+    try { input.setSelectionRange(pos, pos); } catch (e) {}
+    input.focus();
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 150) + 'px';
+    updateChatInputHighlight();
+    if (keepPopup) { handleSlashInput(newValue); }
+    else { hideAutocompletePopup(); }
+}
+
+// DC-980: 제출 직전 2단계 재조립·검증. error 면 안내 후 null(전송 차단), 아니면 전송할 wire 반환.
+function davisResolveSlashForSubmit(rawText) {
+    if (typeof DavisSlash === 'undefined') return rawText;
+    var res = DavisSlash.resolveSubmit(rawText, window.__davisSlashRegistry || []);
+    if (res.action === 'error') { if (typeof showToast === 'function') showToast(res.message, 3500); return null; }
+    return res.action === 'send' ? res.wire : rawText;
+}
 
 function showAutocompletePopup(trigger, itemsJson) {
     var popup = document.getElementById('autocomplete-popup');
@@ -2764,7 +3132,16 @@ function updateChatInputHighlight() {
     if (lastSlashCmdToken && text.startsWith(lastSlashCmdToken)) {
         mirror.innerHTML = '<span class="slash-cmd">' + escapeHtml(lastSlashCmdToken) + '</span>' + escapeHtml(text.slice(lastSlashCmdToken.length));
     } else {
-        var match = text.match(/^(\/\S+)([\s\S]*)$/);
+        // 직접 타이핑 시 2단계 세그먼트(`/네임스페이스 항목`)까지 강조(VSCode 일관).
+        // early-return 금지 — 아래 미러 스크롤 동기화가 모든 경로에서 실행돼야 한다.
+        var _seg2 = null;
+        if (typeof DavisSlash !== 'undefined') {
+            var _sp = DavisSlash.parseSlashInput(text);
+            if (_sp.kind === 'item' || _sp.kind === 'prompt') {
+                _seg2 = text.match(/^(\/\S+\s+\S+)([\s\S]*)$/) || text.match(/^(\/\S+\s*)([\s\S]*)$/);
+            }
+        }
+        var match = _seg2 || text.match(/^(\/\S+)([\s\S]*)$/);
         if (match) {
             mirror.innerHTML = '<span class="slash-cmd">' + escapeHtml(match[1]) + '</span>' + escapeHtml(match[2]);
         } else {
@@ -2818,10 +3195,19 @@ function highlightAutocompleteItem(index) {
 function confirmAutocompleteSelection() {
     if (autocompleteSelectedIndex >= 0 && autocompleteSelectedIndex < autocompleteItems.length) {
         var item = autocompleteItems[autocompleteSelectedIndex];
-        if (autocompleteActiveTrigger === '/') {
-            lastSlashCmdToken = item.insertText;
+        // DC-980: '/' 2단계 항목은 JS 로컬에서 입력창 재구성(Java 왕복 없음).
+        if (item && item._slash) {
+            if (item._kind === 'category') {
+                insertSlashText('/' + item.namespace + ' ', true);   // 1단계 → 후행 공백 삽입·팝업 유지→2단계
+            } else if (item._kind === 'mcp-tool') {
+                // 도구 고정: '/mcp {server} {tool} ' 삽입 후 닫힘 → 제출 시 resolveMcpSubmit 이 도구로 라우팅.
+                insertSlashText('/mcp ' + item.serverDisplay + ' ' + item.name + ' ', false);
+            } else {
+                insertSlashText('/' + item.namespace + ' ' + item.name + ' ', false); // 2단계 → 삽입 후 닫힘
+            }
+            return;
         }
-        // Call Java to insert the selected item
+        // '@' 파일/디렉토리 선택은 기존 Java 브리지 경로 유지.
         if (typeof davisAutocompleteSelect === 'function') {
             davisAutocompleteSelect(JSON.stringify(item));
         }
@@ -3184,8 +3570,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (c) c.classList.remove('typing-active', 'mode-edit-glow', 'mode-agent-glow', 'mode-auto-glow');
             }, 1500);
 
-            // Sync to SWT inputArea via BrowserFunction
-            if (typeof davisSyncInputText === 'function') {
+            // DC-980: '/' 는 JS 로컬 2단계 처리, '@' 등은 Java(davisSyncInputText) 파일검색 경로 유지.
+            if (this.value.charAt(0) === '/') {
+                handleSlashInput(this.value);
+            } else if (typeof davisSyncInputText === 'function') {
                 davisSyncInputText(this.value);
             }
 
@@ -3239,6 +3627,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // Handle Enter to send, Shift+Enter for newline
         chatInput.addEventListener('keydown', function(e) {
+            // DC-980 §5-8: IME(한/중/일) 조합 확정용 Enter/Tab 은 전송·선택을 오작동시키지 않게 무시.
+            if ((e.isComposing || e.keyCode === 229) && (e.key === 'Enter' || e.key === 'Tab')) {
+                return;
+            }
             // Let autocomplete handle keys first
             if (isAutocompleteVisible()) {
                 if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -3247,9 +3639,16 @@ document.addEventListener('DOMContentLoaded', function() {
                     return;
                 }
                 if (e.key === 'Enter' || e.key === 'Tab') {
-                    e.preventDefault();
-                    confirmAutocompleteSelection();
-                    return;
+                    // DC-980: mcp 도구 힌트 무선택(index<0) → Enter 는 소비하지 않고 전송 경로로(server-level).
+                    // Tab 은 포커스 이동만 막고 무시(선택 없음).
+                    if (autocompleteSelectedIndex < 0) {
+                        if (e.key === 'Tab') { e.preventDefault(); return; }
+                        // Enter: 아래 "Plain Enter = send" 블록으로 흐르도록 여기서 return 하지 않음.
+                    } else {
+                        e.preventDefault();
+                        confirmAutocompleteSelection();
+                        return;
+                    }
                 }
                 if (e.key === 'Escape') {
                     e.preventDefault();
@@ -3283,21 +3682,24 @@ document.addEventListener('DOMContentLoaded', function() {
                 var text = chatInput.value.trim();
                 if (text) {
                     var mode = getCurrentMode();
+                    // DC-980: 2단계 재조립·검증 먼저. error 면 입력 유지·전송 차단(§5).
+                    var wire = davisResolveSlashForSubmit(text);
+                    if (wire === null) { return; }
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
                     updateChatInputHighlight();
-                    // DC-415: `/clear` 단독 입력은 Runtime 전송 대신 기존 새 채팅 흐름을 트리거.
-                    // 인자가 붙은 `/clear arg` 는 일반 메시지로 전송 — 기존 동작 유지.
-                    if (text === '/clear' && typeof davisClearChat === 'function') {
+                    hideAutocompletePopup();
+                    // DC-415: `/clear`(재조립 후 wire 기준) 단독 입력은 Runtime 전송 대신 새 채팅 흐름을 트리거.
+                    if (wire === '/clear' && typeof davisClearChat === 'function') {
                         davisClearChat();
                         return;
                     }
                     // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
-                    if (handleRenameSlashCommand(text)) {
+                    if (handleRenameSlashCommand(wire)) {
                         return;
                     }
                     if (typeof davisHtmlSendMessage === 'function') {
-                        davisHtmlSendMessage(text, mode.id);
+                        davisHtmlSendMessage(wire, mode.id);
                     }
                 }
             }
@@ -3371,20 +3773,23 @@ document.addEventListener('DOMContentLoaded', function() {
                 var text = chatInput.value.trim();
                 if (text && typeof davisHtmlSendMessage === 'function') {
                     var mode = getCurrentMode();
+                    // DC-980: 2단계 재조립·검증 먼저. error 면 입력 유지·전송 차단(§5).
+                    var wire = davisResolveSlashForSubmit(text);
+                    if (wire === null) { return; }
                     chatInput.value = '';
                     chatInput.style.height = 'auto';
                     updateChatInputHighlight();
-                    // DC-415: `/clear` 단독 입력은 Runtime 전송 대신 기존 새 채팅 흐름을 트리거.
-                    // 인자가 붙은 `/clear arg` 는 일반 메시지로 전송 — 기존 동작 유지.
-                    if (text === '/clear' && typeof davisClearChat === 'function') {
+                    hideAutocompletePopup();
+                    // DC-415: `/clear`(재조립 후 wire 기준) 단독 입력은 Runtime 전송 대신 새 채팅 흐름을 트리거.
+                    if (wire === '/clear' && typeof davisClearChat === 'function') {
                         davisClearChat();
                         return;
                     }
                     // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
-                    if (handleRenameSlashCommand(text)) {
+                    if (handleRenameSlashCommand(wire)) {
                         return;
                     }
-                    davisHtmlSendMessage(text, mode.id);
+                    davisHtmlSendMessage(wire, mode.id);
                 }
             }
         };

@@ -10,7 +10,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public class AutocompleteItem {
 
 	public enum ItemType {
-		FILE, DIRECTORY, SKILL, COMMAND, MCP, AGENT
+		FILE, DIRECTORY, SKILL, COMMAND, MCP, AGENT, MCP_TOOL
 	}
 
 	@JsonProperty("name")
@@ -22,6 +22,9 @@ public class AutocompleteItem {
 	private String insertText;
 	private String absolutePath;
 	private ItemType type;
+
+	/** DC-980 mcp-tool 전용: 이 도구가 속한 서버의 canonical(`mcp-{server}`). 그 외 타입은 null. */
+	private String server;
 
 	public AutocompleteItem() {}
 
@@ -38,4 +41,6 @@ public class AutocompleteItem {
 	public String getInsertText() { return insertText; }
 	public String getAbsolutePath() { return absolutePath; }
 	public ItemType getType() { return type; }
+	public String getServer() { return server; }
+	public void setServer(String server) { this.server = server; }
 }

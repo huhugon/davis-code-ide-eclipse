@@ -236,6 +236,9 @@ public class ChatContentView implements
 	// Autocomplete manager for @ mentions and / commands
 	private com.skax.davis.ui.chat.autocomplete.AutocompleteManager autocompleteManager = null;
 
+	// DC-980: RUNNING+WebSocket 연결 시 1회만 슬래시 레지스트리를 강제 재동기화하기 위한 가드.
+	private boolean slashRegistrySynced = false;
+
 	// DC-952: ESC handling. 단일 ESC=스트림 취소(스트리밍 중에만), 500ms 내 더블 ESC=입력창 비우기.
 	// keyPressed 는 항상 Display 스레드라 단일 스레드지만 기존 필드 컨벤션(volatile)을 따른다.
 	private static final long DOUBLE_ESC_DELAY = 500L;
@@ -1366,6 +1369,19 @@ public class ChatContentView implements
 
 		// DC-821: HTML 입력창 우클릭 → "최근 메시지" SWT 메뉴 표시
 		new RecentMessagesMenuBrowserFunction(this.browser, "davisShowRecentMessages");
+
+		// DC-980: JS 가 '/' 오픈 시 레지스트리를 재요청 → builtin+runtime 병합 push.
+		// 프로젝트 agent/skill 은 세션 인증·컨텍스트 로드가 끝난 뒤에야 런타임 캐시에 채워지므로(§6),
+		// 최초 fetch 가 인증 전이면 agent 0개로 굳는다. 명시적 요청 시 캐시를 무효화·재로딩해 최신 목록을 가져온다(강제 refresh).
+		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisRequestSlashRegistry") {
+			@Override
+			public Object function(Object[] arguments) {
+				if (autocompleteManager != null) {
+					autocompleteManager.refreshAndPushRegistry();
+				}
+				return null;
+			}
+		};
 
 		// RuntimeStatusPoller is created here but started in initViewAfterBrowserLoaded()
 		// to ensure Browser HTML (including updateRuntimeStatus JS function) is fully loaded.
@@ -2856,6 +2872,13 @@ public class ChatContentView implements
 		Display.getDefault().timerExec(200, () -> {
 			if (browser != null && !browser.isDisposed()) {
 				initializeActiveEditorDisplay();
+			}
+		});
+
+		// DC-980: webview 준비 후 슬래시 2단계 레지스트리 prewarm push(§6). JS 브릿지 정의 보장을 위해 약간 지연.
+		Display.getDefault().timerExec(300, () -> {
+			if (autocompleteManager != null && browser != null && !browser.isDisposed()) {
+				autocompleteManager.pushRegistry();
 			}
 		});
 
@@ -6294,11 +6317,17 @@ public class ChatContentView implements
 					setInputEnabled(true);
 					logger.debug("Input enabled - health=healthy (RUNNING + WebSocket connected)");
 				}
+				// DC-980: RUNNING+연결 전환 시 1회 슬래시 레지스트리 강제 재동기화(§6 stale≠미존재).
+				if (autocompleteManager != null && !slashRegistrySynced) {
+					slashRegistrySynced = true;
+					autocompleteManager.refreshAndPushRegistry();
+				}
 			} else {
 				browser.execute("showConnectionCheckingMessage('Agent 재연결 중...');");
 				if (!isProcessingMessage) {
 					setInputEnabled(false);
 				}
+				slashRegistrySynced = false; // 재연결 시 다음 연결에서 재동기화
 				tryAutoReconnectWebSocket();
 			}
 		} else {
@@ -6307,6 +6336,7 @@ public class ChatContentView implements
 				setInputEnabled(false);
 				logger.debug("Input disabled - runtime status is {}", status.name());
 			}
+			slashRegistrySynced = false; // 상태 이탈 시 다음 RUNNING 진입에서 재동기화
 		}
 	}
 
