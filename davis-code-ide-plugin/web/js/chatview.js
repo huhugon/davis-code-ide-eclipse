@@ -3203,7 +3203,12 @@ function confirmAutocompleteSelection() {
                 // 도구 고정: '/mcp {server} {tool} ' 삽입 후 닫힘 → 제출 시 resolveMcpSubmit 이 도구로 라우팅.
                 insertSlashText('/mcp ' + item.serverDisplay + ' ' + item.name + ' ', false);
             } else {
-                insertSlashText('/' + item.namespace + ' ' + item.name + ' ', false); // 2단계 → 삽입 후 닫힘
+                // 2단계 항목 선택 → '/{ns} {display} ' 삽입.
+                // DC-980: mcp 서버는 선택 즉시 도구 힌트 서브단계(§3)로 이어져야 하므로 keepPopup=true 로
+                // 재평가(handleSlashInput → mcpToolStage)해 힌트를 바로 띄운다. 재평가 없이 닫으면
+                // 사용자가 스페이스를 한 번 더 눌러야 힌트가 떠 발견성이 깨진다. 그 외 카테고리는 닫힘.
+                var keepForMcpHint = (item.namespace === 'mcp');
+                insertSlashText('/' + item.namespace + ' ' + item.name + ' ', keepForMcpHint);
             }
             return;
         }
