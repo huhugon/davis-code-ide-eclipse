@@ -1936,73 +1936,6 @@ table tbody tr:hover {
     border-color: rgba(139, 148, 158, 0.4);
 }
 
-/* Per-Message Token Usage (VS Code: 버블 밖 형제 — margin은 턴 푸터 규칙) */
-.msg-token-usage {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-    margin: 0;
-    padding-top: 8px;
-    border-top: 1px solid rgba(110, 118, 129, 0.15);
-    font-size: 12px;
-    color: #8b949e;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-}
-
-.msg-token-summary {
-    cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
-}
-
-.msg-token-summary:hover {
-    color: #8b949e;
-}
-
-.msg-token-toggle-icon {
-    font-size: 9px;
-    color: #6e7681;
-    cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
-    margin-left: 2px;
-}
-
-.msg-token-details {
-    width: 100%;
-    text-align: right;
-    margin-top: 4px;
-    padding: 8px 10px;
-    background: rgba(110, 118, 129, 0.08);
-    border-radius: 6px;
-    font-size: 12px;
-    color: #8b949e;
-    line-height: 1.7;
-}
-
-.msg-token-detail-item {
-    white-space: nowrap;
-}
-
-/* DC-1019: Token usage warning levels (caution/danger)  */
-.msg-token-usage.warning-caution {
-    border-top: 1px solid rgba(217, 119, 6, 0.3);
-    background: rgba(217, 119, 6, 0.05);
-}
-
-.msg-token-usage.warning-danger {
-    border-top: 1px solid rgba(214, 56, 56, 0.3);
-    background: rgba(214, 56, 56, 0.05);
-}
-
-.msg-token-warning-icon {
-    display: inline-block;
-    margin-right: 4px;
-    font-size: 14px;
-}
-
 /* DC-1019: Context danger warning banner (비모달, 자동 dismiss) */
 .context-danger-banner-area {
     margin: 0 8px 6px;
@@ -2058,50 +1991,62 @@ table tbody tr:hover {
     color: #e6edf3;
 }
 
-/* DC-987: 세션 컨텍스트 사용량 고정 바 — #content(스크롤) 밖, #input-container 위.
- * position:relative는 팝오버의 anchor. */
-.session-context-usage {
+/* DC-987: 입력창 툴바 컨텍스트 사용량 도넛 게이지 (VSCode 파리티 — 고정 바 대체) */
+.context-usage-gauge {
     position: relative;
-    padding: 8px 12px;
-    border-top: 1px solid rgba(110, 118, 129, 0.25);
-    background: #0d1117;
-    font-size: 12px;
-    color: #e6edf3;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-}
-
-.context-usage-summary {
     display: flex;
     align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    padding: 4px 8px;
-    border-radius: 4px;
-    -webkit-user-select: none;
-    user-select: none;
-}
-
-.context-usage-summary:hover {
-    background: rgba(110, 118, 129, 0.12);
-}
-
-.context-usage-summary .usage-icon {
-    font-size: 14px;
     flex-shrink: 0;
 }
 
-.context-usage-summary .usage-text {
-    flex: 1;
-    font-weight: 500;
+.context-usage-gauge-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    cursor: pointer;
 }
 
-/* 인라인 확장 대신 바 위로 뜨는 팝오버 — 바 높이를 고정 유지하기 위해 절대 위치. */
+.context-usage-gauge-trigger:hover {
+    background: rgba(110, 118, 129, 0.12);
+}
+
+.context-usage-gauge-track {
+    stroke: rgba(110, 118, 129, 0.3);
+}
+
+/* DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라 position:absolute로 띄우면
+ * 잘려서 안 보인다 — position:fixed + JS(getBoundingClientRect)로 좌표를 직접 계산해 이 클리핑을
+ * 피한다(top/left/bottom은 렌더 시점에 인라인 style로 설정, 여기선 정적 값을 두지 않는다). */
+.context-usage-gauge-tooltip {
+    position: fixed;
+    z-index: 1000;
+    padding: 4px 8px;
+    background: #161b22;
+    border: 1px solid rgba(110, 118, 129, 0.25);
+    border-radius: 4px;
+    font-size: 11px;
+    color: #e6edf3;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.15s ease;
+}
+
+.context-usage-gauge-trigger:hover .context-usage-gauge-tooltip {
+    opacity: 1;
+    visibility: visible;
+}
+
+/* 인라인 확장 대신 게이지 위로 뜨는 팝오버 — position:fixed 이유는 위 툴팁과 동일. */
 .context-usage-details {
-    position: absolute;
-    bottom: calc(100% + 4px);
-    left: 8px;
-    right: 8px;
-    z-index: 20;
+    position: fixed;
+    width: 220px;
+    z-index: 999;
     padding: 8px;
     background: #161b22;
     border-radius: 4px;
@@ -3548,19 +3493,14 @@ table tbody tr:hover {
     margin: 8px 0;
 }
 
-/* 턴 푸터 VS Code parity: bubble → token → taz → user, 각 8px */
-.chat-bubble.you:has(+ .msg-token-usage),
+/* 턴 푸터 VS Code parity: bubble → taz → user, 각 8px.
+ * (DC-987: 턴별 토큰 요약 제거로 bubble → token → taz 경로는 없어지고 직접 인접만 남음) */
 .chat-bubble.you:has(+ .taz-area) {
     padding-bottom: 8px;
     margin-bottom: 0;
 }
 
-.chat-bubble.you + .msg-token-usage {
-    margin-top: 8px;
-    margin-bottom: 0;
-}
-
-.msg-token-usage + .taz-area {
+.chat-bubble.you + .taz-area {
     margin-top: 8px;
 }
 
@@ -7528,27 +7468,6 @@ body.theme-light .hil-cancel-button:hover {
 .feedback-success-text {
     font-size: 13px;
     font-weight: 600;
-}
-
-/* token usage row 내 피드백 아이콘 버튼 */
-.msg-token-feedback-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1px 6px;
-    margin-left: 6px;
-    font-size: 11px;
-    color: #8b949e;
-    background: transparent;
-    border: 1px solid rgba(139, 148, 158, 0.35);
-    border-radius: 3px;
-    cursor: pointer;
-    vertical-align: middle;
-}
-.msg-token-feedback-btn:hover {
-    color: var(--text-primary, #cccccc);
-    border-color: rgba(139, 148, 158, 0.7);
-    background: rgba(139, 148, 158, 0.1);
 }
 
 /* 오류 메시지 내 피드백 버튼 (VSCode: 오른쪽 중간) */

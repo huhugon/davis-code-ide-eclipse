@@ -3434,16 +3434,10 @@ public class ChatContentView implements
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
 				// Final render to ensure code blocks are properly formatted
-				// Per-message token usage is appended AFTER final render to avoid being overwritten
-				final Object fPromptTokens = promptTokens;
-				final Object fCompletionTokens = completionTokens;
+				// DC-987: 컨텍스트 사용량 게이지는 최종 렌더 뒤에 갱신(DOM 안정화 후)
 				final Object fTotalTokens = totalTokens;
-				final Object fCost = cost;
-				final Object fModel = tokenModel;
-				final Object fDuration = tokenDuration;
 				final Object fLastInputTokens = lastInputTokens;
 				final Object fContextLength = contextLength;
-				final Object fContextUsageRatio = contextUsageRatio;
 				// DC-1019: context breakdown and warning levels
 				final Map<String, Object> fContextBreakdown = contextBreakdown;
 				final Object fUsageWarningLevel = usageWarningLevel;
@@ -3481,9 +3475,6 @@ public class ChatContentView implements
 
 							// Per-message token usage (after final render so DOM is stable)
 							if (fTotalTokens != null) {
-								String msgId = this.stateManager.getCurrentReqId() + "_ai";
-								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
-
 								// DC-1019: serialize context breakdown to JSON string
 								String contextBreakdownJson = "null";
 								if (fContextBreakdown != null && !fContextBreakdown.isEmpty()) {
@@ -3497,22 +3488,9 @@ public class ChatContentView implements
 								}
 								String warningLevelStr = fUsageWarningLevel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fUsageWarningLevel)) + "'" : "null";
 
-								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
-									(fPromptTokens != null ? fPromptTokens : 0) + "," +
-									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
-									fTotalTokens + "," +
-									(fCost != null ? fCost : 0) + "," +
-									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + "," +
-									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
-									(fContextLength != null ? fContextLength : 0) + "," +
-									(fContextUsageRatio != null ? fContextUsageRatio : 0) + "," +
-									contextBreakdownJson + "," +
-									warningLevelStr + "," +
-									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
-
-								// DC-987: 세션 컨텍스트 사용량 고정 바 — updateMessageTokenUsage와 동일 데이터 재사용
-								this.browser.execute("updateSessionContextUsage(" +
+								// DC-987: 턴별 하단 토큰 요약(updateMessageTokenUsage)은 VSCode 파리티로 삭제 —
+								// 입력창 툴바 도넛 게이지(updateContextUsageGauge)로 통합.
+								this.browser.execute("updateContextUsageGauge(" +
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
 									contextBreakdownJson + "," +
@@ -3536,9 +3514,6 @@ public class ChatContentView implements
 							}
 							// Per-message token usage (even when no AI message content, e.g. tool-only responses)
 							if (fTotalTokens != null && this.stateManager.getCurrentReqId() != null) {
-								String msgId = this.stateManager.getCurrentReqId() + "_ai";
-								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
-
 								// DC-1019: serialize context breakdown to JSON string
 								String contextBreakdownJson = "null";
 								if (fContextBreakdown != null && !fContextBreakdown.isEmpty()) {
@@ -3552,22 +3527,9 @@ public class ChatContentView implements
 								}
 								String warningLevelStr = fUsageWarningLevel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fUsageWarningLevel)) + "'" : "null";
 
-								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
-									(fPromptTokens != null ? fPromptTokens : 0) + "," +
-									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
-									fTotalTokens + "," +
-									(fCost != null ? fCost : 0) + "," +
-									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + "," +
-									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
-									(fContextLength != null ? fContextLength : 0) + "," +
-									(fContextUsageRatio != null ? fContextUsageRatio : 0) + "," +
-									contextBreakdownJson + "," +
-									warningLevelStr + "," +
-									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
-
-								// DC-987: 세션 컨텍스트 사용량 고정 바 — updateMessageTokenUsage와 동일 데이터 재사용
-								this.browser.execute("updateSessionContextUsage(" +
+								// DC-987: 턴별 하단 토큰 요약(updateMessageTokenUsage)은 VSCode 파리티로 삭제 —
+								// 입력창 툴바 도넛 게이지(updateContextUsageGauge)로 통합.
+								this.browser.execute("updateContextUsageGauge(" +
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
 									contextBreakdownJson + "," +

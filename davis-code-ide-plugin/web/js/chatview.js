@@ -1713,9 +1713,9 @@ function clearChat() {
         dismissUserQuestion();
     }
 
-    // DC-987: 새 채팅 시작 시 이전 세션의 컨텍스트 사용량 바를 초기화 (stale 값 방지)
-    if (typeof resetSessionContextUsage === 'function') {
-        resetSessionContextUsage();
+    // DC-987: 새 채팅 시작 시 이전 세션의 컨텍스트 사용량 게이지를 초기화 (stale 값 방지)
+    if (typeof resetContextUsageGauge === 'function') {
+        resetContextUsageGauge();
     }
 
     // New chat (or license reset) ends the resumed state -> restore default
@@ -2462,6 +2462,11 @@ function showContextDangerBanner() {
             inner.style.transform = 'translateY(0)';
         });
     });
+
+    // DC-987: VSCode 파리티 — 5초 후 자동 소멸(수동 × 버튼은 그대로 유지)
+    setTimeout(function() {
+        dismissContextDangerBanner();
+    }, 5000);
 }
 
 function dismissContextDangerBanner() {
@@ -2475,14 +2480,33 @@ function dismissContextDangerBanner() {
     }
 }
 
-// ===== DC-987: 세션 컨텍스트 사용량 고정 바 =====
-// updateMessageTokenUsage와 동일한 STREAM_END 데이터를 받아 #content 스크롤과 무관한
-// 고정 바(#session-context-usage-area)에 렌더한다. 위험 토스트는 기존
-// showContextDangerBanner()를 그대로 재사용 — 이 함수는 요약/팝오버만 담당.
-var _sessionContextUsageDetailsOpen = false;
+// ===== DC-987: 입력창 툴바 컨텍스트 사용량 도넛 게이지 (VSCode 파리티) =====
+// updateMessageTokenUsage(삭제됨)가 쓰던 것과 동일한 STREAM_END 데이터를 받아
+// 입력창 툴바 안(#context-usage-gauge-area, +/이미지 버튼 다음)의 도넛 게이지에
+// 렌더한다. hover: 퍼센트 툴팁, click: 토큰 분해 팝오버 토글, danger 진입 시
+// showContextDangerBanner() 트리거(과거 updateMessageTokenUsage 안에 있던 트리거를
+// 이 함수로 이전 — 그 함수가 삭제되면서 유일한 호출부가 없어지기 때문).
+var _contextUsageGaugeDetailsOpen = false;
+var GAUGE_RADIUS = 7;
+var GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS;
 
-function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
-    var area = document.getElementById('session-context-usage-area');
+// DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라, 그 안에 있는 게이지에서
+// position:absolute로 위쪽에 띄우면 그 overflow에 잘려 안 보인다. position:fixed + 뷰포트 기준
+// 좌표(getBoundingClientRect)로 직접 계산해 이 클리핑을 피한다.
+function positionAboveTrigger(triggerEl, targetEl, centerHorizontally) {
+    if (!triggerEl || !targetEl) return;
+    var rect = triggerEl.getBoundingClientRect();
+    targetEl.style.bottom = (window.innerHeight - rect.top + 6) + 'px';
+    if (centerHorizontally) {
+        targetEl.style.left = (rect.left + rect.width / 2) + 'px';
+        targetEl.style.transform = 'translateX(-50%)';
+    } else {
+        targetEl.style.left = rect.left + 'px';
+    }
+}
+
+function updateContextUsageGauge(inputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
+    var area = document.getElementById('context-usage-gauge-area');
     if (!area) return;
 
     if (!contextLength || contextLength <= 0) {
@@ -2505,22 +2529,17 @@ function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJ
         return Number(n).toLocaleString();
     };
 
+    // DC-987: 80% 이상 주황, 100% 초과 빨강 — 백엔드 usageWarningLevel(caution/danger)과는
+    // 별개로 프론트에서 직접 계산한 usagePercent 기준(VSCode ContextUsageIndicator와 동일 규칙).
     var percent = Math.round((inputTokens / contextLength) * 100);
-    var warningColor = null;
-    var warningIcon = '📊';
-    if (usageWarningLevel === 'danger') {
-        warningColor = '#d63838';
-        warningIcon = '⚠️';
-    } else if (usageWarningLevel === 'caution') {
-        warningColor = '#d97706';
-        warningIcon = '⚡';
+    var ringColor = 'var(--accent-blue)';
+    if (percent > 100) {
+        ringColor = '#d63838';
+    } else if (percent >= 80) {
+        ringColor = '#d97706';
     }
-
-    var summaryText = '컨텍스트: ' + fmtToken(inputTokens) + ' / ' + fmtToken(contextLength) + ' (' + percent + '%)';
-    if (effectiveWorkingWindow && effectiveWorkingWindow > 0) {
-        var workingWindowPercent = Math.round((inputTokens / effectiveWorkingWindow) * 100);
-        summaryText += ' · 효율: ' + workingWindowPercent + '%';
-    }
+    var clampedFraction = Math.max(0, Math.min(100, percent)) / 100;
+    var dashOffset = GAUGE_CIRCUMFERENCE * (1 - clampedFraction);
 
     var breakdownCategories = [
         { key: 'systemPrompt', label: '시스템 프롬프트' },
@@ -2541,13 +2560,17 @@ function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJ
     }
     var hasDetails = detailItems.length > 0;
 
-    var html = '<div class="context-usage-summary"' + (warningColor ? ' style="color:' + warningColor + ';font-weight:600"' : '') + '>' +
-        '<span class="usage-icon">' + warningIcon + '</span>' +
-        '<span class="usage-text">' + escapeHtml(summaryText) + '</span>' +
+    var html = '<div class="context-usage-gauge-trigger">' +
+        '<svg width="18" height="18" viewBox="0 0 18 18">' +
+        '<circle class="context-usage-gauge-track" cx="9" cy="9" r="' + GAUGE_RADIUS + '" fill="none" stroke-width="2.5"/>' +
+        '<circle cx="9" cy="9" r="' + GAUGE_RADIUS + '" fill="none" stroke="' + ringColor + '" stroke-width="2.5" ' +
+        'stroke-dasharray="' + GAUGE_CIRCUMFERENCE + '" stroke-dashoffset="' + dashOffset + '" stroke-linecap="round" transform="rotate(-90 9 9)"/>' +
+        '</svg>' +
+        '<span class="context-usage-gauge-tooltip">' + percent + '% context used</span>' +
         '</div>';
 
     if (hasDetails) {
-        html += '<div class="context-usage-details" style="display:' + (_sessionContextUsageDetailsOpen ? 'block' : 'none') + '">' +
+        html += '<div class="context-usage-details" style="display:' + (_contextUsageGaugeDetailsOpen ? 'block' : 'none') + '">' +
             '<div class="breakdown-header">토큰 분해</div>';
         for (var i = 0; i < detailItems.length; i++) {
             html += '<div class="breakdown-item"><span class="breakdown-label">' + detailItems[i].label + ':</span>' +
@@ -2556,24 +2579,37 @@ function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJ
         html += '</div>';
     }
 
-    area.innerHTML = '<div class="session-context-usage">' + html + '</div>';
+    area.innerHTML = '<div class="context-usage-gauge">' + html + '</div>';
+
+    var triggerEl = area.querySelector('.context-usage-gauge-trigger');
+    var tooltipEl = area.querySelector('.context-usage-gauge-tooltip');
+    positionAboveTrigger(triggerEl, tooltipEl, true);
 
     if (hasDetails) {
-        var summaryEl = area.querySelector('.context-usage-summary');
         var detailsEl = area.querySelector('.context-usage-details');
-        if (summaryEl && detailsEl) {
-            summaryEl.onclick = function() {
-                _sessionContextUsageDetailsOpen = !_sessionContextUsageDetailsOpen;
-                detailsEl.style.display = _sessionContextUsageDetailsOpen ? 'block' : 'none';
+        positionAboveTrigger(triggerEl, detailsEl, false);
+        if (triggerEl && detailsEl) {
+            triggerEl.onclick = function() {
+                _contextUsageGaugeDetailsOpen = !_contextUsageGaugeDetailsOpen;
+                detailsEl.style.display = _contextUsageGaugeDetailsOpen ? 'block' : 'none';
+                // 팝오버를 다시 열 때 위치 재계산 (그사이 리사이즈 등으로 트리거 위치가 바뀌었을 수 있음)
+                if (_contextUsageGaugeDetailsOpen) {
+                    positionAboveTrigger(triggerEl, detailsEl, false);
+                }
             };
         }
     }
+
+    // DC-1019/DC-987: 위험 수준 진입 시 배너 트리거 (세션당 1회, showContextDangerBanner 내부에서 가드)
+    if (usageWarningLevel === 'danger' && typeof showContextDangerBanner === 'function') {
+        showContextDangerBanner();
+    }
 }
 
-function resetSessionContextUsage() {
-    var area = document.getElementById('session-context-usage-area');
+function resetContextUsageGauge() {
+    var area = document.getElementById('context-usage-gauge-area');
     if (area) area.innerHTML = '';
-    _sessionContextUsageDetailsOpen = false;
+    _contextUsageGaugeDetailsOpen = false;
 }
 
 // ===== Modal Popup (urgent/critical) =====
@@ -3298,203 +3334,6 @@ function isAutocompleteVisible() {
 
 function updateModelBadge(modelName) {
     // Model badge removed — single model, no need to display
-}
-
-/**
- * Per-message token usage display.
- * Called from Java at STREAM_END to show token usage at the bottom of each assistant message.
- *
- * @param {string} messageId - The message element ID (e.g. "reqId_ai")
- * @param {number} promptTokens - Input token count
- * @param {number} completionTokens - Output token count
- * @param {number} totalTokens - Total token count
- * @param {number} cost - Cost in USD (optional, 0 if unavailable)
- * @param {string} modelName - Model name (optional, null if unavailable)
- * @param {number} durationSec - Processing duration in seconds (optional, 0 if unavailable)
- */
-function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec, lastInputTokens, contextLength, contextUsageRatio, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
-    if (!totalTokens || totalTokens <= 0) return;
-
-    // DC-1019: parse contextBreakdown JSON if provided
-    var contextBreakdown = null;
-    if (contextBreakdownJson && contextBreakdownJson !== 'null' && contextBreakdownJson.startsWith('{')) {
-        try {
-            contextBreakdown = JSON.parse(contextBreakdownJson);
-        } catch (e) {
-            // Silently ignore JSON parse errors
-        }
-    }
-
-    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
-    if (!messageElement) return;
-
-    // Remove existing token usage row if any (in-bubble legacy or turn-footer sibling)
-    var existing = findTokenUsageForMessage(messageElement);
-    if (existing) existing.remove();
-
-    // DC-747: context window 사용률 (lastInputTokens / contextLength)
-    var fmtToken = function(n) {
-        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
-        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
-        return Number(n).toLocaleString();
-    };
-    var ratioPct = (contextUsageRatio && contextUsageRatio > 0)
-        ? Math.round(Number(contextUsageRatio) * 100)
-        : null;
-    var ctxColor = null;
-    if (ratioPct !== null) {
-        if (ratioPct >= 90) ctxColor = '#d63838';
-        else if (ratioPct >= 80) ctxColor = '#d97706';
-    }
-
-    // Build summary: "컨텍스트: 142K / 200K (71%) | 입력 누적: 573K | 출력: 1.5K"
-    var summaryParts = [];
-    if (lastInputTokens && lastInputTokens > 0 && contextLength && contextLength > 0) {
-        var ctxText = '컨텍스트: ' + fmtToken(lastInputTokens) + ' / ' + fmtToken(contextLength)
-            + (ratioPct !== null ? ' (' + ratioPct + '%)' : '');
-        if (ctxColor) {
-            summaryParts.push('<span style="color:' + ctxColor + ';font-weight:600">' + ctxText + '</span>');
-        } else {
-            summaryParts.push(ctxText);
-        }
-    }
-    if (promptTokens && promptTokens > 0) {
-        summaryParts.push('입력 누적: ' + fmtToken(promptTokens));
-    }
-    if (completionTokens && completionTokens > 0) {
-        summaryParts.push('출력: ' + fmtToken(completionTokens));
-    }
-    if (summaryParts.length === 0) {
-        summaryParts.push(fmtToken(totalTokens) + ' 토큰');
-    }
-    var summaryText = summaryParts.join(' | ');
-
-    // Build detail items for toggle
-    var detailItems = [];
-    detailItems.push('총 토큰: ' + Number(totalTokens).toLocaleString());
-    if (promptTokens && promptTokens > 0) {
-        detailItems.push('입력 토큰: ' + Number(promptTokens).toLocaleString());
-    }
-    if (completionTokens && completionTokens > 0) {
-        detailItems.push('출력 토큰: ' + Number(completionTokens).toLocaleString());
-    }
-    if (cost && cost > 0) {
-        detailItems.push('비용: $' + Number(cost).toFixed(4));
-    }
-    if (modelName && modelName !== 'null' && modelName !== '') {
-        detailItems.push('모델: ' + modelName);
-    }
-    if (durationSec && durationSec > 0) {
-        detailItems.push('처리 시간: ' + Number(durationSec).toFixed(1) + '초');
-    }
-
-    // DC-1019: Add context breakdown if available
-    if (contextBreakdown && typeof contextBreakdown === 'object') {
-        var breakdownCategories = [
-            { key: 'systemPrompt', label: '시스템 프롬프트' },
-            { key: 'agent', label: '에이전트' },
-            { key: 'memory', label: '메모리' },
-            { key: 'skills', label: '스킬' },
-            { key: 'conversation', label: '대화' },
-            { key: 'toolResults', label: '도구 결과' }
-        ];
-        var totalBreakdown = 0;
-        for (var k = 0; k < breakdownCategories.length; k++) {
-            var cat = breakdownCategories[k];
-            if (contextBreakdown[cat.key] && contextBreakdown[cat.key] > 0) {
-                totalBreakdown += contextBreakdown[cat.key];
-                detailItems.push('  ┗ ' + cat.label + ': ' + Number(contextBreakdown[cat.key]).toLocaleString());
-            }
-        }
-        if (totalBreakdown > 0) {
-            detailItems.splice(detailItems.length - breakdownCategories.length, 0, '컨텍스트 분해:');
-        }
-    }
-
-    // DC-1019: Add warning level if present
-    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
-        var levelText = usageWarningLevel;
-        if (usageWarningLevel === 'caution') levelText = '주의';
-        else if (usageWarningLevel === 'danger') levelText = '위험';
-        else if (usageWarningLevel === 'normal') levelText = '정상';
-        detailItems.push('경고 수준: ' + levelText);
-    }
-
-    // DC-1019: Add effective window info if available
-    if (effectiveWorkingWindow && effectiveWorkingWindow > 0) {
-        detailItems.push('유효 작업 윈도우: ' + Number(effectiveWorkingWindow).toLocaleString() + ' 토큰');
-    }
-
-    // Create token usage row
-    var row = document.createElement('div');
-    row.className = 'msg-token-usage';
-
-    // DC-1019: Add warning level class to row
-    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
-        if (usageWarningLevel === 'caution') {
-            row.classList.add('warning-caution');
-        } else if (usageWarningLevel === 'danger') {
-            row.classList.add('warning-danger');
-        }
-    }
-
-    var summarySpan = document.createElement('span');
-    summarySpan.className = 'msg-token-summary';
-    summarySpan.textContent = summaryText;
-
-    // DC-1019: Add warning icon if necessary
-    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
-        var warningIcon = document.createElement('span');
-        warningIcon.className = 'msg-token-warning-icon';
-        if (usageWarningLevel === 'caution') {
-            warningIcon.innerHTML = '⚠️'; // Warning sign
-        } else if (usageWarningLevel === 'danger') {
-            warningIcon.innerHTML = '🔴'; // Red circle
-            // Show danger banner once per session
-            if (typeof showContextDangerBanner === 'function') {
-                showContextDangerBanner();
-            }
-        }
-        row.appendChild(warningIcon);
-    }
-
-    var toggleIcon = document.createElement('span');
-    toggleIcon.className = 'msg-token-toggle-icon';
-    toggleIcon.innerHTML = '&#9662;'; // ▾
-
-    var detailDiv = document.createElement('div');
-    detailDiv.className = 'msg-token-details';
-    detailDiv.style.display = 'none';
-    var detailHtml = '';
-    for (var i = 0; i < detailItems.length; i++) {
-        detailHtml += '<div class="msg-token-detail-item">' + escapeHtml(detailItems[i]) + '</div>';
-    }
-    detailDiv.innerHTML = detailHtml;
-
-    // Click to toggle details
-    summarySpan.style.cursor = 'pointer';
-    toggleIcon.style.cursor = 'pointer';
-    var toggleFn = function() {
-        var isHidden = detailDiv.style.display === 'none';
-        detailDiv.style.display = isHidden ? 'block' : 'none';
-        toggleIcon.innerHTML = isHidden ? '&#9652;' : '&#9662;'; // ▴ or ▾
-    };
-    summarySpan.onclick = toggleFn;
-    toggleIcon.onclick = toggleFn;
-
-    // 피드백 아이콘 버튼 (token-icon 진입점)
-    var feedbackBtn = document.createElement('button');
-    feedbackBtn.className = 'msg-token-feedback-btn';
-    feedbackBtn.title = '이 응답에 대한 피드백 보내기';
-    feedbackBtn.innerHTML = '<svg width="11" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L5 6H2a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h3l8 4V2z"/><path d="M5 10v3"/></svg>';
-    feedbackBtn.onclick = function() { openFeedbackOverlay('token-icon'); };
-
-    row.appendChild(summarySpan);
-    row.appendChild(toggleIcon);
-    row.appendChild(feedbackBtn);
-    row.appendChild(detailDiv);
-    placeTokenUsageAfterBubble(messageElement, row);
-    scheduleAssistantRailRefresh(messageElement);
 }
 
 function removeEmptyAssistantMessage(messageElement) {
