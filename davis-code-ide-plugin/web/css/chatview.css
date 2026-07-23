@@ -568,22 +568,7 @@ body {
 .cc-turn--toggleable > .cc-turn-header:hover {
     color: #d6d9de;
 }
-.cc-turn-toggle {
-    display: none;
-    width: 8px;
-    font-size: 10px;
-    line-height: 1;
-    opacity: 0.7;
-    transform: rotate(90deg);
-    transform-origin: center;
-    transition: transform 120ms ease;
-}
-.cc-turn--toggleable > .cc-turn-header > .cc-turn-toggle {
-    display: inline-block;
-}
-.cc-turn--toggleable.cc-turn-collapsed > .cc-turn-header > .cc-turn-toggle {
-    transform: rotate(0deg);
-}
+/* 토글 화살표 표시/회전·접힘 숨김 규칙은 테마 공유 chatview.base.css 에 있다. */
 .cc-turn-agent {
     font-weight: 600;
     color: inherit;
@@ -597,11 +582,6 @@ body {
 .cc-turn-time::before {
     content: '· ';
     opacity: 1;
-}
-
-/* 접힘: step 노드만 숨긴다. 헤더·reply·interrupted 라벨은 항상 보인다. */
-.chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-turn-step-node {
-    display: none;
 }
 
 /* DC-821: rail(x=8) 중앙에 노드 도트 (모든 assistant 버블) */

@@ -188,6 +188,31 @@
   height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap) - var(--dc-rail-first-top));
 }
 
+/* 턴 접힘/펼침 구조 규칙 — 색상 무관이라 테마 공유 파일에 둔다.
+   테마 파일(chatview.css/chatview.light.css)에 두면 반대 테마에서 접힘이 동작하지 않는다.
+   토글 화살표는 토글 가능한 턴에서만 표시, 접힘 상태에 따라 회전한다. */
+.cc-turn-toggle {
+  display: none;
+  width: 8px;
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.7;
+  transform: rotate(90deg);
+  transform-origin: center;
+  transition: transform 120ms ease;
+}
+.cc-turn--toggleable > .cc-turn-header > .cc-turn-toggle {
+  display: inline-block;
+}
+.cc-turn--toggleable.cc-turn-collapsed > .cc-turn-header > .cc-turn-toggle {
+  transform: rotate(0deg);
+}
+
+/* 접힘: step 노드만 숨긴다. 헤더·reply·interrupted 라벨은 항상 보인다. */
+.chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-turn-step-node {
+  display: none;
+}
+
 /* 접힌 턴에서는 숨겨진 step 노드 뒤의 reply가 첫 visible rail 노드다. */
 .chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-assistant-message--reply::before,
 .chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-assistant-message--error::before {
