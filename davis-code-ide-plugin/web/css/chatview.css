@@ -2551,70 +2551,9 @@ table tbody tr:hover {
     font-size: 12px;
 }
 
-/* Thinking Block Styles */
-.thinking-block {
-    margin: 0 0 12px 0;
-    border: 1px solid rgba(167, 139, 250, 0.2);
-    border-radius: 8px;
-    overflow: hidden;
-    background: rgba(167, 139, 250, 0.05);
-}
-
-.thinking-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    cursor: pointer;
-    font-size: 12px;
-    color: #a78bfa;
-    user-select: none;
-    transition: background-color 0.15s ease;
-}
-
-.thinking-header:hover {
-    background: rgba(167, 139, 250, 0.08);
-}
-
-.thinking-icon {
-    font-size: 10px;
-    min-width: 10px;
-    transition: transform 0.2s ease;
-}
-
-.thinking-label {
-    font-weight: 500;
-    font-size: 12px;
-}
-
-.thinking-spinner-inline {
-    width: 10px;
-    height: 10px;
-    border: 1.5px solid rgba(167, 139, 250, 0.3);
-    border-top-color: #a78bfa;
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-    margin-left: 4px;
-}
-
-.thinking-content {
-    max-height: 0;
-    overflow: hidden;
-    transition: max-height 0.3s ease, padding 0.3s ease;
-    padding: 0 12px;
-    font-size: 12px;
-    line-height: 1.5;
-    color: #8b949e;
-    font-style: italic;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.thinking-content.expanded {
-    max-height: 500px;
-    padding: 0 12px 10px;
-    overflow-y: auto;
-}
+/* 추론(reasoning) 블록 스타일은 chatview.base.css 에 단일 정의한다 — 색이 전부
+   --dc-text-muted / --dc-text 토큰이라 테마별로 달라질 값이 없고, 이 파일은 다크 전용이라
+   여기 두면 라이트 테마에 적용되지 않는다. */
 
 /* Animation keyframes */
 @keyframes fadeIn {
@@ -6369,27 +6308,8 @@ body.theme-light .tool-status.error {
     color: #dc2626;
 }
 
-body.theme-light .thinking-block {
-    border-color: rgba(139, 92, 246, 0.15);
-    background: rgba(139, 92, 246, 0.04);
-}
-
-body.theme-light .thinking-header {
-    color: #7c3aed;
-}
-
-body.theme-light .thinking-header:hover {
-    background: rgba(139, 92, 246, 0.06);
-}
-
-body.theme-light .thinking-spinner-inline {
-    border-color: rgba(139, 92, 246, 0.2);
-    border-top-color: #7c3aed;
-}
-
-body.theme-light .thinking-content {
-    color: #6b7280;
-}
+/* 추론 블록: 색은 전부 --dc-text-muted / --dc-text 토큰을 타므로 라이트 테마 오버라이드가
+   따로 필요 없다. 도구 행과 같은 대비를 유지한다. */
 
 body.theme-light .taz-dot-running {
     background-color: #b8860b;

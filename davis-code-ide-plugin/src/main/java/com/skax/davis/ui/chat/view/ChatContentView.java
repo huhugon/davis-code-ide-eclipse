@@ -244,6 +244,17 @@ public class ChatContentView implements
 	// DC-714: 첫 TEXT 청크 추적 (Runtime 신호용)
 	private volatile boolean firstTextChunk = true;
 
+	/**
+	 * 추론(reasoning) 델타 버퍼. 추론 청크는 실측 1~4자짜리가 한 턴에 수백 건 도착하므로
+	 * 청크마다 browser.execute 를 쏘면 UI 스레드가 잠긴다. 텍스트 청크와 같은 방식으로
+	 * 모아 두었다가 THINKING_FLUSH_INTERVAL 마다 한 번에 넘긴다.
+	 * 버퍼에 남은 내용은 답변 텍스트가 도착하거나 스트림이 끝날 때 flush 한다 —
+	 * 그래야 추론 블록이 닫히기 전에 마지막 조각까지 들어간다.
+	 */
+	private final StringBuilder pendingThinking = new StringBuilder();
+	private long lastThinkingFlushTime = 0;
+	private static final long THINKING_FLUSH_INTERVAL = 100;
+
 	private static final long CANCEL_BUTTON_DELAY = 0; // 스트림 시작 즉시 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
@@ -2988,6 +2999,14 @@ public class ChatContentView implements
 		// DC-1206: 활성 응답에서 envelope chatId 회수 (chatSessionId 유실 복구)
 		attemptChatIdRecoveryFromActiveResponse(chatResponse);
 
+		// 추론 블록은 "다음 턴 노드가 붙는 순간" 닫힌다. 그 노드를 만드는 프레임이
+		// 텍스트인지 도구인지 서브에이전트인지 가리지 않으므로, 추론이 아닌 프레임이
+		// 오면 여기서 일괄로 남은 델타를 내보낸다. 안 그러면 마지막 조각이 블록이 닫힌
+		// 뒤에 도착해 새 추론 블록으로 새어 나간다.
+		if (!ChatResponse.Type.THINKING_CHUNK.equals(chatResponse.getType())) {
+			flushPendingThinking();
+		}
+
 		switch (chatResponse.getType()) {
 			case ChatResponse.Type.CHAT_REQUEST:	// history load 시에만 전달
 				setInputEnabled(false);
@@ -3017,6 +3036,9 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.STREAM_START:
 				firstTextChunk = true;    // DC-714: 첫 TEXT 청크 플래그 리셋
+				// 새 스트림에 이전 턴의 추론 잔여가 섞이지 않게 버퍼를 비운다.
+				this.pendingThinking.setLength(0);
+				this.lastThinkingFlushTime = 0;
 				String streamReplyToForStart = chatResponse.getReplyTo();
 				String aiMessageIdForStart = streamReplyToForStart != null ? streamReplyToForStart + "_ai" : null;
 				boolean isTurnStreamResume = aiMessageIdForStart != null
@@ -3074,44 +3096,26 @@ public class ChatContentView implements
 				}
 				break;
 
-			case ChatResponse.Type.THINKING_START:
-				// Start thinking mode - create inline thinking block
-				SwtUtils.invokeOnDisplayThread(() -> {
-					String currentReqId = this.stateManager.getCurrentReqId();
-					if (currentReqId != null) {
-						this.browser.execute("startThinkingBlock('" + currentReqId + "_ai');");
-					}
-				}, this.browser);
-				break;
-
-			case ChatResponse.Type.THINKING_CHUNK:
-				// Append thinking content to inline block
+			case ChatResponse.Type.THINKING_CHUNK: {
+				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				// 서브 lane 추론은 메인 타임라인에 섞지 않는다 — 서브에이전트 인라인 타임라인은
+				// 자체 노드 집합을 쓰므로 메인 버블에 붙이면 순서가 뒤엉킨다.
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					break;
+				}
 				String thinkingContent = chatResponse.getMessage();
 				if (thinkingContent != null && !thinkingContent.isEmpty()) {
-					String escapedThinking = StringEscapeUtil.escapeJavaScript(thinkingContent);
-					// DC-499: 고빈도 스트림 청크는 asyncExec로 전환. syncExec을 쓰면 java-websocket
-					// 리더 스레드가 UI 스레드 완료까지 대기해 뒤따라 오는 system/ping 수신이 밀려
-					// runtime의 15초 pong timeout을 넘기고 disconnect된다.
-					// async로 돌리는 대신 reqId는 reader 스레드에서 미리 캡처해 런어블 실행 중
-					// 다른 스트림이 시작되어 currentReqId가 바뀌어도 영향받지 않도록 한다.
-					final String thinkingReqId = this.stateManager.getCurrentReqId();
-					if (thinkingReqId != null) {
-						SwtUtils.invokeOnDisplayThreadAsync(() -> {
-							this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escapedThinking + "');");
-						}, this.browser);
+					this.pendingThinking.append(thinkingContent);
+					long now = System.currentTimeMillis();
+					if (this.lastThinkingFlushTime == 0
+							|| now - this.lastThinkingFlushTime > THINKING_FLUSH_INTERVAL) {
+						flushPendingThinking();
 					}
 				}
 				break;
-
-			case ChatResponse.Type.THINKING_END:
-				// End thinking mode - collapse thinking block
-				SwtUtils.invokeOnDisplayThread(() -> {
-					String currentReqId = this.stateManager.getCurrentReqId();
-					if (currentReqId != null) {
-						this.browser.execute("endThinkingBlock('" + currentReqId + "_ai');");
-					}
-				}, this.browser);
-				break;
+			}
 
 			case ChatResponse.Type.CHAT_MESSAGE:
 				if (shouldDropStreamChunk(chatResponse)) {
@@ -6585,6 +6589,38 @@ public class ChatContentView implements
 		activeStreamIds.clear();
 		cancelledStreamIds.clear();
 		streamCancelled = false;
+	}
+
+	/**
+	 * 모아둔 추론 델타를 브라우저로 넘긴다. 대상이 없거나 버퍼가 비면 no-op.
+	 *
+	 * DC-499 와 동일한 이유로 asyncExec 를 쓴다 — syncExec 이면 java-websocket 리더 스레드가
+	 * UI 스레드를 기다리다 뒤따르는 ping 수신이 밀려 runtime pong timeout 에 걸린다.
+	 * reqId 는 리더 스레드에서 미리 캡처해, 런어블 실행 시점에 다른 스트림이 시작돼
+	 * currentReqId 가 바뀌어도 엉뚱한 버블에 붙지 않게 한다.
+	 */
+	private void flushPendingThinking() {
+		if (this.pendingThinking.length() == 0) {
+			return;
+		}
+		final String batch = this.pendingThinking.toString();
+		this.pendingThinking.setLength(0);
+		this.lastThinkingFlushTime = System.currentTimeMillis();
+
+		final String thinkingReqId = this.stateManager.getCurrentReqId();
+		if (thinkingReqId == null) {
+			return;
+		}
+		final String escaped = StringEscapeUtil.escapeJavaScript(batch);
+		Runnable append = () ->
+			this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escaped + "');");
+		// 히스토리 재생은 syncExec — 뒤이어 동기 렌더되는 텍스트 노드보다 반드시 먼저 붙어야
+		// 추론 블록이 도착 순서대로 자리잡는다.
+		if (this.isHistoryLoading) {
+			SwtUtils.invokeOnDisplayThread(append, this.browser);
+		} else {
+			SwtUtils.invokeOnDisplayThreadAsync(append, this.browser);
+		}
 	}
 
 	private boolean shouldDropStreamChunk(ChatResponse chatResponse) {

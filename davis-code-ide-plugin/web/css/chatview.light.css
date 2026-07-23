@@ -1761,70 +1761,9 @@ table tbody tr:hover {
 .autocomplete-item-badge { font-size: 10px; color: #57606a; background: rgba(0,0,0,0.06); padding: 1px 6px; border-radius: 8px; flex-shrink: 0; }
 .autocomplete-empty { padding: 16px; text-align: center; color: #8b949e; font-size: 12px; }
 
-/* Thinking Block Styles */
-.thinking-block {
-    margin: 0 0 12px 0;
-    border: 1px solid rgba(130, 80, 223, 0.2);
-    border-radius: 8px;
-    overflow: hidden;
-    background: rgba(130, 80, 223, 0.04);
-}
-
-.thinking-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    cursor: pointer;
-    font-size: 12px;
-    color: #8250df;
-    user-select: none;
-    transition: background-color 0.15s ease;
-}
-
-.thinking-header:hover {
-    background: rgba(130, 80, 223, 0.06);
-}
-
-.thinking-icon {
-    font-size: 10px;
-    min-width: 10px;
-    transition: transform 0.2s ease;
-}
-
-.thinking-label {
-    font-weight: 500;
-    font-size: 12px;
-}
-
-.thinking-spinner-inline {
-    width: 10px;
-    height: 10px;
-    border: 1.5px solid rgba(130, 80, 223, 0.3);
-    border-top-color: #8250df;
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-    margin-left: 4px;
-}
-
-.thinking-content {
-    max-height: 0;
-    overflow: hidden;
-    transition: max-height 0.3s ease, padding 0.3s ease;
-    padding: 0 12px;
-    font-size: 12px;
-    line-height: 1.5;
-    color: #57606a;
-    font-style: italic;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.thinking-content.expanded {
-    max-height: 500px;
-    padding: 0 12px 10px;
-    overflow-y: auto;
-}
+/* 추론(reasoning) 블록 — 레이아웃은 단일 도구 그룹(.taz-area--single)에서 상속하고
+   색은 --dc-text-muted / --dc-text 토큰을 타므로 테마별 색 지정이 필요 없다.
+   추론 전용 차등(옅은 마커·프로즈 서체·스크롤 상한)은 chatview.css 에 단일 정의. */
 
 /* Animation keyframes */
 @keyframes fadeIn {
@@ -4981,29 +4920,6 @@ kbd {
 
 .taz-counter:hover {
     color: #343a40;
-}
-
-/* Thinking block light theme refinements */
-.thinking-block {
-    border-color: rgba(139, 92, 246, 0.15);
-    background: rgba(139, 92, 246, 0.04);
-}
-
-.thinking-header {
-    color: #7c3aed;
-}
-
-.thinking-header:hover {
-    background: rgba(139, 92, 246, 0.06);
-}
-
-.thinking-spinner-inline {
-    border-color: rgba(139, 92, 246, 0.2);
-    border-top-color: #7c3aed;
-}
-
-.thinking-content {
-    color: #6b7280;
 }
 
 /* ========== VS Code Parity: Connection Status Dots ========== */

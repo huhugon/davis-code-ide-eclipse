@@ -3374,7 +3374,7 @@ function scheduleAssistantRailRefresh(messageElement) {}
 /** DC-XXX: 폐기된 JS rail 의 잔재 — no-op (위 scheduleAssistantRailRefresh 주석 참조). */
 function refreshAssistantRailAfterTransition(expander, messageElement) {}
 
-// Thinking 블록 함수(startThinkingBlock/appendThinkingChunk/endThinkingBlock/toggleThinkingBlock)는
+// 추론(reasoning) 블록 함수(appendThinkingChunk/closeOpenThinkingBlock/toggleThinkingBlock)는
 // web/js/chatview.render.js 로 분리됨
 
 // DC-1043 — 채팅 세션 제목 인라인 편집 (Cursor/claude.ai 표준: 제자리 편집).

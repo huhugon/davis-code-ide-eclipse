@@ -476,3 +476,61 @@ hr {
         - var(--turn-body-padding-left, 22px)
     );
 }
+
+/* ========================================================================
+ * 추론(reasoning) 블록 — 답변과 분리된 접이식 표시.
+ *
+ * 레이아웃·rail 정렬은 단일 도구 그룹(.taz-area--single)에서 그대로 물려받는다:
+ * 마커는 .taz-dot, 라벨은 .taz-tool-name 열, 펼침 내용은 .taz-io-block 박스.
+ * 여기서는 추론 전용 차등(옅은 마커·프로즈 서체·스크롤 상한)만 덧씌운다.
+ *
+ * 색이 전부 --dc-text-muted / --dc-text 토큰이라 다크·라이트가 동일 규칙으로 성립한다
+ * → 테마 파일이 아니라 이 공유 파일에 단일 정의한다.
+ * ====================================================================== */
+
+/* 추론 마커 — 보조 정보라 도구 상태 도트보다 가라앉힌다. */
+.taz-area--thinking .thinking-dot {
+    background-color: var(--dc-text-muted);
+    opacity: 0.55;
+}
+
+/* 라벨 — 위치·크기는 도구 이름과 동일, 색·굵기만 낮춰 보조 정보임을 드러낸다. */
+.taz-area--thinking .thinking-label {
+    color: var(--dc-text-muted);
+    font-weight: 400;
+}
+
+.taz-area--thinking .taz-header:hover .thinking-label {
+    color: var(--dc-text);
+}
+
+/* 스트리밍 중 진행 표시 — 추론은 길어 멈춘 줄 알기 쉽다. 종료 시 JS 가 이 노드를 제거한다. */
+.thinking-progress {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--dc-text-muted);
+    animation: thinking-pulse 1.2s ease-in-out infinite;
+    flex-shrink: 0;
+}
+
+@keyframes thinking-pulse {
+    0%, 100% { opacity: 0.25; }
+    50% { opacity: 1; }
+}
+
+/* taz-io-block 의 박스 룩(배경·라운드·들여쓰기)은 상속하고, 추론은 프로즈이므로
+   모노 서체·가로 스크롤 대신 일반 서체·줄바꿈 + 세로 스크롤 상한으로 덮는다. */
+.thinking-content {
+    font-family: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: hidden;
+    max-height: 320px;
+    overflow-y: auto;
+    color: var(--dc-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .thinking-progress { animation: none; }
+}
