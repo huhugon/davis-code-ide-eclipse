@@ -35,7 +35,7 @@
 - **default 폴백은 유지된다** — 신규 workspace 액션이 추가되면 다시 `"[action] message"`로 채팅에 노출될 수 있다. s2c 골든 픽스처에 workspace 액션이 추가되면 do-nothing/렌더 여부를 명시적으로 분기에 반영할 것 (이번 3종은 `MessageFactoryProjectDeltaAckTest`가 고정).
 - **수정 전 재현 확인**: 델타 3종 케이스 테스트가 수정 전 상태에서 FAILURE (RED — CHAT_MESSAGE로 변환됨) → 케이스 추가 후 PASS.
 - `workspace/error`·`workspace_sync`·`workspace_state`·`permission_mode_changed`는 델타 케이스보다 앞 분기에서 처리되므로 영향 없음 (TC-04·05).
-- **IntelliJ 동종 버그 확인됨** — `davis-code-ide-intellij` `MessageFactory.java` default 분기가 프로젝트 델타를 동일 포맷 CHAT_MESSAGE로 변환 (주석으로 의도 표기돼 있으나 증상은 동일). 별도 티켓으로 처리 필요.
+- **IntelliJ는 미발생 (정정)** — `davis-code-ide-intellij`의 `MessageFactory.java` default 분기 구조는 동일하나, IntelliJ는 c2s 프로젝트 델타를 전송하지 않아(Eclipse `ProjectChangeMonitor` 상당 경로 부재, `workspace_sync`는 연결 시 1회) s2c 델타 ack가 수신될 일이 없어 증상이 발생하지 않는다. 상세 근거는 DC-1452 코멘트 참조 (재현 불가로 닫음 처리). 향후 IntelliJ가 델타 전송을 도입하면 본 수정을 참고할 것.
 
 ## 5. 자동화 테스트 매핑
 
