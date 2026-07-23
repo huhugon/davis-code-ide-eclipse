@@ -166,6 +166,12 @@ public class MessageFactory {
             case "system/ping":
             	// do-nothing - these are handled elsewhere or not displayed in chat
             	break;
+            case "workspace/project_added":
+            case "workspace/project_updated":
+            case "workspace/project_removed":
+                // 프로젝트 델타 ack — 프로토콜 내부 응답이라 채팅에 표시하지 않는다.
+                // 케이스 누락 시 default 분기가 "[action] message"로 채팅 버블에 노출된다.
+                break;
             default:
                 // Handle system and workspace messages as info messages
                 if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {
