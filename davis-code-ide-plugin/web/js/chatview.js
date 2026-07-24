@@ -3040,7 +3040,7 @@ function handleSlashInput(text) {
         // DC-1322: 'model'도 최상위 카테고리 후보로 노출(가능할 때만) — 다른 카테고리와 동일한
         // prefix 필터 규칙 적용.
         if (modelSwitcherEligible() && 'model'.indexOf(DavisSlash.normalize(parse.query)) === 0) {
-            citems.push({ name: 'model', desc: '이번 메시지에 한해 다른 모델 사용', type: 'MODEL',
+            citems.push({ name: 'model', desc: '다른 모델로 계속 대화하기', type: 'MODEL',
                           _slash: true, _kind: 'model-category', namespace: 'model' });
         }
         if (citems.length === 0) { hideAutocompletePopup(); return; }
@@ -7636,8 +7636,10 @@ function selectModel(model) {
     if (btn) {
         if (currentSelectedModel) {
             btn.classList.add('model-selector-active');
+            btn.title = currentSelectedModel + '로 계속 대화 중 — 다시 바꿀 때까지 유지\n\n/model 로도 전환 가능';
         } else {
             btn.classList.remove('model-selector-active');
+            btn.title = '다른 모델로 계속 대화하기 — 다시 바꿀 때까지 유지';
         }
     }
 
