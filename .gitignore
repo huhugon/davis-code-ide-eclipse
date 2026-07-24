@@ -10,3 +10,7 @@ docs/
 !tests/docs/*.md
 !davis-code-ide-plugin/docs/
 !davis-code-ide-plugin/docs/**
+
+# macOS·잡파일
+.DS_Store
+*-PR-BODY.md
