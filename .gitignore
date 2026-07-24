@@ -8,3 +8,5 @@ docs/
 !tests/
 !tests/docs/
 !tests/docs/*.md
+!davis-code-ide-plugin/docs/
+!davis-code-ide-plugin/docs/**
