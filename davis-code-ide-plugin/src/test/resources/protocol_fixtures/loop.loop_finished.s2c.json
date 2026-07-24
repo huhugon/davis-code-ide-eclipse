@@ -1,0 +1,17 @@
+{
+  "action": "loop_finished",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "chatId": "chat-fixture-0001",
+    "elapsedSec": 6100,
+    "endReason": "max_iterations",
+    "iteration": 20,
+    "loopId": "loop-fixture-0001",
+    "message": "Loop stopped: reached max iterations (20)",
+    "tokensUsed": 123456
+  },
+  "kind": "loop",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
