@@ -236,12 +236,15 @@ class ProtocolFixtureContractTest {
                     .build();
             }
 
-            // Checkpoint (turn_ack, turn_reject) — Diff engine messages
+            // Checkpoint (turn_ack, turn_reject, turn_fetch_content) — Diff engine messages
             if ("diff/turn_ack".equals(route)) {
                 return createTurnAck(fixtureJson);
             }
             if ("diff/turn_reject".equals(route)) {
                 return createTurnReject(fixtureJson);
+            }
+            if ("diff/turn_fetch_content".equals(route)) {
+                return createTurnFetchContent(fixtureJson);
             }
 
             // Agent Config (agent_config.* messages)
@@ -250,6 +253,9 @@ class ProtocolFixtureContractTest {
             }
             if ("llm_config/llm_config_set".equals(route)) {
                 return createLlmConfigSet(fixtureJson);
+            }
+            if ("llm_config/llm_config_models".equals(route)) {
+                return createLlmConfigModels(fixtureJson);
             }
             if ("mcp_config/mcp_config_set".equals(route)) {
                 return createMcpConfigSet(fixtureJson);
@@ -403,6 +409,20 @@ class ProtocolFixtureContractTest {
         return builder.build();
     }
 
+    private WebSocketMessage createTurnFetchContent(JsonNode fixture) {
+        JsonNode data = fixture.get("data");
+        // Build directly to avoid Eclipse Platform PluginUniqueId dependency in tests
+        return WebSocketMessage.builder()
+            .kind("diff")
+            .action("turn_fetch_content")
+            .reqId("req-fixture-0001")
+            .addData("workspaceId", data.get("workspaceId").asText())
+            .addData("chatId", data.get("chatId").asText())
+            .addData("turnId", data.get("turnId").asText())
+            .addData("ref", data.get("ref").asText())
+            .build();
+    }
+
     private WebSocketMessage createConfigReload() {
         return WebSocketMessage.builder()
             .kind("agent_config")
@@ -417,6 +437,17 @@ class ProtocolFixtureContractTest {
         return WebSocketMessage.builder()
             .kind("llm_config")
             .action("llm_config_set")
+            .reqId("req-fixture-0001")
+            .data(data)
+            .build();
+    }
+
+    /** DC-1319: endpoint 모델 목록 조회 요청 계약 검증. */
+    private WebSocketMessage createLlmConfigModels(JsonNode fixture) {
+        Map<String, Object> data = extractDataFromFixture(fixture);
+        return WebSocketMessage.builder()
+            .kind("llm_config")
+            .action("llm_config_models")
             .reqId("req-fixture-0001")
             .data(data)
             .build();

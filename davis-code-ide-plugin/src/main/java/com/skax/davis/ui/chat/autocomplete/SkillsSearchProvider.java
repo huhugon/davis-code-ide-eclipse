@@ -51,6 +51,17 @@ public class SkillsSearchProvider {
 	}
 
 	/**
+	 * DC-980: 캐시된 항목 스냅샷(미로딩 시 lazy 로드). 슬래시 레지스트리 push 용.
+	 * <p>{@code getDisplayName()} 은 runtime 이 내려준 canonical(와이어)명이다.</p>
+	 */
+	public List<AutocompleteItem> snapshot() {
+		if (!loaded) {
+			loadSkills();
+		}
+		return new ArrayList<>(cachedSkills);
+	}
+
+	/**
 	 * Force reload skills from runtime.
 	 */
 	public void refresh() {
@@ -116,10 +127,15 @@ public class SkillsSearchProvider {
 					String name = item.has("name") ? item.get("name").asText() : "";
 					String desc = item.has("description") ? item.get("description").asText() : "";
 					String typeStr = item.has("type") ? item.get("type").asText() : "command";
-					cachedSkills.add(new AutocompleteItem(
+					AutocompleteItem ai = new AutocompleteItem(
 						name, desc, "/" + name, null,
 						toItemType(typeStr)
-					));
+					);
+					// DC-980: mcp-tool 은 소속 서버(canonical `mcp-{server}`)를 보존해야 힌트/고정이 동작.
+					if (item.has("server")) {
+						ai.setServer(item.get("server").asText());
+					}
+					cachedSkills.add(ai);
 				}
 			}
 		} catch (Exception e) {
@@ -132,6 +148,7 @@ public class SkillsSearchProvider {
 		switch (type) {
 			case "skill": return AutocompleteItem.ItemType.SKILL;
 			case "mcp": return AutocompleteItem.ItemType.MCP;
+			case "mcp-tool": return AutocompleteItem.ItemType.MCP_TOOL;
 			case "agent": return AutocompleteItem.ItemType.AGENT;
 			default: return AutocompleteItem.ItemType.COMMAND;
 		}

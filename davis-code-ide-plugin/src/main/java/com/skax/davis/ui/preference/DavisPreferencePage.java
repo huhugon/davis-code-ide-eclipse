@@ -8,7 +8,6 @@ import org.eclipse.jface.resource.JFaceResources;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.SWT;
-import org.eclipse.swt.custom.ScrolledComposite;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
@@ -44,15 +43,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	@Override
 	protected Control createContents(Composite parent) {
-		// 페이지 콘텐츠(특히 개인 MCP처럼 서버 수·자격 필드에 따라 세로로 늘어나는 섹션)가
-		// Preferences 창 높이를 넘으면 하단이 잘려 접근 불가능했던 문제 수정 — 전체를
-		// ScrolledComposite로 감싸 창이 짧아도 스크롤로 모든 필드에 닿을 수 있게 한다.
-		ScrolledComposite scrolled = new ScrolledComposite(parent, SWT.V_SCROLL);
-		scrolled.setExpandHorizontal(true);
-		scrolled.setExpandVertical(true);
-
+		// Eclipse preference dialog가 제공하는 바깥쪽 스크롤 영역을 사용한다.
+		// 페이지 내부에 별도 스크롤 영역을 만들면 동적 섹션을 펼칠 때 스크롤바가 중복된다.
 		// FieldEditorPreferencePage가 만든 필드 에디터 컨테이너 아래에 섹션을 붙인다
-		Composite fieldEditorParent = (Composite) super.createContents(scrolled);
+		Composite fieldEditorParent = (Composite) super.createContents(parent);
 
 		personalLlmSection = new PersonalLlmSection(getPreferenceStore());
 		Control section = personalLlmSection.create(fieldEditorParent);
@@ -66,10 +60,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		mcpGd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
 		mcpSection.setLayoutData(mcpGd);
 
-		scrolled.setContent(fieldEditorParent);
-		scrolled.setMinSize(fieldEditorParent.computeSize(SWT.DEFAULT, SWT.DEFAULT));
-
-		return scrolled;
+		return fieldEditorParent;
 	}
 
 	@Override
@@ -188,18 +179,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				parent));
 
 		addDescription(parent, "Eclipse 시작 시 Runtime 업데이트를 자동으로 확인합니다.");
-
-		addSpacing(parent);
-
-		// Runtime 콘솔 표시 (Windows만)
-		if (System.getProperty("os.name").toLowerCase().contains("win")) {
-			addField(new BooleanFieldEditor(
-					DavisPreferenceConstants.RUNTIME_SHOW_CONSOLE,
-					"Runtime 콘솔 창 표시 (Windows)",
-					parent));
-
-			addDescription(parent, "디버깅용으로 Runtime 콘솔 창을 표시합니다.");
-		}
 
 		addSpacing(parent);
 

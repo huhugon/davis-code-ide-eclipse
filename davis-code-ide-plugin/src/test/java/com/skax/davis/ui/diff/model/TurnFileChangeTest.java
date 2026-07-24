@@ -131,6 +131,68 @@ public class TurnFileChangeTest {
         assertNull(defaultFile.getAfterHash());
         assertFalse(defaultFile.isAfterTruncated());
         assertNull(defaultFile.getDiffId());
+        // 구조화 리뷰 페이로드 필드 — 미수신(구버전 Runtime) 시 전부 null
+        assertNull(defaultFile.getBaseVersion());
+        assertNull(defaultFile.getBaselineText());
+        assertNull(defaultFile.getBaselineRef());
+        assertNull(defaultFile.getModifiedText());
+        assertNull(defaultFile.getModifiedRef());
+        assertNull(defaultFile.getChangeBlocks());
+    }
+
+    @Test
+    public void baseVersion_getSet() {
+        TurnFileChange.BaseVersion bv = new TurnFileChange.BaseVersion();
+        bv.setHash("da3fa202");
+        bv.setEncoding("utf-8");
+        bv.setEol("\r\n");
+        fileChange.setBaseVersion(bv);
+
+        assertEquals("da3fa202", fileChange.getBaseVersion().getHash());
+        assertEquals("utf-8", fileChange.getBaseVersion().getEncoding());
+        assertEquals("\r\n", fileChange.getBaseVersion().getEol());
+    }
+
+    @Test
+    public void baselineAndModified_textOrRef() {
+        fileChange.setBaselineText("def main():\n    pass");
+        fileChange.setModifiedRef("fe600f9b");
+
+        assertEquals("def main():\n    pass", fileChange.getBaselineText());
+        assertNull(fileChange.getBaselineRef());
+        assertEquals("fe600f9b", fileChange.getModifiedRef());
+        assertNull(fileChange.getModifiedText());
+    }
+
+    @Test
+    public void changeBlocks_getSet() {
+        TurnChangeBlock block = new TurnChangeBlock();
+        block.setKind(TurnChangeBlock.KIND_REPLACE);
+        block.setOldStartLine(2);
+        block.setOldEndLine(2);
+        block.setNewStartLine(2);
+        block.setNewEndLine(2);
+        block.setDeletedText("    pass");
+        fileChange.setChangeBlocks(java.util.Arrays.asList(block));
+
+        assertEquals(1, fileChange.getChangeBlocks().size());
+        assertEquals(TurnChangeBlock.KIND_REPLACE, fileChange.getChangeBlocks().get(0).getKind());
+    }
+
+    @Test
+    public void changeBlock_emptyRangeSemantics() {
+        // 빈 범위 = endLine == startLine - 1 (삽입/삭제 지점)
+        TurnChangeBlock insert = new TurnChangeBlock();
+        insert.setKind(TurnChangeBlock.KIND_INSERT);
+        insert.setOldStartLine(101);
+        insert.setOldEndLine(100);
+        insert.setNewStartLine(101);
+        insert.setNewEndLine(103);
+
+        assertTrue(insert.isOldRangeEmpty());
+        assertFalse(insert.isNewRangeEmpty());
+        assertEquals(0, insert.getOldLineCount());
+        assertEquals(3, insert.getNewLineCount());
     }
 
     @Test

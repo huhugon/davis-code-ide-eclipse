@@ -37,6 +37,8 @@ import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
+import com.skax.davis.ui.chat.protocol.WorkspaceAction;
+import com.skax.davis.worktree.WorkingDirStatusBroker;
 import com.skax.davis.ui.chat.protocol.OutboundResendCache;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.protocol.WorktreeAction;
@@ -582,6 +584,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
+        // DC-1322: 요청별 모델 오버라이드 (레거시 전송 경로에도 동일 적용)
+        if (chatRequest.getData() != null && this.selectedModel != null && !this.selectedModel.isBlank()) {
+            chatRequest.getData().put("model", this.selectedModel);
+        }
+
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
         	if (historyManager != null) {
@@ -604,6 +611,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // DC-614.c: reviewMode 단발 플래그. 외부 IDE 가 reviewMode='external' 로 호출하면 직후 send 한 번에
     // 한해 chat_request 페이로드에 reviewMode=external 이 포함된다. send 후 null 로 리셋된다 (default inline).
     private volatile String nextReviewMode = null;
+    // DC-1322: 채팅 요청별 모델 오버라이드. chatMode/editMode 와 동일하게 "세션 상태"가 아니라
+    // 매 요청 재전송 필드다 — Runtime 은 이 값을 기억하지 않으므로(ADR-045 §3), 사용자가
+    // 다시 바꾸거나 새 채팅을 시작하기 전까지 이 필드 값이 매 chat_request 마다 그대로 실린다.
+    // null/blank = 오버라이드 없음(설정된 모델 사용, 필드 자체를 생략).
+    private volatile String selectedModel = null;
 
     public void setChatMode(String mode) {
         this.chatMode = mode;
@@ -611,6 +623,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public void setEditMode(String mode) {
         this.editMode = mode;
+    }
+
+    /** DC-1322: 요청별 모델 오버라이드 설정. null 또는 공백이면 오버라이드 해제(기본값 사용). */
+    public void setSelectedModel(String model) {
+        this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+    }
+
+    public String getSelectedModel() {
+        return this.selectedModel;
     }
 
     /**
@@ -687,6 +708,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             chatRequest.getData().put("reviewMode", this.nextReviewMode);
         }
         this.nextReviewMode = null;
+
+        // DC-1322: 요청별 모델 오버라이드. 미지정 시 필드 자체를 생략 → Runtime이 설정된
+        // 모델을 그대로 사용(하위호환). chatMode/editMode 와 달리 send 후 리셋하지 않는다 —
+        // 사용자가 다시 바꾸거나 새 채팅을 시작하기 전까지 매 요청에 계속 실려야 한다.
+        if (chatRequest.getData() != null && this.selectedModel != null && !this.selectedModel.isBlank()) {
+            chatRequest.getData().put("model", this.selectedModel);
+        }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
@@ -913,6 +941,32 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             logger.debug("llm_config_test sent: provider={}, model={}", config.providerType(), config.model());
         } catch (Exception e) {
             logger.error("Failed to send llm_config_test: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * DC-1319: Send llm_config_models to Runtime (query models available at an endpoint).
+     * model/enabled 불필요 — provider_type + base_url만 필수(Runtime 검증).
+     *
+     * @param providerType LLM provider (vllm, ollama, openai, openrouter, azure)
+     * @param baseUrl endpoint base URL
+     * @param apiKey API key (optional — Ollama 등은 불필요)
+     */
+    public void sendLlmConfigModels(String providerType, String baseUrl, String apiKey) {
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind("llm_config")
+                .action("llm_config_models")
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("provider_type", providerType)
+                .addData("base_url", baseUrl)
+                .addData("api_key", apiKey != null ? apiKey : "")
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("llm_config_models sent: provider={}, baseUrl={}", providerType, baseUrl);
+        } catch (Exception e) {
+            logger.error("Failed to send llm_config_models: {}", e.getMessage());
         }
     }
 
@@ -1434,6 +1488,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             // DC-777: worktree 상태/응답 — 상태바 broker로 라우팅 (chat 경로 제외)
             if (MessageKind.WORKTREE.equals(wsMessage.getKind())) {
                 handleWorktreeMessage(wsMessage);
+                return;
+            }
+
+            // ADR-036: 현재 세션 작업 경로 push — 작업경로 상태바 broker로 라우팅.
+            // workspace kind의 다른 액션(sync/state)은 기존 경로 유지.
+            if (MessageKind.WORKSPACE.equals(wsMessage.getKind())
+                    && WorkspaceAction.WORKING_DIR_STATE.equals(wsMessage.getAction())) {
+                handleWorkingDirMessage(wsMessage);
                 return;
             }
 
@@ -2318,6 +2380,30 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      *
      * @param wsMessage WebSocket message with kind=llm_config
      */
+    /**
+     * ADR-036: working_dir_state 메시지 처리 — 작업경로 상태바 broker로 라우팅.
+     * set_working_directory 전환/복귀 시 push되는 현재 세션 작업 경로를 반영한다.
+     */
+    private void handleWorkingDirMessage(WebSocketMessage wsMessage) {
+        try {
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+            boolean active = Boolean.TRUE.equals(data.get("active"));
+            WorkingDirStatusBroker.State state = active
+                ? new WorkingDirStatusBroker.State(
+                    true,
+                    asString(data.get("kind")),
+                    asString(data.get("path")),
+                    asString(data.get("projectName")))
+                : WorkingDirStatusBroker.State.inactive();
+            WorkingDirStatusBroker.getInstance().update(state);
+        } catch (Exception e) {
+            logger.warn("working_dir_state 처리 실패(무시): " + e.getMessage());
+        }
+    }
+
     /**
      * DC-777: worktree 메시지 처리 — 상태바 broker로 라우팅.
      * worktree_state/worktree_status → 활성 상태 갱신, worktree_exit → 결과 알림.

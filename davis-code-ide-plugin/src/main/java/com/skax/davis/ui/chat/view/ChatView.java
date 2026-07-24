@@ -69,6 +69,7 @@ public class ChatView extends ViewPart {
 
 	// DC-777: StatusLine contribution for active isolated worktree
 	private com.skax.davis.ui.statusline.StatusLineWorktreeContribution worktreeStatusLineContribution;
+	private com.skax.davis.ui.statusline.StatusLineWorkingDirContribution workingDirStatusLineContribution;
 
 	@Override
 	public void init(IViewSite site, IMemento memento) throws PartInitException {
@@ -726,6 +727,10 @@ public class ChatView extends ViewPart {
 		// Status Line: Runtime status indicator with dropdown menu
 		IStatusLineManager statusLine = getViewSite().getActionBars().getStatusLineManager();
 
+		// ADR-036: 현재 세션 작업 경로 표시 (활성 시에만 노출) — worktree 표시의 왼쪽에 둔다
+		workingDirStatusLineContribution = new com.skax.davis.ui.statusline.StatusLineWorkingDirContribution();
+		statusLine.add(workingDirStatusLineContribution);
+
 		// DC-777: 격리 worktree 상태 표시 (활성 시에만 노출) — Runtime 상태 표시의 왼쪽에 둔다
 		worktreeStatusLineContribution = new com.skax.davis.ui.statusline.StatusLineWorktreeContribution();
 		statusLine.add(worktreeStatusLineContribution);
@@ -762,6 +767,12 @@ public class ChatView extends ViewPart {
 		if (worktreeStatusLineContribution != null) {
 			worktreeStatusLineContribution.dispose();
 			worktreeStatusLineContribution = null;
+		}
+
+		// ADR-036: Dispose working directory status line contribution
+		if (workingDirStatusLineContribution != null) {
+			workingDirStatusLineContribution.dispose();
+			workingDirStatusLineContribution = null;
 		}
 
 		// Dispose all tabs

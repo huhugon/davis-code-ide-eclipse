@@ -40,6 +40,12 @@ public class TurnReview {
     private String resolution;
     /** True이면 결정이 즉시 확정되어 turn 종료 (ACCEPTED/REJECTED 시 즉시 set). */
     private boolean isFinalized;
+    /**
+     * 채팅 히스토리 재전달 여부 (envelope-level). 재시작 후 과거 turn의 turn_changes가
+     * 히스토리에서 다시 내려올 때 true — actions는 빈 배열, isFinalized=true로 온다.
+     * 소비 측은 status가 아니라 이 플래그로 분기해 read-only(캐시 재구축 + 표시 전용)로 처리한다.
+     */
+    private boolean isReplay;
     /** 사용자가 Accept/Reject toggle한 횟수 (UI 안내용). */
     private int decisionCount;
     /** 변경사항 검증 상태 (ADR-037): verified | unverified | not_required */
@@ -118,6 +124,9 @@ public class TurnReview {
 
     public boolean isFinalized() { return isFinalized; }
     public void setFinalized(boolean finalized) { this.isFinalized = finalized; }
+
+    public boolean isReplay() { return isReplay; }
+    public void setReplay(boolean replay) { this.isReplay = replay; }
 
     public int getDecisionCount() { return decisionCount; }
     public void setDecisionCount(int decisionCount) { this.decisionCount = decisionCount; }

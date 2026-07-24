@@ -57,12 +57,17 @@
 				<!-- DC-821: VSCode/IntelliJ 파리티 — + 버튼 → 사진 → 열린 파일 → 활성화 상태(점) 순 -->
 				<button id="file-btn" title="컨텍스트 리소스 (+)"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2z"/></svg></button>
 				<button id="image-btn" title="이미지 첨부"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M6.002 5.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"/><path d="M2.002 1a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2h-12zm12 1a1 1 0 0 1 1 1v6.5l-3.777-1.947a.5.5 0 0 0-.577.093l-3.71 3.71-2.66-1.772a.5.5 0 0 0-.63.062L1.002 12V3a1 1 0 0 1 1-1h12z"/></svg></button>
+				<!-- DC-987: 컨텍스트 사용량 도넛 게이지 (VSCode 파리티 — 입력창 위 고정 바 대체) -->
+				<span id="context-usage-gauge-area"></span>
 				<span id="selected-resource" class="selected-resource"></span>
 				<span class="status-and-runtime-action"><span id="runtime-status" class="status-yellow" title="확인 중..."><span class="status-dot status-connecting-blink"></span></span><button id="runtime-action-btn" style="display: none;"></button></span>
 				<span id="runtime-status-info"></span>
 			</div>
 			<div id="input-toolbar-right">
 				<button id="edit-mode-btn" class="edit-mode-btn" onclick="toggleModesPopup()" title="모드 전환 (↑+Tab)" aria-label="모드 전환" style="display:none;"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M12.854 1.146a.5.5 0 0 0-.707 0L4.5 8.793l-.354.354-.5 2.5a.5.5 0 0 0 .598.598l2.5-.5.354-.354 7.647-7.647a.5.5 0 0 0 0-.707l-1.891-1.891zM5.1 10.9l-.4 2 2-.4 7.247-7.247-1.6-1.6L5.1 10.9z"/></svg> <span id="edit-mode-label">Edit</span></button>
+				<!-- DC-1322: 채팅 요청별 모델 오버라이드 — 소스(개인/프로젝트) 판단 전까지, 또는 프로젝트 모드에서
+				     허용 목록이 비어있으면(fail-closed) JS가 이 버튼을 숨긴다(초기값 display:none). -->
+				<button id="model-selector-btn" class="model-selector-btn" onclick="toggleModelSelectorPopup()" title="다른 모델로 계속 대화하기 — 다시 바꿀 때까지 유지" aria-label="모델 선택" style="display:none;"><span id="model-selector-label"></span></button>
 				<button id="permission-mode-btn" class="permission-mode-btn" onclick="togglePermissionModePopup()" title="퍼미션 모드 전환" aria-label="퍼미션 모드 전환"><span id="permission-mode-icon">⚡</span> <span id="permission-mode-label">default</span></button>
 				<button id="send-btn" title="메시지 전송 (Enter)" aria-label="메시지 전송" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a.5.5 0 0 0 .5-.5V5.707l2.146 2.147a.5.5 0 0 0 .708-.708l-3-3a.5.5 0 0 0-.708 0l-3 3a.5.5 0 1 0 .708.708L7.5 5.707V11.5a.5.5 0 0 0 .5.5z"/></svg></button>
 			</div>
@@ -161,6 +166,18 @@
 				<span class="permission-mode-option-desc">파일 편집 도구를 자동으로 승인</span>
 			</span>
 			<span class="permission-mode-check" style="visibility:hidden;">✓</span>
+		</div>
+	</div>
+
+	<!-- Model Selector Popup (DC-1322) -->
+	<div id="modelSelectorPopup" class="model-selector-popup" style="display:none;">
+		<div class="model-selector-popup-header">
+			<span>Model</span>
+			<span class="model-selector-hint">/model</span>
+		</div>
+		<div class="model-selector-divider"></div>
+		<div id="modelSelectorList" class="model-selector-list">
+			<!-- JS(renderModelSelectorPopup)가 소스(개인/프로젝트)에 따라 항목을 동적으로 채운다 -->
 		</div>
 	</div>
 

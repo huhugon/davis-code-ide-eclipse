@@ -162,6 +162,25 @@ public class ChatContentView implements
 	// Edit mode: "ask" (default), "auto", "plan"
 	private volatile String editMode = "ask";
 
+	// DC-1322: 채팅 요청별 모델 오버라이드. null = 오버라이드 없음(설정된 모델 사용).
+	// 사용자가 다시 바꾸거나 새 채팅을 시작하기 전까지 매 handleSendMessage 호출마다 그대로 유지된다.
+	private volatile String selectedModel = null;
+
+	/** DC-1322: 채팅 모델 스위처 — 지금 개인/프로젝트 LLM 중 어느 쪽인지. llm_config_status 응답으로 갱신. */
+	private volatile String llmSource = null;
+
+	/** DC-1322: 지금 설정된 실제 모델명(오버라이드 없을 때 적용되는 모델). llm_config_status 응답으로 갱신. */
+	private volatile String llmCurrentModel = null;
+
+	/** DC-1322: 모델 변경 안내선 비교 기준 — 직전에 렌더된 사용자 턴이 실제로 사용한 모델. */
+	private volatile String lastRenderedUserModel = null;
+
+	/** DC-1322: llm_config 응답 수신 리스너 (dispose 시 해제). */
+	private ChatWebSocketManager.LlmConfigListener llmConfigListener;
+
+	/** DC-1322: 이 뷰가 자체적으로 보낸 llm_config_models(모델 스위처용) 응답 대기 중 여부. */
+	private volatile boolean modelSwitcherModelsPending = false;
+
 	/**
 	 * Incremental rendering mode feature flag
 	 *
@@ -225,6 +244,17 @@ public class ChatContentView implements
 	// DC-714: 첫 TEXT 청크 추적 (Runtime 신호용)
 	private volatile boolean firstTextChunk = true;
 
+	/**
+	 * 추론(reasoning) 델타 버퍼. 추론 청크는 실측 1~4자짜리가 한 턴에 수백 건 도착하므로
+	 * 청크마다 browser.execute 를 쏘면 UI 스레드가 잠긴다. 텍스트 청크와 같은 방식으로
+	 * 모아 두었다가 THINKING_FLUSH_INTERVAL 마다 한 번에 넘긴다.
+	 * 버퍼에 남은 내용은 답변 텍스트가 도착하거나 스트림이 끝날 때 flush 한다 —
+	 * 그래야 추론 블록이 닫히기 전에 마지막 조각까지 들어간다.
+	 */
+	private final StringBuilder pendingThinking = new StringBuilder();
+	private long lastThinkingFlushTime = 0;
+	private static final long THINKING_FLUSH_INTERVAL = 100;
+
 	private static final long CANCEL_BUTTON_DELAY = 0; // 스트림 시작 즉시 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
@@ -235,6 +265,9 @@ public class ChatContentView implements
 
 	// Autocomplete manager for @ mentions and / commands
 	private com.skax.davis.ui.chat.autocomplete.AutocompleteManager autocompleteManager = null;
+
+	// DC-980: RUNNING+WebSocket 연결 시 1회만 슬래시 레지스트리를 강제 재동기화하기 위한 가드.
+	private boolean slashRegistrySynced = false;
 
 	// DC-952: ESC handling. 단일 ESC=스트림 취소(스트리밍 중에만), 500ms 내 더블 ESC=입력창 비우기.
 	// keyPressed 는 항상 Display 스레드라 단일 스레드지만 기존 필드 컨벤션(volatile)을 따른다.
@@ -537,6 +570,11 @@ public class ChatContentView implements
 			this.connectionAttempted = false;
 		}
 
+		// DC-1322: 채팅 모델 스위처가 소스(개인/프로젝트)·허용 모델 목록을 판단하려면
+		// llm_config_status 가 필요 — dispose에서 해제. 실제 조회 요청은 연결 성공 시점
+		// (initCommAfterConnected/proceedAfterAuth)에 트리거된다.
+		registerLlmConfigListener();
+
 		// Auto-connect to runtime on view open (initial connection).
 		// ensureOwnRuntimeBeforeConnect() inside connect() prevents connecting to a foreign runtime.
 		Job connectJob = new Job("AXGentic Agent 연결") {
@@ -791,7 +829,7 @@ public class ChatContentView implements
 				try {
 					executeJavaScript("if (typeof disableBrowserRestrictions === 'function') { disableBrowserRestrictions(); }");
 					logger.debug("Browser restrictions JavaScript injected successfully");
-					
+
 				} catch (Exception ex) {
 					logger.warn("Failed to inject browser restrictions JavaScript", ex);
 				}
@@ -1366,6 +1404,19 @@ public class ChatContentView implements
 
 		// DC-821: HTML 입력창 우클릭 → "최근 메시지" SWT 메뉴 표시
 		new RecentMessagesMenuBrowserFunction(this.browser, "davisShowRecentMessages");
+
+		// DC-980: JS 가 '/' 오픈 시 레지스트리를 재요청 → builtin+runtime 병합 push.
+		// 프로젝트 agent/skill 은 세션 인증·컨텍스트 로드가 끝난 뒤에야 런타임 캐시에 채워지므로(§6),
+		// 최초 fetch 가 인증 전이면 agent 0개로 굳는다. 명시적 요청 시 캐시를 무효화·재로딩해 최신 목록을 가져온다(강제 refresh).
+		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisRequestSlashRegistry") {
+			@Override
+			public Object function(Object[] arguments) {
+				if (autocompleteManager != null) {
+					autocompleteManager.refreshAndPushRegistry();
+				}
+				return null;
+			}
+		};
 
 		// RuntimeStatusPoller is created here but started in initViewAfterBrowserLoaded()
 		// to ensure Browser HTML (including updateRuntimeStatus JS function) is fully loaded.
@@ -2076,6 +2127,9 @@ public class ChatContentView implements
 			this.stateManager.setCurrentReqId(tempReqId);
 			this.lastRenderedAiMessageId = null;
 
+			// DC-1322: 직전 사용자 턴과 실제 적용 모델이 다르면 새 버블 앞에 전환 안내선 삽입.
+			maybeInsertModelChangeDivider(resolveEffectiveModel(this.selectedModel));
+
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
 
@@ -2096,6 +2150,8 @@ public class ChatContentView implements
 			// Set mode on WebSocket manager before sending
 			this.websocketManager.setChatMode(this.currentMode);
 			this.websocketManager.setEditMode(this.editMode);
+			// DC-1322: 요청별 모델 오버라이드 — 선택돼 있으면 이 메시지에도 그대로 실린다.
+			this.websocketManager.setSelectedModel(this.selectedModel);
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
@@ -2572,6 +2628,12 @@ public class ChatContentView implements
 			this.websocketManager.removeListener(this);
 		}
 
+		// DC-1322
+		if (this.llmConfigListener != null) {
+			ChatWebSocketManager.removeLlmConfigListener(this.llmConfigListener);
+			this.llmConfigListener = null;
+		}
+
 		// Remove and disconnect this chat session's WebSocket manager from registry
 		try {
 			DavisCodeUI.getPlugin()
@@ -2759,6 +2821,11 @@ public class ChatContentView implements
 	
 	private void initCommAfterConnected() {
 
+		// DC-1322: 로컬에 저장된 개인 LLM 설정을 Runtime에 즉시 동기화한다. 이게 없으면
+		// Runtime은 매 연결마다 "미설정(프로젝트 모드)" 상태로 시작해, 설정 화면에서 다시
+		// Apply를 눌러야만 개인 LLM이 인식되고 채팅 모델 스위처가 뜨는 버그가 있었다.
+		syncPersonalLlmConfigOnConnect();
+
 		// Diff Engine controller 초기화
 		initDiffController();
 
@@ -2792,6 +2859,9 @@ public class ChatContentView implements
 			// DC-777: 연결 시 현재 worktree 상태 동기화 (상태바)
 			this.websocketManager.sendWorktreeStatus();
 		}
+
+		// DC-1322: 연결(재연결 포함)될 때마다 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화.
+		requestLlmConfigStatusForModelSwitcher();
 	}
 
 	private void initDiffController() {
@@ -2859,6 +2929,13 @@ public class ChatContentView implements
 			}
 		});
 
+		// DC-980: webview 준비 후 슬래시 2단계 레지스트리 prewarm push(§6). JS 브릿지 정의 보장을 위해 약간 지연.
+		Display.getDefault().timerExec(300, () -> {
+			if (autocompleteManager != null && browser != null && !browser.isDisposed()) {
+				autocompleteManager.pushRegistry();
+			}
+		});
+
 
 		/***************************************************
 		 * 메시지 테스트
@@ -2922,6 +2999,14 @@ public class ChatContentView implements
 		// DC-1206: 활성 응답에서 envelope chatId 회수 (chatSessionId 유실 복구)
 		attemptChatIdRecoveryFromActiveResponse(chatResponse);
 
+		// 추론 블록은 "다음 턴 노드가 붙는 순간" 닫힌다. 그 노드를 만드는 프레임이
+		// 텍스트인지 도구인지 서브에이전트인지 가리지 않으므로, 추론이 아닌 프레임이
+		// 오면 여기서 일괄로 남은 델타를 내보낸다. 안 그러면 마지막 조각이 블록이 닫힌
+		// 뒤에 도착해 새 추론 블록으로 새어 나간다.
+		if (!ChatResponse.Type.THINKING_CHUNK.equals(chatResponse.getType())) {
+			flushPendingThinking();
+		}
+
 		switch (chatResponse.getType()) {
 			case ChatResponse.Type.CHAT_REQUEST:	// history load 시에만 전달
 				setInputEnabled(false);
@@ -2939,6 +3024,10 @@ public class ChatContentView implements
 				String userMessage = chatResponse.getMessage();
 				if (userMessage != null) {
 					String messageId = PluginUniqueId.createReqId();	// TODO : 받은 걸로 써야 하나????/
+					// DC-1322: 저장된 요청의 model 오버라이드(chat_request.data.model)로 안내선 복원.
+					Object savedModel = chatResponse.getData() != null ? chatResponse.getData().get("model") : null;
+					maybeInsertModelChangeDivider(
+						resolveEffectiveModel(savedModel != null ? String.valueOf(savedModel) : null));
 					appendUserMessageSync(messageId, userMessage);
 					// DC-949: 첨부 이미지 복원 — 텍스트 버블 아래 썸네일 렌더
 					appendUserMessageImagesFromData(messageId, chatResponse.getImages());
@@ -2947,6 +3036,9 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.STREAM_START:
 				firstTextChunk = true;    // DC-714: 첫 TEXT 청크 플래그 리셋
+				// 새 스트림에 이전 턴의 추론 잔여가 섞이지 않게 버퍼를 비운다.
+				this.pendingThinking.setLength(0);
+				this.lastThinkingFlushTime = 0;
 				String streamReplyToForStart = chatResponse.getReplyTo();
 				String aiMessageIdForStart = streamReplyToForStart != null ? streamReplyToForStart + "_ai" : null;
 				boolean isTurnStreamResume = aiMessageIdForStart != null
@@ -3004,44 +3096,26 @@ public class ChatContentView implements
 				}
 				break;
 
-			case ChatResponse.Type.THINKING_START:
-				// Start thinking mode - create inline thinking block
-				SwtUtils.invokeOnDisplayThread(() -> {
-					String currentReqId = this.stateManager.getCurrentReqId();
-					if (currentReqId != null) {
-						this.browser.execute("startThinkingBlock('" + currentReqId + "_ai');");
-					}
-				}, this.browser);
-				break;
-
-			case ChatResponse.Type.THINKING_CHUNK:
-				// Append thinking content to inline block
+			case ChatResponse.Type.THINKING_CHUNK: {
+				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				// 서브 lane 추론은 메인 타임라인에 섞지 않는다 — 서브에이전트 인라인 타임라인은
+				// 자체 노드 집합을 쓰므로 메인 버블에 붙이면 순서가 뒤엉킨다.
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					break;
+				}
 				String thinkingContent = chatResponse.getMessage();
 				if (thinkingContent != null && !thinkingContent.isEmpty()) {
-					String escapedThinking = StringEscapeUtil.escapeJavaScript(thinkingContent);
-					// DC-499: 고빈도 스트림 청크는 asyncExec로 전환. syncExec을 쓰면 java-websocket
-					// 리더 스레드가 UI 스레드 완료까지 대기해 뒤따라 오는 system/ping 수신이 밀려
-					// runtime의 15초 pong timeout을 넘기고 disconnect된다.
-					// async로 돌리는 대신 reqId는 reader 스레드에서 미리 캡처해 런어블 실행 중
-					// 다른 스트림이 시작되어 currentReqId가 바뀌어도 영향받지 않도록 한다.
-					final String thinkingReqId = this.stateManager.getCurrentReqId();
-					if (thinkingReqId != null) {
-						SwtUtils.invokeOnDisplayThreadAsync(() -> {
-							this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escapedThinking + "');");
-						}, this.browser);
+					this.pendingThinking.append(thinkingContent);
+					long now = System.currentTimeMillis();
+					if (this.lastThinkingFlushTime == 0
+							|| now - this.lastThinkingFlushTime > THINKING_FLUSH_INTERVAL) {
+						flushPendingThinking();
 					}
 				}
 				break;
-
-			case ChatResponse.Type.THINKING_END:
-				// End thinking mode - collapse thinking block
-				SwtUtils.invokeOnDisplayThread(() -> {
-					String currentReqId = this.stateManager.getCurrentReqId();
-					if (currentReqId != null) {
-						this.browser.execute("endThinkingBlock('" + currentReqId + "_ai');");
-					}
-				}, this.browser);
-				break;
+			}
 
 			case ChatResponse.Type.CHAT_MESSAGE:
 				if (shouldDropStreamChunk(chatResponse)) {
@@ -3364,16 +3438,10 @@ public class ChatContentView implements
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
 				// Final render to ensure code blocks are properly formatted
-				// Per-message token usage is appended AFTER final render to avoid being overwritten
-				final Object fPromptTokens = promptTokens;
-				final Object fCompletionTokens = completionTokens;
+				// DC-987: 컨텍스트 사용량 게이지는 최종 렌더 뒤에 갱신(DOM 안정화 후)
 				final Object fTotalTokens = totalTokens;
-				final Object fCost = cost;
-				final Object fModel = tokenModel;
-				final Object fDuration = tokenDuration;
 				final Object fLastInputTokens = lastInputTokens;
 				final Object fContextLength = contextLength;
-				final Object fContextUsageRatio = contextUsageRatio;
 				// DC-1019: context breakdown and warning levels
 				final Map<String, Object> fContextBreakdown = contextBreakdown;
 				final Object fUsageWarningLevel = usageWarningLevel;
@@ -3411,9 +3479,6 @@ public class ChatContentView implements
 
 							// Per-message token usage (after final render so DOM is stable)
 							if (fTotalTokens != null) {
-								String msgId = this.stateManager.getCurrentReqId() + "_ai";
-								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
-
 								// DC-1019: serialize context breakdown to JSON string
 								String contextBreakdownJson = "null";
 								if (fContextBreakdown != null && !fContextBreakdown.isEmpty()) {
@@ -3427,16 +3492,11 @@ public class ChatContentView implements
 								}
 								String warningLevelStr = fUsageWarningLevel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fUsageWarningLevel)) + "'" : "null";
 
-								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
-									(fPromptTokens != null ? fPromptTokens : 0) + "," +
-									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
-									fTotalTokens + "," +
-									(fCost != null ? fCost : 0) + "," +
-									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + "," +
+								// DC-987: 턴별 하단 토큰 요약(updateMessageTokenUsage)은 VSCode 파리티로 삭제 —
+								// 입력창 툴바 도넛 게이지(updateContextUsageGauge)로 통합.
+								this.browser.execute("updateContextUsageGauge(" +
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
-									(fContextUsageRatio != null ? fContextUsageRatio : 0) + "," +
 									contextBreakdownJson + "," +
 									warningLevelStr + "," +
 									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
@@ -3458,9 +3518,6 @@ public class ChatContentView implements
 							}
 							// Per-message token usage (even when no AI message content, e.g. tool-only responses)
 							if (fTotalTokens != null && this.stateManager.getCurrentReqId() != null) {
-								String msgId = this.stateManager.getCurrentReqId() + "_ai";
-								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
-
 								// DC-1019: serialize context breakdown to JSON string
 								String contextBreakdownJson = "null";
 								if (fContextBreakdown != null && !fContextBreakdown.isEmpty()) {
@@ -3474,16 +3531,11 @@ public class ChatContentView implements
 								}
 								String warningLevelStr = fUsageWarningLevel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fUsageWarningLevel)) + "'" : "null";
 
-								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
-									(fPromptTokens != null ? fPromptTokens : 0) + "," +
-									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
-									fTotalTokens + "," +
-									(fCost != null ? fCost : 0) + "," +
-									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + "," +
+								// DC-987: 턴별 하단 토큰 요약(updateMessageTokenUsage)은 VSCode 파리티로 삭제 —
+								// 입력창 툴바 도넛 게이지(updateContextUsageGauge)로 통합.
+								this.browser.execute("updateContextUsageGauge(" +
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
-									(fContextUsageRatio != null ? fContextUsageRatio : 0) + "," +
 									contextBreakdownJson + "," +
 									warningLevelStr + "," +
 									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
@@ -4992,6 +5044,172 @@ public class ChatContentView implements
 		return currentMode;
 	}
 
+	/** DC-1322: 채팅 요청별 모델 오버라이드 설정 (HtmlSendMessageFunction 이 매 전송 직전 호출). */
+	public void setSelectedModel(String model) {
+		this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+	}
+
+	public String getSelectedModel() {
+		return this.selectedModel;
+	}
+
+	/**
+	 * DC-1322: 연결/재연결 시 로컬(secure storage)에 저장된 개인 LLM 설정을 Runtime에
+	 * 반영(핫 리로드)한다. 유효한 설정이 없으면 아무 것도 하지 않는다 — Runtime은 기존처럼
+	 * 프로젝트 공용 LLM 모드로 남는다.
+	 */
+	private void syncPersonalLlmConfigOnConnect() {
+		if (this.websocketManager == null) {
+			return;
+		}
+		com.skax.davis.ui.preference.PersonalLlmConfig config =
+			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
+		if (!config.isValid()) {
+			return;
+		}
+		try {
+			this.websocketManager.sendLlmConfigSet(
+				config, com.skax.davis.ui.preference.PersonalLlmManager.getApiKey());
+		} catch (Exception e) {
+			logger.debug("Failed to sync personal LLM config on connect: {}", e.getMessage());
+		}
+	}
+
+	/** DC-1322: 이번 요청에 실제 적용되는 모델명 — 오버라이드가 있으면 그 값, 없으면 지금 설정된 모델. */
+	private String resolveEffectiveModel(String requestModel) {
+		if (requestModel != null && !requestModel.isBlank()) {
+			return requestModel.trim();
+		}
+		return this.llmCurrentModel;
+	}
+
+	/**
+	 * DC-1322: 직전에 렌더된 사용자 턴과 이번 턴의 실제 적용 모델이 다르면, 새 user 버블 앞에
+	 * "Model changed from A to B" 안내선을 삽입한다. 라이브 전송과 히스토리 복원 양쪽에서 호출된다.
+	 */
+	private void maybeInsertModelChangeDivider(String effectiveModel) {
+		String previous = this.lastRenderedUserModel;
+		if (effectiveModel != null && !effectiveModel.isBlank()
+				&& previous != null && !previous.isBlank()
+				&& !effectiveModel.equals(previous)) {
+			String from = StringEscapeUtil.escapeJavaScript(previous);
+			String to = StringEscapeUtil.escapeJavaScript(effectiveModel);
+			SwtUtils.invokeOnDisplayThread(
+				() -> this.browser.execute("appendModelChangeDivider('" + from + "', '" + to + "');"),
+				this.browser);
+		}
+		if (effectiveModel != null && !effectiveModel.isBlank()) {
+			this.lastRenderedUserModel = effectiveModel;
+		}
+	}
+
+	// ── DC-1322: 채팅 모델 스위처 — llm_config 응답 수신 + JS 상태 push ──────────
+
+	/** 뷰가 열릴 때(재방문 포함) Runtime에 개인/프로젝트 LLM 상태를 조회한다. */
+	private void requestLlmConfigStatusForModelSwitcher() {
+		if (this.websocketManager != null && this.websocketManager.isConnected()) {
+			this.websocketManager.sendLlmConfigStatus();
+		}
+	}
+
+	private void registerLlmConfigListener() {
+		this.llmConfigListener = (action, msg) -> Display.getDefault().asyncExec(() -> {
+			if (this.browser == null || this.browser.isDisposed()) {
+				return;
+			}
+			if ("llm_config_status".equals(action)) {
+				handleLlmConfigStatusForModelSwitcher(msg);
+			} else if ("ack".equals(action) && this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(msg != null ? msg.models : null);
+			} else if ("error".equals(action) && this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(null);
+			}
+		});
+		ChatWebSocketManager.addLlmConfigListener(this.llmConfigListener);
+	}
+
+	/**
+	 * llm_config_status 응답 처리 — source(개인/프로젝트) 판단 + JS로 상태 push.
+	 * source=="personal" 이면 제한이 없으므로 그 즉시 실제 모델 목록을 조회한다(DC-1319 패턴 재사용).
+	 * source=="project" 면 allowed_models(csv)만 그대로 JS에 넘기고, 비어있으면 JS 쪽에서
+	 * fail-closed 로 스위처 버튼 자체를 숨긴다.
+	 */
+	private void handleLlmConfigStatusForModelSwitcher(com.skax.davis.ui.chat.protocol.LlmConfigMessage msg) {
+		if (msg == null) {
+			return;
+		}
+		this.llmSource = msg.source;
+		java.util.List<String> allowedModels = new ArrayList<>();
+		if (msg.allowedModels != null && !msg.allowedModels.isBlank()) {
+			for (String m : msg.allowedModels.split(",")) {
+				String trimmed = m.trim();
+				if (!trimmed.isEmpty()) {
+					allowedModels.add(trimmed);
+				}
+			}
+		}
+
+		String currentModel = msg.model != null ? msg.model : "";
+		this.llmCurrentModel = currentModel.isBlank() ? null : currentModel;
+		this.browser.execute(
+			"if (typeof window.davisOnLlmConfigStatus === 'function') window.davisOnLlmConfigStatus('"
+				+ StringEscapeUtil.escapeJavaScript(msg.source != null ? msg.source : "") + "', '"
+				+ StringEscapeUtil.escapeJavaScript(currentModel) + "', "
+				+ toJsStringArrayLiteral(allowedModels) + ");");
+
+		if ("personal".equals(msg.source)) {
+			fetchPersonalModelsForModelSwitcher(msg.providerType, msg.baseUrl);
+		}
+	}
+
+	/** DC-1319 PersonalLlmSection.handleFetchModels() 와 동일 패턴 — 저장된 API 키로 조회. */
+	private void fetchPersonalModelsForModelSwitcher(String providerType, String baseUrl) {
+		if (this.modelSwitcherModelsPending || this.websocketManager == null) {
+			return;
+		}
+		this.modelSwitcherModelsPending = true;
+		String apiKey = com.skax.davis.ui.preference.PersonalLlmManager.getApiKey();
+		try {
+			this.websocketManager.sendLlmConfigModels(providerType, baseUrl, apiKey);
+		} catch (Exception e) {
+			this.modelSwitcherModelsPending = false;
+			pushPersonalModelsToJs(null);
+			return;
+		}
+		Display.getDefault().timerExec(20000, () -> {
+			if (this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(null);
+			}
+		});
+	}
+
+	private void pushPersonalModelsToJs(java.util.List<String> models) {
+		if (this.browser == null || this.browser.isDisposed()) {
+			return;
+		}
+		this.browser.execute(
+			"if (typeof window.davisOnPersonalLlmModels === 'function') window.davisOnPersonalLlmModels("
+				+ toJsStringArrayLiteral(models) + ");");
+	}
+
+	private static String toJsStringArrayLiteral(java.util.List<String> values) {
+		if (values == null || values.isEmpty()) {
+			return "[]";
+		}
+		StringBuilder sb = new StringBuilder("[");
+		for (int i = 0; i < values.size(); i++) {
+			if (i > 0) {
+				sb.append(",");
+			}
+			sb.append("'").append(StringEscapeUtil.escapeJavaScript(values.get(i))).append("'");
+		}
+		sb.append("]");
+		return sb.toString();
+	}
+
 	@Override
 	public void clearInputArea() {
 		if (inputArea != null && !inputArea.isDisposed()) {
@@ -5005,6 +5223,8 @@ public class ChatContentView implements
 
 		this.chatSessionId = "";
 		this.isChatSessionReady = false;
+		// DC-1322: 새 채팅은 별개 대화 — 이전 세션의 모델 변경 비교 기준을 들고 오지 않는다.
+		this.lastRenderedUserModel = null;
 		// DC-1206: 이전 세션 요청 상태(pending·재시도·타이머) 정리
 		resetChatSessionRequestState();
 		if (this.websocketManager != null) {
@@ -5950,6 +6170,8 @@ public class ChatContentView implements
 		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
 		// DC-777: 인증 후 현재 worktree 상태 동기화 (상태바)
 		this.websocketManager.sendWorktreeStatus();
+		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
+		requestLlmConfigStatusForModelSwitcher();
 
 		// If auth recovered a cached message, it will be resent after workspace sync completes
 	}
@@ -6040,6 +6262,8 @@ public class ChatContentView implements
 			this.lastConfirmedPosition = 0;
 			this.lastRenderedAiMessageId = null;
 			this.lastUpdateTime = 0;
+			// DC-1322: 다른 대화를 불러오는 시점 — 모델 변경 비교 기준을 이 대화의 재생분부터 새로 쌓는다.
+			this.lastRenderedUserModel = null;
 			// 직전 라이브 세션의 취소 상태(streamCancelled 등)가 남아 replay 메시지를
 			// 드롭시키지 않도록 세션 전환 시점에 리셋 (미리셋 시 본문·턴 헤더 미표시, 입력 잠금 고착)
 			clearStreamLaneTracking();
@@ -6278,11 +6502,17 @@ public class ChatContentView implements
 					setInputEnabled(true);
 					logger.debug("Input enabled - health=healthy (RUNNING + WebSocket connected)");
 				}
+				// DC-980: RUNNING+연결 전환 시 1회 슬래시 레지스트리 강제 재동기화(§6 stale≠미존재).
+				if (autocompleteManager != null && !slashRegistrySynced) {
+					slashRegistrySynced = true;
+					autocompleteManager.refreshAndPushRegistry();
+				}
 			} else {
 				browser.execute("showConnectionCheckingMessage('Agent 재연결 중...');");
 				if (!isProcessingMessage) {
 					setInputEnabled(false);
 				}
+				slashRegistrySynced = false; // 재연결 시 다음 연결에서 재동기화
 				tryAutoReconnectWebSocket();
 			}
 		} else {
@@ -6291,6 +6521,7 @@ public class ChatContentView implements
 				setInputEnabled(false);
 				logger.debug("Input disabled - runtime status is {}", status.name());
 			}
+			slashRegistrySynced = false; // 상태 이탈 시 다음 RUNNING 진입에서 재동기화
 		}
 	}
 
@@ -6358,6 +6589,38 @@ public class ChatContentView implements
 		activeStreamIds.clear();
 		cancelledStreamIds.clear();
 		streamCancelled = false;
+	}
+
+	/**
+	 * 모아둔 추론 델타를 브라우저로 넘긴다. 대상이 없거나 버퍼가 비면 no-op.
+	 *
+	 * DC-499 와 동일한 이유로 asyncExec 를 쓴다 — syncExec 이면 java-websocket 리더 스레드가
+	 * UI 스레드를 기다리다 뒤따르는 ping 수신이 밀려 runtime pong timeout 에 걸린다.
+	 * reqId 는 리더 스레드에서 미리 캡처해, 런어블 실행 시점에 다른 스트림이 시작돼
+	 * currentReqId 가 바뀌어도 엉뚱한 버블에 붙지 않게 한다.
+	 */
+	private void flushPendingThinking() {
+		if (this.pendingThinking.length() == 0) {
+			return;
+		}
+		final String batch = this.pendingThinking.toString();
+		this.pendingThinking.setLength(0);
+		this.lastThinkingFlushTime = System.currentTimeMillis();
+
+		final String thinkingReqId = this.stateManager.getCurrentReqId();
+		if (thinkingReqId == null) {
+			return;
+		}
+		final String escaped = StringEscapeUtil.escapeJavaScript(batch);
+		Runnable append = () ->
+			this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escaped + "');");
+		// 히스토리 재생은 syncExec — 뒤이어 동기 렌더되는 텍스트 노드보다 반드시 먼저 붙어야
+		// 추론 블록이 도착 순서대로 자리잡는다.
+		if (this.isHistoryLoading) {
+			SwtUtils.invokeOnDisplayThread(append, this.browser);
+		} else {
+			SwtUtils.invokeOnDisplayThreadAsync(append, this.browser);
+		}
 	}
 
 	private boolean shouldDropStreamChunk(ChatResponse chatResponse) {

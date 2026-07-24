@@ -17,6 +17,7 @@
     "expectedAfterHash": null,
     "followUp": "session_allow",
     "images": [],
+    "model": null,
     "openEditors": [],
     "planApproved": null,
     "planComment": null,

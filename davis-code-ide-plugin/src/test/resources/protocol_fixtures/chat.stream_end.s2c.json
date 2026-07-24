@@ -2,6 +2,8 @@
   "action": "stream_end",
   "chatId": "chat-fixture-0001",
   "data": {
+    "errorCode": null,
+    "failed": false,
     "message": "stream end",
     "messageType": null,
     "streamRole": null,

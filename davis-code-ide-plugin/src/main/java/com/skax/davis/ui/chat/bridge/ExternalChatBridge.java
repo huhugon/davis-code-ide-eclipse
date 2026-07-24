@@ -384,7 +384,7 @@ public final class ExternalChatBridge {
 			java.util.List<ExternalChatResult.DiffSummary> applied = new java.util.ArrayList<>(files.size());
 			for (com.skax.davis.ui.diff.model.TurnFileChange f : files) {
 				applied.add(new ExternalChatResult.DiffSummary(
-						f.getPath(), f.getOperation(), countHunksFromDiffText(f.getDiffText())));
+						f.getPath(), f.getOperation(), countHunks(f)));
 			}
 			builder.appliedDiffs(applied);
 			return;
@@ -392,13 +392,16 @@ public final class ExternalChatBridge {
 		if ("external".equals(ctx.request.getReviewMode())) {
 			java.util.List<ProposedDiff> proposed = new java.util.ArrayList<>(files.size());
 			for (com.skax.davis.ui.diff.model.TurnFileChange f : files) {
+				// before/after 는 legacy 필드 우선, 비어 있으면 구조화 페이로드의 inline 전문
+				// (baseline/modified)으로 보강한다. ref 마커는 여기서 fetch 하지 않는다 —
+				// 스트림 종료 동기 경로이므로 기존과 동일하게 null 로 남는다.
 				proposed.add(ProposedDiff.builder()
 						.path(f.getPath())
 						.changeKind(f.getOperation())
-						.hunks(countHunksFromDiffText(f.getDiffText()))
+						.hunks(countHunks(f))
 						.diffId(f.getDiffId())
-						.beforeContent(f.getOriginalContent())
-						.afterContent(f.getAfterContent())
+						.beforeContent(f.getOriginalContent() != null ? f.getOriginalContent() : f.getBaselineText())
+						.afterContent(f.getAfterContent() != null ? f.getAfterContent() : f.getModifiedText())
 						.afterHash(f.getAfterHash())
 						.unifiedDiff(f.getDiffText())
 						.truncated(f.isOriginalTruncated() || f.isAfterTruncated() ? Boolean.TRUE : null)
@@ -407,6 +410,14 @@ public final class ExternalChatBridge {
 			builder.proposedDiffs(proposed);
 		}
 		// inline 모드: 두 필드 모두 null (spec §5.1)
+	}
+
+	/** hunk 수: 구조화 변경 블록이 있으면 블록 수, 없으면 unified diff 텍스트에서 카운트. */
+	private static Integer countHunks(com.skax.davis.ui.diff.model.TurnFileChange f) {
+		if (f.getChangeBlocks() != null && !f.getChangeBlocks().isEmpty()) {
+			return f.getChangeBlocks().size();
+		}
+		return countHunksFromDiffText(f.getDiffText());
 	}
 
 	/** unified diff text 에서 hunk(@@) 카운트. text 가 null/빈 문자열이면 0 또는 1 (operation 에 따라). */

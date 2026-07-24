@@ -32,6 +32,8 @@ function appendTurnNode(container, node) {
     if (node.parentNode === container) return; // 이미 배치됨 → 순서 보존
     // DC-822: 새 노드(텍스트 래퍼/새 도구 그룹)가 붙기 직전 = 직전 도구 그룹이 닫힘 → 다중이면 접는다.
     collapseOpenTazGroups(container);
+    // 새 노드가 붙는다 = 추론 구간이 끝났다. 별도 종료 프레임 없이 여기서 라벨을 확정한다.
+    closeOpenThinkingBlock(container);
     var anchor = container.querySelector(':scope > .diff-engine-panel') ||
                  container.querySelector(':scope > .taz-thinking');
     if (anchor) {
@@ -424,7 +426,7 @@ function getOrCreateTazGroup(container) {
     if (!container) return null;
     var indicator = container.querySelector(':scope > .taz-thinking');
     var last = indicator ? indicator.previousElementSibling : container.lastElementChild;
-    if (last && last.classList && last.classList.contains('taz-area')) {
+    if (isTazToolGroup(last)) {
         return last;
     }
     var toolArea = createTazAreaElement();
@@ -432,18 +434,29 @@ function getOrCreateTazGroup(container) {
     return toolArea;
 }
 
+/**
+ * 도구 그룹인가? 추론 블록은 rail 정렬을 위해 taz-area 좌표계를 공유하지만 도구 그룹이 아니다.
+ * 이 구분이 없으면 추론 블록이 "열린 그룹"으로 잡혀 뒤따르는 도구가 그 안에 들어간다.
+ */
+function isTazToolGroup(el) {
+    return !!(el && el.classList &&
+        el.classList.contains('taz-area') &&
+        !el.classList.contains('taz-area--thinking'));
+}
+
 /** DC-822: 컨테이너의 "열린"(마지막) 도구 그룹 반환. 없으면 null. (running 도구는 이 그룹에 있다) */
 function getOpenTazGroup(container) {
     if (!container) return null;
     var indicator = container.querySelector(':scope > .taz-thinking');
     var last = indicator ? indicator.previousElementSibling : container.lastElementChild;
-    return (last && last.classList && last.classList.contains('taz-area')) ? last : null;
+    return isTazToolGroup(last) ? last : null;
 }
 
 /** DC-822: 컨테이너 안 모든 도구 그룹(taz-area) 반환. */
 function getAllTazGroups(container) {
     if (!container) return [];
-    return Array.prototype.slice.call(container.querySelectorAll(':scope > .taz-area'));
+    return Array.prototype.slice.call(
+        container.querySelectorAll(':scope > .taz-area:not(.taz-area--thinking)'));
 }
 
 function removeTazAreaForMessage(messageElement) {
@@ -757,87 +770,90 @@ function collapseOpenTazGroups(container) {
 }
 
 // ============================================================================
-// Thinking 블록 (chatview.js 에서 분리) — 모델 thinking 을 턴 안에 인라인 렌더
+// 추론(reasoning) 블록 — 최종 답변과 분리해 접이식으로 표시한다.
+//
+// 좌표계는 단일 도구 그룹(taz-area--single)을 그대로 쓴다: 마커는 rail 축 위,
+// 라벨은 도구 이름과 같은 열, 펼침 내용은 taz-io-block 박스. 전용 좌표계를 만들면
+// rail 정렬이 어긋나므로 여기서는 추론 전용 차등(옅은 마커·프로즈 서체)만 덧씌운다.
+// 도구 그룹으로 오인되지 않도록 .taz-area--thinking 을 함께 붙인다(isTazToolGroup 참조).
+//
+// lifecycle 은 전용 start/end 프레임 없이 성립한다 — 확정 프로토콜에 그런 프레임이 없다.
+//   첫 델타      → 블록 생성(.is-thinking, 라벨 Thinking...)
+//   다음 턴 노드 → appendTurnNode 가 닫는다(라벨 Thought)
+//   턴 확정      → finalizeTurn 이 닫는다(답변 없이 추론만 오고 끝난 턴 대비)
+//
+// 기본은 접힘 — 추론은 답변보다 훨씬 길어 펼친 채로 두면 답변이 화면 밖으로 밀린다.
 // ============================================================================
 
-function startThinkingBlock(messageId) {
-    var bubble = document.getElementById('message-' + resolveBubbleMessageId(messageId));
-    if (!bubble) return;
+var THINKING_LABEL = 'Thinking...';
+var THINKING_DONE_LABEL = 'Thought';
 
-    // Check if thinking block already exists
-    var existing = bubble.querySelector('.thinking-block');
-    if (existing) return;
-
-    var thinkingBlock = document.createElement('div');
-    thinkingBlock.className = 'thinking-block';
-    thinkingBlock.innerHTML =
-        '<div class="thinking-header" onclick="toggleThinkingBlock(this)">' +
-            '<span class="thinking-icon">&#9662;</span>' +
-            '<span class="thinking-label">Thinking...</span>' +
-            '<span class="thinking-spinner-inline"></span>' +
-        '</div>' +
-        '<div class="thinking-content expanded"></div>';
-
-    // Insert at the beginning of the bubble
-    bubble.insertBefore(thinkingBlock, bubble.firstChild);
+/** 아직 닫히지 않은 추론 블록. 없으면 null. */
+function getOpenThinkingBlock(container) {
+    if (!container) return null;
+    return container.querySelector(':scope > .taz-area--thinking.is-thinking');
 }
 
-function appendThinkingChunk(messageId, chunk) {
-    var bubble = document.getElementById('message-' + resolveBubbleMessageId(messageId));
-    if (!bubble) return;
+/** 열린 추론 블록을 닫는다 — 진행 표시를 떼고 라벨을 확정. 접힘 상태는 건드리지 않는다. */
+function closeOpenThinkingBlock(container) {
+    var block = getOpenThinkingBlock(container);
+    if (!block) return;
+    block.classList.remove('is-thinking');
+    var label = block.querySelector('.thinking-label');
+    if (label) label.textContent = THINKING_DONE_LABEL;
+    var progress = block.querySelector('.thinking-progress');
+    if (progress) progress.remove();
+}
 
-    var content = bubble.querySelector('.thinking-content');
+function createThinkingBlock(container) {
+    var block = document.createElement('div');
+    // thinking-block 은 "내용 있는 노드" 판정 셀렉터(removeEmptyAssistantMessage)와의 호환용.
+    block.className = 'taz-area taz-area--single taz-area--thinking is-thinking thinking-block';
+    block.innerHTML =
+        '<div class="taz-current">' +
+            '<div class="taz-item">' +
+                '<div class="taz-header" onclick="toggleThinkingBlock(this)" role="button" aria-expanded="false">' +
+                    '<span class="taz-dot thinking-dot"></span>' +
+                    '<span class="taz-tool-name thinking-label">' + THINKING_LABEL + '</span>' +
+                    '<span class="thinking-progress" aria-hidden="true"></span>' +
+                '</div>' +
+                '<div class="taz-io-block thinking-content" style="display:none;"></div>' +
+            '</div>' +
+        '</div>';
+    container.classList.remove('ai-message-empty');
+    appendTurnNode(container, block);
+    return block;
+}
+
+/**
+ * 추론 델타를 누적한다. Java 가 100ms 단위로 모아 보내므로 여기 오는 chunk 는 배치다.
+ * 열린 블록이 없으면(= 추론 구간의 첫 배치) 새로 만든다.
+ */
+function appendThinkingChunk(messageId, chunk) {
+    if (!chunk) return;
+    var container = getTurnContainer(messageId);
+    if (!container) return;
+
+    var block = getOpenThinkingBlock(container) || createThinkingBlock(container);
+    var content = block.querySelector('.thinking-content');
     if (!content) return;
 
     content.textContent += chunk;
-    smoothScrollToBottom();
-}
-
-function endThinkingBlock(messageId) {
-    var bubble = document.getElementById('message-' + resolveBubbleMessageId(messageId));
-    if (!bubble) return;
-
-    var block = bubble.querySelector('.thinking-block');
-    if (!block) return;
-
-    // Remove spinner
-    var spinner = block.querySelector('.thinking-spinner-inline');
-    if (spinner) spinner.remove();
-
-    // Update label
-    var label = block.querySelector('.thinking-label');
-    if (label) label.textContent = 'Thought process';
-
-    // Collapse the thinking content
-    var content = block.querySelector('.thinking-content');
-    if (content) {
-        content.classList.remove('expanded');
-    }
-
-    // Update icon to collapsed state
-    var icon = block.querySelector('.thinking-icon');
-    if (icon) {
-        icon.textContent = '\u25B8'; // right-pointing triangle
-    }
+    scheduleAssistantRailRefresh(container);
+    debouncedScroll();
 }
 
 function toggleThinkingBlock(headerEl) {
+    if (!headerEl) return;
     var content = headerEl.nextElementSibling;
-    var icon = headerEl.querySelector('.thinking-icon');
-    if (content) {
-        var isExpanded = content.classList.contains('expanded');
-        if (isExpanded) {
-            content.classList.remove('expanded');
-            if (icon) icon.textContent = '\u25B8'; // ▸
-        } else {
-            content.classList.add('expanded');
-            if (icon) icon.textContent = '\u25BE'; // ▾
-        }
-        refreshAssistantRailAfterTransition(
-            content,
-            content.closest('[data-role="assistant"]')
-        );
-    }
+    if (!content) return;
+    var expand = content.style.display === 'none';
+    content.style.display = expand ? '' : 'none';
+    headerEl.setAttribute('aria-expanded', expand ? 'true' : 'false');
+    refreshAssistantRailAfterTransition(
+        content,
+        content.closest('[data-role="assistant"]')
+    );
 }
 
 // ============================================================================
@@ -1427,13 +1443,13 @@ function getTurnStepNodes(bubble) {
             if (turnSegmentHasContent(c)) out.push(c);
             continue;
         }
+        // 추론 블록도 taz-area 좌표계를 쓰므로 여기서 함께 잡힌다(.taz-item 보유).
         if (c.classList.contains('taz-area')) {
             if (c.querySelector('.taz-item')) out.push(c);
             continue;
         }
         if (c.classList.contains('agent-task-container') ||
-            c.classList.contains('code-diff-container') ||
-            c.classList.contains('thinking-block')) {
+            c.classList.contains('code-diff-container')) {
             out.push(c);
         }
         // 그 외 알 수 없는 노드는 안전하게 무시(chrome 취급).
@@ -1581,6 +1597,8 @@ function finalizeTurn(messageId) {
     var bubble = getTurnContainer(messageId);
     if (!bubble) return;
     stopTurnTicker(bubble);
+    // 답변 없이 추론만 오고 끝난 턴은 appendTurnNode 를 한 번도 안 타므로 여기서 닫는다.
+    closeOpenThinkingBlock(bubble);
     ensureTurnHeader(bubble);
 
     var interrupted = bubble.hasAttribute('data-turn-interrupted') ||

@@ -27,14 +27,13 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		// Runtime 업데이트 설정
 		store.setDefault(DavisPreferenceConstants.RUNTIME_STABLE_ONLY, true);  // 기본값: stable 버전만
 		store.setDefault(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK, false);  // 기본값: 자동 체크 비활성 (모달 중첩 회피)
-		store.setDefault(DavisPreferenceConstants.RUNTIME_SHOW_CONSOLE, false);  // 기본값: 콘솔 숨김
 
 		// 자동 컨텍스트 수집 (기본 활성화)
 		store.setDefault(DavisPreferenceConstants.AUTO_CONTEXT_ENABLED, true);
 
 		// Diff Engine & External Runtime
 		store.setDefault(DavisPreferenceConstants.DIFF_AUTO_APPLY, false);
-		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, false);
+		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, true);
 
 		// 공지사항 푸시 알림 수신 (기본 활성화)
 		store.setDefault(DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED, true);

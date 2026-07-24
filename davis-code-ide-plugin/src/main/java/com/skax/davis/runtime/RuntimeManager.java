@@ -1161,7 +1161,6 @@ public class RuntimeManager {
             // CLI 인자로 포트, 인스턴스 디렉토리 전달
             // --workspace 인자는 Runtime DC-305 머지 후 활성화 예정
             // macOS: /bin/sh를 통해 간접 실행 (Gatekeeper 우회)
-            // Windows: 콘솔 표시 옵션에 따라 cmd.exe 사용 여부 결정
             String platform = Platform.getOS();
             // String workspacePath = getWorkspacePath(); // DC-305 머지 후 활성화
             ProcessBuilder pb;
@@ -1169,19 +1168,6 @@ public class RuntimeManager {
                 String command = String.format("'%s' --port %d --instance-dir '%s'",
                     executable.toString(), runtimePort, instanceDir.toString());
                 pb = new ProcessBuilder("/bin/sh", "-c", command);
-            } else if (Platform.OS_WIN32.equals(platform) && DavisPreferenceUtil.isRuntimeShowConsole()) {
-                // Windows에서 콘솔 창 표시 옵션이 켜진 경우
-                // cmd.exe /c start로 새 콘솔 창에서 실행
-                // 주의: 이 모드에서는 Eclipse가 Runtime 프로세스를 직접 추적하지 못함
-                //       종료 시 포트 기반 종료 메커니즘 사용
-                logLifecycle(startContext, "Windows console mode enabled - starting with visible console window");
-                logLifecycle(startContext, "Note: Process tracking limited in console mode, using port-based management");
-                // cmd.exe /c "전체 명령어"  형식으로 실행
-                String command = String.format(
-                    "start \"AXGentic Runtime\" /wait \"%s\" --port %d --instance-dir \"%s\"",
-                    executable.toString(), runtimePort, instanceDir.toString()
-                );
-                pb = new ProcessBuilder("cmd.exe", "/c", command);
             } else {
                 pb = new ProcessBuilder(
                     executable.toString(),
