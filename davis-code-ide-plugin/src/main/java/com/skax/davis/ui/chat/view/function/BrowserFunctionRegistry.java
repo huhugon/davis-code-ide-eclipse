@@ -32,6 +32,9 @@ public class BrowserFunctionRegistry {
 		new RenameChatSessionFunction(browser, "davisRenameChatSession", view); // DC-1043
 		new SendMessageFunction(browser, "davisSendMessage", view);
 		new CancelStreamFunction(browser, "davisCancelStream", view);
+		// 응답 중 입력 큐잉 — 칩 제거 / 로컬 소비 후 다음 항목 flush
+		new RemoveQueuedMessageFunction(browser, "davisRemoveQueuedMessage", view);
+		new FlushQueuedNextFunction(browser, "davisFlushQueuedNext", view);
 
 		// Settings and navigation functions
 		new OpenSettingsFunction(browser, "davisOpenSettings");
