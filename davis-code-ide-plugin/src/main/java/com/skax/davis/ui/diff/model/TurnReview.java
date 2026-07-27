@@ -122,9 +122,15 @@ public class TurnReview {
     public String getResolution() { return resolution; }
     public void setResolution(String resolution) { this.resolution = resolution; }
 
+    // JS 렌더러가 review.isFinalized로 분기하므로 직렬화 키를 wire 이름 그대로 고정한다
+    // (is-getter 기본 규칙으로는 "finalized"로 직렬화되어 JS에서 항상 undefined로 읽힘 — DC-1388).
+    @com.fasterxml.jackson.annotation.JsonProperty("isFinalized")
     public boolean isFinalized() { return isFinalized; }
     public void setFinalized(boolean finalized) { this.isFinalized = finalized; }
 
+    // JS 렌더러가 review.isReplay로 분기하므로 직렬화 키를 wire 이름 그대로 고정한다
+    // (is-getter 기본 규칙으로는 "replay"로 직렬화되어 JS에서 안 보인다 — DC-1388과 동일 클래스 버그).
+    @com.fasterxml.jackson.annotation.JsonProperty("isReplay")
     public boolean isReplay() { return isReplay; }
     public void setReplay(boolean replay) { this.isReplay = replay; }
 

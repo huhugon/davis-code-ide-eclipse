@@ -9685,6 +9685,11 @@ function buildTurnReviewHtml(review) {
     var html = '<div class="diff-panel-header">';
     html += '<span class="diff-panel-title">변경 사항</span>';
 
+    // 배지들을 하나의 그룹으로 묶는다 — diff-panel-header가 flex space-between이라,
+    // 배지 개수가 가변(0~2개)이면 space-between이 각 배지를 title/info와 균등 간격으로
+    // 흩어놓아 그룹처럼 안 보인다. 그룹 span 하나면 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    html += '<span class="turn-review-badge-group">';
+
     // ADR-037: verification 배지 (verified/unverified)
     if (review.verification) {
         var ver = review.verification;
@@ -9702,6 +9707,7 @@ function buildTurnReviewHtml(review) {
     }
 
     html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    html += '</span>';
     html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
     html += '</div>';
 
