@@ -4756,10 +4756,25 @@ public class ChatContentView implements
 			// 이 플래그를 키로 쓰므로 재연결 후 모든 전송이 큐로 들어가 버린다
 			// (끊김 전엔 이 플래그가 전송을 막지 않아 잠복해 있던 결함).
 			if (this.isProcessingMessage) {
+				// 화면 정리에 쓸 턴 식별자는 상태 종결 전에 확보한다.
+				String interruptedReqId = this.stateManager.getCurrentReqId();
 				this.isProcessingMessage = false;
 				this.stateManager.clearCurrentStreamId();
 				cancelButtonTimerCancel();
 				hideCancelButton();
+
+				// 죽은 턴의 화면 종결 — 상태 플래그만 정리하면 웹뷰는 스피너가 계속 돌고
+				// 중단 표기도 없어 사용자가 멈춘 것을 알 수 없다. markStreamInterrupted는
+				// idempotent(.cc-interrupted-label 중복 가드)라 늦은 STREAM_END에서 다시
+				// 불려도 안전하다.
+				if (interruptedReqId != null) {
+					final String aiMessageId = StringEscapeUtil.escapeJavaScript(interruptedReqId) + "_ai";
+					SwtUtils.invokeOnDisplayThread(() -> {
+						if (this.browser != null && !this.browser.isDisposed()) {
+							this.browser.execute("markStreamInterrupted('" + aiMessageId + "');");
+						}
+					}, this.browser);
+				}
 			}
 
 			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
