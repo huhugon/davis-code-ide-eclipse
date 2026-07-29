@@ -38,6 +38,15 @@ public class MessageKind {
 	/** Worktree domain - isolated git worktree status/exit (DC-777) */
 	public static final String WORKTREE = "worktree";
 
+	/**
+	 * Loop domain - 세션 루프 생성/조회/취소 및 종료 push (ADR-039, runtime DC-1249).
+	 *
+	 * <p>Runtime 1단계는 프로토콜 정의만 있고 핸들러가 없어 kind=loop 요청에 UNKNOWN_KIND로
+	 * 응답한다. IDE도 아직 루프 UI가 없어 loop 액션을 소비하지 않는다 —
+	 * {@code MessageFactory.toLegacyChatResponse}에서 do-nothing으로 처리한다.
+	 */
+	public static final String LOOP = "loop";
+
     private MessageKind() {
         // Utility class - prevent instantiation
     }
