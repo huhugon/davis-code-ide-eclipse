@@ -310,6 +310,26 @@ public class ChatContentView implements
 	// Pending image attachments for next chat message
 	private final List<ImageAttachmentItem> pendingImages = new ArrayList<>();
 
+	// ===== 응답 중 입력 큐잉 =====
+	// 동작 스펙: vscode 레포 docs/convention-guides/chat-input-queueing/README.md.
+	// 응답 처리 중(isProcessingMessage) 전송 시도는 즉시 전송 대신 이 큐에 스냅샷으로 쌓이고,
+	// 정상 turn 완료(terminal STREAM_END, 취소 아님)에서만 FIFO 로 자동 전송(flush)된다.
+	// 취소/에러로 턴이 끝나면 자동 전송하지 않고 입력창으로 복원한다 (오발사 방지).
+	private static final class QueuedChatMessage {
+		final int id;
+		final String wire;
+		final List<ImageAttachmentItem> images;
+
+		QueuedChatMessage(int id, String wire, List<ImageAttachmentItem> images) {
+			this.id = id;
+			this.wire = wire;
+			this.images = images;
+		}
+	}
+
+	private final List<QueuedChatMessage> queuedMessages = new ArrayList<>();
+	private int queuedMessageIdSeq = 0;
+
 	// DC-607: 탭(ChatContentView)마다 unique csid 발급해 다중 창 환경에서 채팅 세션 분리.
 	// 기존엔 PluginUniqueId.getInstance().getId()가 JVM 전역 singleton이라 모든 탭/창이 같은 csid를
 	// 공유했고, 한 창에서 보낸 메시지가 다른 창에 동일하게 표시되는 동작이었음. IntelliJ는 ChatPanel
@@ -853,6 +873,22 @@ public class ChatContentView implements
 		// H2: 자동완성/슬래시 팝업이 떠 있으면 ESC 를 팝업 닫기에 양보 (cancel/clear 선점 금지).
 		if (autocompleteManager != null && autocompleteManager.isPopupVisible()) {
 			return;
+		}
+
+		// IME 조합(취소) ESC 가드 — 조합 중/직후의 ESC 는 글자 조합 취소이지 스트림 취소·입력 비우기
+		// 의도가 아니다. 조합 상태는 HTML textarea(JS)만 알므로 evaluate 로 동기 질의한다.
+		// (Windows 한글 IME 는 compositionend 가 ESC 처리보다 먼저 올 수 있어 JS 쪽은
+		//  수동 추적 플래그 + 종료 직후 유예창으로 판정 — davisIsImeComposingRecently)
+		try {
+			if (browser != null && !browser.isDisposed()) {
+				Object composing = browser.evaluate(
+					"return (typeof davisIsImeComposingRecently === 'function') && davisIsImeComposingRecently();");
+				if (Boolean.TRUE.equals(composing)) {
+					return;
+				}
+			}
+		} catch (Exception ex) {
+			logger.debug("IME composition state query failed - treating as non-composing", ex);
 		}
 
 		long now = System.currentTimeMillis();
@@ -2087,6 +2123,13 @@ public class ChatContentView implements
 			return null;
 		}
 
+		// 응답 진행 중 전송 시도 → 즉시 전송 대신 큐잉 (입력 시점 이미지 스냅샷 포함).
+		// flush 는 정상 turn 완료(STREAM_END terminal) 경로의 maybeFlushQueuedMessage 가 수행.
+		if (this.isProcessingMessage) {
+			enqueueQueuedMessage(message.trim());
+			return null;
+		}
+
 		// diff 세션 초기화 (어떤 경로로 전송하든 공통 처리)
 		if (getDiffController() != null) {
 			getDiffController().discardPendingDiffs();
@@ -2100,10 +2143,11 @@ public class ChatContentView implements
 			this.isHistoryLoading = false;
 			clearStreamLaneTracking();
 
-			// Clear input
+			// Clear input — 입력창은 잠그지 않는다(응답 중 큐잉 입력 허용).
+			// 전송 버튼만 비활성(취소 버튼이 대체), SWT/HTML textarea 는 enabled 유지.
 			SwtUtils.invokeOnDisplayThread(() -> {
 				this.inputArea.setText("");
-				this.setInputEnabled(false);
+				this.setProcessingInputState();
 			}, this.inputArea);
 
 			// Check activeEditorEnabled from JavaScript
@@ -2271,6 +2315,145 @@ public class ChatContentView implements
 				executeJavaScript("updateImagePreviews(" + jsArray.toString() + ");");
 			}
 		}, this.browser);
+	}
+
+	// ===== 응답 중 입력 큐잉 — 큐 관리 =====
+
+	/**
+	 * 응답 처리 중 전송 시도를 큐에 쌓는다. 입력 시점 상태(wire 텍스트 + 첨부 이미지)를
+	 * 스냅샷으로 보존하고, 입력창·이미지 프리뷰는 일반 전송과 동일하게 비운다.
+	 */
+	private void enqueueQueuedMessage(String wire) {
+		List<ImageAttachmentItem> imagesSnapshot = new ArrayList<>(pendingImages);
+		pendingImages.clear();
+		queuedMessages.add(new QueuedChatMessage(++queuedMessageIdSeq, wire, imagesSnapshot));
+		logger.debug("Chat message queued while processing (queue size={})", queuedMessages.size());
+		renderQueuedChipsInBrowser();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("clearImagePreviews();");
+			if (this.inputArea != null && !this.inputArea.isDisposed()) {
+				this.inputArea.setText("");
+			}
+		}, this.inputArea);
+	}
+
+	/** 큐 칩 UI 갱신 — JS renderQueuedChips([{id, text}]) 호출. */
+	private void renderQueuedChipsInBrowser() {
+		StringBuilder jsArray = new StringBuilder("[");
+		for (int i = 0; i < queuedMessages.size(); i++) {
+			if (i > 0) jsArray.append(",");
+			QueuedChatMessage q = queuedMessages.get(i);
+			jsArray.append("{'id':").append(q.id)
+				.append(",'text':'").append(StringEscapeUtil.escapeJavaScript(q.wire)).append("'}");
+		}
+		jsArray.append("]");
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("if (typeof renderQueuedChips === 'function') renderQueuedChips(" + jsArray + ");");
+		}, this.browser);
+	}
+
+	/** 큐 칩 ✕ 클릭 — 해당 항목만 제거 (RemoveQueuedMessageFunction 진입점). */
+	public void removeQueuedMessageById(int id) {
+		boolean removed = queuedMessages.removeIf(q -> q.id == id);
+		if (removed) {
+			renderQueuedChipsInBrowser();
+		}
+	}
+
+	/**
+	 * 정상 turn 완료 시 큐 선두를 자동 전송한다 (FIFO).
+	 *
+	 * <p>호출 지점은 STREAM_END(terminal=true) 처리 끝 — 이 경로 자체가 "정상 완료 신호"다.
+	 * 취소로 끝난 턴(streamCancelled)은 늦은 STREAM_END 가 와도 flush 하지 않고 복원한다.
+	 * 세그먼트 종료(terminal=false)·HIL 대기는 이 지점에 도달하지 않으므로 턴 중간
+	 * 새치기가 없다. 슬래시 인터셉트(/clear·/rename·/model)는 JS davisDispatchQueuedWire 가
+	 * flush 시점에 판정한다 (FlushQueuedNextFunction 과 연동).</p>
+	 */
+	public void maybeFlushQueuedMessage() {
+		if (queuedMessages.isEmpty()) {
+			return;
+		}
+		if (this.isProcessingMessage) {
+			return;
+		}
+		if (this.streamCancelled) {
+			restoreQueuedMessagesToInput();
+			return;
+		}
+		QueuedChatMessage next = queuedMessages.remove(0);
+		renderQueuedChipsInBrowser();
+		// 스냅샷 이미지를 pendingImages 로 복원 — 이어지는 handleSendMessage 가 소비한다.
+		pendingImages.clear();
+		pendingImages.addAll(next.images);
+		updateImagePreviewInBrowser();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("if (typeof davisDispatchQueuedWire === 'function') davisDispatchQueuedWire('"
+				+ StringEscapeUtil.escapeJavaScript(next.wire) + "');");
+		}, this.browser);
+	}
+
+	/**
+	 * 취소/에러로 턴이 끝났을 때 큐 전체를 입력창으로 복원한다 (자동 전송 금지).
+	 * 텍스트는 큐 순서대로 줄바꿈 join 해 기존 입력 앞에, 이미지는 pendingImages 로 병합.
+	 */
+	private void restoreQueuedMessagesToInput() {
+		if (queuedMessages.isEmpty()) {
+			return;
+		}
+		StringBuilder joined = new StringBuilder();
+		List<ImageAttachmentItem> restoredImages = new ArrayList<>();
+		for (QueuedChatMessage q : queuedMessages) {
+			if (joined.length() > 0) joined.append("\n");
+			joined.append(q.wire);
+			restoredImages.addAll(q.images);
+		}
+		queuedMessages.clear();
+		renderQueuedChipsInBrowser();
+		if (!restoredImages.isEmpty()) {
+			pendingImages.addAll(restoredImages);
+			updateImagePreviewInBrowser();
+		}
+		final String joinedText = joined.toString();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("if (typeof restoreQueuedTextToInput === 'function') restoreQueuedTextToInput('"
+				+ StringEscapeUtil.escapeJavaScript(joinedText) + "');");
+			if (this.inputArea != null && !this.inputArea.isDisposed()) {
+				String existing = this.inputArea.getText();
+				this.inputArea.setText(existing == null || existing.trim().isEmpty()
+					? joinedText : joinedText + "\n" + existing);
+			}
+		}, this.inputArea);
+	}
+
+	/** 새 채팅 전환·히스토리 로드 시 큐 폐기 — 이전 세션 맥락이 새 세션으로 새지 않게. */
+	public void clearQueuedMessages() {
+		if (queuedMessages.isEmpty()) {
+			return;
+		}
+		queuedMessages.clear();
+		renderQueuedChipsInBrowser();
+	}
+
+	/**
+	 * 응답 처리 중 입력 상태 — 입력창(SWT + HTML)은 enabled 유지(큐잉 입력 허용),
+	 * 전송 버튼만 비활성(취소 버튼이 대체). stateManager 는 기존 시맨틱(처리 중 = 입력잠금)을
+	 * 유지해 상태 폴러의 자동 복구 가드가 종전대로 동작하게 한다.
+	 */
+	private void setProcessingInputState() {
+		if (stateManager != null) {
+			stateManager.setInputEnabled(false);
+		}
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.inputArea != null && !this.inputArea.isDisposed()) {
+				this.inputArea.setEnabled(true);
+			}
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("setSendButtonEnabled(false);");
+				this.browser.execute("setHtmlTextareaEnabled(true);");
+				this.browser.execute("if (typeof davisSetProcessing === 'function') davisSetProcessing(true);");
+				this.browser.execute("document.getElementById('chat-input') && document.getElementById('chat-input').focus();");
+			}
+		}, this.inputArea);
 	}
 
 	/**
@@ -2541,6 +2724,8 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + effectiveEnabled + ");");
 				this.browser.execute("setHtmlTextareaEnabled(" + effectiveEnabled + ");");
+				// 어느 방향이든 "처리 중 큐잉 모드"는 해제 — 큐잉 모드 진입은 setProcessingInputState 전용.
+				this.browser.execute("if (typeof davisSetProcessing === 'function') davisSetProcessing(false);");
 			}
 
 			// 3. 활성화 시 HTML textarea에 포커스 설정
@@ -2580,6 +2765,8 @@ public class ChatContentView implements
 	public void onStreamCancelledFinalize() {
 		this.isProcessingMessage = false;
 		setInputEnabled(true);
+		// 사용자 취소 — 큐잉 메시지는 자동 전송하지 않고 입력창으로 복원 (Claude Code 패턴)
+		restoreQueuedMessagesToInput();
 	}
 
 	/**
@@ -3053,7 +3240,14 @@ public class ChatContentView implements
 						historyReplayOpenStreams.put(chatResponse.getStreamId(), aiMessageIdForStart);
 					}
 				}
-				setInputEnabled(false);
+				// 라이브 턴의 스트림 시작은 큐잉 입력 상태 유지(입력창 enabled + 전송 버튼만 비활성).
+				// 히스토리 replay·비진행 stray 스트림은 종전대로 입력을 잠근다 — replay 중
+				// setProcessingInputState 를 타면 재생 도중 입력이 열려버린다.
+				if (!this.isHistoryLoading && this.isProcessingMessage) {
+					setProcessingInputState();
+				} else {
+					setInputEnabled(false);
+				}
 
 				// 응답 중 새 채팅(+) 버튼 비활성화
 				SwtUtils.invokeOnDisplayThread(() -> {
@@ -3437,6 +3631,9 @@ public class ChatContentView implements
 				setInputEnabled(true);
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
+				// 정상 turn 완료 — 큐잉된 다음 메시지 자동 전송 (취소로 끝난 턴은 내부에서 복원 처리)
+				maybeFlushQueuedMessage();
+
 				// Final render to ensure code blocks are properly formatted
 				// DC-987: 컨텍스트 사용량 게이지는 최종 렌더 뒤에 갱신(DOM 안정화 후)
 				final Object fTotalTokens = totalTokens;
@@ -3588,6 +3785,9 @@ public class ChatContentView implements
 				// Re-enable input and finalize message
 				setInputEnabled(true);
 				this.isProcessingMessage = false;  // 메시지 처리 완료
+
+				// 에러로 끝난 턴 — 큐잉 메시지는 자동 전송하지 않고 입력창으로 복원 (오발사 방지)
+				restoreQueuedMessagesToInput();
 
 				// Extract error information
 				String errorCode = chatResponse.getErrorCode();
@@ -4391,6 +4591,8 @@ public class ChatContentView implements
 		this.isProcessingMessage = false;
 		hideCancelButton();
 		setInputEnabled(true);
+		// 히스토리 로드 — 이전 세션 맥락의 큐는 폐기
+		clearQueuedMessages();
 	}
 
 	/**
@@ -4447,6 +4649,10 @@ public class ChatContentView implements
 		
 		// Reset message processing state
 		this.isProcessingMessage = false;
+
+		// 연결 끊김→재연결로 턴이 끝남 — 큐잉 메시지는 입력창으로 복원 (오발사 방지).
+		// 새 채팅 흐름은 ClearChatFunction 이 먼저 큐를 폐기하므로 여기선 no-op 이 된다.
+		restoreQueuedMessagesToInput();
 
 		// Clear current stream state
 		this.stateManager.clearCurrentStreamId();
@@ -4539,6 +4745,37 @@ public class ChatContentView implements
 			// Run & Send 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
 			// key를 유지하면 동일 명령 재실행 불가 및 맵 누수 발생
 			clearRunAndSendState();
+
+			// 진행 중 턴이 끊김 — 턴 완료 신호(STREAM_END)가 더 이상 오지 않으므로
+			// 큐잉 메시지를 입력창으로 복원한다 (오발사 방지). 재연결 성공 시점
+			// (resetUIStateForReconnection)만으로는 프로세스가 죽은 채 재연결이 안 되는
+			// 경우 복원이 영영 실행되지 않는다.
+			restoreQueuedMessagesToInput();
+
+			// 죽은 턴의 처리 상태 종결 — stale isProcessingMessage 가 남으면 큐 분기가
+			// 이 플래그를 키로 쓰므로 재연결 후 모든 전송이 큐로 들어가 버린다
+			// (끊김 전엔 이 플래그가 전송을 막지 않아 잠복해 있던 결함).
+			if (this.isProcessingMessage) {
+				// 화면 정리에 쓸 턴 식별자는 상태 종결 전에 확보한다.
+				String interruptedReqId = this.stateManager.getCurrentReqId();
+				this.isProcessingMessage = false;
+				this.stateManager.clearCurrentStreamId();
+				cancelButtonTimerCancel();
+				hideCancelButton();
+
+				// 죽은 턴의 화면 종결 — 상태 플래그만 정리하면 웹뷰는 스피너가 계속 돌고
+				// 중단 표기도 없어 사용자가 멈춘 것을 알 수 없다. markStreamInterrupted는
+				// idempotent(.cc-interrupted-label 중복 가드)라 늦은 STREAM_END에서 다시
+				// 불려도 안전하다.
+				if (interruptedReqId != null) {
+					final String aiMessageId = StringEscapeUtil.escapeJavaScript(interruptedReqId) + "_ai";
+					SwtUtils.invokeOnDisplayThread(() -> {
+						if (this.browser != null && !this.browser.isDisposed()) {
+							this.browser.execute("markStreamInterrupted('" + aiMessageId + "');");
+						}
+					}, this.browser);
+				}
+			}
 
 			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
 			if (false && !isProcessingMessage) {
@@ -5215,6 +5452,15 @@ public class ChatContentView implements
 		if (inputArea != null && !inputArea.isDisposed()) {
 			inputArea.setText("");
 		}
+		// HTML chat-input 미러도 함께 비운다 — SWT 쪽만 비우면 두 미러가 어긋나
+		// 새 채팅 후 이전 초안(ESC 복원 텍스트 포함)이 화면에 그대로 남고,
+		// isPromptInputBusy(SWT 기준) 판정도 실제 화면과 어긋난다.
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript(
+				"var ci=document.getElementById('chat-input');"
+				+ "if(ci){ci.value='';ci.style.height='auto';}"
+				+ "if(typeof updateChatInputHighlight==='function'){updateChatInputHighlight();}");
+		}, this.browser);
 	}
 
 	@Override

@@ -3040,7 +3040,7 @@ function handleSlashInput(text) {
         // DC-1322: 'model'도 최상위 카테고리 후보로 노출(가능할 때만) — 다른 카테고리와 동일한
         // prefix 필터 규칙 적용.
         if (modelSwitcherEligible() && 'model'.indexOf(DavisSlash.normalize(parse.query)) === 0) {
-            citems.push({ name: 'model', desc: '이번 메시지에 한해 다른 모델 사용', type: 'MODEL',
+            citems.push({ name: 'model', desc: '다른 모델로 계속 대화하기', type: 'MODEL',
                           _slash: true, _kind: 'model-category', namespace: 'model' });
         }
         if (citems.length === 0) { hideAutocompletePopup(); return; }
@@ -3533,6 +3533,16 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
+        // IME 조합 상태 수동 추적 — ESC 조합 취소가 isComposing=false 로 내려오는
+        // Windows IME 이벤트 순서(compositionend 가 keydown 보다 먼저 처리) 대응.
+        chatInput.addEventListener('compositionstart', function() {
+            __chatInputComposing = true;
+        });
+        chatInput.addEventListener('compositionend', function() {
+            __chatInputComposing = false;
+            __chatInputCompositionEndedAt = Date.now();
+        });
+
         // Handle Enter to send, Shift+Enter for newline
         chatInput.addEventListener('keydown', function(e) {
             // DC-980 §5-8: IME(한/중/일) 조합 확정용 Enter/Tab 은 전송·선택을 오작동시키지 않게 무시.
@@ -3597,18 +3607,23 @@ document.addEventListener('DOMContentLoaded', function() {
                     chatInput.style.height = 'auto';
                     updateChatInputHighlight();
                     hideAutocompletePopup();
-                    // DC-415: `/clear`(재조립 후 wire 기준) 단독 입력은 Runtime 전송 대신 새 채팅 흐름을 트리거.
-                    if (wire === '/clear' && typeof davisClearChat === 'function') {
-                        davisClearChat();
-                        return;
-                    }
-                    // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
-                    if (handleRenameSlashCommand(wire)) {
-                        return;
-                    }
-                    // DC-1322: `/model[ 이름]` 은 Runtime 전송 대신 모델 선택 팝업/직접 전환으로 처리.
-                    if (tryHandleModelSlashSubmit(wire)) {
-                        return;
+                    // 응답 진행 중에는 로컬 인터셉트(/clear·/rename·/model)를 실행하지 않고
+                    // wire 그대로 Java 큐로 넘긴다 — 인터셉트 판정은 flush 시점
+                    // (davisDispatchQueuedWire)에 수행한다 (chat-input-queueing 스펙 §4).
+                    if (!__davisProcessing) {
+                        // DC-415: `/clear`(재조립 후 wire 기준) 단독 입력은 Runtime 전송 대신 새 채팅 흐름을 트리거.
+                        if (wire === '/clear' && typeof davisClearChat === 'function') {
+                            davisClearChat();
+                            return;
+                        }
+                        // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
+                        if (handleRenameSlashCommand(wire)) {
+                            return;
+                        }
+                        // DC-1322: `/model[ 이름]` 은 Runtime 전송 대신 모델 선택 팝업/직접 전환으로 처리.
+                        if (tryHandleModelSlashSubmit(wire)) {
+                            return;
+                        }
                     }
                     if (typeof davisHtmlSendMessage === 'function') {
                         davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
@@ -3625,7 +3640,14 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             // Escape = cancel stream
+            // 소비 사다리: 자동완성 팝업(위에서 소비) > IME 조합 > 스트림 취소.
+            // IME 조합(취소) ESC 는 스트림 취소로 흘리지 않는다 — Windows 한글 IME 는
+            // compositionend 가 keydown 보다 먼저 처리돼 e.isComposing 이 false 로 내려오므로
+            // 수동 추적 플래그 + keyCode 229 + 종료 직후 유예창(100ms)을 함께 판정한다.
             if (e.key === 'Escape' && !isAutocompleteVisible()) {
+                if (isCompositionEscEvent(e)) {
+                    return;
+                }
                 if (typeof davisCancelStream === 'function') {
                     davisCancelStream();
                 }
@@ -5098,6 +5120,123 @@ function freezeTazCountersForMessage(messageId) {
 // Track current streaming message ID for cancel/complete
 var _currentStreamingMessageId = null;
 
+
+// ===== 응답 중 입력 큐잉 + ESC 중단 =====
+// 동작 스펙: vscode 레포 docs/convention-guides/chat-input-queueing/README.md.
+// 큐 상태의 정본은 Java(ChatContentView) — 여기는 표시(칩)·flush 시점 슬래시 인터셉트·
+// processing 플래그 미러만 담당한다.
+
+/** 응답 처리 중 여부 — Java davisSetProcessing 호출로 동기화. Enter 로컬 인터셉트 게이트. */
+var __davisProcessing = false;
+/** IME 조합 수동 추적 (ESC 조합 취소 판정용) */
+var __chatInputComposing = false;
+var __chatInputCompositionEndedAt = 0;
+/** 조합 종료 직후 도착하는 ESC keydown 을 조합 취소로 간주하는 유예창(ms) */
+var COMPOSITION_END_GRACE_MS = 100;
+
+/**
+ * ESC keydown 이 IME 조합(취소) 관련 이벤트인지 판정 — 4중 방어.
+ * Windows 한글 IME 는 ESC 조합 취소 시 compositionend 가 keydown 보다 먼저 처리되어
+ * isComposing=false 로 내려온다. 이 이벤트가 스트림 취소로 새면 조합만 취소하려던
+ * 사용자의 응답이 끊긴다.
+ */
+function isCompositionEscEvent(e) {
+    if (e.isComposing || __chatInputComposing) return true;
+    if (e.keyCode === 229) return true;
+    return (Date.now() - __chatInputCompositionEndedAt) < COMPOSITION_END_GRACE_MS;
+}
+
+/**
+ * Java SWT KeyListener(ESC 처리, handleEscapeKey)용 조합 상태 질의.
+ * SWT Browser 는 ESC keydown 을 HTML JS 로 넘기지 않아 실제 ESC 취소는 Java 경로로 온다 —
+ * Java 는 keydown 이벤트 객체가 없으므로 추적 플래그 + 유예창만으로 판정한다.
+ */
+function davisIsImeComposingRecently() {
+    if (__chatInputComposing) return true;
+    return (Date.now() - __chatInputCompositionEndedAt) < COMPOSITION_END_GRACE_MS;
+}
+
+/** Java 가 처리 시작/종료 시 호출 — 플래그 + placeholder 안내 동기화 */
+function davisSetProcessing(on) {
+    __davisProcessing = !!on;
+    var input = document.getElementById('chat-input');
+    if (input) {
+        if (__davisProcessing) {
+            input.setAttribute('data-prev-placeholder', input.getAttribute('placeholder') || '');
+            input.setAttribute('placeholder', '입력해 두면 응답 완료 후 자동 전송됩니다 · ESC: 중단');
+        } else {
+            var prev = input.getAttribute('data-prev-placeholder');
+            if (prev !== null && prev !== '') input.setAttribute('placeholder', prev);
+        }
+    }
+}
+
+/**
+ * 큐 칩 렌더 — Java renderQueuedChipsInBrowser 가 [{id, text}] 로 호출.
+ * ✕ 클릭 → davisRemoveQueuedMessage(id) (Java BrowserFunction).
+ */
+function renderQueuedChips(items) {
+    var area = document.getElementById('queued-msg-area');
+    if (!area) return;
+    if (!items || items.length === 0) {
+        area.innerHTML = '';
+        area.style.display = 'none';
+        return;
+    }
+    var html = '';
+    for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        html += '<div class="queued-msg-chip" title="' + escapeHtml(it.text) + '">' +
+            '<span class="queued-msg-chip-icon"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3.5a.5.5 0 0 0-1 0V9a.5.5 0 0 0 .252.434l3.5 2a.5.5 0 0 0 .496-.868L8 8.71V3.5z"/><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16zm7-8A7 7 0 1 1 1 8a7 7 0 0 1 14 0z"/></svg></span>' +
+            '<span class="queued-msg-chip-text">' + escapeHtml(it.text) + '</span>' +
+            '<span class="queued-msg-chip-remove" title="큐에서 제거" onclick="if (typeof davisRemoveQueuedMessage === \'function\') davisRemoveQueuedMessage(' + it.id + ');">&times;</span>' +
+            '</div>';
+    }
+    html += '<div class="queued-msg-hint">응답 완료 후 자동 전송</div>';
+    area.innerHTML = html;
+    area.style.display = 'flex';
+}
+
+/**
+ * flush 시점 디스패처 — Java maybeFlushQueuedMessage 가 큐 선두 wire 로 호출.
+ * 슬래시 인터셉트(/clear·/rename·/model) 판정을 입력 시점이 아닌 이 시점에 수행한다.
+ * 로컬 소비된 경우(전송 없음) davisFlushQueuedNext 로 Java 에 다음 항목 진행을 요청한다.
+ */
+function davisDispatchQueuedWire(wire) {
+    if (!wire) return;
+    if (wire === '/clear' && typeof davisClearChat === 'function') {
+        davisClearChat();
+        return; // 새 채팅 전환이 남은 큐를 폐기한다
+    }
+    var locallyConsumed = false;
+    if (typeof handleRenameSlashCommand === 'function' && handleRenameSlashCommand(wire)) {
+        locallyConsumed = true;
+    } else if (typeof tryHandleModelSlashSubmit === 'function' && tryHandleModelSlashSubmit(wire)) {
+        locallyConsumed = true;
+    }
+    if (locallyConsumed) {
+        // 전송이 없어 다음 턴 완료 신호가 오지 않으므로 남은 큐를 이어서 flush.
+        if (typeof davisFlushQueuedNext === 'function') davisFlushQueuedNext();
+        return;
+    }
+    var mode = getCurrentMode();
+    if (typeof davisHtmlSendMessage === 'function') {
+        davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
+    }
+}
+
+/** 취소/에러 시 큐 복원 — 기존 입력이 있으면 복원 텍스트를 앞에 배치 */
+function restoreQueuedTextToInput(text) {
+    if (!text) return;
+    var input = document.getElementById('chat-input');
+    if (!input) return;
+    var existing = input.value;
+    input.value = existing && existing.trim() ? text + '\n' + existing : text;
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 150) + 'px';
+    if (typeof updateChatInputHighlight === 'function') updateChatInputHighlight();
+    input.focus();
+}
 
 // Cancel button functions
 function showCancelButton() {
@@ -7636,8 +7775,10 @@ function selectModel(model) {
     if (btn) {
         if (currentSelectedModel) {
             btn.classList.add('model-selector-active');
+            btn.title = currentSelectedModel + '로 계속 대화 중 — 다시 바꿀 때까지 유지\n\n/model 로도 전환 가능';
         } else {
             btn.classList.remove('model-selector-active');
+            btn.title = '다른 모델로 계속 대화하기 — 다시 바꿀 때까지 유지';
         }
     }
 
@@ -9144,8 +9285,24 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
 
     overlay.appendChild(widget);
     document.body.appendChild(overlay);
+    _takeHilModalFocus(widget);
 
     _startToolApprovalCountdown(requestId, 30);
+}
+
+/**
+ * HIL 모달이 키보드 포커스를 가져간다 — 오버레이는 클릭만 막으므로 입력창에 포커스가
+ * 남아 있으면 타이핑·Enter 큐잉이 계속돼 "결정 전까지 차단" 의도가 깨진다.
+ * 승인 버튼이 아니라 위젯 컨테이너(tabindex=-1)에 포커스를 줘, 큐잉하려던 Enter 연타가
+ * 곧바로 승인/거부로 이어지는 오입력도 방지한다.
+ */
+function _takeHilModalFocus(widget) {
+    var chatInputEl = document.getElementById('chat-input');
+    if (chatInputEl && document.activeElement === chatInputEl) {
+        chatInputEl.blur();
+    }
+    widget.setAttribute('tabindex', '-1');
+    try { widget.focus(); } catch (e) { /* noop */ }
 }
 
 function _makeApprovalRow(labelText, valueText, bold) {
@@ -9311,6 +9468,7 @@ function _renderPlanApproval(planId, summary, chatId, turnReqId) {
 
     overlay.appendChild(widget);
     document.body.appendChild(overlay);
+    _takeHilModalFocus(widget);
 
     _startPlanApprovalCountdown(planId, 30);
 }
@@ -9527,6 +9685,11 @@ function buildTurnReviewHtml(review) {
     var html = '<div class="diff-panel-header">';
     html += '<span class="diff-panel-title">변경 사항</span>';
 
+    // 배지들을 하나의 그룹으로 묶는다 — diff-panel-header가 flex space-between이라,
+    // 배지 개수가 가변(0~2개)이면 space-between이 각 배지를 title/info와 균등 간격으로
+    // 흩어놓아 그룹처럼 안 보인다. 그룹 span 하나면 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    html += '<span class="turn-review-badge-group">';
+
     // ADR-037: verification 배지 (verified/unverified)
     if (review.verification) {
         var ver = review.verification;
@@ -9544,6 +9707,7 @@ function buildTurnReviewHtml(review) {
     }
 
     html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    html += '</span>';
     html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
     html += '</div>';
 
