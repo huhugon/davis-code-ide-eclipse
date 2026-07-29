@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 
@@ -65,6 +66,47 @@ class ProtocolFixtureContractTest {
     private static final Set<String> SKIPPED_C2S_GENERATION = Set.of(
         "config.config_reload.c2s.json",
         "config.llm_config_set.c2s.json"
+    );
+
+    /**
+     * {@code MessageFactory.toLegacyChatResponse}의 default 분기(= "Unknown message type" ERROR
+     * 버블)에 떨어져도 되는 {kind}/{action} 목록.
+     *
+     * <p>두 부류만 허용한다:
+     * <ul>
+     *   <li><strong>상위 라우팅에서 가로채는 것</strong> — {@code ChatWebSocketManager.receiveMessage}가
+     *       toLegacyChatResponse 호출 전에 전용 핸들러로 보내고 return 하므로 default 분기에
+     *       실제로 도달하지 않는다.</li>
+     *   <li><strong>기존 갭</strong> — 실제 수신 경로가 fixture의 액션과 다른 케이스.
+     *       각 항목에 이유를 명시한다.</li>
+     * </ul>
+     *
+     * <p>여기에 없는 새 kind/action이 추가되면 이 테스트가 실패한다 — 프로토콜 픽스처 동기화
+     * PR에서 IDE 미적응을 CI가 잡아내게 하는 것이 목적이다. 봉투 파싱만 검증하던 기존
+     * 테스트는 새 kind가 들어와도 통과했다.
+     */
+    private static final Set<String> ALLOWED_UNROUTED_S2C = Set.of(
+        // --- 상위 라우팅에서 가로채는 kind (receiveMessage에서 return) ---
+        "llm_config/llm_config_set",
+        "llm_config/llm_config_status",
+        "llm_config/llm_config_test",
+        "llm_config/ack",
+        "mcp_config/mcp_config_set",
+        "mcp_config/mcp_config_status",
+        "mcp_config/mcp_config_test",
+        "mcp_config/mcp_oauth_complete",
+        "mcp_config/ack",
+        "worktree/worktree_state",
+        "workspace/working_dir_state", // ADR-036 handleWorkingDirMessage가 상태바로 라우팅
+        "system/announcement",         // AnnouncementManager.handlePushAnnouncement로 라우팅
+        "chat/apply_proposed_diff",    // handleProposedDiffResponse가 future로 라우팅
+        "chat/reject_proposed_diff",   // handleProposedDiffResponse가 future로 라우팅
+
+        // --- 기존 갭 (동작에는 영향 없음, 이유 명시) ---
+        // HIL 승인 요청은 실제로는 stream_chunk + messageType=<이 액션명>으로 도착하고
+        // convertStreamChunk가 처리한다. 픽스처는 전용 액션 shape을 정본으로 둔다.
+        "chat/tool_approval_request",
+        "chat/plan_approval"
     );
 
     private static Map<String, JsonNode> fixtures;
@@ -180,6 +222,49 @@ class ProtocolFixtureContractTest {
             assertTrue(parseSuccessCount > 0, "At least one s2c fixture should parse");
             if (!parseErrors.isEmpty()) {
                 fail("Parse errors: " + String.join("; ", parseErrors));
+            }
+        }
+
+        @Test
+        @DisplayName("all s2c fixtures route to a known handler (default branch = 미적응 신호)")
+        void testAllS2CFixturesRouteToKnownHandler() {
+            List<String> unrouted = new ArrayList<>();
+
+            for (Map.Entry<String, JsonNode> entry : fixtures.entrySet()) {
+                String filename = entry.getKey();
+                if (!filename.endsWith(".s2c.json")) {
+                    continue;
+                }
+
+                JsonNode fixture = entry.getValue();
+                String action = fixture.path("action").asText();
+                String route = fixture.path("kind").asText() + "/" + action;
+                if (ALLOWED_UNROUTED_S2C.contains(route)) {
+                    continue;
+                }
+
+                WebSocketMessage parsed = MessageFactory.parse(fixture.toString());
+                // websocketManager 인자는 s2c 변환 경로에서 사용되지 않아 null로 충분하다.
+                ChatResponse response = MessageFactory.toLegacyChatResponse(null, parsed);
+                if (response == null) {
+                    continue; // 명시적 do-nothing 케이스 또는 diff kind (DiffController가 처리)
+                }
+
+                String message = String.valueOf(response.getMessage());
+                if (ChatResponse.Type.ERROR.equals(response.getType())
+                        && message.startsWith("Unknown message type:")) {
+                    unrouted.add(filename + " → 채팅 ERROR 버블: " + message);
+                } else if (ChatResponse.Type.CHAT_MESSAGE.equals(response.getType())
+                        && message.startsWith("[" + action + "] ")) {
+                    unrouted.add(filename + " → 채팅 info 버블: " + message);
+                }
+            }
+
+            if (!unrouted.isEmpty()) {
+                fail("IDE 미적응 s2c 메시지가 채팅 버블로 노출된다 — MessageFactory."
+                    + "toLegacyChatResponse에 케이스를 추가하거나, 상위 라우팅에서 가로챈다면 "
+                    + "ALLOWED_UNROUTED_S2C에 사유와 함께 등록하라:\n  "
+                    + String.join("\n  ", unrouted));
             }
         }
 

@@ -162,15 +162,30 @@ public class MessageFactory {
             case "workspace/ack":
             case "chat/ack":
             case "chat_history/ack":
+            case "system/ack":
             case "system/update_available":
             case "system/ping":
+            case "system/pong":
             	// do-nothing - these are handled elsewhere or not displayed in chat
+            	// system/ack, system/pong: 케이스 누락 시 default 분기의 SYSTEM 폴백이
+            	// "[ack] ...", "[pong] null" 을 채팅 버블로 노출한다 (다른 ack와 동일 취급).
             	break;
             case "workspace/project_added":
             case "workspace/project_updated":
             case "workspace/project_removed":
                 // 프로젝트 델타 ack — 프로토콜 내부 응답이라 채팅에 표시하지 않는다.
                 // 케이스 누락 시 default 분기가 "[action] message"로 채팅 버블에 노출된다.
+                break;
+            case "loop/loop_create":
+            case "loop/loop_list":
+            case "loop/loop_status":
+            case "loop/loop_cancel":
+            case "loop/loop_finished":
+                // ADR-039 세션 루프 (runtime DC-1249) — 프로토콜 정본만 정의된 상태이고
+                // IDE에는 아직 루프 UI가 없다. 케이스 누락 시 kind가 SYSTEM/WORKSPACE가
+                // 아니므로 default 분기가 "Unknown message type: loop/..." 를 ERROR 버블로
+                // 채팅에 노출한다 (loop_finished는 replyTo=null push라 요청 없이도 도달 가능).
+                // 루프 UI 구현 시 이 자리에서 전용 ChatResponse로 변환할 것.
                 break;
             default:
                 // Handle system and workspace messages as info messages
