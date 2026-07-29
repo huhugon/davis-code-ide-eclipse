@@ -1499,6 +1499,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
+            // 사용자 대면 알림 push (kind=notification) — 수신 UI 미구현 상태의 최소 가로채기.
+            // Runtime은 게이팅 없이 발신하므로(메타 알림 채널 ADR), 채팅 버블로 흘리지 않고
+            // 무시한다. 토스트/알림 센터 표시는 후속 적응에서 구현.
+            if ("notification".equals(wsMessage.getKind())) {
+                logger.debug("notification push 수신 — 표시 미구현, 무시: action={}", wsMessage.getAction());
+                return; // Don't process as chat message
+            }
+
             // Handle system announcements from Runtime (push channel)
             if ("system".equals(wsMessage.getKind()) && "announcement".equals(wsMessage.getAction())) {
                 try {

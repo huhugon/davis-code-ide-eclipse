@@ -1,5 +1,5 @@
 {
-  "count": 104,
+  "count": 106,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -78,11 +78,13 @@
     "loop.loop_cancel.s2c.json",
     "loop.loop_create.c2s.json",
     "loop.loop_create.s2c.json",
-    "loop.loop_finished.s2c.json",
     "loop.loop_list.c2s.json",
     "loop.loop_list.s2c.json",
     "loop.loop_status.c2s.json",
     "loop.loop_status.s2c.json",
+    "notification.notify.agent.s2c.json",
+    "notification.notify.loop_end.s2c.json",
+    "notification.notify.proactive.s2c.json",
     "permission.permission_mode_changed.s2c.json",
     "permission.set_permission_mode.c2s.json",
     "system.ack.s2c.json",

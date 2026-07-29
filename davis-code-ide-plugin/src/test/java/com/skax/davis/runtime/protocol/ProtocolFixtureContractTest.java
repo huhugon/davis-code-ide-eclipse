@@ -101,6 +101,9 @@ class ProtocolFixtureContractTest {
         "system/announcement",         // AnnouncementManager.handlePushAnnouncement로 라우팅
         "chat/apply_proposed_diff",    // handleProposedDiffResponse가 future로 라우팅
         "chat/reject_proposed_diff",   // handleProposedDiffResponse가 future로 라우팅
+        // 사용자 대면 알림 push — receiveMessage에서 무시 가로채기(표시 UI 미구현).
+        // 토스트/알림 센터 구현 시 전용 핸들러 라우팅으로 교체 (VSCode 선행 구현 참조)
+        "notification/notify",
 
         // --- 기존 갭 (동작에는 영향 없음, 이유 명시) ---
         // HIL 승인 요청은 실제로는 stream_chunk + messageType=<이 액션명>으로 도착하고
