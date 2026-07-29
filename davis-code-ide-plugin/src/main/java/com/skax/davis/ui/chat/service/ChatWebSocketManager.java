@@ -584,6 +584,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
+        // DC-1322: 요청별 모델 오버라이드 (레거시 전송 경로에도 동일 적용)
+        if (chatRequest.getData() != null && this.selectedModel != null && !this.selectedModel.isBlank()) {
+            chatRequest.getData().put("model", this.selectedModel);
+        }
+
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
         	if (historyManager != null) {
@@ -606,6 +611,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // DC-614.c: reviewMode 단발 플래그. 외부 IDE 가 reviewMode='external' 로 호출하면 직후 send 한 번에
     // 한해 chat_request 페이로드에 reviewMode=external 이 포함된다. send 후 null 로 리셋된다 (default inline).
     private volatile String nextReviewMode = null;
+    // DC-1322: 채팅 요청별 모델 오버라이드. chatMode/editMode 와 동일하게 "세션 상태"가 아니라
+    // 매 요청 재전송 필드다 — Runtime 은 이 값을 기억하지 않으므로(ADR-045 §3), 사용자가
+    // 다시 바꾸거나 새 채팅을 시작하기 전까지 이 필드 값이 매 chat_request 마다 그대로 실린다.
+    // null/blank = 오버라이드 없음(설정된 모델 사용, 필드 자체를 생략).
+    private volatile String selectedModel = null;
 
     public void setChatMode(String mode) {
         this.chatMode = mode;
@@ -613,6 +623,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public void setEditMode(String mode) {
         this.editMode = mode;
+    }
+
+    /** DC-1322: 요청별 모델 오버라이드 설정. null 또는 공백이면 오버라이드 해제(기본값 사용). */
+    public void setSelectedModel(String model) {
+        this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+    }
+
+    public String getSelectedModel() {
+        return this.selectedModel;
     }
 
     /**
@@ -689,6 +708,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             chatRequest.getData().put("reviewMode", this.nextReviewMode);
         }
         this.nextReviewMode = null;
+
+        // DC-1322: 요청별 모델 오버라이드. 미지정 시 필드 자체를 생략 → Runtime이 설정된
+        // 모델을 그대로 사용(하위호환). chatMode/editMode 와 달리 send 후 리셋하지 않는다 —
+        // 사용자가 다시 바꾸거나 새 채팅을 시작하기 전까지 매 요청에 계속 실려야 한다.
+        if (chatRequest.getData() != null && this.selectedModel != null && !this.selectedModel.isBlank()) {
+            chatRequest.getData().put("model", this.selectedModel);
+        }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)

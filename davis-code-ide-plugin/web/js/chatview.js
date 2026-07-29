@@ -803,6 +803,22 @@ function appendMessage(messageId, role, streamId) {
     smoothScrollToBottom();
 }
 
+// DC-1322: 직전 사용자 턴과 실제 적용 모델이 달라졌을 때, 새 user 버블 앞에 삽입하는 구분선.
+// Java(ChatContentView) 가 매 사용자 메시지 전송/히스토리 복원 시 이전 모델과 비교해 호출한다.
+function appendModelChangeDivider(fromModel, toModel) {
+    var content = document.getElementById('content');
+    if (!content) return;
+    var div = document.createElement('div');
+    div.className = 'cc-model-change-divider';
+    div.setAttribute('role', 'status');
+    div.title = 'Model changed from ' + fromModel + ' to ' + toModel;
+    var label = document.createElement('span');
+    label.className = 'cc-model-change-label';
+    label.textContent = 'Model changed from ' + fromModel + ' to ' + toModel;
+    div.appendChild(label);
+    content.appendChild(div);
+}
+
 /**
  * HIL interrupt 후 동일 턴 STREAM_START(resume) 시 기존 AI 메시지 버블에 스트리밍 재개.
  */
@@ -905,7 +921,8 @@ function regenerateMessage(messageId) {
     // Re-send the message
     if (typeof davisHtmlSendMessage === 'function') {
         var mode = (typeof getCurrentMode === 'function') ? getCurrentMode() : { id: 'chat' };
-        davisHtmlSendMessage(textContent, mode.id);
+        // DC-1322: 재생성도 현재 선택된 모델 오버라이드를 그대로 유지해 재전송한다.
+        davisHtmlSendMessage(textContent, mode.id, currentSelectedModel);
     } else {
         // Fallback: populate input so user can send manually
         if (typeof davisInsertPrompt === 'function') {
@@ -1696,9 +1713,9 @@ function clearChat() {
         dismissUserQuestion();
     }
 
-    // DC-987: 새 채팅 시작 시 이전 세션의 컨텍스트 사용량 바를 초기화 (stale 값 방지)
-    if (typeof resetSessionContextUsage === 'function') {
-        resetSessionContextUsage();
+    // DC-987: 새 채팅 시작 시 이전 세션의 컨텍스트 사용량 게이지를 초기화 (stale 값 방지)
+    if (typeof resetContextUsageGauge === 'function') {
+        resetContextUsageGauge();
     }
 
     // New chat (or license reset) ends the resumed state -> restore default
@@ -2445,6 +2462,11 @@ function showContextDangerBanner() {
             inner.style.transform = 'translateY(0)';
         });
     });
+
+    // DC-987: VSCode 파리티 — 5초 후 자동 소멸(수동 × 버튼은 그대로 유지)
+    setTimeout(function() {
+        dismissContextDangerBanner();
+    }, 5000);
 }
 
 function dismissContextDangerBanner() {
@@ -2458,14 +2480,33 @@ function dismissContextDangerBanner() {
     }
 }
 
-// ===== DC-987: 세션 컨텍스트 사용량 고정 바 =====
-// updateMessageTokenUsage와 동일한 STREAM_END 데이터를 받아 #content 스크롤과 무관한
-// 고정 바(#session-context-usage-area)에 렌더한다. 위험 토스트는 기존
-// showContextDangerBanner()를 그대로 재사용 — 이 함수는 요약/팝오버만 담당.
-var _sessionContextUsageDetailsOpen = false;
+// ===== DC-987: 입력창 툴바 컨텍스트 사용량 도넛 게이지 (VSCode 파리티) =====
+// updateMessageTokenUsage(삭제됨)가 쓰던 것과 동일한 STREAM_END 데이터를 받아
+// 입력창 툴바 안(#context-usage-gauge-area, +/이미지 버튼 다음)의 도넛 게이지에
+// 렌더한다. hover: 퍼센트 툴팁, click: 토큰 분해 팝오버 토글, danger 진입 시
+// showContextDangerBanner() 트리거(과거 updateMessageTokenUsage 안에 있던 트리거를
+// 이 함수로 이전 — 그 함수가 삭제되면서 유일한 호출부가 없어지기 때문).
+var _contextUsageGaugeDetailsOpen = false;
+var GAUGE_RADIUS = 7;
+var GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS;
 
-function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
-    var area = document.getElementById('session-context-usage-area');
+// DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라, 그 안에 있는 게이지에서
+// position:absolute로 위쪽에 띄우면 그 overflow에 잘려 안 보인다. position:fixed + 뷰포트 기준
+// 좌표(getBoundingClientRect)로 직접 계산해 이 클리핑을 피한다.
+function positionAboveTrigger(triggerEl, targetEl, centerHorizontally) {
+    if (!triggerEl || !targetEl) return;
+    var rect = triggerEl.getBoundingClientRect();
+    targetEl.style.bottom = (window.innerHeight - rect.top + 6) + 'px';
+    if (centerHorizontally) {
+        targetEl.style.left = (rect.left + rect.width / 2) + 'px';
+        targetEl.style.transform = 'translateX(-50%)';
+    } else {
+        targetEl.style.left = rect.left + 'px';
+    }
+}
+
+function updateContextUsageGauge(inputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
+    var area = document.getElementById('context-usage-gauge-area');
     if (!area) return;
 
     if (!contextLength || contextLength <= 0) {
@@ -2488,22 +2529,17 @@ function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJ
         return Number(n).toLocaleString();
     };
 
+    // DC-987: 80% 이상 주황, 100% 초과 빨강 — 백엔드 usageWarningLevel(caution/danger)과는
+    // 별개로 프론트에서 직접 계산한 usagePercent 기준(VSCode ContextUsageIndicator와 동일 규칙).
     var percent = Math.round((inputTokens / contextLength) * 100);
-    var warningColor = null;
-    var warningIcon = '📊';
-    if (usageWarningLevel === 'danger') {
-        warningColor = '#d63838';
-        warningIcon = '⚠️';
-    } else if (usageWarningLevel === 'caution') {
-        warningColor = '#d97706';
-        warningIcon = '⚡';
+    var ringColor = 'var(--accent-blue)';
+    if (percent > 100) {
+        ringColor = '#d63838';
+    } else if (percent >= 80) {
+        ringColor = '#d97706';
     }
-
-    var summaryText = '컨텍스트: ' + fmtToken(inputTokens) + ' / ' + fmtToken(contextLength) + ' (' + percent + '%)';
-    if (effectiveWorkingWindow && effectiveWorkingWindow > 0) {
-        var workingWindowPercent = Math.round((inputTokens / effectiveWorkingWindow) * 100);
-        summaryText += ' · 효율: ' + workingWindowPercent + '%';
-    }
+    var clampedFraction = Math.max(0, Math.min(100, percent)) / 100;
+    var dashOffset = GAUGE_CIRCUMFERENCE * (1 - clampedFraction);
 
     var breakdownCategories = [
         { key: 'systemPrompt', label: '시스템 프롬프트' },
@@ -2524,13 +2560,17 @@ function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJ
     }
     var hasDetails = detailItems.length > 0;
 
-    var html = '<div class="context-usage-summary"' + (warningColor ? ' style="color:' + warningColor + ';font-weight:600"' : '') + '>' +
-        '<span class="usage-icon">' + warningIcon + '</span>' +
-        '<span class="usage-text">' + escapeHtml(summaryText) + '</span>' +
+    var html = '<div class="context-usage-gauge-trigger">' +
+        '<svg width="18" height="18" viewBox="0 0 18 18">' +
+        '<circle class="context-usage-gauge-track" cx="9" cy="9" r="' + GAUGE_RADIUS + '" fill="none" stroke-width="2.5"/>' +
+        '<circle cx="9" cy="9" r="' + GAUGE_RADIUS + '" fill="none" stroke="' + ringColor + '" stroke-width="2.5" ' +
+        'stroke-dasharray="' + GAUGE_CIRCUMFERENCE + '" stroke-dashoffset="' + dashOffset + '" stroke-linecap="round" transform="rotate(-90 9 9)"/>' +
+        '</svg>' +
+        '<span class="context-usage-gauge-tooltip">' + percent + '% context used</span>' +
         '</div>';
 
     if (hasDetails) {
-        html += '<div class="context-usage-details" style="display:' + (_sessionContextUsageDetailsOpen ? 'block' : 'none') + '">' +
+        html += '<div class="context-usage-details" style="display:' + (_contextUsageGaugeDetailsOpen ? 'block' : 'none') + '">' +
             '<div class="breakdown-header">토큰 분해</div>';
         for (var i = 0; i < detailItems.length; i++) {
             html += '<div class="breakdown-item"><span class="breakdown-label">' + detailItems[i].label + ':</span>' +
@@ -2539,24 +2579,37 @@ function updateSessionContextUsage(inputTokens, contextLength, contextBreakdownJ
         html += '</div>';
     }
 
-    area.innerHTML = '<div class="session-context-usage">' + html + '</div>';
+    area.innerHTML = '<div class="context-usage-gauge">' + html + '</div>';
+
+    var triggerEl = area.querySelector('.context-usage-gauge-trigger');
+    var tooltipEl = area.querySelector('.context-usage-gauge-tooltip');
+    positionAboveTrigger(triggerEl, tooltipEl, true);
 
     if (hasDetails) {
-        var summaryEl = area.querySelector('.context-usage-summary');
         var detailsEl = area.querySelector('.context-usage-details');
-        if (summaryEl && detailsEl) {
-            summaryEl.onclick = function() {
-                _sessionContextUsageDetailsOpen = !_sessionContextUsageDetailsOpen;
-                detailsEl.style.display = _sessionContextUsageDetailsOpen ? 'block' : 'none';
+        positionAboveTrigger(triggerEl, detailsEl, false);
+        if (triggerEl && detailsEl) {
+            triggerEl.onclick = function() {
+                _contextUsageGaugeDetailsOpen = !_contextUsageGaugeDetailsOpen;
+                detailsEl.style.display = _contextUsageGaugeDetailsOpen ? 'block' : 'none';
+                // 팝오버를 다시 열 때 위치 재계산 (그사이 리사이즈 등으로 트리거 위치가 바뀌었을 수 있음)
+                if (_contextUsageGaugeDetailsOpen) {
+                    positionAboveTrigger(triggerEl, detailsEl, false);
+                }
             };
         }
     }
+
+    // DC-1019/DC-987: 위험 수준 진입 시 배너 트리거 (세션당 1회, showContextDangerBanner 내부에서 가드)
+    if (usageWarningLevel === 'danger' && typeof showContextDangerBanner === 'function') {
+        showContextDangerBanner();
+    }
 }
 
-function resetSessionContextUsage() {
-    var area = document.getElementById('session-context-usage-area');
+function resetContextUsageGauge() {
+    var area = document.getElementById('context-usage-gauge-area');
     if (area) area.innerHTML = '';
-    _sessionContextUsageDetailsOpen = false;
+    _contextUsageGaugeDetailsOpen = false;
 }
 
 // ===== Modal Popup (urgent/critical) =====
@@ -2916,12 +2969,37 @@ function autocompleteIconFor(type) {
     if (type === 'SKILL') return SVG.sparkle;
     if (type === 'MCP' || type === 'MCP_TOOL') return SVG.plug;
     if (type === 'AGENT') return SVG.person;
+    if (type === 'MODEL') return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.5" rx="5" ry="2"/><path d="M3 3.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4M3 7.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4"/></svg>';
     return SVG.file;
+}
+
+// DC-1322: '/model' 단계 — 자동완성 팝업을 툴바와 동일한 모델 목록으로 채운다.
+function renderModelSlashPopup(text) {
+    var query = text.replace(/^\/model\s*/i, '').trim().toLowerCase();
+    var items = buildModelMenuOptions(query).map(function(opt) {
+        return { name: opt.label, desc: '', type: 'MODEL', _slash: true, _kind: 'model-item', model: opt.model };
+    });
+
+    if (items.length === 0) {
+        renderSlashEmpty(llmSourceForModelSwitcher === 'personal' ? '/model — 모델 목록을 불러오는 중…' : '/model');
+        return;
+    }
+    renderSlashPopup('/model', items);
 }
 
 // DC-980: '/' 입력의 2단계 팝업을 JS 로컬에서 렌더. (Java 는 registry 공급·'@' 만 담당)
 function handleSlashInput(text) {
     if (typeof DavisSlash === 'undefined') return;
+
+    // DC-1322: model 은 Runtime 슬래시 레지스트리에 없는 클라이언트 전용 가상 카테고리라
+    // DavisSlash.parseSlashInput 보다 먼저 처리한다(그쪽엔 'model' 네임스페이스가 없어 유효하지
+    // 않은 카테고리로 판정돼 팝업이 닫혀버린다).
+    if (/^\/model(\s|$)/i.test(text)) {
+        if (modelSwitcherEligible()) renderModelSlashPopup(text);
+        else hideAutocompletePopup();
+        return;
+    }
+
     var parse = DavisSlash.parseSlashInput(text);
     var registry = window.__davisSlashRegistry || [];
 
@@ -2955,11 +3033,17 @@ function handleSlashInput(text) {
 
     if (parse.kind === 'category') {
         var cats = DavisSlash.filterCategories(parse.query);
-        if (cats.length === 0) { hideAutocompletePopup(); return; }
         var citems = cats.map(function(c) {
             return { name: c.namespace, desc: c.description, type: c.type.toUpperCase(),
                      _slash: true, _kind: 'category', namespace: c.namespace };
         });
+        // DC-1322: 'model'도 최상위 카테고리 후보로 노출(가능할 때만) — 다른 카테고리와 동일한
+        // prefix 필터 규칙 적용.
+        if (modelSwitcherEligible() && 'model'.indexOf(DavisSlash.normalize(parse.query)) === 0) {
+            citems.push({ name: 'model', desc: '다른 모델로 계속 대화하기', type: 'MODEL',
+                          _slash: true, _kind: 'model-category', namespace: 'model' });
+        }
+        if (citems.length === 0) { hideAutocompletePopup(); return; }
         renderSlashPopup('슬래시 명령 — 범주 선택', citems);
         return;
     }
@@ -2995,12 +3079,14 @@ function renderSlashPopup(headerText, items, noAutoHighlight) {
         div.setAttribute('data-index', i);
         var icon = autocompleteIconFor(item.type);
         var drill = item._kind === 'category' ? '<span class="autocomplete-item-badge">›</span>' : '';
+        var check = (item._kind === 'model-item' && item.model === currentSelectedModel)
+            ? '<span class="autocomplete-item-badge">✓</span>' : '';
         div.innerHTML =
             '<span class="autocomplete-item-icon">' + icon + '</span>' +
             '<div class="autocomplete-item-text">' +
                 '<div class="autocomplete-item-name">' + escapeHtml(item.name) + '</div>' +
                 (item.desc ? '<div class="autocomplete-item-desc">' + escapeHtml(item.desc) + '</div>' : '') +
-            '</div>' + drill;
+            '</div>' + drill + check;
         div.addEventListener('click', (function(idx) { return function() { selectAutocompleteItem(idx); }; })(i));
         div.addEventListener('mouseenter', (function(idx) { return function() { highlightAutocompleteItem(idx); }; })(i));
         list.appendChild(div);
@@ -3199,6 +3285,20 @@ function confirmAutocompleteSelection() {
         if (item && item._slash) {
             if (item._kind === 'category') {
                 insertSlashText('/' + item.namespace + ' ', true);   // 1단계 → 후행 공백 삽입·팝업 유지→2단계
+            } else if (item._kind === 'model-category') {
+                // DC-1322: 'model' 카테고리 선택 → '/model ' 삽입 후 팝업 유지(모델 목록 단계로 재진입).
+                insertSlashText('/model ', true);
+            } else if (item._kind === 'model-item') {
+                // DC-1322: 모델 항목 선택은 텍스트를 채우는 게 아니라 selectedModel 상태를 바꾸는
+                // 것이므로, 입력창을 비우고 팝업을 닫는다(다른 슬래시 선택과 달리 Runtime 전송 없음).
+                selectModel(item.model);
+                var modelInput = document.getElementById('chat-input');
+                if (modelInput) {
+                    modelInput.value = '';
+                    modelInput.style.height = 'auto';
+                    updateChatInputHighlight();
+                }
+                hideAutocompletePopup();
             } else if (item._kind === 'mcp-tool') {
                 // 도구 고정: '/mcp {server} {tool} ' 삽입 후 닫힘 → 제출 시 resolveMcpSubmit 이 도구로 라우팅.
                 insertSlashText('/mcp ' + item.serverDisplay + ' ' + item.name + ' ', false);
@@ -3234,203 +3334,6 @@ function isAutocompleteVisible() {
 
 function updateModelBadge(modelName) {
     // Model badge removed — single model, no need to display
-}
-
-/**
- * Per-message token usage display.
- * Called from Java at STREAM_END to show token usage at the bottom of each assistant message.
- *
- * @param {string} messageId - The message element ID (e.g. "reqId_ai")
- * @param {number} promptTokens - Input token count
- * @param {number} completionTokens - Output token count
- * @param {number} totalTokens - Total token count
- * @param {number} cost - Cost in USD (optional, 0 if unavailable)
- * @param {string} modelName - Model name (optional, null if unavailable)
- * @param {number} durationSec - Processing duration in seconds (optional, 0 if unavailable)
- */
-function updateMessageTokenUsage(messageId, promptTokens, completionTokens, totalTokens, cost, modelName, durationSec, lastInputTokens, contextLength, contextUsageRatio, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
-    if (!totalTokens || totalTokens <= 0) return;
-
-    // DC-1019: parse contextBreakdown JSON if provided
-    var contextBreakdown = null;
-    if (contextBreakdownJson && contextBreakdownJson !== 'null' && contextBreakdownJson.startsWith('{')) {
-        try {
-            contextBreakdown = JSON.parse(contextBreakdownJson);
-        } catch (e) {
-            // Silently ignore JSON parse errors
-        }
-    }
-
-    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId)) || document.getElementById(messageId);
-    if (!messageElement) return;
-
-    // Remove existing token usage row if any (in-bubble legacy or turn-footer sibling)
-    var existing = findTokenUsageForMessage(messageElement);
-    if (existing) existing.remove();
-
-    // DC-747: context window 사용률 (lastInputTokens / contextLength)
-    var fmtToken = function(n) {
-        if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
-        if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
-        return Number(n).toLocaleString();
-    };
-    var ratioPct = (contextUsageRatio && contextUsageRatio > 0)
-        ? Math.round(Number(contextUsageRatio) * 100)
-        : null;
-    var ctxColor = null;
-    if (ratioPct !== null) {
-        if (ratioPct >= 90) ctxColor = '#d63838';
-        else if (ratioPct >= 80) ctxColor = '#d97706';
-    }
-
-    // Build summary: "컨텍스트: 142K / 200K (71%) | 입력 누적: 573K | 출력: 1.5K"
-    var summaryParts = [];
-    if (lastInputTokens && lastInputTokens > 0 && contextLength && contextLength > 0) {
-        var ctxText = '컨텍스트: ' + fmtToken(lastInputTokens) + ' / ' + fmtToken(contextLength)
-            + (ratioPct !== null ? ' (' + ratioPct + '%)' : '');
-        if (ctxColor) {
-            summaryParts.push('<span style="color:' + ctxColor + ';font-weight:600">' + ctxText + '</span>');
-        } else {
-            summaryParts.push(ctxText);
-        }
-    }
-    if (promptTokens && promptTokens > 0) {
-        summaryParts.push('입력 누적: ' + fmtToken(promptTokens));
-    }
-    if (completionTokens && completionTokens > 0) {
-        summaryParts.push('출력: ' + fmtToken(completionTokens));
-    }
-    if (summaryParts.length === 0) {
-        summaryParts.push(fmtToken(totalTokens) + ' 토큰');
-    }
-    var summaryText = summaryParts.join(' | ');
-
-    // Build detail items for toggle
-    var detailItems = [];
-    detailItems.push('총 토큰: ' + Number(totalTokens).toLocaleString());
-    if (promptTokens && promptTokens > 0) {
-        detailItems.push('입력 토큰: ' + Number(promptTokens).toLocaleString());
-    }
-    if (completionTokens && completionTokens > 0) {
-        detailItems.push('출력 토큰: ' + Number(completionTokens).toLocaleString());
-    }
-    if (cost && cost > 0) {
-        detailItems.push('비용: $' + Number(cost).toFixed(4));
-    }
-    if (modelName && modelName !== 'null' && modelName !== '') {
-        detailItems.push('모델: ' + modelName);
-    }
-    if (durationSec && durationSec > 0) {
-        detailItems.push('처리 시간: ' + Number(durationSec).toFixed(1) + '초');
-    }
-
-    // DC-1019: Add context breakdown if available
-    if (contextBreakdown && typeof contextBreakdown === 'object') {
-        var breakdownCategories = [
-            { key: 'systemPrompt', label: '시스템 프롬프트' },
-            { key: 'agent', label: '에이전트' },
-            { key: 'memory', label: '메모리' },
-            { key: 'skills', label: '스킬' },
-            { key: 'conversation', label: '대화' },
-            { key: 'toolResults', label: '도구 결과' }
-        ];
-        var totalBreakdown = 0;
-        for (var k = 0; k < breakdownCategories.length; k++) {
-            var cat = breakdownCategories[k];
-            if (contextBreakdown[cat.key] && contextBreakdown[cat.key] > 0) {
-                totalBreakdown += contextBreakdown[cat.key];
-                detailItems.push('  ┗ ' + cat.label + ': ' + Number(contextBreakdown[cat.key]).toLocaleString());
-            }
-        }
-        if (totalBreakdown > 0) {
-            detailItems.splice(detailItems.length - breakdownCategories.length, 0, '컨텍스트 분해:');
-        }
-    }
-
-    // DC-1019: Add warning level if present
-    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
-        var levelText = usageWarningLevel;
-        if (usageWarningLevel === 'caution') levelText = '주의';
-        else if (usageWarningLevel === 'danger') levelText = '위험';
-        else if (usageWarningLevel === 'normal') levelText = '정상';
-        detailItems.push('경고 수준: ' + levelText);
-    }
-
-    // DC-1019: Add effective window info if available
-    if (effectiveWorkingWindow && effectiveWorkingWindow > 0) {
-        detailItems.push('유효 작업 윈도우: ' + Number(effectiveWorkingWindow).toLocaleString() + ' 토큰');
-    }
-
-    // Create token usage row
-    var row = document.createElement('div');
-    row.className = 'msg-token-usage';
-
-    // DC-1019: Add warning level class to row
-    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
-        if (usageWarningLevel === 'caution') {
-            row.classList.add('warning-caution');
-        } else if (usageWarningLevel === 'danger') {
-            row.classList.add('warning-danger');
-        }
-    }
-
-    var summarySpan = document.createElement('span');
-    summarySpan.className = 'msg-token-summary';
-    summarySpan.textContent = summaryText;
-
-    // DC-1019: Add warning icon if necessary
-    if (usageWarningLevel && usageWarningLevel !== 'null' && usageWarningLevel !== '') {
-        var warningIcon = document.createElement('span');
-        warningIcon.className = 'msg-token-warning-icon';
-        if (usageWarningLevel === 'caution') {
-            warningIcon.innerHTML = '⚠️'; // Warning sign
-        } else if (usageWarningLevel === 'danger') {
-            warningIcon.innerHTML = '🔴'; // Red circle
-            // Show danger banner once per session
-            if (typeof showContextDangerBanner === 'function') {
-                showContextDangerBanner();
-            }
-        }
-        row.appendChild(warningIcon);
-    }
-
-    var toggleIcon = document.createElement('span');
-    toggleIcon.className = 'msg-token-toggle-icon';
-    toggleIcon.innerHTML = '&#9662;'; // ▾
-
-    var detailDiv = document.createElement('div');
-    detailDiv.className = 'msg-token-details';
-    detailDiv.style.display = 'none';
-    var detailHtml = '';
-    for (var i = 0; i < detailItems.length; i++) {
-        detailHtml += '<div class="msg-token-detail-item">' + escapeHtml(detailItems[i]) + '</div>';
-    }
-    detailDiv.innerHTML = detailHtml;
-
-    // Click to toggle details
-    summarySpan.style.cursor = 'pointer';
-    toggleIcon.style.cursor = 'pointer';
-    var toggleFn = function() {
-        var isHidden = detailDiv.style.display === 'none';
-        detailDiv.style.display = isHidden ? 'block' : 'none';
-        toggleIcon.innerHTML = isHidden ? '&#9652;' : '&#9662;'; // ▴ or ▾
-    };
-    summarySpan.onclick = toggleFn;
-    toggleIcon.onclick = toggleFn;
-
-    // 피드백 아이콘 버튼 (token-icon 진입점)
-    var feedbackBtn = document.createElement('button');
-    feedbackBtn.className = 'msg-token-feedback-btn';
-    feedbackBtn.title = '이 응답에 대한 피드백 보내기';
-    feedbackBtn.innerHTML = '<svg width="11" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L5 6H2a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h3l8 4V2z"/><path d="M5 10v3"/></svg>';
-    feedbackBtn.onclick = function() { openFeedbackOverlay('token-icon'); };
-
-    row.appendChild(summarySpan);
-    row.appendChild(toggleIcon);
-    row.appendChild(feedbackBtn);
-    row.appendChild(detailDiv);
-    placeTokenUsageAfterBubble(messageElement, row);
-    scheduleAssistantRailRefresh(messageElement);
 }
 
 function removeEmptyAssistantMessage(messageElement) {
@@ -3471,7 +3374,7 @@ function scheduleAssistantRailRefresh(messageElement) {}
 /** DC-XXX: 폐기된 JS rail 의 잔재 — no-op (위 scheduleAssistantRailRefresh 주석 참조). */
 function refreshAssistantRailAfterTransition(expander, messageElement) {}
 
-// Thinking 블록 함수(startThinkingBlock/appendThinkingChunk/endThinkingBlock/toggleThinkingBlock)는
+// 추론(reasoning) 블록 함수(appendThinkingChunk/closeOpenThinkingBlock/toggleThinkingBlock)는
 // web/js/chatview.render.js 로 분리됨
 
 // DC-1043 — 채팅 세션 제목 인라인 편집 (Cursor/claude.ai 표준: 제자리 편집).
@@ -3630,6 +3533,16 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
+        // IME 조합 상태 수동 추적 — ESC 조합 취소가 isComposing=false 로 내려오는
+        // Windows IME 이벤트 순서(compositionend 가 keydown 보다 먼저 처리) 대응.
+        chatInput.addEventListener('compositionstart', function() {
+            __chatInputComposing = true;
+        });
+        chatInput.addEventListener('compositionend', function() {
+            __chatInputComposing = false;
+            __chatInputCompositionEndedAt = Date.now();
+        });
+
         // Handle Enter to send, Shift+Enter for newline
         chatInput.addEventListener('keydown', function(e) {
             // DC-980 §5-8: IME(한/중/일) 조합 확정용 Enter/Tab 은 전송·선택을 오작동시키지 않게 무시.
@@ -3694,17 +3607,26 @@ document.addEventListener('DOMContentLoaded', function() {
                     chatInput.style.height = 'auto';
                     updateChatInputHighlight();
                     hideAutocompletePopup();
-                    // DC-415: `/clear`(재조립 후 wire 기준) 단독 입력은 Runtime 전송 대신 새 채팅 흐름을 트리거.
-                    if (wire === '/clear' && typeof davisClearChat === 'function') {
-                        davisClearChat();
-                        return;
-                    }
-                    // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
-                    if (handleRenameSlashCommand(wire)) {
-                        return;
+                    // 응답 진행 중에는 로컬 인터셉트(/clear·/rename·/model)를 실행하지 않고
+                    // wire 그대로 Java 큐로 넘긴다 — 인터셉트 판정은 flush 시점
+                    // (davisDispatchQueuedWire)에 수행한다 (chat-input-queueing 스펙 §4).
+                    if (!__davisProcessing) {
+                        // DC-415: `/clear`(재조립 후 wire 기준) 단독 입력은 Runtime 전송 대신 새 채팅 흐름을 트리거.
+                        if (wire === '/clear' && typeof davisClearChat === 'function') {
+                            davisClearChat();
+                            return;
+                        }
+                        // DC-1043: `/rename 새 제목` 은 Runtime 전송 대신 세션 제목 변경.
+                        if (handleRenameSlashCommand(wire)) {
+                            return;
+                        }
+                        // DC-1322: `/model[ 이름]` 은 Runtime 전송 대신 모델 선택 팝업/직접 전환으로 처리.
+                        if (tryHandleModelSlashSubmit(wire)) {
+                            return;
+                        }
                     }
                     if (typeof davisHtmlSendMessage === 'function') {
-                        davisHtmlSendMessage(wire, mode.id);
+                        davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
                     }
                 }
             }
@@ -3718,7 +3640,14 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             // Escape = cancel stream
+            // 소비 사다리: 자동완성 팝업(위에서 소비) > IME 조합 > 스트림 취소.
+            // IME 조합(취소) ESC 는 스트림 취소로 흘리지 않는다 — Windows 한글 IME 는
+            // compositionend 가 keydown 보다 먼저 처리돼 e.isComposing 이 false 로 내려오므로
+            // 수동 추적 플래그 + keyCode 229 + 종료 직후 유예창(100ms)을 함께 판정한다.
             if (e.key === 'Escape' && !isAutocompleteVisible()) {
+                if (isCompositionEscEvent(e)) {
+                    return;
+                }
                 if (typeof davisCancelStream === 'function') {
                     davisCancelStream();
                 }
@@ -3794,7 +3723,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (handleRenameSlashCommand(wire)) {
                         return;
                     }
-                    davisHtmlSendMessage(wire, mode.id);
+                    // DC-1322: `/model[ 이름]` 은 Runtime 전송 대신 모델 선택 팝업/직접 전환으로 처리.
+                    if (tryHandleModelSlashSubmit(wire)) {
+                        return;
+                    }
+                    davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
                 }
             }
         };
@@ -5187,6 +5120,123 @@ function freezeTazCountersForMessage(messageId) {
 // Track current streaming message ID for cancel/complete
 var _currentStreamingMessageId = null;
 
+
+// ===== 응답 중 입력 큐잉 + ESC 중단 =====
+// 동작 스펙: vscode 레포 docs/convention-guides/chat-input-queueing/README.md.
+// 큐 상태의 정본은 Java(ChatContentView) — 여기는 표시(칩)·flush 시점 슬래시 인터셉트·
+// processing 플래그 미러만 담당한다.
+
+/** 응답 처리 중 여부 — Java davisSetProcessing 호출로 동기화. Enter 로컬 인터셉트 게이트. */
+var __davisProcessing = false;
+/** IME 조합 수동 추적 (ESC 조합 취소 판정용) */
+var __chatInputComposing = false;
+var __chatInputCompositionEndedAt = 0;
+/** 조합 종료 직후 도착하는 ESC keydown 을 조합 취소로 간주하는 유예창(ms) */
+var COMPOSITION_END_GRACE_MS = 100;
+
+/**
+ * ESC keydown 이 IME 조합(취소) 관련 이벤트인지 판정 — 4중 방어.
+ * Windows 한글 IME 는 ESC 조합 취소 시 compositionend 가 keydown 보다 먼저 처리되어
+ * isComposing=false 로 내려온다. 이 이벤트가 스트림 취소로 새면 조합만 취소하려던
+ * 사용자의 응답이 끊긴다.
+ */
+function isCompositionEscEvent(e) {
+    if (e.isComposing || __chatInputComposing) return true;
+    if (e.keyCode === 229) return true;
+    return (Date.now() - __chatInputCompositionEndedAt) < COMPOSITION_END_GRACE_MS;
+}
+
+/**
+ * Java SWT KeyListener(ESC 처리, handleEscapeKey)용 조합 상태 질의.
+ * SWT Browser 는 ESC keydown 을 HTML JS 로 넘기지 않아 실제 ESC 취소는 Java 경로로 온다 —
+ * Java 는 keydown 이벤트 객체가 없으므로 추적 플래그 + 유예창만으로 판정한다.
+ */
+function davisIsImeComposingRecently() {
+    if (__chatInputComposing) return true;
+    return (Date.now() - __chatInputCompositionEndedAt) < COMPOSITION_END_GRACE_MS;
+}
+
+/** Java 가 처리 시작/종료 시 호출 — 플래그 + placeholder 안내 동기화 */
+function davisSetProcessing(on) {
+    __davisProcessing = !!on;
+    var input = document.getElementById('chat-input');
+    if (input) {
+        if (__davisProcessing) {
+            input.setAttribute('data-prev-placeholder', input.getAttribute('placeholder') || '');
+            input.setAttribute('placeholder', '입력해 두면 응답 완료 후 자동 전송됩니다 · ESC: 중단');
+        } else {
+            var prev = input.getAttribute('data-prev-placeholder');
+            if (prev !== null && prev !== '') input.setAttribute('placeholder', prev);
+        }
+    }
+}
+
+/**
+ * 큐 칩 렌더 — Java renderQueuedChipsInBrowser 가 [{id, text}] 로 호출.
+ * ✕ 클릭 → davisRemoveQueuedMessage(id) (Java BrowserFunction).
+ */
+function renderQueuedChips(items) {
+    var area = document.getElementById('queued-msg-area');
+    if (!area) return;
+    if (!items || items.length === 0) {
+        area.innerHTML = '';
+        area.style.display = 'none';
+        return;
+    }
+    var html = '';
+    for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        html += '<div class="queued-msg-chip" title="' + escapeHtml(it.text) + '">' +
+            '<span class="queued-msg-chip-icon"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3.5a.5.5 0 0 0-1 0V9a.5.5 0 0 0 .252.434l3.5 2a.5.5 0 0 0 .496-.868L8 8.71V3.5z"/><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16zm7-8A7 7 0 1 1 1 8a7 7 0 0 1 14 0z"/></svg></span>' +
+            '<span class="queued-msg-chip-text">' + escapeHtml(it.text) + '</span>' +
+            '<span class="queued-msg-chip-remove" title="큐에서 제거" onclick="if (typeof davisRemoveQueuedMessage === \'function\') davisRemoveQueuedMessage(' + it.id + ');">&times;</span>' +
+            '</div>';
+    }
+    html += '<div class="queued-msg-hint">응답 완료 후 자동 전송</div>';
+    area.innerHTML = html;
+    area.style.display = 'flex';
+}
+
+/**
+ * flush 시점 디스패처 — Java maybeFlushQueuedMessage 가 큐 선두 wire 로 호출.
+ * 슬래시 인터셉트(/clear·/rename·/model) 판정을 입력 시점이 아닌 이 시점에 수행한다.
+ * 로컬 소비된 경우(전송 없음) davisFlushQueuedNext 로 Java 에 다음 항목 진행을 요청한다.
+ */
+function davisDispatchQueuedWire(wire) {
+    if (!wire) return;
+    if (wire === '/clear' && typeof davisClearChat === 'function') {
+        davisClearChat();
+        return; // 새 채팅 전환이 남은 큐를 폐기한다
+    }
+    var locallyConsumed = false;
+    if (typeof handleRenameSlashCommand === 'function' && handleRenameSlashCommand(wire)) {
+        locallyConsumed = true;
+    } else if (typeof tryHandleModelSlashSubmit === 'function' && tryHandleModelSlashSubmit(wire)) {
+        locallyConsumed = true;
+    }
+    if (locallyConsumed) {
+        // 전송이 없어 다음 턴 완료 신호가 오지 않으므로 남은 큐를 이어서 flush.
+        if (typeof davisFlushQueuedNext === 'function') davisFlushQueuedNext();
+        return;
+    }
+    var mode = getCurrentMode();
+    if (typeof davisHtmlSendMessage === 'function') {
+        davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
+    }
+}
+
+/** 취소/에러 시 큐 복원 — 기존 입력이 있으면 복원 텍스트를 앞에 배치 */
+function restoreQueuedTextToInput(text) {
+    if (!text) return;
+    var input = document.getElementById('chat-input');
+    if (!input) return;
+    var existing = input.value;
+    input.value = existing && existing.trim() ? text + '\n' + existing : text;
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 150) + 'px';
+    if (typeof updateChatInputHighlight === 'function') updateChatInputHighlight();
+    input.focus();
+}
 
 // Cancel button functions
 function showCancelButton() {
@@ -7568,6 +7618,211 @@ document.addEventListener('click', function(e) {
     }
 });
 
+// ========== DC-1322: Chat Model Selector ==========
+// 채팅 요청별 모델 오버라이드. 개인/프로젝트 LLM 경계는 넘지 않는다(ADR-045 §3-4) —
+// source=='personal'이면 제한 없이 개인 LLM 모델, source=='project'면 관리자가 정한
+// allowed_models(csv) 안에서만 선택 가능. 허용 목록이 비면(fail-closed) 버튼 자체를 숨긴다.
+
+var currentSelectedModel = null;    // null = 기본값("설정된 모델 사용")
+var llmSourceForModelSwitcher = null; // 'personal' | 'project' | null(응답 전)
+var llmAllowedModels = [];            // project 모드 허용 목록 (llm_config_status 응답)
+var llmCurrentModelForSwitcher = '';  // personal 모드일 때 실제 적용 중인 모델명
+var llmModelOptions = [];             // 팝업에 실제 표시할 목록 (source에 따라 결정)
+
+function modelSwitcherEligible() {
+    return llmSourceForModelSwitcher === 'personal' ||
+        (llmSourceForModelSwitcher === 'project' && llmAllowedModels.length > 0);
+}
+
+// 팝업(툴바/슬래시) 공용 목록 구성. "설정된 모델 사용" 같은 안내 문구 항목은 두지 않고,
+// 지금 실제로 적용 중인 모델을 목록 맨 앞의 실제 이름으로 노출한다. 그 항목의 내부 값은
+// null(= 오버라이드 해제)이라 선택하면 기본값으로 돌아가지만, 화면엔 다른 모델과 똑같이
+// 이름 그대로 보이고 체크 표시만으로 "지금 쓰는 모델"임을 구분한다.
+function buildModelMenuOptions(query) {
+    // 프로젝트 모드는 Runtime이 현재 적용 모델명을 안 주므로(허용 목록만 옴), 선택지가
+    // 하나뿐이면 그게 곧 실제 사용 모델 — 버튼 라벨(updateModelSelectorButtonLabel)과 동일 기준.
+    var current = llmCurrentModelForSwitcher || (llmModelOptions.length === 1 ? llmModelOptions[0] : '');
+    var models = current
+        ? [current].concat(llmModelOptions.filter(function(m) { return m !== current; }))
+        : llmModelOptions.slice();
+    if (query) {
+        models = models.filter(function(m) { return m.toLowerCase().indexOf(query) !== -1; });
+    }
+    return models.map(function(m) {
+        return { model: m === current ? null : m, label: m };
+    });
+}
+
+function updateModelSelectorButtonVisibility() {
+    var btn = document.getElementById('model-selector-btn');
+    if (!btn) return;
+    var eligible = modelSwitcherEligible();
+    btn.style.display = eligible ? '' : 'none';
+    if (!eligible && currentSelectedModel !== null) {
+        // 더 이상 유효하지 않은 소스/허용목록 상태로 바뀌면 오버라이드 해제
+        selectModel(null);
+    }
+}
+
+// 버튼 라벨은 아이콘이 아니라 "지금 실제로 적용되는 모델명"을 항상 보여준다.
+// 오버라이드 중이면 그 모델, 아니면 llmCurrentModelForSwitcher(설정된 실제 모델명).
+// 프로젝트 모드는 Runtime이 현재 적용 모델명을 안 보내주므로(허용 목록만 옴), 선택지가
+// 단 하나뿐이면 그게 곧 실제 사용 모델이라 그 이름을 그대로 보여준다.
+function updateModelSelectorButtonLabel() {
+    var labelEl = document.getElementById('model-selector-label');
+    if (!labelEl) return;
+    var onlyOption = llmModelOptions.length === 1 ? llmModelOptions[0] : '';
+    labelEl.textContent = currentSelectedModel || llmCurrentModelForSwitcher || onlyOption || '모델 선택';
+}
+
+// Runtime → Java(ChatContentView) → JS: llm_config_status 응답 push
+window.davisOnLlmConfigStatus = function(source, currentModel, allowedModelsArr) {
+    llmSourceForModelSwitcher = source || null;
+    llmCurrentModelForSwitcher = currentModel || '';
+    llmAllowedModels = Array.isArray(allowedModelsArr) ? allowedModelsArr : [];
+
+    if (llmSourceForModelSwitcher === 'project') {
+        llmModelOptions = llmAllowedModels;
+        if (currentSelectedModel && llmModelOptions.indexOf(currentSelectedModel) === -1) {
+            selectModel(null);
+        }
+    } else if (llmSourceForModelSwitcher !== 'personal') {
+        llmModelOptions = [];
+        if (currentSelectedModel) selectModel(null);
+    }
+    // personal 모드 실제 모델 목록은 davisOnPersonalLlmModels 로 별도 도착(비동기 조회)
+
+    updateModelSelectorButtonVisibility();
+    updateModelSelectorButtonLabel();
+    renderModelSelectorPopup();
+};
+
+// Runtime → Java(ChatContentView) → JS: llm_config_models 응답 push (personal 모드 전용)
+window.davisOnPersonalLlmModels = function(modelsArr) {
+    if (llmSourceForModelSwitcher !== 'personal') return;
+    llmModelOptions = Array.isArray(modelsArr) ? modelsArr : [];
+    if (currentSelectedModel && llmModelOptions.indexOf(currentSelectedModel) === -1) {
+        selectModel(null);
+    }
+    updateModelSelectorButtonLabel();
+    renderModelSelectorPopup();
+};
+
+function buildModelOptionRow(model, label, icon, desc, isDefault) {
+    var row = document.createElement('div');
+    row.className = 'model-selector-option' + (model === currentSelectedModel ? ' model-selector-selected' : '');
+    row.onclick = function() { selectModel(model); };
+
+    var iconEl = document.createElement('span');
+    iconEl.className = 'model-selector-option-icon';
+    iconEl.textContent = icon;
+    row.appendChild(iconEl);
+
+    var textEl = document.createElement('span');
+    textEl.className = 'model-selector-option-text';
+    var titleEl = document.createElement('span');
+    titleEl.className = 'model-selector-option-title' + (isDefault ? ' model-selector-option-title-plain' : '');
+    titleEl.textContent = label;
+    textEl.appendChild(titleEl);
+    if (desc) {
+        var descEl = document.createElement('span');
+        descEl.className = 'model-selector-option-desc';
+        descEl.textContent = desc;
+        textEl.appendChild(descEl);
+    }
+    row.appendChild(textEl);
+
+    var checkEl = document.createElement('span');
+    checkEl.className = 'model-selector-check';
+    checkEl.textContent = model === currentSelectedModel ? '✓' : '';
+    row.appendChild(checkEl);
+
+    return row;
+}
+
+function renderModelSelectorPopup() {
+    var list = document.getElementById('modelSelectorList');
+    if (!list) return;
+    list.innerHTML = '';
+
+    var options = buildModelMenuOptions('');
+    if (options.length === 0) {
+        var empty = document.createElement('div');
+        empty.className = 'model-selector-empty';
+        empty.textContent = llmSourceForModelSwitcher === 'personal'
+            ? '모델 목록을 불러오는 중…'
+            : '사용 가능한 모델이 없습니다';
+        list.appendChild(empty);
+        return;
+    }
+
+    options.forEach(function(opt) {
+        list.appendChild(buildModelOptionRow(opt.model, opt.label, '◆', '', false));
+    });
+}
+
+function toggleModelSelectorPopup() {
+    var popup = document.getElementById('modelSelectorPopup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+function selectModel(model) {
+    currentSelectedModel = model || null;
+
+    var btn = document.getElementById('model-selector-btn');
+    updateModelSelectorButtonLabel();
+    if (btn) {
+        if (currentSelectedModel) {
+            btn.classList.add('model-selector-active');
+            btn.title = currentSelectedModel + '로 계속 대화 중 — 다시 바꿀 때까지 유지\n\n/model 로도 전환 가능';
+        } else {
+            btn.classList.remove('model-selector-active');
+            btn.title = '다른 모델로 계속 대화하기 — 다시 바꿀 때까지 유지';
+        }
+    }
+
+    renderModelSelectorPopup();
+
+    var popup = document.getElementById('modelSelectorPopup');
+    if (popup) popup.style.display = 'none';
+}
+
+// Close model selector popup on outside click
+document.addEventListener('click', function(e) {
+    var popup = document.getElementById('modelSelectorPopup');
+    if (!popup || popup.style.display === 'none') return;
+    var btn = document.getElementById('model-selector-btn');
+    if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
+        popup.style.display = 'none';
+    }
+});
+
+// DC-1322: 제출 직전 `/model[ 인자]` 가로채기 — 자동완성 팝업을 거치지 않고 바로 Enter/전송
+// 버튼을 눌러도(예: "/model gpt-4-turbo" 직접 타이핑 + Enter) Runtime으로 전송되지 않게 한다.
+// true 반환 시 호출측은 전송을 생략해야 한다.
+function tryHandleModelSlashSubmit(wire) {
+    var m = /^\/model(?:\s+([\s\S]*))?$/i.exec(wire);
+    if (!m) return false;
+    if (!modelSwitcherEligible()) return true; // 스위처 사용 불가 상태 — 조용히 무시(전송은 막음)
+
+    var arg = (m[1] || '').trim();
+    if (!arg) {
+        toggleModelSelectorPopup();
+        return true;
+    }
+    if (/^(설정된 모델 사용|default)$/i.test(arg)) {
+        selectModel(null);
+        return true;
+    }
+    var matched = null;
+    for (var i = 0; i < llmModelOptions.length; i++) {
+        if (llmModelOptions[i].toLowerCase() === arg.toLowerCase()) { matched = llmModelOptions[i]; break; }
+    }
+    selectModel(matched); // 매칭 실패 시 null(기본값)로 — silent 무시 대신 명확한 상태로 수렴
+    return true;
+}
+
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
 
 var UNIFIED_MODES = {
@@ -9030,8 +9285,24 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
 
     overlay.appendChild(widget);
     document.body.appendChild(overlay);
+    _takeHilModalFocus(widget);
 
     _startToolApprovalCountdown(requestId, 30);
+}
+
+/**
+ * HIL 모달이 키보드 포커스를 가져간다 — 오버레이는 클릭만 막으므로 입력창에 포커스가
+ * 남아 있으면 타이핑·Enter 큐잉이 계속돼 "결정 전까지 차단" 의도가 깨진다.
+ * 승인 버튼이 아니라 위젯 컨테이너(tabindex=-1)에 포커스를 줘, 큐잉하려던 Enter 연타가
+ * 곧바로 승인/거부로 이어지는 오입력도 방지한다.
+ */
+function _takeHilModalFocus(widget) {
+    var chatInputEl = document.getElementById('chat-input');
+    if (chatInputEl && document.activeElement === chatInputEl) {
+        chatInputEl.blur();
+    }
+    widget.setAttribute('tabindex', '-1');
+    try { widget.focus(); } catch (e) { /* noop */ }
 }
 
 function _makeApprovalRow(labelText, valueText, bold) {
@@ -9197,6 +9468,7 @@ function _renderPlanApproval(planId, summary, chatId, turnReqId) {
 
     overlay.appendChild(widget);
     document.body.appendChild(overlay);
+    _takeHilModalFocus(widget);
 
     _startPlanApprovalCountdown(planId, 30);
 }
@@ -9413,6 +9685,11 @@ function buildTurnReviewHtml(review) {
     var html = '<div class="diff-panel-header">';
     html += '<span class="diff-panel-title">변경 사항</span>';
 
+    // 배지들을 하나의 그룹으로 묶는다 — diff-panel-header가 flex space-between이라,
+    // 배지 개수가 가변(0~2개)이면 space-between이 각 배지를 title/info와 균등 간격으로
+    // 흩어놓아 그룹처럼 안 보인다. 그룹 span 하나면 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    html += '<span class="turn-review-badge-group">';
+
     // ADR-037: verification 배지 (verified/unverified)
     if (review.verification) {
         var ver = review.verification;
@@ -9430,6 +9707,7 @@ function buildTurnReviewHtml(review) {
     }
 
     html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    html += '</span>';
     html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
     html += '</div>';
 

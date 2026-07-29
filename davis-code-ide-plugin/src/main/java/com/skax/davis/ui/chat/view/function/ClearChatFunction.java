@@ -36,6 +36,8 @@ public class ClearChatFunction extends BrowserFunction {
 	public Object function(Object[] arguments) {
 		Display.getDefault().asyncExec(() -> {
 			try {
+				// 새 채팅 전환 — 큐잉된 메시지를 먼저 폐기 (재연결 복원 경로에서 새지 않게)
+				chatView.clearQueuedMessages();
 				// diff 세션 초기화: pending hunk 원본 복원 후 시각화 제거
 				if (chatView.getDiffController() != null) {
 					chatView.getDiffController().discardPendingDiffs();

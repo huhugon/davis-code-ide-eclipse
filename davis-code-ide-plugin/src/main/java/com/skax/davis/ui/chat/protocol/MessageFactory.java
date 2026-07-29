@@ -30,12 +30,6 @@ public class MessageFactory {
     }
 
     /**
-     * Thread-safe thinking 상태 관리
-     * 각 WebSocket 연결은 보통 별도 스레드에서 처리되므로 ThreadLocal 사용
-     */
-    private static final ThreadLocal<Boolean> isThinkingMode = ThreadLocal.withInitial(() -> false);
-
-    /**
      * Parse JSON string to WebSocketMessage
      */
     public static WebSocketMessage parse(String jsonString) {
@@ -92,7 +86,7 @@ public class MessageFactory {
      * Convert new WebSocketMessage to legacy ChatResponse for backward compatibility
      *
      * @param message WebSocket message to convert
-     * @return ChatResponse or null if message should be filtered (e.g., thinking mode chunks)
+     * @return ChatResponse or null if message should be filtered (e.g., diff engine messages)
      */
     public static ChatResponse toLegacyChatResponse(ChatWebSocketManager websocketManager, WebSocketMessage message) {
         // Diff Engine messages are handled directly by DiffController
@@ -110,6 +104,8 @@ public class MessageFactory {
                 response.setChatId(message.getChatId());
                 // DC-949: 첨부 이미지 복원 (null-safe). Runtime 재생 shape: [{data, media_type}]
                 response.setImages(extractImages(message.getDataValue("images")));
+                // DC-1322: 모델 변경 안내선 복원용 — 저장된 요청의 model 오버라이드값(data.model).
+                response.setData(message.getData());
                 break;
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
@@ -170,6 +166,12 @@ public class MessageFactory {
             case "system/ping":
             	// do-nothing - these are handled elsewhere or not displayed in chat
             	break;
+            case "workspace/project_added":
+            case "workspace/project_updated":
+            case "workspace/project_removed":
+                // 프로젝트 델타 ack — 프로토콜 내부 응답이라 채팅에 표시하지 않는다.
+                // 케이스 누락 시 default 분기가 "[action] message"로 채팅 버블에 노출된다.
+                break;
             default:
                 // Handle system and workspace messages as info messages
                 if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {
@@ -308,36 +310,20 @@ public class MessageFactory {
         if ("text".equals(messageType)) {
             String textMessage = message.getDataString("message");
 
-            // Think 태그 감지 - THINKING_START/END ChatResponse 생성 및 상태 관리
-            if (textMessage != null) {
-                if (textMessage.equals("<think>") || textMessage.equals("<thinking>")) {
-                    isThinkingMode.set(true);
-                    return new ChatResponse(ChatResponse.Type.THINKING_START, "");
-                } else if (textMessage.equals("</think>") || textMessage.equals("</thinking>")) {
-                    isThinkingMode.set(false);
-                    return new ChatResponse(ChatResponse.Type.THINKING_END, "");
-                }
-            }
-
-            // Thinking 모드 중이면 THINKING_CHUNK로 반환 (UI에서 thinking 블록에 표시)
-            if (isThinkingMode.get()) {
-                ChatResponse thinkingResponse = new ChatResponse(ChatResponse.Type.THINKING_CHUNK, textMessage);
-                applyStreamChunkLaneFields(message, thinkingResponse);
-                return thinkingResponse;
-            }
-
-            // 구문 내에 <think>...</think>, <thinking>...</thinking>이 포함되어 있으면 제거 처리
-            if(textMessage.length() > 15 && textMessage.indexOf("<think") > -1) {
-            	// (?s)는 DOTALL 모드로 .이 개행 문자도 매칭하도록 함
-            	textMessage = textMessage.replaceAll("(?s)<think>.*?</think>", "");
-            	textMessage = textMessage.replaceAll("(?s)<thinking>.*?</thinking>", "");
-            	textMessage = textMessage.trim(); // 앞뒤 공백 제거
-            }
-            
             ChatResponse textResponse = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
             applyStreamChunkLaneFields(message, textResponse);
             applySemanticFields(message, textResponse);   // DC-822: semanticType/segmentId
             return textResponse;
+
+        } else if ("thinking".equals(messageType)) {
+            // 추론(reasoning) 델타. 답변 텍스트와 같은 stream_chunk 액션에 실려 오고
+            // messageType 으로만 갈린다 — 전용 액션도, start/end 프레임도 없다.
+            // message 는 누적본이 아니라 델타 슬라이스이고 segmentId 는 오지 않는다
+            // (답변 텍스트 segment 와 네임스페이스 분리).
+            ChatResponse thinkingResponse =
+                new ChatResponse(ChatResponse.Type.THINKING_CHUNK, message.getDataString("message"));
+            applyStreamChunkLaneFields(message, thinkingResponse);
+            return thinkingResponse;
 
         } else if ("tool_call".equals(messageType)) {
             ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, message.getDataString("message"));

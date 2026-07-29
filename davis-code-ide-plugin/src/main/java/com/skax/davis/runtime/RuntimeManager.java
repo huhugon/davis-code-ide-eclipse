@@ -1160,21 +1160,15 @@ public class RuntimeManager {
 
             // CLI 인자로 포트, 인스턴스 디렉토리 전달
             // --workspace 인자는 Runtime DC-305 머지 후 활성화 예정
-            // macOS: /bin/sh를 통해 간접 실행 (Gatekeeper 우회)
-            String platform = Platform.getOS();
+            // DC-1402: 전 플랫폼 공통으로 인자 배열을 직접 전달한다(셸 미경유).
+            // macOS도 /bin/sh -c 문자열 조합을 쓰지 않는다 — 경로에 작은따옴표/공백/한글이 있어도
+            // 셸 해석 없이 리터럴로 넘어가 명령 깨짐·주입이 없다. Gatekeeper 처리는 설치 시점의
+            // applyMacOSCodeSignature(xattr quarantine 제거 + ad-hoc codesign)가 담당하므로
+            // 실행 시 셸 우회가 필요하지 않다.
             // String workspacePath = getWorkspacePath(); // DC-305 머지 후 활성화
-            ProcessBuilder pb;
-            if (Platform.OS_MACOSX.equals(platform)) {
-                String command = String.format("'%s' --port %d --instance-dir '%s'",
-                    executable.toString(), runtimePort, instanceDir.toString());
-                pb = new ProcessBuilder("/bin/sh", "-c", command);
-            } else {
-                pb = new ProcessBuilder(
-                    executable.toString(),
-                    "--port", String.valueOf(runtimePort),
-                    "--instance-dir", instanceDir.toString()
-                );
-            }
+            ProcessBuilder pb = new ProcessBuilder(
+                RuntimeLaunchCommand.build(executable.toString(), runtimePort, instanceDir.toString())
+            );
             pb.directory(runtimeHome.toFile());
             pb.redirectErrorStream(true);
 

@@ -8,7 +8,6 @@ import org.eclipse.jface.resource.JFaceResources;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.SWT;
-import org.eclipse.swt.custom.ScrolledComposite;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Composite;
@@ -44,15 +43,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	@Override
 	protected Control createContents(Composite parent) {
-		// 페이지 콘텐츠(특히 개인 MCP처럼 서버 수·자격 필드에 따라 세로로 늘어나는 섹션)가
-		// Preferences 창 높이를 넘으면 하단이 잘려 접근 불가능했던 문제 수정 — 전체를
-		// ScrolledComposite로 감싸 창이 짧아도 스크롤로 모든 필드에 닿을 수 있게 한다.
-		ScrolledComposite scrolled = new ScrolledComposite(parent, SWT.V_SCROLL);
-		scrolled.setExpandHorizontal(true);
-		scrolled.setExpandVertical(true);
-
+		// Eclipse preference dialog가 제공하는 바깥쪽 스크롤 영역을 사용한다.
+		// 페이지 내부에 별도 스크롤 영역을 만들면 동적 섹션을 펼칠 때 스크롤바가 중복된다.
 		// FieldEditorPreferencePage가 만든 필드 에디터 컨테이너 아래에 섹션을 붙인다
-		Composite fieldEditorParent = (Composite) super.createContents(scrolled);
+		Composite fieldEditorParent = (Composite) super.createContents(parent);
 
 		personalLlmSection = new PersonalLlmSection(getPreferenceStore());
 		Control section = personalLlmSection.create(fieldEditorParent);
@@ -66,10 +60,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		mcpGd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
 		mcpSection.setLayoutData(mcpGd);
 
-		scrolled.setContent(fieldEditorParent);
-		scrolled.setMinSize(fieldEditorParent.computeSize(SWT.DEFAULT, SWT.DEFAULT));
-
-		return scrolled;
+		return fieldEditorParent;
 	}
 
 	@Override
@@ -161,15 +152,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(parent);
 
-		// Diff Engine 설정
-		addField(new BooleanFieldEditor(
-				DavisPreferenceConstants.DIFF_AUTO_APPLY,
-				"코드 변경 자동 적용 (Ctrl+Z로 되돌리기 가능)",
-				parent));
-
-		addDescription(parent, "체크하면 AI 코드 변경이 파일에 즉시 반영됩니다. 해제하면 비교 화면에서 Hunk별로 결정합니다.");
-
-		addSpacing(parent);
+		// DC-1388: 코드 변경은 항상 즉시 반영(turn 단위 즉시쓰기, ADR-052)되므로 자동 적용 토글 UI 제거.
+		// DIFF_AUTO_APPLY preference·DavisPreferenceUtil.isDiffAutoApply()는 V1 ChangeSet/hunk
+		// 경로(DiffController.handleLLMResponse/onChangeSetParsed)가 참조 중이라 남아있음 —
+		// 해당 경로 자체의 정리는 DC-1385에서 처리.
 
 		// Stable 버전만 체크박스
 		addField(new BooleanFieldEditor(

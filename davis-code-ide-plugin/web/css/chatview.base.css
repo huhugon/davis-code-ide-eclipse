@@ -188,6 +188,31 @@
   height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap) - var(--dc-rail-first-top));
 }
 
+/* 턴 접힘/펼침 구조 규칙 — 색상 무관이라 테마 공유 파일에 둔다.
+   테마 파일(chatview.css/chatview.light.css)에 두면 반대 테마에서 접힘이 동작하지 않는다.
+   토글 화살표는 토글 가능한 턴에서만 표시, 접힘 상태에 따라 회전한다. */
+.cc-turn-toggle {
+  display: none;
+  width: 8px;
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.7;
+  transform: rotate(90deg);
+  transform-origin: center;
+  transition: transform 120ms ease;
+}
+.cc-turn--toggleable > .cc-turn-header > .cc-turn-toggle {
+  display: inline-block;
+}
+.cc-turn--toggleable.cc-turn-collapsed > .cc-turn-header > .cc-turn-toggle {
+  transform: rotate(0deg);
+}
+
+/* 접힘: step 노드만 숨긴다. 헤더·reply·interrupted 라벨은 항상 보인다. */
+.chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-turn-step-node {
+  display: none;
+}
+
 /* 접힌 턴에서는 숨겨진 step 노드 뒤의 reply가 첫 visible rail 노드다. */
 .chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-assistant-message--reply::before,
 .chat-bubble.you.cc-turn.cc-turn-collapsed > .cc-assistant-message--error::before {
@@ -475,4 +500,113 @@ hr {
         - 0.5em
         - var(--turn-body-padding-left, 22px)
     );
+}
+
+/* ========================================================================
+ * 추론(reasoning) 블록 — 답변과 분리된 접이식 표시.
+ *
+ * 레이아웃·rail 정렬은 단일 도구 그룹(.taz-area--single)에서 그대로 물려받는다:
+ * 마커는 .taz-dot, 라벨은 .taz-tool-name 열, 펼침 내용은 .taz-io-block 박스.
+ * 여기서는 추론 전용 차등(옅은 마커·프로즈 서체·스크롤 상한)만 덧씌운다.
+ *
+ * 색이 전부 --dc-text-muted / --dc-text 토큰이라 다크·라이트가 동일 규칙으로 성립한다
+ * → 테마 파일이 아니라 이 공유 파일에 단일 정의한다.
+ * ====================================================================== */
+
+/* 추론 마커 — 보조 정보라 도구 상태 도트보다 가라앉힌다. */
+.taz-area--thinking .thinking-dot {
+    background-color: var(--dc-text-muted);
+    opacity: 0.55;
+}
+
+/* 라벨 — 위치·크기는 도구 이름과 동일, 색·굵기만 낮춰 보조 정보임을 드러낸다. */
+.taz-area--thinking .thinking-label {
+    color: var(--dc-text-muted);
+    font-weight: 400;
+}
+
+.taz-area--thinking .taz-header:hover .thinking-label {
+    color: var(--dc-text);
+}
+
+/* 스트리밍 중 진행 표시 — 추론은 길어 멈춘 줄 알기 쉽다. 종료 시 JS 가 이 노드를 제거한다. */
+.thinking-progress {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--dc-text-muted);
+    animation: thinking-pulse 1.2s ease-in-out infinite;
+    flex-shrink: 0;
+}
+
+@keyframes thinking-pulse {
+    0%, 100% { opacity: 0.25; }
+    50% { opacity: 1; }
+}
+
+/* taz-io-block 의 박스 룩(배경·라운드·들여쓰기)은 상속하고, 추론은 프로즈이므로
+   모노 서체·가로 스크롤 대신 일반 서체·줄바꿈 + 세로 스크롤 상한으로 덮는다. */
+.thinking-content {
+    font-family: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: hidden;
+    max-height: 320px;
+    overflow-y: auto;
+    color: var(--dc-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .thinking-progress { animation: none; }
+}
+
+/* ===== 응답 중 입력 큐잉 칩 (queued-msg-area) — 테마 무관 공유 ===== */
+/* 색은 양 테마가 정의하는 --text-primary/--text-secondary 변수 사용,
+   면·테두리는 라이트에서도 보이도록 색상 무관 반투명 회색 폴백 */
+#queued-msg-area {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    /* input-container 밖(위) 배치 — 컨테이너의 좌우 마진(12px)과 정렬 */
+    margin: 8px 12px 0;
+    padding: 6px 10px;
+    font-size: 12px;
+    border-radius: 6px;
+    color: var(--text-secondary, #7d8590);
+    background: rgba(128, 128, 128, 0.08);
+    border: 1px dashed rgba(128, 128, 128, 0.45);
+}
+.queued-msg-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.queued-msg-chip-icon {
+    flex-shrink: 0;
+    display: inline-flex;
+    opacity: 0.7;
+}
+.queued-msg-chip-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary, inherit);
+}
+.queued-msg-chip-remove {
+    flex-shrink: 0;
+    cursor: pointer;
+    opacity: 0.6;
+    padding: 0 2px;
+    font-size: 12px;
+}
+.queued-msg-chip-remove:hover {
+    opacity: 1;
+}
+.queued-msg-hint {
+    align-self: flex-end;
+    font-size: 10px;
+    opacity: 0.6;
 }

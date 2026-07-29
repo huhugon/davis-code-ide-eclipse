@@ -461,11 +461,10 @@ public class ChatResponse {
         public static final String TURN_START = "turn_start";
         public static final String TURN_END = "turn_end";
 
-        // Think 상태 표시용
-        public static final String THINKING_START = "thinking_start";
+        // 추론(reasoning) 델타 — stream_chunk + messageType=thinking 으로 도착.
+        // start/end 프레임은 없다: 첫 청크가 블록을 열고, 다음 턴 노드가 붙으면 닫힌다.
         public static final String THINKING_CHUNK = "thinking_chunk";
-        public static final String THINKING_END = "thinking_end";
-        
+
         // workspace state
         public static final String WORKSPACE_STATE = "workspace_state";
         public static final String WORKSPACE_SYNC = "workspace_sync";

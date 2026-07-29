@@ -92,4 +92,34 @@ class TurnReviewWebviewPayloadTest {
         review.setReplay(true);
         assertTrue(review.isReplay());
     }
+
+    @Test
+    @DisplayName("isFinalized가 JSON 키 그대로 실린다 (DC-1388, JS finalized 분기 계약)")
+    void isFinalized_serializedWithExactKey() throws Exception {
+        TurnReview review = new TurnReview();
+        review.setTurnId("turn-1");
+        review.setStatus("ACCEPTED");
+        review.setFinalized(true);
+
+        JsonNode json = MAPPER.readTree(MAPPER.writeValueAsString(review));
+
+        assertTrue(json.has("isFinalized"), "직렬화 JSON에 isFinalized 키가 있어야 함");
+        assertTrue(json.get("isFinalized").asBoolean());
+        assertFalse(json.has("finalized"), "is-getter 기본 키(finalized)로 새면 JS 분기가 깨진다");
+    }
+
+    @Test
+    @DisplayName("isReplay가 JSON 키 그대로 실린다 (DC-1388, JS isReplay 분기 계약)")
+    void isReplay_serializedWithExactKey() throws Exception {
+        TurnReview review = new TurnReview();
+        review.setTurnId("turn-1");
+        review.setStatus("PENDING_DECISION");
+        review.setReplay(true);
+
+        JsonNode json = MAPPER.readTree(MAPPER.writeValueAsString(review));
+
+        assertTrue(json.has("isReplay"), "직렬화 JSON에 isReplay 키가 있어야 함");
+        assertTrue(json.get("isReplay").asBoolean());
+        assertFalse(json.has("replay"), "is-getter 기본 키(replay)로 새면 JS 분기가 깨진다");
+    }
 }

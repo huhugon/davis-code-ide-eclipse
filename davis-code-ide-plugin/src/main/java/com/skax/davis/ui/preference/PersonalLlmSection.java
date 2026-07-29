@@ -64,6 +64,14 @@ public class PersonalLlmSection {
   private LlmConfigPolicy currentPolicy;
   private boolean hasApiKey;
 
+  /**
+   * apiKeyText가 현재 "저장된 키가 있음"을 나타내는 마스킹 placeholder를 보여주는 중인지 여부.
+   * true인 동안은 필드 내용이 실제 입력값이 아니므로 저장 시 빈 값(=기존 키 유지)으로 취급한다.
+   */
+  private boolean apiKeyPlaceholderShown;
+
+  private static final String API_KEY_PLACEHOLDER = "••••••••••";
+
   private ChatWebSocketManagerRegistry wsRegistry;
 
   /** 연결 테스트 응답 대기 중 여부 (ack/error 매칭용) */
@@ -180,6 +188,7 @@ public class PersonalLlmSection {
       modelCombo = null;
       baseUrlText = null;
       apiKeyText = null;
+      apiKeyPlaceholderShown = false;
       testButton = null;
       testResultLabel = null;
       modelsStatusLabel = null;
@@ -261,6 +270,32 @@ public class PersonalLlmSection {
 
     apiKeyText = new Text(apiKeyRow, SWT.BORDER | SWT.SINGLE | SWT.PASSWORD);
     apiKeyText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+    // 저장된 키가 있으면 마스킹 placeholder를 채워 "빈칸=키 없음"으로 오인하지 않게 한다.
+    // SWT.PASSWORD 필드라 실제 내용과 무관하게 echo char(점/별표)로 렌더링되므로 이 텍스트
+    // 자체가 그대로 노출되지는 않는다. 포커스를 얻으면 지우고 실입력을 받는다.
+    apiKeyPlaceholderShown = hasApiKey;
+    if (hasApiKey) {
+      apiKeyText.setText(API_KEY_PLACEHOLDER);
+    }
+    apiKeyText.addFocusListener(new FocusAdapter() {
+      @Override
+      public void focusGained(FocusEvent e) {
+        if (apiKeyPlaceholderShown) {
+          apiKeyPlaceholderShown = false;
+          apiKeyText.setText("");
+        }
+      }
+
+      @Override
+      public void focusLost(FocusEvent e) {
+        // 아무것도 입력하지 않고 필드를 벗어나면 "저장된 키 유지" 상태를 다시 마스킹으로 표시.
+        if (hasApiKey && apiKeyText.getText().isEmpty()) {
+          apiKeyPlaceholderShown = true;
+          apiKeyText.setText(API_KEY_PLACEHOLDER);
+        }
+      }
+    });
 
     Label apiKeyIndicator = new Label(apiKeyRow, SWT.NONE);
     if (hasApiKey) {
@@ -421,7 +456,7 @@ public class PersonalLlmSection {
     }
     String model = modelCombo.getText().trim();
     String baseUrl = baseUrlText.getText().trim();
-    String apiKey = apiKeyText.getText().trim();
+    String apiKey = resolveApiKeyForUse();
 
     PersonalLlmConfig config = new PersonalLlmConfig(true, provider, model, baseUrl);
     broadcastLlmConfigTest(config, apiKey);
@@ -477,7 +512,7 @@ public class PersonalLlmSection {
 
     String provider = selectedProvider();
     String baseUrl = baseUrlText != null && !baseUrlText.isDisposed() ? baseUrlText.getText().trim() : "";
-    String apiKey = apiKeyText != null && !apiKeyText.isDisposed() ? apiKeyText.getText().trim() : "";
+    String apiKey = resolveApiKeyForUse();
 
     modelsPending = true;
     updateModelsStatus("조회 중...", false);
@@ -592,6 +627,22 @@ public class PersonalLlmSection {
     }
   }
 
+  /**
+   * 테스트 연결/모델 조회처럼 "실제 키 값"이 필요한 호출에서 쓴다. placeholder가 표시 중이면
+   * (=사용자가 아직 안 건드림) 저장된 실키를 저장소에서 읽어 돌려주고, 사용자가 입력 중이면
+   * 그 입력값을 그대로 쓴다.
+   */
+  private String resolveApiKeyForUse() {
+    if (apiKeyText == null || apiKeyText.isDisposed()) {
+      return "";
+    }
+    if (apiKeyPlaceholderShown) {
+      String saved = PersonalLlmManager.getApiKey();
+      return saved != null ? saved : "";
+    }
+    return apiKeyText.getText().trim();
+  }
+
   private ChatWebSocketManager connectedManager() {
     if (wsRegistry == null) {
       wsRegistry = ChatWebSocketManagerRegistry.getInstance();
@@ -635,7 +686,8 @@ public class PersonalLlmSection {
       }
       String model = modelCombo.getText().trim();
       String baseUrl = baseUrlText.getText().trim();
-      String apiKey = apiKeyText.getText().trim();
+      // placeholder가 그대로면 사용자가 키를 바꾸지 않은 것 — 빈 값(=기존 키 유지)으로 저장한다.
+      String apiKey = apiKeyPlaceholderShown ? "" : apiKeyText.getText().trim();
 
       PersonalLlmConfig config = new PersonalLlmConfig(enabled, provider, model, baseUrl);
 
@@ -646,6 +698,14 @@ public class PersonalLlmSection {
       }
 
       PersonalLlmManager.saveConfig(config, apiKey);
+
+      // 저장 후에도 페이지가 닫히지 않는 Apply 흐름 대비 — 새 키를 입력했든 기존 키를
+      // 유지했든, 저장이 끝난 지금은 다시 "저장됨" 마스킹 상태로 되돌린다.
+      hasApiKey = PersonalLlmManager.hasApiKey();
+      apiKeyPlaceholderShown = hasApiKey;
+      if (apiKeyText != null && !apiKeyText.isDisposed()) {
+        apiKeyText.setText(hasApiKey ? API_KEY_PLACEHOLDER : "");
+      }
 
       if (wsRegistry == null) {
         wsRegistry = ChatWebSocketManagerRegistry.getInstance();
@@ -686,6 +746,7 @@ public class PersonalLlmSection {
       baseUrlText.setText("");
     }
     if (apiKeyText != null && !apiKeyText.isDisposed()) {
+      apiKeyPlaceholderShown = false;
       apiKeyText.setText("");
     }
     updateDetailsVisibility();

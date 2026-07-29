@@ -16,6 +16,9 @@
     --dc-status-error: #f85149;
 
     --surface-0: #ffffff;
+
+    /* DC-987: 다크 테마 --accent-blue(#58a6ff)와 짝 맞춤 — #send-btn 등에서 테마 무관하게 재사용 */
+    --accent-blue: #0969da;
 }
 
 * {
@@ -1129,7 +1132,7 @@ pre code {
 }
 
 #send-btn {
-    background-color: #0969da;
+    background-color: var(--accent-blue);
     color: #ffffff;
     border: none;
     border-radius: 50%;
@@ -1577,67 +1580,6 @@ table tbody tr:hover {
     color: #0969da;
 }
 
-/* Per-Message Token Usage (VS Code: 버블 밖 형제) */
-.msg-token-usage {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-    margin: 0;
-    padding-top: 8px;
-    border-top: 1px solid rgba(0, 0, 0, 0.08);
-    font-size: 12px;
-    color: #57606a;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-}
-
-.msg-token-summary {
-    cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
-}
-
-.msg-token-summary:hover {
-    color: #24292f;
-}
-
-.msg-token-toggle-icon {
-    font-size: 9px;
-    color: #57606a;
-    cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
-    margin-left: 2px;
-}
-
-.msg-token-details {
-    width: 100%;
-    text-align: right;
-    margin-top: 4px;
-    padding: 8px 10px;
-    background: rgba(0, 0, 0, 0.03);
-    border-radius: 6px;
-    font-size: 12px;
-    color: #57606a;
-    line-height: 1.7;
-}
-
-.msg-token-detail-item {
-    white-space: nowrap;
-}
-
-/* DC-1019: Token usage warning levels (caution/danger) — light theme */
-.msg-token-usage.warning-caution {
-    border-top: 1px solid rgba(217, 119, 6, 0.25);
-    background: rgba(217, 119, 6, 0.08);
-}
-
-.msg-token-usage.warning-danger {
-    border-top: 1px solid rgba(214, 56, 56, 0.25);
-    background: rgba(214, 56, 56, 0.08);
-}
-
 /* DC-1019: Context danger warning banner — light theme */
 .context-danger-banner-content {
     background: rgba(214, 56, 56, 0.06);
@@ -1659,49 +1601,63 @@ table tbody tr:hover {
     color: #24292f;
 }
 
-/* DC-987: 세션 컨텍스트 사용량 고정 바 — light theme (chatview.css는 dark 전용이라 로드되지 않으므로
- * .msg-token-usage와 동일하게 구조 속성까지 이 파일에 전체 재선언한다) */
-.session-context-usage {
+/* DC-987: 입력창 툴바 컨텍스트 사용량 도넛 게이지 — light theme (chatview.css는 dark 전용이라
+ * 로드되지 않으므로 구조 속성까지 이 파일에 전체 재선언한다) */
+.context-usage-gauge {
     position: relative;
-    padding: 8px 12px;
-    border-top: 1px solid rgba(0, 0, 0, 0.1);
-    background: #ffffff;
-    font-size: 12px;
-    color: #24292f;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-}
-
-.context-usage-summary {
     display: flex;
     align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    padding: 4px 8px;
-    border-radius: 4px;
-    -webkit-user-select: none;
-    user-select: none;
-}
-
-.context-usage-summary:hover {
-    background: rgba(0, 0, 0, 0.05);
-}
-
-.context-usage-summary .usage-icon {
-    font-size: 14px;
     flex-shrink: 0;
 }
 
-.context-usage-summary .usage-text {
-    flex: 1;
-    font-weight: 500;
+.context-usage-gauge-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    cursor: pointer;
 }
 
+.context-usage-gauge-trigger:hover {
+    background: rgba(0, 0, 0, 0.05);
+}
+
+.context-usage-gauge-track {
+    stroke: rgba(0, 0, 0, 0.12);
+}
+
+/* DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라 position:absolute로 띄우면
+ * 잘려서 안 보인다 — position:fixed + JS(getBoundingClientRect)로 좌표를 직접 계산해 이 클리핑을
+ * 피한다(top/left/bottom은 렌더 시점에 인라인 style로 설정, 여기선 정적 값을 두지 않는다). */
+.context-usage-gauge-tooltip {
+    position: fixed;
+    z-index: 1000;
+    padding: 4px 8px;
+    background: #f6f8fa;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    border-radius: 4px;
+    font-size: 11px;
+    color: #24292f;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.15s ease;
+}
+
+.context-usage-gauge-trigger:hover .context-usage-gauge-tooltip {
+    opacity: 1;
+    visibility: visible;
+}
+
+/* 인라인 확장 대신 게이지 위로 뜨는 팝오버 — position:fixed 이유는 위 툴팁과 동일. */
 .context-usage-details {
-    position: absolute;
-    bottom: calc(100% + 4px);
-    left: 8px;
-    right: 8px;
-    z-index: 20;
+    position: fixed;
+    width: 220px;
+    z-index: 999;
     padding: 8px;
     background: #f6f8fa;
     border-radius: 4px;
@@ -1805,70 +1761,9 @@ table tbody tr:hover {
 .autocomplete-item-badge { font-size: 10px; color: #57606a; background: rgba(0,0,0,0.06); padding: 1px 6px; border-radius: 8px; flex-shrink: 0; }
 .autocomplete-empty { padding: 16px; text-align: center; color: #8b949e; font-size: 12px; }
 
-/* Thinking Block Styles */
-.thinking-block {
-    margin: 0 0 12px 0;
-    border: 1px solid rgba(130, 80, 223, 0.2);
-    border-radius: 8px;
-    overflow: hidden;
-    background: rgba(130, 80, 223, 0.04);
-}
-
-.thinking-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    cursor: pointer;
-    font-size: 12px;
-    color: #8250df;
-    user-select: none;
-    transition: background-color 0.15s ease;
-}
-
-.thinking-header:hover {
-    background: rgba(130, 80, 223, 0.06);
-}
-
-.thinking-icon {
-    font-size: 10px;
-    min-width: 10px;
-    transition: transform 0.2s ease;
-}
-
-.thinking-label {
-    font-weight: 500;
-    font-size: 12px;
-}
-
-.thinking-spinner-inline {
-    width: 10px;
-    height: 10px;
-    border: 1.5px solid rgba(130, 80, 223, 0.3);
-    border-top-color: #8250df;
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-    margin-left: 4px;
-}
-
-.thinking-content {
-    max-height: 0;
-    overflow: hidden;
-    transition: max-height 0.3s ease, padding 0.3s ease;
-    padding: 0 12px;
-    font-size: 12px;
-    line-height: 1.5;
-    color: #57606a;
-    font-style: italic;
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.thinking-content.expanded {
-    max-height: 500px;
-    padding: 0 12px 10px;
-    overflow-y: auto;
-}
+/* 추론(reasoning) 블록 — 레이아웃은 단일 도구 그룹(.taz-area--single)에서 상속하고
+   색은 --dc-text-muted / --dc-text 토큰을 타므로 테마별 색 지정이 필요 없다.
+   추론 전용 차등(옅은 마커·프로즈 서체·스크롤 상한)은 chatview.css 에 단일 정의. */
 
 /* Animation keyframes */
 @keyframes fadeIn {
@@ -2559,19 +2454,14 @@ table tbody tr:hover {
     margin: 8px 0;
 }
 
-/* 턴 푸터 VS Code parity: bubble → token → taz → user, 각 8px */
-.chat-bubble.you:has(+ .msg-token-usage),
+/* 턴 푸터 VS Code parity: bubble → taz → user, 각 8px.
+ * (DC-987: 턴별 토큰 요약 제거로 bubble → token → taz 경로는 없어지고 직접 인접만 남음) */
 .chat-bubble.you:has(+ .taz-area) {
     padding-bottom: 8px;
     margin-bottom: 0;
 }
 
-.chat-bubble.you + .msg-token-usage {
-    margin-top: 8px;
-    margin-bottom: 0;
-}
-
-.msg-token-usage + .taz-area {
+.chat-bubble.you + .taz-area {
     margin-top: 8px;
 }
 
@@ -3306,6 +3196,179 @@ table tbody tr:hover {
     font-size: 14px;
     font-weight: 700;
     flex-shrink: 0;
+}
+
+/* DC-1322: 채팅 모델 선택 — permission-mode-* 와 동일한 형태·간격의 형제 버튼/팝업 (light) */
+.model-selector-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    border: none;
+    background: transparent;
+    color: #57606a;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    max-width: 140px;
+}
+
+.model-selector-btn:hover {
+    background-color: rgba(87, 96, 106, 0.08);
+    color: #24292f;
+}
+
+.model-selector-btn.model-selector-active {
+    color: #24292f;
+}
+
+#model-selector-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.model-selector-popup {
+    position: fixed;
+    bottom: 60px;
+    right: 12px;
+    width: 260px;
+    max-height: 320px;
+    overflow-y: auto;
+    background: #ffffff;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    padding: 8px 0;
+    z-index: 1000;
+    box-shadow: 0 4px 16px rgba(31, 35, 40, 0.15);
+    animation: slideUp 0.15s ease-out;
+}
+
+.model-selector-popup-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 12px 8px;
+    font-size: 11px;
+    color: #57606a;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-weight: 400;
+}
+
+.model-selector-hint {
+    font-size: 10px;
+    color: #8b949e;
+    background: rgba(87, 96, 106, 0.08);
+    border-radius: 3px;
+    padding: 1px 5px;
+}
+
+.model-selector-divider {
+    height: 1px;
+    background: #d0d7de;
+    margin: 0 0 4px;
+}
+
+/* DC-1322: 채팅 턴 사이 모델 전환 표시선 (VSCode 파리티) */
+.cc-model-change-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    margin: 36px 0 28px;
+    color: var(--dc-text-muted);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.cc-model-change-divider::before,
+.cc-model-change-divider::after {
+    content: '································································';
+    flex: 1 1 32px;
+    min-width: 24px;
+    overflow: hidden;
+    color: currentColor;
+    opacity: 0.75;
+    font-family: monospace;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.cc-model-change-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: calc(100% - 52px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+}
+
+.model-selector-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.model-selector-option:hover {
+    background-color: rgba(87, 96, 106, 0.06);
+}
+
+.model-selector-option.model-selector-selected {
+    background-color: rgba(9, 105, 218, 0.1);
+}
+
+.model-selector-option-icon {
+    font-size: 14px;
+    flex-shrink: 0;
+    font-family: monospace;
+}
+
+.model-selector-option-text {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.model-selector-option-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #24292f;
+    font-family: monospace;
+}
+
+.model-selector-option-title.model-selector-option-title-plain {
+    font-family: inherit;
+}
+
+.model-selector-option-desc {
+    font-size: 11px;
+    color: #57606a;
+    margin-top: 1px;
+}
+
+.model-selector-check {
+    color: #0969da;
+    font-size: 14px;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.model-selector-empty {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #57606a;
+    font-style: italic;
 }
 
 /* DC-654: Permission mode border + send button tint (light) */
@@ -4330,6 +4393,9 @@ kbd {
     background: #f6f8fa;
     color: #1f2328;
     font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
 }
 
 .diff-file-header:hover {
@@ -4570,8 +4636,18 @@ kbd {
     gap: 6px;
 }
 
+/* 배지 그룹 — diff-panel-header(flex space-between)에서 가변 개수 배지를 한 덩어리로 묶는다. */
+.turn-review-badge-group {
+    display: flex;
+    align-items: center;
+}
+
 .turn-review-status {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 58px;
+    box-sizing: border-box;
     padding: 2px 8px;
     margin-left: 8px;
     font-size: 11px;
@@ -4600,7 +4676,11 @@ kbd {
 
 /* ADR-037: verification 배지 (verified/unverified) */
 .turn-review-verification {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 58px;
+    box-sizing: border-box;
     padding: 2px 8px;
     margin-left: 8px;
     margin-right: 4px;
@@ -4617,6 +4697,31 @@ kbd {
 .turn-review-verification-unverified {
     background: rgba(210, 153, 34, 0.18);
     color: #9a6700;
+}
+
+/* DC-1388: 파일 단위 [되돌리기] 버튼 — 라이트 테마 정의 누락으로 기본 브라우저 버튼처럼 보이던 문제 수정. */
+.turn-review-file-undo {
+    padding: 2px 8px;
+    border: 1px solid rgba(207, 34, 46, 0.3);
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 11px;
+    margin-left: 8px;
+    color: #cf222e;
+    background: transparent;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.turn-review-file-undo:hover {
+    background: #ffebe9;
+    border-color: rgba(207, 34, 46, 0.5);
+}
+
+.turn-review-file-undo:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .turn-review-provisional-hint {
@@ -4857,29 +4962,6 @@ kbd {
 
 .taz-counter:hover {
     color: #343a40;
-}
-
-/* Thinking block light theme refinements */
-.thinking-block {
-    border-color: rgba(139, 92, 246, 0.15);
-    background: rgba(139, 92, 246, 0.04);
-}
-
-.thinking-header {
-    color: #7c3aed;
-}
-
-.thinking-header:hover {
-    background: rgba(139, 92, 246, 0.06);
-}
-
-.thinking-spinner-inline {
-    border-color: rgba(139, 92, 246, 0.2);
-    border-top-color: #7c3aed;
-}
-
-.thinking-content {
-    color: #6b7280;
 }
 
 /* ========== VS Code Parity: Connection Status Dots ========== */
@@ -5573,26 +5655,6 @@ kbd {
 .feedback-success-text {
     font-size: 13px;
     font-weight: 600;
-}
-
-.msg-token-feedback-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1px 6px;
-    margin-left: 6px;
-    font-size: 11px;
-    color: #57606a;
-    background: transparent;
-    border: 1px solid rgba(87, 96, 106, 0.35);
-    border-radius: 3px;
-    cursor: pointer;
-    vertical-align: middle;
-}
-.msg-token-feedback-btn:hover {
-    color: #24292f;
-    border-color: rgba(87, 96, 106, 0.7);
-    background: rgba(87, 96, 106, 0.1);
 }
 
 /* 오류 메시지 내 피드백 버튼 (VSCode: 오른쪽 중간) */
