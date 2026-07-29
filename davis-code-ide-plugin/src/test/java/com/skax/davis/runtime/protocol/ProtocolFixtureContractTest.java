@@ -101,8 +101,8 @@ class ProtocolFixtureContractTest {
         "system/announcement",         // AnnouncementManager.handlePushAnnouncement로 라우팅
         "chat/apply_proposed_diff",    // handleProposedDiffResponse가 future로 라우팅
         "chat/reject_proposed_diff",   // handleProposedDiffResponse가 future로 라우팅
-        // 사용자 대면 알림 push — receiveMessage에서 무시 가로채기(표시 UI 미구현).
-        // 토스트/알림 센터 구현 시 전용 핸들러 라우팅으로 교체 (VSCode 선행 구현 참조)
+        // 사용자 대면 알림 push — receiveMessage가 NotificationCenter로 라우팅
+        // (토스트 + 알림 센터 inbox + 상태바 미읽음 배지)
         "notification/notify",
 
         // --- 기존 갭 (동작에는 영향 없음, 이유 명시) ---

@@ -71,6 +71,9 @@ public class ChatView extends ViewPart {
 	private com.skax.davis.ui.statusline.StatusLineWorktreeContribution worktreeStatusLineContribution;
 	private com.skax.davis.ui.statusline.StatusLineWorkingDirContribution workingDirStatusLineContribution;
 
+	// 사용자 대면 알림 미읽음 배지 (알림이 없으면 표시되지 않음)
+	private com.skax.davis.ui.statusline.StatusLineNotificationContribution notificationStatusLineContribution;
+
 	@Override
 	public void init(IViewSite site, IMemento memento) throws PartInitException {
 		super.init(site, memento);
@@ -727,6 +730,10 @@ public class ChatView extends ViewPart {
 		// Status Line: Runtime status indicator with dropdown menu
 		IStatusLineManager statusLine = getViewSite().getActionBars().getStatusLineManager();
 
+		// 사용자 대면 알림 미읽음 배지 (미읽음 0이면 비표시) — 가장 왼쪽에 둔다
+		notificationStatusLineContribution = new com.skax.davis.ui.statusline.StatusLineNotificationContribution();
+		statusLine.add(notificationStatusLineContribution);
+
 		// ADR-036: 현재 세션 작업 경로 표시 (활성 시에만 노출) — worktree 표시의 왼쪽에 둔다
 		workingDirStatusLineContribution = new com.skax.davis.ui.statusline.StatusLineWorkingDirContribution();
 		statusLine.add(workingDirStatusLineContribution);
@@ -773,6 +780,12 @@ public class ChatView extends ViewPart {
 		if (workingDirStatusLineContribution != null) {
 			workingDirStatusLineContribution.dispose();
 			workingDirStatusLineContribution = null;
+		}
+
+		// 알림 배지 contribution 해제 (미해제 시 NotificationCenter listener 누수)
+		if (notificationStatusLineContribution != null) {
+			notificationStatusLineContribution.dispose();
+			notificationStatusLineContribution = null;
 		}
 
 		// Dispose all tabs
