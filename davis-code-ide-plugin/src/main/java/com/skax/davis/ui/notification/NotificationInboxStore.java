@@ -3,6 +3,7 @@ package com.skax.davis.ui.notification;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
@@ -70,6 +71,9 @@ public class NotificationInboxStore {
             items = new ArrayList<>();
         }
         items.removeIf(i -> i == null || i.getPayload() == null);
+        // 저장본이 손수정 등으로 어긋나 있어도 불변식(오래된 순, 동점은 파일 순 유지)을
+        // 복원한다 — list()의 뒤집기가 이 불변식에 기댄다. 정상 저장본에는 no-op.
+        items.sort(Comparator.comparingLong(NotificationInboxItem::getReceivedAt));
     }
 
     private synchronized void persist() {
@@ -91,8 +95,13 @@ public class NotificationInboxStore {
     /** 최신순 스냅샷. 반환 리스트 수정은 저장소에 영향을 주지 않는다. */
     public synchronized List<NotificationInboxItem> list() {
         ensureLoaded();
+        // items는 "오래된 순 + 같은 밀리초는 도착 순" 불변식을 유지한다(add 참조).
+        // reversed() 비교자로 재정렬하면 안 된다 — receivedAt이 밀리초라 같은 밀리초에
+        // 도착한 알림들이 비교자에게 동점이고, 안정 정렬이 동점을 삽입 순서대로 남겨
+        // 최신이 앞에 오지 않는다(CI에서 실측). 불변식 위에서 통째로 뒤집으면 동점도
+        // 나중 도착이 앞에 온다.
         List<NotificationInboxItem> copy = new ArrayList<>(items);
-        copy.sort(Comparator.comparingLong(NotificationInboxItem::getReceivedAt).reversed());
+        Collections.reverse(copy);
         return copy;
     }
 

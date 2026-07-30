@@ -47,6 +47,25 @@ class NotificationInboxStoreTest {
     }
 
     @Test
+    @DisplayName("같은 밀리초에 도착해도 최신순은 도착 역순 — 동점 정렬이 비결정적이면 안 된다")
+    void newestFirstHoldsWithinSameMillisecond(@TempDir Path dir) {
+        NotificationInboxStore store = new NotificationInboxStore(dir.resolve("notifications.json"));
+
+        // 연속 add는 같은 밀리초에 다수 몰린다(아래 id 충돌 테스트와 같은 전제).
+        // receivedAt만으로 비교하면 동점이라, 안정 정렬이 삽입 순서를 남겨 최신이
+        // 앞에 오지 않았다 — dev CI에서 실측된 실패("third"가 아니라 "second").
+        for (int i = 0; i < 50; i++) {
+            store.add(payload("n" + i), null);
+        }
+
+        List<NotificationInboxItem> items = store.list();
+        for (int i = 0; i < 50; i++) {
+            assertEquals("n" + (49 - i), items.get(i).getPayload().getMessage(),
+                    "list()는 동점 여부와 무관하게 도착 역순이어야 한다 (index " + i + ")");
+        }
+    }
+
+    @Test
     @DisplayName("같은 밀리초에 도착한 알림도 id가 충돌하지 않는다")
     void idsAreUniqueWithinSameMillisecond(@TempDir Path dir) {
         NotificationInboxStore store = new NotificationInboxStore(dir.resolve("notifications.json"));
