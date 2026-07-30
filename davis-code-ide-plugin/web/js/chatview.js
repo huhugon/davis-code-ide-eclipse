@@ -1872,6 +1872,13 @@ function handleNotifyAction(notifyId, action) {
                     button.textContent = isVisible ? '상세 보기' : '상세 숨기기';
                 }
             }
+        } else if (action === 'open_personal_llm_settings') {
+            // DC-1046: personal_llm_forced 에러 카드의 "설정하러 가기" — 기존 davisOpenSettings
+            // 브릿지(OpenSettingsFunction, BrowserFunctionRegistry에 이미 등록됨)를 그대로 재사용한다.
+            // davisHandleNotifyAction 브릿지는 Java 쪽에 등록된 곳이 없어(죽은 경로) 쓰지 않는다.
+            if (window.davisOpenSettings) {
+                window.davisOpenSettings();
+            }
         } else {
             // Call Java backend with action
             if (window.davisHandleNotifyAction) {

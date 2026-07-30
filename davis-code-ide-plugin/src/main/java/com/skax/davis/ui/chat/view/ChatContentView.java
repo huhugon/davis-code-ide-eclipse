@@ -3818,6 +3818,10 @@ public class ChatContentView implements
 					.title(friendlyTitle)
 					.message(friendlyMessage)
 					.addAction("상세 보기", "toggle_details");
+				// DC-1046: personal_llm_forced 위반 시 설정 화면으로 바로 이동하는 액션 추가
+				if ("PERSONAL_LLM_REQUIRED".equals(errorCode)) {
+					notifyBuilder.addAction("설정하러 가기", "open_personal_llm_settings");
+				}
 				if (errorCode != null && !errorCode.isEmpty()) {
 					notifyBuilder.errorCode(errorCode);
 				}

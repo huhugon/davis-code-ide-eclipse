@@ -3,6 +3,11 @@
   "_version": "1.1.0",
 
   "errors": {
+    "PERSONAL_LLM_REQUIRED": {
+      "title": "개인 LLM 설정 필요",
+      "message": "이 프로젝트는 관리자가 개인 LLM 설정 사용을 강제했습니다.\n설정에서 개인 LLM을 등록한 뒤 다시 시도해주세요.",
+      "severity": "error"
+    },
     "OPENAI_BADREQUEST": {
       "title": "AI 모델 요청 오류",
       "message": "AI 모델이 요청을 처리하지 못했습니다. 반복되면 관리자에게 문의하세요.",

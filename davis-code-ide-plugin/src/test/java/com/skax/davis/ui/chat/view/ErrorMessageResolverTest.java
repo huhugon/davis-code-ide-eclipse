@@ -49,4 +49,20 @@ class ErrorMessageResolverTest {
 		assertNotNull(info.message);
 		assertNotNull(info.severity);
 	}
+
+	@Test
+	@DisplayName("PERSONAL_LLM_REQUIRED 는 개인 LLM 설정 강제 전용 문구 (DC-1046)")
+	void personalLlmRequired_hasDedicatedMessage() {
+		assertEquals("개인 LLM 설정 필요", ErrorMessageResolver.getTitle("PERSONAL_LLM_REQUIRED"));
+		assertEquals("error", ErrorMessageResolver.getSeverity("PERSONAL_LLM_REQUIRED"));
+		assertTrue(ErrorMessageResolver.getMessage("PERSONAL_LLM_REQUIRED").contains("개인 LLM"));
+	}
+
+	@Test
+	@DisplayName("PERSONAL_LLM_REQUIRED 매칭은 대소문자를 구분한다 (완전 일치, DC-1046)")
+	void personalLlmRequired_isCaseSensitive() {
+		String title = ErrorMessageResolver.getTitle("personal_llm_required");
+		assertNotNull(title);
+		assertFalse("개인 LLM 설정 필요".equals(title));
+	}
 }
