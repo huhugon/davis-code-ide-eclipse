@@ -1120,6 +1120,7 @@ pre code {
     align-items: center;
     gap: 6px;
     min-width: 0;
+    flex-shrink: 0;
 }
 
 #runtime-status {
@@ -1128,6 +1129,7 @@ pre code {
     cursor: help;
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
 }
 
 /* Runtime Status Colors - 3 color system */

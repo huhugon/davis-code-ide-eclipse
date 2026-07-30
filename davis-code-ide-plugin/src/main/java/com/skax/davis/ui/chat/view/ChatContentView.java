@@ -3109,6 +3109,13 @@ public class ChatContentView implements
 
 		// RuntimeStatusPoller가 상태를 폴링하므로 별도 체크 불필요
 
+		// DC-1509: 웹소켓 연결(initCommAfterConnected)이 webview 준비보다 먼저 끝나면
+		// 그때 보낸 llm_config_status 응답을 JS 브릿지가 아직 없어 못 받는다. webview 준비가
+		// 끝난 이 시점에 이미 연결돼 있다면 다시 조회해 모델 스위처 상태를 채운다.
+		if (this.websocketManager != null && this.websocketManager.isConnected()) {
+			requestLlmConfigStatusForModelSwitcher();
+		}
+
 		// Initialize active editor display with delay to ensure JavaScript is ready
 		Display.getDefault().timerExec(200, () -> {
 			if (browser != null && !browser.isDisposed()) {
