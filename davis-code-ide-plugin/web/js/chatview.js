@@ -7684,13 +7684,15 @@ function updateModelSelectorButtonLabel() {
 
 // Runtime → Java(ChatContentView) → JS: llm_config_status 응답 push
 window.davisOnLlmConfigStatus = function(source, currentModel, allowedModelsArr) {
+    var previousSource = llmSourceForModelSwitcher;
     llmSourceForModelSwitcher = source || null;
     llmCurrentModelForSwitcher = currentModel || '';
     llmAllowedModels = Array.isArray(allowedModelsArr) ? allowedModelsArr : [];
 
     if (llmSourceForModelSwitcher === 'project') {
         llmModelOptions = llmAllowedModels;
-        if (currentSelectedModel && llmModelOptions.indexOf(currentSelectedModel) === -1) {
+        if (previousSource === 'personal' ||
+                (currentSelectedModel && llmModelOptions.indexOf(currentSelectedModel) === -1)) {
             selectModel(null);
         }
     } else if (llmSourceForModelSwitcher !== 'personal') {

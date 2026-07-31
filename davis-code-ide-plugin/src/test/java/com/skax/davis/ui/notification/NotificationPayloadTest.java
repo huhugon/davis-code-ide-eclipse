@@ -118,6 +118,19 @@ class NotificationPayloadTest {
         }
 
         @Test
+        @DisplayName("LLM 전환 source는 LLM 라벨로 표시된다")
+        void llmSourceHasDisplayLabel() {
+            Map<String, Object> data = new HashMap<>();
+            data.put("message", "project fallback");
+            data.put("source", NotificationPayload.SOURCE_LLM);
+
+            NotificationPayload p = NotificationPayload.fromWire(data);
+
+            assertNotNull(p);
+            assertEquals("LLM", p.getSourceLabel());
+        }
+
+        @Test
         @DisplayName("첨부 목록의 비문자열·빈 항목은 걸러진다")
         void attachmentsAreSanitized() {
             Map<String, Object> data = new HashMap<>();
