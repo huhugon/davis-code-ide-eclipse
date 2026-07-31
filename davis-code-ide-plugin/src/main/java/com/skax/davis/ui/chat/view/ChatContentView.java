@@ -108,6 +108,8 @@ import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
+import com.skax.davis.runtime.status.AuthFailedStatusGate;
 import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
 import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
@@ -6668,12 +6670,40 @@ public class ChatContentView implements
 		private void updateStatus() {
 			if (disposed) return;
 
-			// 인증 실패 상태이면 폴러가 상태를 덮어쓰지 않음
-			if (authFailed) return;
-
 			RuntimeManager manager = RuntimeManager.getInstance();
 			RuntimeHealthSnapshot snapshot = runtimeStatusEvaluator.determineStatus(manager);
 			RuntimeStatus newStatus = snapshot.getStatus();
+
+			// 채택(adopted) 런타임 사망 감지: 프로세스 핸들 없이 붙은 런타임이 죽으면
+			// 내부 status가 RUNNING에 잔류해 evaluator가 ERROR를 반환하고, ERROR는
+			// 핀 해제 조건(STOPPED/NOT_INSTALLED)이 아니라 "인증 실패" 고착이 재현된다.
+			// ERROR + 핀 상태에서 health 사망을 이중 확인한 뒤 내부 status를
+			// STOPPED로 down-sync하고 재판정 — 이후 기존 게이트가 자연스럽게 핀을 푼다.
+			// (관리 핸들 생존 여부는 maybeMarkStoppedWhenRunningButHealthDown 내부에서
+			// AdoptedRuntimeDownSyncPolicy로 재검증된다. 핸들이 죽은 경우는 위
+			// determineStatus 안의 getStatus() 자체 복구가 이미 STOPPED로 내렸으므로,
+			// 여기 도달한 ERROR+RUNNING은 채택 런타임 케이스다.)
+			if (authFailed && newStatus == RuntimeStatus.ERROR
+					&& manager.isInternalMode()
+					&& manager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING
+					&& confirmRuntimeDeadByHealth(manager)
+					&& manager.maybeMarkStoppedWhenRunningButHealthDown()) {
+				snapshot = runtimeStatusEvaluator.determineStatus(manager);
+				newStatus = snapshot.getStatus();
+			}
+
+			// 인증 실패 핀: 런타임이 살아있는 동안은 폴러가 상태를 덮어쓰지 않음
+			// (잘못된 키로 무한 재인증 방지). 단, 런타임 부재(STOPPED/NOT_INSTALLED)가
+			// 확인되면 핀을 해제하고 실제 상태를 표시 — 죽은 런타임에 인증 실패
+			// 컨텍스트는 무의미하고, 해제하지 않으면 "인증 실패" 표시에 고착된다.
+			if (authFailed) {
+				if (!AuthFailedStatusGate.releasesAuthFailed(newStatus)) {
+					return;
+				}
+				logger.debug("[RuntimeStatusPoller] auth-failed pin released (runtime absent: {})", newStatus);
+				authFailed = false;
+			}
+
 			llmProvider = snapshot.getLlmProvider();
 			llmModel = snapshot.getLlmModel();
 			llmError = snapshot.getLlmError();
@@ -6710,6 +6740,34 @@ public class ChatContentView implements
 				updateRuntimeStatusUI(finalStatus, llmProvider, llmModel, llmError);
 			}, browser);
 		}
+
+		/**
+		 * 런타임 사망을 health 재확인으로 이중 검증.
+		 * WS 연결 여부(isRunning())로 판정하면 인증 실패 시 WS가 이미 끊겨 있어
+		 * 살아있는 런타임까지 부재로 오판하므로, 짧은 간격의 health 재시도로만 확인한다
+		 * (VSCode checkHealthAndSync 재시도 패리티). 폴러 전용 백그라운드 스레드에서
+		 * 호출되므로 blocking 가능.
+		 *
+		 * @return 모든 재확인이 사망 근거이면 true
+		 */
+		private boolean confirmRuntimeDeadByHealth(RuntimeManager manager) {
+			for (int i = 0; i < AdoptedRuntimeDownSyncPolicy.CONFIRM_PROBE_COUNT; i++) {
+				try {
+					Thread.sleep(AdoptedRuntimeDownSyncPolicy.CONFIRM_PROBE_INTERVAL_MS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return false;
+				}
+				if (disposed) return false;
+				RuntimeStatus probe = runtimeStatusEvaluator.checkHealthStatus(manager).getStatus();
+				if (!AdoptedRuntimeDownSyncPolicy.isDeadHealthProbe(probe)) {
+					logger.debug("[RuntimeStatusPoller] health re-probe {} shows runtime alive ({}), keeping auth-failed pin",
+						i + 1, probe);
+					return false;
+				}
+			}
+			return true;
+		}
 	}
 
 	/**
@@ -6744,7 +6802,9 @@ public class ChatContentView implements
 				break;
 			case DEGRADED:
 			case ERROR:
+			case AUTH_FAILED:
 				// DEGRADED: LLM 설정 필요, ERROR: 서버 주소 등 설정 문제 가능
+				// AUTH_FAILED: 라이선스 키 등 인증 설정 확인 필요
 				// 사용자가 설정을 확인/수정할 수 있도록 settings 버튼 표시
 				action = "settings";
 				break;
