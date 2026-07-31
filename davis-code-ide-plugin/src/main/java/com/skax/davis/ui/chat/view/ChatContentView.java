@@ -5407,6 +5407,21 @@ public class ChatContentView implements
 				+ StringEscapeUtil.escapeJavaScript(currentModel) + "', "
 				+ toJsStringArrayLiteral(allowedModels) + ");");
 
+		com.skax.davis.ui.preference.PersonalLlmConfig savedPersonal =
+			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
+		if (msg.personalLlmDisabled && savedPersonal.enabled()) {
+			com.skax.davis.ui.preference.PersonalLlmManager.saveConfig(
+				savedPersonal.withEnabled(false), "");
+			Map<String, Object> notification = new HashMap<>();
+			notification.put("source", "llm");
+			notification.put("status", "normal");
+			notification.put("title", "LLM 전환");
+			notification.put("message", msg.message != null && !msg.message.isBlank()
+				? msg.message
+				: "관리자 정책으로 개인 LLM 사용이 비활성화되어 프로젝트 LLM으로 전환되었습니다.");
+			com.skax.davis.ui.notification.NotificationCenter.getInstance().handlePush(notification, null);
+		}
+
 		if ("personal".equals(msg.source)) {
 			fetchPersonalModelsForModelSwitcher(msg.providerType, msg.baseUrl);
 		}
