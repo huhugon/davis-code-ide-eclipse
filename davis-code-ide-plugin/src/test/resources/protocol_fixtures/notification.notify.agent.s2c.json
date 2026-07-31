@@ -1,0 +1,18 @@
+{
+  "action": "notify",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "attachments": [
+      "/home/fixture/workspace/reports/coverage.html"
+    ],
+    "message": "All 128 tests passed. Coverage 91%.",
+    "refId": null,
+    "source": "agent",
+    "status": "normal",
+    "title": "Tests finished"
+  },
+  "kind": "notification",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

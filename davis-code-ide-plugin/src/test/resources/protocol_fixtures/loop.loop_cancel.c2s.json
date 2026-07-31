@@ -1,0 +1,11 @@
+{
+  "action": "loop_cancel",
+  "chatId": null,
+  "data": {
+    "loopId": "loop-fixture-0001"
+  },
+  "kind": "loop",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

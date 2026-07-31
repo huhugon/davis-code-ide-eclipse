@@ -40,6 +40,11 @@
 		</div>
 	</div>
 
+	<!-- 응답 진행 중 큐잉된 메시지 칩 영역 — 응답 완료 후 자동 전송 대기 목록.
+	     input-container 내부에 두면 안 됨: #chat-input-highlight 가 컨테이너 기준 top:0
+	     절대 위치라 textarea 만 밀리고 오버레이가 칩 위에 겹쳐 그려진다. -->
+	<div id="queued-msg-area" style="display: none;"></div>
+
 	<!-- 통합 입력 컨테이너 (Claude Code 스타일) -->
 	<div id="input-container">
 		<!-- 자동완성 팝업 (@ 파일검색, / 커맨드) — input-container 기준 배치 -->

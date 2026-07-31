@@ -37,7 +37,9 @@ import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
+import com.skax.davis.ui.chat.protocol.NotificationAction;
 import com.skax.davis.ui.chat.protocol.WorkspaceAction;
+import com.skax.davis.ui.notification.NotificationCenter;
 import com.skax.davis.worktree.WorkingDirStatusBroker;
 import com.skax.davis.ui.chat.protocol.OutboundResendCache;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
@@ -1497,6 +1499,19 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     && WorkspaceAction.WORKING_DIR_STATE.equals(wsMessage.getAction())) {
                 handleWorkingDirMessage(wsMessage);
                 return;
+            }
+
+            // 사용자 대면 알림 push (kind=notification) — 토스트/알림 센터로 라우팅 (chat 경로 제외).
+            // Runtime은 클라이언트 capability 게이팅 없이 발신하므로 여기서 반드시 가로채야 한다 —
+            // 방치하면 MessageFactory default 분기가 "Unknown message type"을 채팅 ERROR 버블로
+            // 노출한다. 미지 action(향후 확장)은 표시하지 않고 소비만 한다.
+            if (MessageKind.NOTIFICATION.equals(wsMessage.getKind())) {
+                if (NotificationAction.NOTIFY.equals(wsMessage.getAction())) {
+                    NotificationCenter.getInstance().handlePush(wsMessage.getData(), wsMessage.getChatId());
+                } else {
+                    logger.debug("미지 notification action 무시: {}", wsMessage.getAction());
+                }
+                return; // Don't process as chat message
             }
 
             // Handle system announcements from Runtime (push channel)

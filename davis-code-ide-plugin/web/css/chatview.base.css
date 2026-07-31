@@ -559,3 +559,54 @@ hr {
 @media (prefers-reduced-motion: reduce) {
     .thinking-progress { animation: none; }
 }
+
+/* ===== 응답 중 입력 큐잉 칩 (queued-msg-area) — 테마 무관 공유 ===== */
+/* 색은 양 테마가 정의하는 --text-primary/--text-secondary 변수 사용,
+   면·테두리는 라이트에서도 보이도록 색상 무관 반투명 회색 폴백 */
+#queued-msg-area {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    /* input-container 밖(위) 배치 — 컨테이너의 좌우 마진(12px)과 정렬 */
+    margin: 8px 12px 0;
+    padding: 6px 10px;
+    font-size: 12px;
+    border-radius: 6px;
+    color: var(--text-secondary, #7d8590);
+    background: rgba(128, 128, 128, 0.08);
+    border: 1px dashed rgba(128, 128, 128, 0.45);
+}
+.queued-msg-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.queued-msg-chip-icon {
+    flex-shrink: 0;
+    display: inline-flex;
+    opacity: 0.7;
+}
+.queued-msg-chip-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-primary, inherit);
+}
+.queued-msg-chip-remove {
+    flex-shrink: 0;
+    cursor: pointer;
+    opacity: 0.6;
+    padding: 0 2px;
+    font-size: 12px;
+}
+.queued-msg-chip-remove:hover {
+    opacity: 1;
+}
+.queued-msg-hint {
+    align-self: flex-end;
+    font-size: 10px;
+    opacity: 0.6;
+}

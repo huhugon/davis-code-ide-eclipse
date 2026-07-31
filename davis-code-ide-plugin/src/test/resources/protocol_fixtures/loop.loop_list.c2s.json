@@ -1,0 +1,9 @@
+{
+  "action": "loop_list",
+  "chatId": null,
+  "data": {},
+  "kind": "loop",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

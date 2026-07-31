@@ -152,15 +152,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(parent);
 
-		// Diff Engine 설정
-		addField(new BooleanFieldEditor(
-				DavisPreferenceConstants.DIFF_AUTO_APPLY,
-				"코드 변경 자동 적용 (Ctrl+Z로 되돌리기 가능)",
-				parent));
-
-		addDescription(parent, "체크하면 AI 코드 변경이 파일에 즉시 반영됩니다. 해제하면 비교 화면에서 Hunk별로 결정합니다.");
-
-		addSpacing(parent);
+		// DC-1388: 코드 변경은 항상 즉시 반영(turn 단위 즉시쓰기, ADR-052)되므로 자동 적용 토글 UI 제거.
+		// DIFF_AUTO_APPLY preference·DavisPreferenceUtil.isDiffAutoApply()는 V1 ChangeSet/hunk
+		// 경로(DiffController.handleLLMResponse/onChangeSetParsed)가 참조 중이라 남아있음 —
+		// 해당 경로 자체의 정리는 DC-1385에서 처리.
 
 		// Stable 버전만 체크박스
 		addField(new BooleanFieldEditor(

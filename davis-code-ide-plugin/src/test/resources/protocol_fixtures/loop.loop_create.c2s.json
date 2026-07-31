@@ -1,0 +1,18 @@
+{
+  "action": "loop_create",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "intervalSec": 300,
+    "limits": {
+      "maxDurationSec": null,
+      "maxIterations": 20,
+      "maxTokens": null
+    },
+    "pacing": "interval",
+    "prompt": "Run the test suite and fix failures until green"
+  },
+  "kind": "loop",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

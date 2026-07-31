@@ -1,0 +1,30 @@
+{
+  "action": "loop_list",
+  "chatId": null,
+  "data": {
+    "loops": [
+      {
+        "chatId": "chat-fixture-0001",
+        "createdAt": "2026-01-01T00:00:00Z",
+        "endReason": null,
+        "intervalSec": 300,
+        "iteration": 2,
+        "limits": {
+          "maxDurationSec": 7200,
+          "maxIterations": 20,
+          "maxTokens": 500000
+        },
+        "loopId": "loop-fixture-0001",
+        "nextRunAt": "2026-01-01T00:05:00Z",
+        "pacing": "interval",
+        "prompt": "Run the test suite and fix failures until green",
+        "state": "waiting",
+        "tokensUsed": 12345
+      }
+    ]
+  },
+  "kind": "loop",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

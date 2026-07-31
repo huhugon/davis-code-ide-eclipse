@@ -1120,6 +1120,7 @@ pre code {
     align-items: center;
     gap: 6px;
     min-width: 0;
+    flex-shrink: 0;
 }
 
 #runtime-status {
@@ -1128,6 +1129,7 @@ pre code {
     cursor: help;
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
 }
 
 /* Runtime Status Colors - 3 color system */
@@ -6011,8 +6013,18 @@ kbd {
     gap: 6px;
 }
 
+/* 배지 그룹 — diff-panel-header(flex space-between)에서 가변 개수 배지를 한 덩어리로 묶는다. */
+.turn-review-badge-group {
+    display: flex;
+    align-items: center;
+}
+
 .turn-review-status {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 58px;
+    box-sizing: border-box;
     padding: 2px 8px;
     margin-left: 8px;
     font-size: 11px;
@@ -6042,7 +6054,11 @@ kbd {
 
 /* ADR-037: verification 배지 (verified/unverified) */
 .turn-review-verification {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 58px;
+    box-sizing: border-box;
     padding: 2px 8px;
     margin-left: 8px;
     margin-right: 4px;
@@ -7510,6 +7526,8 @@ body.theme-light .tool-approval-followup-label { color: #57606a; }
     margin-left: 8px;
     color: #f85149;
     background: transparent;
+    white-space: nowrap;
+    flex-shrink: 0;
     transition: background 0.15s ease, border-color 0.15s ease;
 }
 

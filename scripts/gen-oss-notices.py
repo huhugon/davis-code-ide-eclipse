@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""OSS-Notices.txt 생성 — Eclipse 플러그인 배포물(jar)에 동봉되는 서드파티 고지문.
+
+원칙: 매니페스트가 아니라 **산출물**이 진실이다.
+  대상 = davis-code-ide-plugin/lib/**.jar 중 build.properties 의 bin.includes 가 실제로 담는 것.
+  (Bundle-ClassPath 등재 수와 동봉 수가 다르므로 bin.includes 를 기준으로 교차한다.)
+
+라이선스 메타는 jar 안에서 순서대로 찾는다:
+  META-INF/LICENSE* · META-INF/NOTICE* · META-INF/maven/**/pom.xml(<licenses>) ·
+  about.html(Eclipse 관례) · MANIFEST.MF(Bundle-License)
+찾지 못하면 MANUAL 표(아래)를 쓰고, 그것도 없으면 경고 + exit 2 (수동 확인 필요).
+
+사용법:  python3 scripts/gen-oss-notices.py
+"""
+import os
+import re
+import sys
+import zipfile
+from collections import OrderedDict
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PLUGIN = os.path.join(ROOT, 'davis-code-ide-plugin')
+LIB = os.path.join(PLUGIN, 'lib')
+BUILD_PROPS = os.path.join(PLUGIN, 'build.properties')
+OUT_FILE = os.path.join(PLUGIN, 'OSS-Notices.txt')
+
+# jar 안에 라이선스 메타가 없는 것 — 근거(출처)를 함께 남긴다. 추측 금지: upstream 원문 확인분만.
+MANUAL = {
+    'flexmark': dict(
+        license='BSD-2-Clause',
+        copyright=['Copyright (c) 2015-2016, Atlassian Pty Ltd',
+                   'Copyright (c) 2016-2018, Vladimir Schneider'],
+        source='upstream LICENSE.txt (vsch/flexmark-java) — jar 내부 미포함, 2026-07-30 확인',
+        homepage='https://github.com/vsch/flexmark-java',
+    ),
+    'annotations': dict(
+        license='Apache-2.0',
+        copyright=['Copyright 2000-2016 JetBrains s.r.o.'],
+        source='upstream LICENSE.txt (JetBrains/java-annotations) — jar 내부 미포함, 2026-07-30 확인',
+        homepage='https://github.com/JetBrains/java-annotations',
+    ),
+    'reactive-streams': dict(
+        license='MIT-0',
+        copyright=['Copyright 2014 Reactive Streams'],
+        source='upstream LICENSE (reactive-streams/reactive-streams-jvm) — jar 내부 미포함, 2026-07-30 확인',
+        homepage='https://www.reactive-streams.org/',
+    ),
+}
+
+# 표기가 제각각인 라이선스 이름을 SPDX 로 정규화한다(요약 집계가 갈라지는 것을 막는다).
+SPDX_RULES = [
+    (re.compile(r'apache', re.I), 'Apache-2.0'),
+    (re.compile(r'epl-?v?1|eclipse public license.*1|epl-1', re.I), 'EPL-1.0'),
+    (re.compile(r'epl-?v?2|eclipse public license.*2', re.I), 'EPL-2.0'),
+    (re.compile(r'eclipse distribution license|\bedl\b', re.I), 'EDL-1.0 (BSD-3-Clause style)'),
+    (re.compile(r'mit no attribution|mit-0', re.I), 'MIT-0'),
+    (re.compile(r'\bmit\b|opensource\.org/license/mit', re.I), 'MIT'),
+    (re.compile(r'bsd.?2|simplified bsd', re.I), 'BSD-2-Clause'),
+    (re.compile(r'bsd.?3', re.I), 'BSD-3-Clause'),
+    (re.compile(r'mozilla|\bmpl\b', re.I), 'MPL-2.0'),
+    (re.compile(r'lesser general public|\blgpl\b', re.I), 'LGPL-2.1'),
+    (re.compile(r'h2database\.com/html/license', re.I), 'MPL-2.0 OR EPL-1.0'),
+]
+
+
+def normalize_license(raw):
+    """원문 표기를 SPDX 로 바꾼다. 복수 라이선스(OR)는 각각 정규화해 합친다."""
+    if not raw:
+        return None
+    parts = re.split(r'\s+OR\s+|\s*,\s*(?=http)', raw)
+    out = []
+    for p in parts:
+        hit = next((spdx for rx, spdx in SPDX_RULES if rx.search(p)), None)
+        for token in (hit.split(' OR ') if hit else [p.strip()[:60]]):
+            if token and token not in out:
+                out.append(token)
+    return ' OR '.join(out) if out else raw.strip()[:60]
+
+# 듀얼 라이선스는 "선택" 을 선언해야 효력이 있다 (DC-1258 §3).
+DUAL_CHOICE = {
+    'logback-core': 'EPL-1.0',
+    'logback-classic': 'EPL-1.0',
+    'h2-mvstore': 'EPL-1.0',
+}
+
+# flexmark 다모듈 = 고지 1건으로 묶는다 (DC-1258: 38 jar → 14 항목).
+GROUPS = [('flexmark', re.compile(r'^flexmark'))]
+
+
+def shipped_jars():
+    """build.properties bin.includes 가 담는 jar 만 대상으로 한다."""
+    with open(BUILD_PROPS, encoding='utf-8') as f:
+        raw = f.read()
+    m = re.search(r'bin\.includes\s*=\s*(.*?)(?:\n[a-z]|\Z)', raw, re.S)
+    entries = []
+    if m:
+        # `값,\` + 개행 + 들여쓰기 형식 — 역슬래시·공백·개행을 모두 제거해야 경로만 남는다
+        entries = [re.sub(r'[\\\s]', '', e) for e in m.group(1).split(',')]
+        entries = [e for e in entries if e]
+    inc_jars, inc_dirs = set(), set()
+    for e in entries:
+        if e.endswith('.jar'):
+            inc_jars.add(e)
+        elif e.endswith('/'):
+            inc_dirs.add(e)
+
+    found, missing = [], []
+    for j in inc_jars:
+        p = os.path.join(PLUGIN, j)
+        (found if os.path.isfile(p) else missing).append(j)
+    for d in inc_dirs:
+        base = os.path.join(PLUGIN, d)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, _, files in os.walk(base):
+            for fn in sorted(files):
+                if fn.endswith('.jar'):
+                    found.append(os.path.relpath(os.path.join(dirpath, fn), PLUGIN))
+    # lib 안에 있지만 bin.includes 에 없는 jar = 배포되지 않음 → 고지 대상 아님
+    on_disk = set()
+    for dirpath, _, files in os.walk(LIB):
+        for fn in files:
+            if fn.endswith('.jar'):
+                on_disk.add(os.path.relpath(os.path.join(dirpath, fn), PLUGIN))
+    not_shipped = sorted(on_disk - set(found))
+    return sorted(set(found)), missing, not_shipped
+
+
+def artifact_of(jar_rel):
+    name = os.path.basename(jar_rel)[:-4]
+    m = re.match(r'^(.*?)-(\d[\w.\-]*)$', name)
+    return (m.group(1), m.group(2)) if m else (name, '(unknown)')
+
+
+def read_zip_text(z, names, limit=200000):
+    for n in names:
+        try:
+            return z.read(n).decode('utf-8', 'replace')[:limit]
+        except KeyError:
+            continue
+    return None
+
+
+def licenses_from_pom(pom_xml):
+    out = []
+    for blk in re.findall(r'<license>(.*?)</license>', pom_xml or '', re.S):
+        nm = re.search(r'<name>(.*?)</name>', blk, re.S)
+        if nm:
+            out.append(re.sub(r'\s+', ' ', nm.group(1)).strip())
+    return out
+
+
+def probe(jar_rel):
+    """jar 하나에서 고지에 필요한 정보를 뽑는다."""
+    art, ver = artifact_of(jar_rel)
+    info = dict(artifact=art, version=ver, jar=os.path.basename(jar_rel),
+                license=None, copyright=[], notice=None, license_text=None,
+                source=None, homepage=None)
+    with zipfile.ZipFile(os.path.join(PLUGIN, jar_rel)) as z:
+        names = z.namelist()
+
+        lic_names = [n for n in names if re.match(r'META-INF/LICENSE(\.txt|\.md)?$', n, re.I)]
+        info['license_text'] = read_zip_text(z, lic_names)
+        if info['license_text']:
+            info['source'] = lic_names[0]
+
+        not_names = [n for n in names if re.match(r'META-INF/NOTICE(\.txt|\.md)?$', n, re.I)]
+        info['notice'] = read_zip_text(z, not_names, 20000)
+
+        poms = [n for n in names if re.match(r'META-INF/maven/.*/pom\.xml$', n)]
+        pom = read_zip_text(z, poms)
+        if pom:
+            lic = licenses_from_pom(pom)
+            if lic:
+                info['license'] = ' OR '.join(lic)
+                info['source'] = info['source'] or poms[0]
+            url = re.search(r'<url>(.*?)</url>', pom, re.S)
+            if url:
+                info['homepage'] = url.group(1).strip()
+
+        about = read_zip_text(z, ['about.html'], 40000)
+        if about and not info['license']:
+            txt = re.sub(r'<[^>]+>', ' ', about)
+            if re.search(r'Eclipse Distribution License', txt, re.I):
+                info['license'] = 'EDL-1.0 (BSD-3-Clause style)'
+            elif re.search(r'Eclipse Public License', txt, re.I):
+                info['license'] = 'EPL'
+            info['source'] = info['source'] or 'about.html'
+
+        mf = read_zip_text(z, ['META-INF/MANIFEST.MF'], 40000)
+        if mf:
+            # MANIFEST 는 72바이트에서 접히고 다음 줄이 공백 1칸으로 시작한다 — 먼저 펼쳐야
+            # Bundle-License 의 URL 이 중간에서 잘리지 않는다(logback 사례).
+            mf = re.sub(r'\r?\n ', '', mf)
+        if mf and not info['license']:
+            bl = re.search(r'Bundle-License:\s*(.+)', mf)
+            if bl:
+                info['license'] = re.sub(r'\s+', ' ', bl.group(1)).strip()[:120]
+                info['source'] = info['source'] or 'MANIFEST.MF Bundle-License'
+
+        # 저작권 고지: LICENSE/NOTICE/about.html 순으로 Copyright 줄 수집
+        for blob in (info['license_text'], info['notice'],
+                     re.sub(r'<[^>]+>', ' ', about) if about else None):
+            if not blob:
+                continue
+            for line in blob.splitlines():
+                t = line.strip()
+                if re.match(r'^(copyright|\(c\)|©)', t, re.I) and len(t) < 200:
+                    if t not in info['copyright']:
+                        info['copyright'].append(t)
+                if len(info['copyright']) >= 3:
+                    break
+            if info['copyright']:
+                break
+
+    info['license'] = normalize_license(info['license'])
+
+    man = MANUAL.get(art)
+    if man:
+        info['license'] = info['license'] or man['license']
+        info['homepage'] = info['homepage'] or man.get('homepage')
+        info['source'] = info['source'] or man.get('source')
+        if not info['copyright'] and man.get('copyright'):
+            info['copyright'] = list(man['copyright'])
+    return info
+
+
+def main():
+    jars, missing, not_shipped = shipped_jars()
+    if missing:
+        print(f'경고: bin.includes 에 있으나 파일이 없는 jar {len(missing)}개 — {", ".join(missing)}',
+              file=sys.stderr)
+    if not_shipped:
+        print(f'정보: lib 에 있으나 bin.includes 에 없어 배포되지 않는 jar {len(not_shipped)}개 '
+              f'(고지 대상 아님) — {", ".join(os.path.basename(j) for j in not_shipped)}')
+
+    infos = [probe(j) for j in jars]
+
+    # 그룹 병합 (flexmark 다모듈 → 1건)
+    entries, grouped = [], OrderedDict()
+    for i in infos:
+        g = next((gn for gn, pat in GROUPS if pat.match(i['artifact'])), None)
+        if g:
+            grouped.setdefault(g, []).append(i)
+        else:
+            entries.append(i)
+    for g, members in grouped.items():
+        head = dict(members[0])
+        head['artifact'] = g
+        head['modules'] = sorted(m['artifact'] for m in members)
+        head['license'] = head['license'] or next((m['license'] for m in members if m['license']), None)
+        head['license_text'] = head['license_text'] or next(
+            (m['license_text'] for m in members if m['license_text']), None)
+        if not head['copyright']:
+            head['copyright'] = next((m['copyright'] for m in members if m['copyright']), [])
+        entries.append(head)
+    entries.sort(key=lambda x: x['artifact'].lower())
+
+    undetermined = [e for e in entries if not e['license']]
+    no_text = [e for e in entries if not e['license_text']]
+
+    L = []
+    L.append('<Third Party Open Source Software Notices>')
+    L.append('')
+    L.append('This product includes third-party open source software components.')
+    L.append('The following notices are provided in accordance with the applicable open source licenses.')
+    L.append('')
+    L.append('AXgenticWire-SW Eng (AXGentic Code) — Eclipse Plug-in')
+    L.append(f'Components: {len(entries)}  (shipped jars: {len(jars)})')
+    L.append('')
+    L.append('본 목록은 배포물에 실제 동봉되는 jar(build.properties 의 bin.includes 기준)만을 대상으로 하며,')
+    L.append('각 jar 내부의 라이선스 메타데이터(META-INF/LICENSE·NOTICE·maven pom.xml·about.html·MANIFEST)에서')
+    L.append('기계적으로 추출한 것이다. flexmark 다모듈은 하나의 구성요소로 묶어 표기한다.')
+    L.append('')
+
+    bylic = OrderedDict()
+    for e in entries:
+        bylic.setdefault(e['license'] or '(UNDETERMINED)', []).append(e)
+
+    L.append('=' * 78)
+    L.append('1. Summary by License')
+    L.append('=' * 78)
+    L.append('')
+    for lic, lst in sorted(bylic.items()):
+        L.append(f'{lic}  ({len(lst)})')
+        L.append('    ' + ', '.join(e['artifact'] for e in lst))
+        L.append('')
+
+    dual = [e for e in entries if e['artifact'] in DUAL_CHOICE]
+    if dual:
+        L.append('=' * 78)
+        L.append('2. Dual-licensed Components — License Selection')
+        L.append('=' * 78)
+        L.append('')
+        L.append('아래 구성요소는 복수 라이선스 중 택일이 가능하며, 본 제품은 다음을 선택한다.')
+        L.append('')
+        for e in dual:
+            L.append(f"  {e['artifact']} {e['version']} : {e['license']}  ->  선택 = {DUAL_CHOICE[e['artifact']]}")
+        L.append('')
+
+    L.append('=' * 78)
+    L.append('3. Components')
+    L.append('=' * 78)
+    L.append('')
+    for idx, e in enumerate(entries, 1):
+        L.append(f"{idx}. {e['artifact']}")
+        L.append(f"Version : {e['version']}")
+        lic = e['license'] or '(UNDETERMINED — 수동 확인 필요)'
+        if e['artifact'] in DUAL_CHOICE:
+            lic += f" (선택: {DUAL_CHOICE[e['artifact']]})"
+        L.append(f"License : {lic}")
+        for c in (e['copyright'] or ['Copyright (c) — see license text below']):
+            L.append(c)
+        if e.get('homepage'):
+            L.append(f"Homepage: {e['homepage']}")
+        if e.get('modules'):
+            L.append(f"Modules : {', '.join(e['modules'])}")
+        else:
+            L.append(f"Jar     : {e['jar']}")
+        if e.get('source'):
+            L.append(f"Source  : {e['source']}")
+        if e.get('notice'):
+            L.append('-- NOTICE (Apache-2.0 요구) --')
+            L.append(e['notice'].strip())
+        L.append('')
+
+    L.append('=' * 78)
+    L.append('4. Full License Texts')
+    L.append('=' * 78)
+    L.append('')
+    seen = set()
+    for e in entries:
+        if not e['license_text']:
+            continue
+        key = (e['license'], e['license_text'][:400])
+        if key in seen:
+            continue
+        seen.add(key)
+        L.append('-' * 78)
+        L.append(f"{e['license'] or '(UNDETERMINED)'} — as distributed with {e['artifact']}")
+        L.append('-' * 78)
+        L.append(e['license_text'].strip())
+        L.append('')
+
+    if no_text:
+        L.append('-' * 78)
+        L.append('아래 구성요소는 jar 내부에 라이선스 전문이 동봉되어 있지 않다.')
+        L.append('라이선스 종류·저작권자는 위 3항에 기재했으며, 전문은 각 라이선스의 공식 원문을 따른다.')
+        L.append('-' * 78)
+        for e in no_text:
+            L.append(f"  {e['artifact']} {e['version']} : {e['license'] or '(UNDETERMINED)'}")
+        L.append('')
+
+    with open(OUT_FILE, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(L) + '\n')
+
+    print(f'OSS-Notices.txt 생성: {len(entries)} components / shipped jars {len(jars)}')
+    print(f'  라이선스 전문 미동봉: {len(no_text)}건 — {", ".join(e["artifact"] for e in no_text) or "없음"}')
+    if undetermined:
+        print('라이선스 판정 실패 — 수동 확인 필요: '
+              + ', '.join(f"{e['artifact']} ({e['jar']})" for e in undetermined), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

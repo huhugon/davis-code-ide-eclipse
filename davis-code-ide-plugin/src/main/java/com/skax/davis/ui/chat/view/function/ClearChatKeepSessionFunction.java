@@ -35,6 +35,8 @@ public class ClearChatKeepSessionFunction extends BrowserFunction {
 			
 			Display.getDefault().asyncExec(() -> {
 				try {
+					// 채팅 클리어 — 큐잉된 메시지도 함께 폐기
+					chatView.clearQueuedMessages();
 					// diff 세션 초기화: pending hunk 원본 복원 후 시각화 제거
 					if (chatView.getDiffController() != null) {
 						chatView.getDiffController().discardPendingDiffs();
