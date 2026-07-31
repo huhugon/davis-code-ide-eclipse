@@ -4976,11 +4976,11 @@ kbd {
     transition: background-color 0.3s ease;
 }
 
-.status-dot.status-connected { background-color: #3fb950; }
-.status-dot.status-stopped { background-color: #8b949e; }
+.status-dot.status-connected { background-color: #1a7f37; }
+.status-dot.status-stopped { background-color: #6e7781; }
 .status-dot.status-in-progress { background-color: #0969da; }
-.status-dot.status-error { background-color: #f85149; }
-.status-dot.status-disconnected { background-color: #f85149; }
+.status-dot.status-error { background-color: #cc0000; }
+.status-dot.status-disconnected { background-color: #cc0000; }
 
 .status-dot.status-connecting-blink {
     background-color: #9a6700;

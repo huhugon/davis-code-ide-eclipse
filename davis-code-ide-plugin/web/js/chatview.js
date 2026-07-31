@@ -486,17 +486,17 @@ function updateRuntimeStatus(status, action, provider, model, error) {
     // Detailed tooltip descriptions for each status
     var statusTooltips = {
         'RUNNING': '🟢 연결됨 — AI 어시스턴트가 정상 작동 중입니다. 질문을 입력하세요.',
-        'STOPPED': '🔴 중지됨 — 런타임이 중지되었습니다. 시작 버튼을 눌러주세요.',
+        'STOPPED': '⚪ 중지됨 — 런타임이 중지되었습니다. 시작 버튼을 눌러주세요.',
         'STARTING': '🟡 시작 중 — 런타임을 시작하고 있습니다. 잠시만 기다려주세요.',
         'STOPPING': '🟡 종료 중 — 런타임을 종료하고 있습니다.',
         'RESTARTING': '🟡 리로드 중 — 런타임을 재시작하고 있습니다.',
-        'DEGRADED': '🟡 LLM 설정 필요 — 런타임은 동작하지만 LLM 연결 설정이 필요합니다.',
+        'DEGRADED': '🟠 LLM 설정 필요 — 런타임은 동작하지만 LLM 연결 설정이 필요합니다.',
         'CONFIGURING': '🟡 설정 중 — 시스템을 구성하고 있습니다.',
-        'INCOMPATIBLE': '🔴 업데이트 필요 — 런타임 버전이 호환되지 않습니다. 업데이트해주세요.',
+        'INCOMPATIBLE': '🟣 업데이트 필요 — 런타임 버전이 호환되지 않습니다. 업데이트해주세요.',
         'AUTH_FAILED': '🔴 인증 실패 — 라이선스 키를 확인해주세요. (설정 > AXGentic Code)',
         'ERROR': '🔴 오류 — 연결에 문제가 발생했습니다. 설정에서 포트와 런타임 상태를 확인하세요.',
         'UNKNOWN': '🟡 확인 중 — 런타임 상태를 확인하고 있습니다.',
-        'NOT_INSTALLED': '🔴 미설치 — 런타임이 설치되지 않았습니다. 설치를 진행해주세요.'
+        'NOT_INSTALLED': '⚪ 미설치 — 런타임이 설치되지 않았습니다. 설치를 진행해주세요.'
     };
 
     // In-progress states that need spinner
@@ -527,7 +527,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         }
     } else if (isInProgress) {
         dotClass += ' status-connecting-blink';
-    } else if (status === 'STOPPED') {
+    } else if (status === 'STOPPED' || status === 'NOT_INSTALLED') {
         dotClass += ' status-stopped';
     } else {
         dotClass += ' status-error';
