@@ -110,6 +110,7 @@ import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
 import com.skax.davis.runtime.status.AuthFailedStatusGate;
+import com.skax.davis.runtime.status.AuthFailureDialogGate;
 import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
 import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
@@ -374,6 +375,8 @@ public class ChatContentView implements
 	private String pendingResendMessage = null;
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
+	/** 인증 실패 에피소드당 팝업+설정 자동 오픈 1회 제한 게이트 (큐 누적 재오픈 방지) */
+	private final AuthFailureDialogGate authFailureDialogGate = new AuthFailureDialogGate();
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
 	private volatile boolean isHistoryLoading = false;
 	private Runnable historyReplayFallbackTimer = null;
@@ -5997,6 +6000,7 @@ public class ChatContentView implements
 			// 인증 성공: auth_required 재시도 카운터 리셋
 			authRequiredRetryCount.set(0);
 			authFailed = false;
+			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -6082,6 +6086,7 @@ public class ChatContentView implements
 			// 인증 성공: 플래그 리셋
 			authRequiredRetryCount.set(0);
 			authFailed = false;
+			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_request VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -6347,13 +6352,22 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기
+	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기.
+	 * 에피소드(인증 실패 시작 ~ 성공/핀 해제)당 1회만 연다 — 반복 실패로 큐에 쌓인
+	 * 핸들러가 설정 창을 닫는 순간 재오픈하는 루프 방지. 반복 실패 표시는
+	 * 상태 UI(AUTH_FAILED + settings 버튼)에 위임한다.
 	 */
 	private void showAuthFailureAndOpenSettings(String message) {
 		// 인증 최종 실패: 보류 중인 재전송 원문을 폐기 (다른 계정/세션으로의 유출 방지)
+		// 게이트와 무관하게 매 실패마다 수행한다.
 		pendingResendMessage = null;
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
+				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
+				// 큐에 누적된 핸들러들이 스킵된다.
+				if (!authFailureDialogGate.shouldShowDialog()) {
+					return;
+				}
 				MessageDialog.openError(
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 					"인증 실패",
@@ -6376,11 +6390,17 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용)
+	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용).
+	 * 에피소드당 1회 제한은 showAuthFailureAndOpenSettings와 동일 게이트를 공유한다.
 	 */
 	private void showAuthFailureAndOpenRuntimeSettings(String message) {
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
+				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
+				// 큐에 누적된 핸들러들이 스킵된다.
+				if (!authFailureDialogGate.shouldShowDialog()) {
+					return;
+				}
 				MessageDialog.openError(
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 					"인증 실패",
@@ -6702,6 +6722,7 @@ public class ChatContentView implements
 				}
 				logger.debug("[RuntimeStatusPoller] auth-failed pin released (runtime absent: {})", newStatus);
 				authFailed = false;
+				authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
 			}
 
 			llmProvider = snapshot.getLlmProvider();
