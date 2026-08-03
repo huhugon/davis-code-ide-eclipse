@@ -2421,13 +2421,16 @@ function _dismissPushBanner() {
 // DC-993: 배너 클릭 분기. davisOpenBoard(Java)가 클릭 시점에 adminBackendUrl 을 재확인해
 // 게시판을 열면 true, 미설정(standalone)·실패면 false 를 반환한다. false 일 때만 기존 모달로
 // 폴백한다. 가용 여부를 클릭 시점에 Java 가 판정하므로 캐시 플래그의 stale 문제가 없다.
-// VS Code/IntelliJ 정책과 동일 — board 를 열 때 배너는 유지하며(닫기 × 로만 dismiss),
-// 게시판 별도 버튼은 두지 않는다.
+// VS Code/IntelliJ 정책과 동일 — 게시판 별도 버튼은 두지 않는다.
+// DC-1537: 게시판을 연 시점이 곧 읽음이므로 배너도 함께 닫는다(× 와 동일하게 큐 전체 dismiss).
 function _onPushBannerClick() {
     if (typeof window.davisOpenBoard === 'function') {
         var ann = _pushQueue[0];
         var opened = window.davisOpenBoard(ann && ann.id != null ? String(ann.id) : '');
-        if (opened) return;
+        if (opened) {
+            _dismissPushBanner();
+            return;
+        }
     }
     _openPushModal();
 }
