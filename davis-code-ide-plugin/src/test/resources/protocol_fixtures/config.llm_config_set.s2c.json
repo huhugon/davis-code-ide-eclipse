@@ -8,6 +8,7 @@
     "enabled": true,
     "message": "Personal LLM configured successfully",
     "model": "gpt-4",
+    "personal_llm_disabled": false,
     "policy_enabled": true,
     "provider_type": "openai",
     "source": "personal"
