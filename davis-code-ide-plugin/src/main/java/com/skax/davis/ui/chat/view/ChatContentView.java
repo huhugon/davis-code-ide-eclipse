@@ -5414,7 +5414,7 @@ public class ChatContentView implements
 
 		com.skax.davis.ui.preference.PersonalLlmConfig savedPersonal =
 			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
-		if (msg.personalLlmDisabled && savedPersonal.enabled()) {
+		if ("project".equals(msg.source) && !msg.enabled && !msg.policyEnabled && savedPersonal.enabled()) {
 			com.skax.davis.ui.preference.PersonalLlmManager.saveConfig(
 				savedPersonal.withEnabled(false), "");
 			Map<String, Object> notification = new HashMap<>();
