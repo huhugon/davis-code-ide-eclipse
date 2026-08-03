@@ -24,6 +24,7 @@ import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 
+import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
@@ -2381,6 +2382,37 @@ public class RuntimeManager {
             runtimeProcess = null;
             runtimePid = null;
         }
+    }
+
+    /**
+     * 채택(adopted) 런타임 사망 down-sync.
+     * 프로세스 핸들 없이 붙은 런타임(runtimeProcess=null — 창 리로드 후 재접속,
+     * 이전 세션 기동 런타임 등)이 죽으면 isProcessRunning() 경로가 동작하지 않아
+     * 내부 status가 RUNNING에 잔류한다. 이 경우 status를 STOPPED로 리셋한다.
+     * (VSCode maybeMarkStoppedWhenRunningButHealthDown 패리티)
+     *
+     * 호출자 책임: health 사망을 재확인(이중 확인)한 뒤에만 호출할 것 —
+     * 일시적 health 블립을 STOPPED로 오판하면 up-sync(syncStatusFromHealth)가
+     * startedByThisSession인 경우에만 복원되므로 오판 비용이 크다.
+     *
+     * startedByThisSession·manuallyStopped는 건드리지 않는다 — 오판 시
+     * evaluator STOPPED 분기의 health 재확인 → syncStatusFromHealth(true) 복원
+     * 경로를 보존하기 위함.
+     *
+     * @return status를 STOPPED로 리셋했으면 true
+     */
+    public synchronized boolean maybeMarkStoppedWhenRunningButHealthDown() {
+        boolean hasLiveManagedHandle = runtimeProcess != null && runtimeProcess.isAlive();
+        if (!AdoptedRuntimeDownSyncPolicy.isDownSyncCandidate(status, hasLiveManagedHandle)) {
+            return false;
+        }
+        logger.debug("Adopted runtime down-sync: RUNNING with no live managed handle and health confirmed down → STOPPED ("
+            + buildStateSnapshot() + ")");
+        status = RuntimeStatus.STOPPED;
+        isRunning = false;
+        runtimeProcess = null;
+        runtimePid = null;
+        return true;
     }
 
     /**

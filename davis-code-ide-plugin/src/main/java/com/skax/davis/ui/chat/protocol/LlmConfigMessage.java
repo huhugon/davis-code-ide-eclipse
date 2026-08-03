@@ -46,9 +46,6 @@ public class LlmConfigMessage {
   @JsonProperty("policy_enabled")
   public boolean policyEnabled;
 
-  @JsonProperty("personal_llm_disabled")
-  public boolean personalLlmDisabled;
-
   @JsonProperty("allowed_providers")
   public String allowedProviders;
 
