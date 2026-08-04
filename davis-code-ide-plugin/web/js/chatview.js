@@ -2515,7 +2515,7 @@ function positionAboveTrigger(triggerEl, targetEl, centerHorizontally) {
     }
 }
 
-function updateContextUsageGauge(inputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
+function updateContextUsageGauge(lastInputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
     var area = document.getElementById('context-usage-gauge-area');
     if (!area) return;
 
@@ -2541,7 +2541,7 @@ function updateContextUsageGauge(inputTokens, contextLength, contextBreakdownJso
 
     // DC-987: 80% 이상 주황, 100% 초과 빨강 — 백엔드 usageWarningLevel(caution/danger)과는
     // 별개로 프론트에서 직접 계산한 usagePercent 기준(VSCode ContextUsageIndicator와 동일 규칙).
-    var percent = Math.round((inputTokens / contextLength) * 100);
+    var percent = Math.round((lastInputTokens / contextLength) * 100);
     var ringColor = 'var(--accent-blue)';
     if (percent > 100) {
         ringColor = '#d63838';
