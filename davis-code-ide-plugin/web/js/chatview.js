@@ -10045,10 +10045,12 @@ function buildTurnReviewFileSection(file, turnId) {
           + ' data-path="' + escapeHtml(path) + '">'
           + escapeHtml(path) + '</span> ';
     html += '<span class="diff-file-stats" title="추가: ' + additions + '줄, 삭제: ' + deletions + '줄">' + statsText + '</span>';
-    // DC-976: 파일 단위 undo 버튼
+    // DC-1542: 파일 단위 undo 버튼 — Windows 절대경로(백슬래시 포함)를 onclick 인라인 JS
+    // 문자열 리터럴에 직접 넣으면 인식 못 하는 이스케이프(\U, \A 등)로 백슬래시가 사라져
+    // filePath가 깨진다. turn-review-open-file과 동일하게 data-* 속성 + 이벤트 위임으로 전달한다.
     html += '<button class="turn-review-file-undo" title="이 파일의 변경만 되돌리기"'
-          + ' onclick="event.stopPropagation(); davisDiffRejectTurnFile(\'' + escapeHtml(turnId || '') + '\', \'' + escapeHtml(path) + '\');"'
-          + '>되돌리기</button>';
+          + ' data-turn-id="' + escapeHtml(turnId || '') + '"'
+          + ' data-path="' + escapeHtml(path) + '">되돌리기</button>';
     if (file.conflictReason) {
         html += '<span class="turn-review-conflict-reason" title="conflict reason">' + escapeHtml(file.conflictReason) + '</span>';
     }
@@ -10070,6 +10072,16 @@ document.addEventListener('click', function(e) {
             } catch (err) {
                 console.error('turn review open file failed:', err);
             }
+            return;
+        }
+        // DC-1542: 파일 단위 되돌리기 버튼 — data-* 속성에서 원본 경로를 그대로 읽어
+        // JS 문자열 리터럴 이스케이프 손상 없이 Java로 전달한다.
+        if (el.classList && el.classList.contains('turn-review-file-undo')) {
+            e.preventDefault();
+            e.stopPropagation();
+            var undoTurnId = el.getAttribute('data-turn-id') || '';
+            var undoPath = el.getAttribute('data-path') || '';
+            davisDiffRejectTurnFile(undoTurnId, undoPath);
             return;
         }
         el = el.parentNode;
