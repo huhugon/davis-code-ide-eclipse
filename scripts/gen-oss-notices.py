@@ -15,6 +15,7 @@
 import os
 import re
 import sys
+from pathlib import Path
 import zipfile
 from collections import OrderedDict
 
@@ -61,6 +62,22 @@ SPDX_RULES = [
     (re.compile(r'lesser general public|\blgpl\b', re.I), 'LGPL-2.1'),
     (re.compile(r'h2database\.com/html/license', re.I), 'MPL-2.0 OR EPL-1.0'),
 ]
+
+
+LICENSE_TEXT_DIR = Path(__file__).resolve().parent / 'license-texts'
+
+
+def _load_standard_texts() -> dict:
+    """SPDX 공식 라이선스 원문. 파일이 없으면 빈 dict — 생성은 계속된다."""
+    out = {}
+    if not LICENSE_TEXT_DIR.is_dir():
+        return out
+    for f in sorted(LICENSE_TEXT_DIR.glob('*.txt')):
+        try:
+            out[f.stem] = f.read_text(encoding='utf-8').strip()
+        except OSError:
+            pass
+    return out
 
 
 def normalize_license(raw):
@@ -256,6 +273,21 @@ def main():
         entries.append(head)
     entries.sort(key=lambda x: x['artifact'].lower())
 
+    # jar 에 전문이 없는 구성요소는 **SPDX 공식 원문**으로 채운다(scripts/license-texts/).
+    # 전에는 "전문은 각 라이선스의 공식 원문을 따른다"고 적고 넘어갔는데, MIT·BSD 계열은
+    # **전문 재현 자체가 라이선스 조건**이라 그 문장만으로는 충족되지 않는다.
+    # 원문을 리포에 두는 이유 = 에어갭 빌드에서 네트워크 없이 생성돼야 하기 때문.
+    std = _load_standard_texts()
+    for e in entries:
+        if e['license_text']:
+            continue
+        # 라벨에 부연이 붙는다: 'EDL-1.0 (BSD-3-Clause style)' → 'EDL-1.0'
+        key = (DUAL_CHOICE.get(e['artifact']) or e['license'] or '').split('(')[0].strip()
+        txt = std.get(key)
+        if txt:
+            e['license_text'] = txt
+            e['license_text_source'] = 'SPDX'
+
     undetermined = [e for e in entries if not e['license']]
     no_text = [e for e in entries if not e['license_text']]
 
@@ -337,7 +369,8 @@ def main():
             continue
         seen.add(key)
         L.append('-' * 78)
-        L.append(f"{e['license'] or '(UNDETERMINED)'} — as distributed with {e['artifact']}")
+        src = 'SPDX official text' if e.get('license_text_source') == 'SPDX' else f"as distributed with {e['artifact']}"
+        L.append(f"{e['license'] or '(UNDETERMINED)'} — {src}")
         L.append('-' * 78)
         L.append(e['license_text'].strip())
         L.append('')
