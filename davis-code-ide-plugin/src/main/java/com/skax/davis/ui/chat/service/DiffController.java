@@ -2039,6 +2039,28 @@ public class DiffController implements DiffEngineListener {
     }
 
     /**
+     * DC-1542 — 되돌리기가 불가능한 상황(예: 이미 다음 turn으로 넘어가 대상 turn이 더
+     * 이상 활성이 아님)을 무반응 대신 토스트로 안내한다.
+     */
+    private void showToast(String message) {
+        if (browser == null || message == null) return;
+        final String msg = message;
+        display.asyncExec(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (browser == null || browser.isDisposed()) return;
+                    String js = "if (typeof showToast === 'function') {"
+                        + " showToast('" + jsEscape(msg) + "'); }";
+                    browser.execute(js);
+                } catch (Exception e) {
+                    logger.warn("[DC-1542] showToast dispatch failed: {}", e.getMessage());
+                }
+            }
+        });
+    }
+
+    /**
      * 사용자가 V2 turn-level 버튼을 누른 직후 호출.
      *
      * <p>ADR-0002 — turn/decide RPC는 폐기됨. action 별로 신규 RPC에 매핑:</p>
@@ -2054,6 +2076,7 @@ public class DiffController implements DiffEngineListener {
         if (review == null || !turnId.equals(review.getTurnId())) {
             logger.warn("[DiffCtrl] handleTurnDecide ignored: turnId mismatch (active={}, requested={})",
                 review != null ? review.getTurnId() : null, turnId);
+            showToast("되돌리기 실패: 이미 다음 턴으로 넘어가 되돌릴 수 없습니다.");
             return;
         }
         String workspaceId = activeWorkspaceId;
@@ -2156,6 +2179,7 @@ public class DiffController implements DiffEngineListener {
         if (review == null || !turnId.equals(review.getTurnId())) {
             logger.warn("[DC-976-IDE] rejectTurnFile ignored: turnId mismatch (active={}, requested={})",
                 review != null ? review.getTurnId() : null, turnId);
+            showToast("되돌리기 실패: 이미 다음 턴으로 넘어가 되돌릴 수 없습니다.");
             return;
         }
         String workspaceId = activeWorkspaceId;

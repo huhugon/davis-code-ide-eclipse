@@ -21,10 +21,11 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public final class NotificationPayload {
 
-    /** 발신원: 에이전트 notify_user 도구 / 루프 종료 / 백그라운드 잡 종결 */
+    /** 발신원: 에이전트 / 루프 / 백그라운드 잡 / LLM 전환 */
     public static final String SOURCE_AGENT = "agent";
     public static final String SOURCE_LOOP = "loop";
     public static final String SOURCE_JOB = "job";
+    public static final String SOURCE_LLM = "llm";
 
     /** 사용자가 시작하지 않은 알림 — 나중 확인이 핵심 시나리오라 사라지지 않게 표시한다. */
     public static final String STATUS_PROACTIVE = "proactive";
@@ -166,6 +167,9 @@ public final class NotificationPayload {
         }
         if (SOURCE_JOB.equals(source)) {
             return "백그라운드 작업";
+        }
+        if (SOURCE_LLM.equals(source)) {
+            return "LLM";
         }
         return source != null ? source : "알림";
     }

@@ -486,17 +486,17 @@ function updateRuntimeStatus(status, action, provider, model, error) {
     // Detailed tooltip descriptions for each status
     var statusTooltips = {
         'RUNNING': '🟢 연결됨 — AI 어시스턴트가 정상 작동 중입니다. 질문을 입력하세요.',
-        'STOPPED': '🔴 중지됨 — 런타임이 중지되었습니다. 시작 버튼을 눌러주세요.',
+        'STOPPED': '⚪ 중지됨 — 런타임이 중지되었습니다. 시작 버튼을 눌러주세요.',
         'STARTING': '🟡 시작 중 — 런타임을 시작하고 있습니다. 잠시만 기다려주세요.',
         'STOPPING': '🟡 종료 중 — 런타임을 종료하고 있습니다.',
         'RESTARTING': '🟡 리로드 중 — 런타임을 재시작하고 있습니다.',
-        'DEGRADED': '🟡 LLM 설정 필요 — 런타임은 동작하지만 LLM 연결 설정이 필요합니다.',
+        'DEGRADED': '🟠 LLM 설정 필요 — 런타임은 동작하지만 LLM 연결 설정이 필요합니다.',
         'CONFIGURING': '🟡 설정 중 — 시스템을 구성하고 있습니다.',
-        'INCOMPATIBLE': '🔴 업데이트 필요 — 런타임 버전이 호환되지 않습니다. 업데이트해주세요.',
+        'INCOMPATIBLE': '🟣 업데이트 필요 — 런타임 버전이 호환되지 않습니다. 업데이트해주세요.',
         'AUTH_FAILED': '🔴 인증 실패 — 라이선스 키를 확인해주세요. (설정 > AXGentic Code)',
         'ERROR': '🔴 오류 — 연결에 문제가 발생했습니다. 설정에서 포트와 런타임 상태를 확인하세요.',
         'UNKNOWN': '🟡 확인 중 — 런타임 상태를 확인하고 있습니다.',
-        'NOT_INSTALLED': '🔴 미설치 — 런타임이 설치되지 않았습니다. 설치를 진행해주세요.'
+        'NOT_INSTALLED': '⚪ 미설치 — 런타임이 설치되지 않았습니다. 설치를 진행해주세요.'
     };
 
     // In-progress states that need spinner
@@ -527,7 +527,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         }
     } else if (isInProgress) {
         dotClass += ' status-connecting-blink';
-    } else if (status === 'STOPPED') {
+    } else if (status === 'STOPPED' || status === 'NOT_INSTALLED') {
         dotClass += ' status-stopped';
     } else {
         dotClass += ' status-error';
@@ -2421,13 +2421,16 @@ function _dismissPushBanner() {
 // DC-993: 배너 클릭 분기. davisOpenBoard(Java)가 클릭 시점에 adminBackendUrl 을 재확인해
 // 게시판을 열면 true, 미설정(standalone)·실패면 false 를 반환한다. false 일 때만 기존 모달로
 // 폴백한다. 가용 여부를 클릭 시점에 Java 가 판정하므로 캐시 플래그의 stale 문제가 없다.
-// VS Code/IntelliJ 정책과 동일 — board 를 열 때 배너는 유지하며(닫기 × 로만 dismiss),
-// 게시판 별도 버튼은 두지 않는다.
+// VS Code/IntelliJ 정책과 동일 — 게시판 별도 버튼은 두지 않는다.
+// DC-1537: 게시판을 연 시점이 곧 읽음이므로 배너도 함께 닫는다(× 와 동일하게 큐 전체 dismiss).
 function _onPushBannerClick() {
     if (typeof window.davisOpenBoard === 'function') {
         var ann = _pushQueue[0];
         var opened = window.davisOpenBoard(ann && ann.id != null ? String(ann.id) : '');
-        if (opened) return;
+        if (opened) {
+            _dismissPushBanner();
+            return;
+        }
     }
     _openPushModal();
 }
@@ -2512,7 +2515,7 @@ function positionAboveTrigger(triggerEl, targetEl, centerHorizontally) {
     }
 }
 
-function updateContextUsageGauge(inputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
+function updateContextUsageGauge(lastInputTokens, contextLength, contextBreakdownJson, usageWarningLevel, effectiveWorkingWindow) {
     var area = document.getElementById('context-usage-gauge-area');
     if (!area) return;
 
@@ -2538,7 +2541,7 @@ function updateContextUsageGauge(inputTokens, contextLength, contextBreakdownJso
 
     // DC-987: 80% 이상 주황, 100% 초과 빨강 — 백엔드 usageWarningLevel(caution/danger)과는
     // 별개로 프론트에서 직접 계산한 usagePercent 기준(VSCode ContextUsageIndicator와 동일 규칙).
-    var percent = Math.round((inputTokens / contextLength) * 100);
+    var percent = Math.round((lastInputTokens / contextLength) * 100);
     var ringColor = 'var(--accent-blue)';
     if (percent > 100) {
         ringColor = '#d63838';
@@ -7684,13 +7687,15 @@ function updateModelSelectorButtonLabel() {
 
 // Runtime → Java(ChatContentView) → JS: llm_config_status 응답 push
 window.davisOnLlmConfigStatus = function(source, currentModel, allowedModelsArr) {
+    var previousSource = llmSourceForModelSwitcher;
     llmSourceForModelSwitcher = source || null;
     llmCurrentModelForSwitcher = currentModel || '';
     llmAllowedModels = Array.isArray(allowedModelsArr) ? allowedModelsArr : [];
 
     if (llmSourceForModelSwitcher === 'project') {
         llmModelOptions = llmAllowedModels;
-        if (currentSelectedModel && llmModelOptions.indexOf(currentSelectedModel) === -1) {
+        if (previousSource === 'personal' ||
+                (currentSelectedModel && llmModelOptions.indexOf(currentSelectedModel) === -1)) {
             selectModel(null);
         }
     } else if (llmSourceForModelSwitcher !== 'personal') {
@@ -10040,10 +10045,12 @@ function buildTurnReviewFileSection(file, turnId) {
           + ' data-path="' + escapeHtml(path) + '">'
           + escapeHtml(path) + '</span> ';
     html += '<span class="diff-file-stats" title="추가: ' + additions + '줄, 삭제: ' + deletions + '줄">' + statsText + '</span>';
-    // DC-976: 파일 단위 undo 버튼
+    // DC-1542: 파일 단위 undo 버튼 — Windows 절대경로(백슬래시 포함)를 onclick 인라인 JS
+    // 문자열 리터럴에 직접 넣으면 인식 못 하는 이스케이프(\U, \A 등)로 백슬래시가 사라져
+    // filePath가 깨진다. turn-review-open-file과 동일하게 data-* 속성 + 이벤트 위임으로 전달한다.
     html += '<button class="turn-review-file-undo" title="이 파일의 변경만 되돌리기"'
-          + ' onclick="event.stopPropagation(); davisDiffRejectTurnFile(\'' + escapeHtml(turnId || '') + '\', \'' + escapeHtml(path) + '\');"'
-          + '>되돌리기</button>';
+          + ' data-turn-id="' + escapeHtml(turnId || '') + '"'
+          + ' data-path="' + escapeHtml(path) + '">되돌리기</button>';
     if (file.conflictReason) {
         html += '<span class="turn-review-conflict-reason" title="conflict reason">' + escapeHtml(file.conflictReason) + '</span>';
     }
@@ -10065,6 +10072,16 @@ document.addEventListener('click', function(e) {
             } catch (err) {
                 console.error('turn review open file failed:', err);
             }
+            return;
+        }
+        // DC-1542: 파일 단위 되돌리기 버튼 — data-* 속성에서 원본 경로를 그대로 읽어
+        // JS 문자열 리터럴 이스케이프 손상 없이 Java로 전달한다.
+        if (el.classList && el.classList.contains('turn-review-file-undo')) {
+            e.preventDefault();
+            e.stopPropagation();
+            var undoTurnId = el.getAttribute('data-turn-id') || '';
+            var undoPath = el.getAttribute('data-path') || '';
+            davisDiffRejectTurnFile(undoTurnId, undoPath);
             return;
         }
         el = el.parentNode;

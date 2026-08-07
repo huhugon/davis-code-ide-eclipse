@@ -83,6 +83,17 @@ jobs:
         with:
           fetch-depth: 20
 
+      - name: Verify shared davis-progress assets
+        shell: bash
+        run: |
+          # 진행 표시 자산은 VS Code 리포에서 생성해 복사해 온 산출물이다. 여기서 직접
+          # 고치면 다음 동기화 때 덮여 사라지므로 매니페스트와 대조해 막는다.
+          # 갱신은 메타 리포에서 tools/sync-davis-progress.sh 를 실행한다.
+          if ! shasum -c davis-code-ide-plugin/web/.davis-progress-sync.sha256; then
+            echo "::error::공유 davis-progress 자산이 매니페스트와 다릅니다. 메타 리포에서 tools/sync-davis-progress.sh 를 실행해 갱신하세요."
+            exit 1
+          fi
+
       - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
         with:

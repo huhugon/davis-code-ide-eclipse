@@ -108,6 +108,9 @@ import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
+import com.skax.davis.runtime.status.AuthFailedStatusGate;
+import com.skax.davis.runtime.status.AuthFailureDialogGate;
 import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
 import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
@@ -372,6 +375,8 @@ public class ChatContentView implements
 	private String pendingResendMessage = null;
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
+	/** 인증 실패 에피소드당 팝업+설정 자동 오픈 1회 제한 게이트 (큐 누적 재오픈 방지) */
+	private final AuthFailureDialogGate authFailureDialogGate = new AuthFailureDialogGate();
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
 	private volatile boolean isHistoryLoading = false;
 	private Runnable historyReplayFallbackTimer = null;
@@ -5407,6 +5412,21 @@ public class ChatContentView implements
 				+ StringEscapeUtil.escapeJavaScript(currentModel) + "', "
 				+ toJsStringArrayLiteral(allowedModels) + ");");
 
+		com.skax.davis.ui.preference.PersonalLlmConfig savedPersonal =
+			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
+		if ("project".equals(msg.source) && !msg.enabled && !msg.policyEnabled && savedPersonal.enabled()) {
+			com.skax.davis.ui.preference.PersonalLlmManager.saveConfig(
+				savedPersonal.withEnabled(false), "");
+			Map<String, Object> notification = new HashMap<>();
+			notification.put("source", "llm");
+			notification.put("status", "normal");
+			notification.put("title", "LLM 전환");
+			notification.put("message", msg.message != null && !msg.message.isBlank()
+				? msg.message
+				: "관리자 정책으로 개인 LLM 사용이 비활성화되어 프로젝트 LLM으로 전환되었습니다.");
+			com.skax.davis.ui.notification.NotificationCenter.getInstance().handlePush(notification, null);
+		}
+
 		if ("personal".equals(msg.source)) {
 			fetchPersonalModelsForModelSwitcher(msg.providerType, msg.baseUrl);
 		}
@@ -5980,6 +6000,7 @@ public class ChatContentView implements
 			// 인증 성공: auth_required 재시도 카운터 리셋
 			authRequiredRetryCount.set(0);
 			authFailed = false;
+			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -6065,6 +6086,7 @@ public class ChatContentView implements
 			// 인증 성공: 플래그 리셋
 			authRequiredRetryCount.set(0);
 			authFailed = false;
+			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_request VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -6330,13 +6352,22 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기
+	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기.
+	 * 에피소드(인증 실패 시작 ~ 성공/핀 해제)당 1회만 연다 — 반복 실패로 큐에 쌓인
+	 * 핸들러가 설정 창을 닫는 순간 재오픈하는 루프 방지. 반복 실패 표시는
+	 * 상태 UI(AUTH_FAILED + settings 버튼)에 위임한다.
 	 */
 	private void showAuthFailureAndOpenSettings(String message) {
 		// 인증 최종 실패: 보류 중인 재전송 원문을 폐기 (다른 계정/세션으로의 유출 방지)
+		// 게이트와 무관하게 매 실패마다 수행한다.
 		pendingResendMessage = null;
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
+				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
+				// 큐에 누적된 핸들러들이 스킵된다.
+				if (!authFailureDialogGate.shouldShowDialog()) {
+					return;
+				}
 				MessageDialog.openError(
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 					"인증 실패",
@@ -6359,11 +6390,17 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용)
+	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용).
+	 * 에피소드당 1회 제한은 showAuthFailureAndOpenSettings와 동일 게이트를 공유한다.
 	 */
 	private void showAuthFailureAndOpenRuntimeSettings(String message) {
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
+				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
+				// 큐에 누적된 핸들러들이 스킵된다.
+				if (!authFailureDialogGate.shouldShowDialog()) {
+					return;
+				}
 				MessageDialog.openError(
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 					"인증 실패",
@@ -6653,12 +6690,41 @@ public class ChatContentView implements
 		private void updateStatus() {
 			if (disposed) return;
 
-			// 인증 실패 상태이면 폴러가 상태를 덮어쓰지 않음
-			if (authFailed) return;
-
 			RuntimeManager manager = RuntimeManager.getInstance();
 			RuntimeHealthSnapshot snapshot = runtimeStatusEvaluator.determineStatus(manager);
 			RuntimeStatus newStatus = snapshot.getStatus();
+
+			// 채택(adopted) 런타임 사망 감지: 프로세스 핸들 없이 붙은 런타임이 죽으면
+			// 내부 status가 RUNNING에 잔류해 evaluator가 ERROR를 반환하고, ERROR는
+			// 핀 해제 조건(STOPPED/NOT_INSTALLED)이 아니라 "인증 실패" 고착이 재현된다.
+			// ERROR + 핀 상태에서 health 사망을 이중 확인한 뒤 내부 status를
+			// STOPPED로 down-sync하고 재판정 — 이후 기존 게이트가 자연스럽게 핀을 푼다.
+			// (관리 핸들 생존 여부는 maybeMarkStoppedWhenRunningButHealthDown 내부에서
+			// AdoptedRuntimeDownSyncPolicy로 재검증된다. 핸들이 죽은 경우는 위
+			// determineStatus 안의 getStatus() 자체 복구가 이미 STOPPED로 내렸으므로,
+			// 여기 도달한 ERROR+RUNNING은 채택 런타임 케이스다.)
+			if (authFailed && newStatus == RuntimeStatus.ERROR
+					&& manager.isInternalMode()
+					&& manager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING
+					&& confirmRuntimeDeadByHealth(manager)
+					&& manager.maybeMarkStoppedWhenRunningButHealthDown()) {
+				snapshot = runtimeStatusEvaluator.determineStatus(manager);
+				newStatus = snapshot.getStatus();
+			}
+
+			// 인증 실패 핀: 런타임이 살아있는 동안은 폴러가 상태를 덮어쓰지 않음
+			// (잘못된 키로 무한 재인증 방지). 단, 런타임 부재(STOPPED/NOT_INSTALLED)가
+			// 확인되면 핀을 해제하고 실제 상태를 표시 — 죽은 런타임에 인증 실패
+			// 컨텍스트는 무의미하고, 해제하지 않으면 "인증 실패" 표시에 고착된다.
+			if (authFailed) {
+				if (!AuthFailedStatusGate.releasesAuthFailed(newStatus)) {
+					return;
+				}
+				logger.debug("[RuntimeStatusPoller] auth-failed pin released (runtime absent: {})", newStatus);
+				authFailed = false;
+				authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
+			}
+
 			llmProvider = snapshot.getLlmProvider();
 			llmModel = snapshot.getLlmModel();
 			llmError = snapshot.getLlmError();
@@ -6695,6 +6761,34 @@ public class ChatContentView implements
 				updateRuntimeStatusUI(finalStatus, llmProvider, llmModel, llmError);
 			}, browser);
 		}
+
+		/**
+		 * 런타임 사망을 health 재확인으로 이중 검증.
+		 * WS 연결 여부(isRunning())로 판정하면 인증 실패 시 WS가 이미 끊겨 있어
+		 * 살아있는 런타임까지 부재로 오판하므로, 짧은 간격의 health 재시도로만 확인한다
+		 * (VSCode checkHealthAndSync 재시도 패리티). 폴러 전용 백그라운드 스레드에서
+		 * 호출되므로 blocking 가능.
+		 *
+		 * @return 모든 재확인이 사망 근거이면 true
+		 */
+		private boolean confirmRuntimeDeadByHealth(RuntimeManager manager) {
+			for (int i = 0; i < AdoptedRuntimeDownSyncPolicy.CONFIRM_PROBE_COUNT; i++) {
+				try {
+					Thread.sleep(AdoptedRuntimeDownSyncPolicy.CONFIRM_PROBE_INTERVAL_MS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return false;
+				}
+				if (disposed) return false;
+				RuntimeStatus probe = runtimeStatusEvaluator.checkHealthStatus(manager).getStatus();
+				if (!AdoptedRuntimeDownSyncPolicy.isDeadHealthProbe(probe)) {
+					logger.debug("[RuntimeStatusPoller] health re-probe {} shows runtime alive ({}), keeping auth-failed pin",
+						i + 1, probe);
+					return false;
+				}
+			}
+			return true;
+		}
 	}
 
 	/**
@@ -6729,7 +6823,9 @@ public class ChatContentView implements
 				break;
 			case DEGRADED:
 			case ERROR:
+			case AUTH_FAILED:
 				// DEGRADED: LLM 설정 필요, ERROR: 서버 주소 등 설정 문제 가능
+				// AUTH_FAILED: 라이선스 키 등 인증 설정 확인 필요
 				// 사용자가 설정을 확인/수정할 수 있도록 settings 버튼 표시
 				action = "settings";
 				break;
