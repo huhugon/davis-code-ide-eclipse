@@ -2214,12 +2214,16 @@ public class DiffController implements DiffEngineListener {
                 }
             }
 
-            // turnFinalized=false면 그 파일만 inline diff detach + 패널 행 제거
+            // DC-1603: turnFinalized 값과 무관하게 그 파일의 패널 행은 항상 제거한다.
+            // turnFinalized=true(턴의 마지막/유일한 파일을 되돌린 경우)는 이후 turn_status가
+            // updateTurnReviewStatus(파일 목록은 보존, footer/상태만 갱신)만 호출해 행 제거
+            // 기회가 다시 오지 않으므로, 여기서 명시적으로 지워야 한다.
+            removeTurnReviewFileRow(turnId, filePath);
+
+            // turnFinalized=false면 그 파일만 inline diff detach, true면 전체 inline detach + 패널 닫기
             if (Boolean.FALSE.equals(turnFinalized)) {
                 detachInlineDiffForFile(filePath);
-                removeTurnReviewFileRow(turnId, filePath);
             } else {
-                // turnFinalized=true (전체 turn 거부와 동일) → 전체 inline detach + 패널 닫기
                 detachActiveTurnInlineDiff();
                 activeTurnReview = null;
             }
