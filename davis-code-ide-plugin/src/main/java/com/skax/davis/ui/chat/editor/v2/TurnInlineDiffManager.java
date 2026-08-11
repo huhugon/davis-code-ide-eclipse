@@ -58,6 +58,7 @@ public class TurnInlineDiffManager {
         LineBackgroundListener bgListener;
         Color insertBg;
         int originalLeftMargin;
+        int originalTopMargin;
         Set<Integer> insertLines = new HashSet<>();
 
         EditorState(ITextEditor editor, ITextViewer viewer, StyledText widget, String absolutePath) {
@@ -153,6 +154,7 @@ public class TurnInlineDiffManager {
         // V1 doAttach 패턴: leftMargin 확보 + spacingProvider + paintListener.
         state.originalLeftMargin = widget.getLeftMargin();
         widget.setLeftMargin(15);
+        state.originalTopMargin = widget.getTopMargin();
         state.spacingProvider = new DiffLineSpacingProvider();
         widget.setLineSpacingProvider(state.spacingProvider);
         state.paintListener = new DiffPaintListener(widget);
@@ -232,30 +234,40 @@ public class TurnInlineDiffManager {
                 + "," + (hunk.getHeader() != null ? hunk.getHeader().getNewCount() : -1));
 
             if (!deleteLines.isEmpty() && firstInsertWidgetLine >= 0) {
-                int anchorLine = firstInsertWidgetLine > 0 ? firstInsertWidgetLine - 1 : 0;
-                state.spacingProvider.setSpacing(anchorLine, deleteLines.size(), lineHeight);
+                reserveDeleteSpace(state, widget, firstInsertWidgetLine, deleteLines.size(), lineHeight);
                 state.paintListener.addDeleteEntry(
                     new DiffPaintListener.DeleteLineEntry(firstInsertWidgetLine, deleteLines, hunk.getId()));
                 logger.info("[V2-visual] addDeleteEntry anchor(widget)=" + firstInsertWidgetLine
-                    + " spacing@" + anchorLine + " lines=" + deleteLines.size());
+                    + " lines=" + deleteLines.size());
             } else if (!deleteLines.isEmpty()) {
                 // delete-only hunk: anchor = header.newStart의 model line → widget line 변환.
-                int postDeleteModelLine = findPostDeleteModelLine(hunk);
+                int postDeleteModelLine = DeleteHunkAnchorCalculator.findPostDeleteModelLine(hunk);
                 int postDeleteWidgetLine = postDeleteModelLine >= 0
                     ? modelLineToWidgetLine(state.viewer, postDeleteModelLine) : -1;
                 if (postDeleteWidgetLine >= 0) {
-                    int spacingLine = postDeleteWidgetLine > 0 ? postDeleteWidgetLine - 1 : 0;
-                    state.spacingProvider.setSpacing(spacingLine, deleteLines.size(), lineHeight);
+                    reserveDeleteSpace(state, widget, postDeleteWidgetLine, deleteLines.size(), lineHeight);
                     state.paintListener.addDeleteEntry(
                         new DiffPaintListener.DeleteLineEntry(postDeleteWidgetLine, deleteLines, hunk.getId()));
                     logger.info("[V2-visual] delete-only anchor(widget)=" + postDeleteWidgetLine
-                        + " (model=" + postDeleteModelLine + ") spacing@" + spacingLine
-                        + " lines=" + deleteLines.size());
+                        + " (model=" + postDeleteModelLine + ") lines=" + deleteLines.size());
                 }
             }
         }
         state.paintListener.setInsertLines(state.insertLines);
         logger.info("[V2-visual] insertLines(widget,0-based)=" + state.insertLines);
+    }
+
+    /** anchor 위에 삭제 블록 그릴 공간 확보. anchor=0(파일 맨 위)은 앞 줄이 없어 top margin으로 우회 (DC-1543). */
+    private void reserveDeleteSpace(EditorState state, StyledText widget, int anchorWidgetLine,
+                                     int deleteLineCount, int lineHeight) {
+        if (DeleteHunkAnchorCalculator.needsTopMarginPush(anchorWidgetLine)) {
+            int pushPixels = deleteLineCount * lineHeight;
+            widget.setTopMargin(state.originalTopMargin + pushPixels);
+            logger.info("[V2-visual] anchor=0(파일 맨 위) — top margin +" + pushPixels + "px 확보");
+        } else {
+            int spacingLine = DeleteHunkAnchorCalculator.spacingLineFor(anchorWidgetLine);
+            state.spacingProvider.setSpacing(spacingLine, deleteLineCount, lineHeight);
+        }
     }
 
     /**
@@ -270,16 +282,6 @@ public class TurnInlineDiffManager {
             }
         }
         return modelLine;
-    }
-
-    private int findPostDeleteModelLine(HunkInfo hunk) {
-        // delete-only hunk에서 header.newStart는 삭제된 이전 위치의 다음 라인 (1-based).
-        // newCount=0이므로 header.newStart 라인 자체가 anchor로 사용 가능.
-        if (hunk.getHeader() != null) {
-            int start = hunk.getHeader().getNewStart();
-            return Math.max(0, start - 1);
-        }
-        return -1;
     }
 
     public void detachAll() {
@@ -351,6 +353,7 @@ public class TurnInlineDiffManager {
                     try { state.widget.setLineSpacingProvider(null); } catch (Exception ignored) {}
                 }
                 try { state.widget.setLeftMargin(state.originalLeftMargin); } catch (Exception ignored) {}
+                try { state.widget.setTopMargin(state.originalTopMargin); } catch (Exception ignored) {}
                 try { state.widget.redraw(); } catch (Exception ignored) {}
             }
             // V1 DiffPaintListener는 자체 dispose()로 cursor/color 등을 정리한다.
