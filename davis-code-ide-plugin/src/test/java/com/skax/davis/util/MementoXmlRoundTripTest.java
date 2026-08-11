@@ -8,7 +8,6 @@ import java.io.StringWriter;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.transform.Transformer;
-import javax.xml.transform.TransformerException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
@@ -33,6 +32,13 @@ import org.xml.sax.InputSource;
  * (davis-code-ide-plugin/pom.xml). 따라서 Eclipse {@code XMLMemento} 를 직접 쓸 수 없다.
  * 대신 {@code XMLMemento} 가 내부적으로 사용하는 것과 같은 스택(javax.xml DOM +
  * Transformer → DocumentBuilder)으로 저장·복원 왕복을 재현한다.</p>
+ *
+ * <p><b>JDK 별로 실패 지점이 다르다.</b> 같은 입력이 JDK 21 에서는 저장(Transformer)
+ * 단계에서 예외로 끊기고, CI 의 JDK 17 에서는 저장이 통과한 뒤 복원 단계에서 깨진다.
+ * 그러므로 "저장이 예외를 던진다" 같은 구현 세부에 기대어 단정하면 안 된다 — 실제로
+ * 그렇게 작성했다가 로컬(21) 통과·CI(17) 실패를 겪었다. 이 테스트가 고정하는 불변식은
+ * <b>가드를 거치지 않은 제어문자는 저장·복원 왕복을 온전히 통과하지 못한다</b> 하나이며,
+ * 어느 단계에서 끊기는지는 묻지 않는다.</p>
  */
 class MementoXmlRoundTripTest {
 
@@ -67,20 +73,44 @@ class MementoXmlRoundTripTest {
 		return doc.getDocumentElement().getAttribute(KEY);
 	}
 
-	// === 재현: 가드가 없으면 저장이 깨진다 ===
+	// === 재현: 가드가 없으면 왕복이 깨진다 ===
+
+	/** 저장·복원 왕복을 온전히 통과했는지와, 통과하지 못했다면 어느 단계에서 끊겼는지. */
+	private static String roundTripOutcome(String value) {
+		String xml;
+		try {
+			xml = saveToXml(value);
+		} catch (Exception e) {
+			return "저장 단계 실패: " + e.getClass().getSimpleName();
+		}
+		String restored;
+		try {
+			restored = readBack(xml);
+		} catch (Exception e) {
+			return "복원 단계 실패: " + e.getClass().getSimpleName();
+		}
+		return restored.equals(value) ? OK : "복원값 불일치";
+	}
+
+	private static final String OK = "왕복 성공";
 
 	/**
-	 * 가드를 거치지 않은 제어문자는 workbench.xml 저장을 실패시킨다.
+	 * 가드를 거치지 않은 제어문자는 workbench.xml 왕복을 통과하지 못한다.
 	 * 이것이 DC-1600 의 근본 원인이다.
+	 *
+	 * <p>끊기는 단계(저장 예외 / 복원 예외 / 값 불일치)는 JDK 구현에 따라 다르므로
+	 * 특정하지 않는다 — 클래스 javadoc 참조. 실패 시 어느 단계였는지는 메시지에 남는다.</p>
 	 */
 	@Test
-	public void rawControlChar_breaksWorkbenchXmlSave() {
+	public void rawControlChar_doesNotSurviveWorkbenchXmlRoundTrip() {
 		int[] controlChars = { 0x01, 0x08, 0x0B, 0x0C, 0x1F };
 
 		for (int cp : controlChars) {
 			String pasted = "public void foo() {" + ch(cp) + " int x = 1; }";
-			assertThrows(TransformerException.class, () -> saveToXml(pasted),
-				String.format("U+%04X 가 저장 실패를 유발해야 한다 (가드 없는 경로)", cp));
+			String outcome = roundTripOutcome(pasted);
+
+			assertNotEquals(OK, outcome,
+				String.format("U+%04X 는 가드 없이 왕복을 통과하면 안 된다 (관측: %s)", cp, outcome));
 		}
 	}
 
