@@ -12,6 +12,9 @@
 
 사용법:  python3 scripts/gen-oss-notices.py
 """
+import argparse
+import hashlib
+import json
 import os
 import re
 import sys
@@ -62,6 +65,71 @@ SPDX_RULES = [
     (re.compile(r'lesser general public|\blgpl\b', re.I), 'LGPL-2.1'),
     (re.compile(r'h2database\.com/html/license', re.I), 'MPL-2.0 OR EPL-1.0'),
 ]
+
+
+# CycloneDX 의 license.id 는 SPDX 식별자여야 한다. 여기 없는 라벨은 name 으로 넣는다.
+SPDX_IDS = {'Apache-2.0', 'LGPL-2.1-or-later', 'EPL-1.0', 'MIT', 'MIT-0',
+            'BSD-2-Clause', 'BSD-3-Clause', 'MPL-2.0', 'EDL-1.0'}
+
+
+def _cdx_licenses(entry):
+    """CycloneDX licenses 배열.
+
+    듀얼 라이선스는 **선택한 쪽**을 싣는다 — DC-1258 §3 에서 logback·h2 를 EPL-1.0 으로
+    선택 선언했고, 그것이 이 배포물에 실제 적용되는 라이선스다. CycloneDX 에는 '선택'
+    개념이 없어 원 듀얼 표기를 그대로 두면 미결정으로 읽힌다(선언은 고지문이 담는다).
+    """
+    label = DUAL_CHOICE.get(entry['artifact']) or entry.get('license')
+    if not label:
+        return []
+    parts = [p.strip() for p in label.split(' OR ') if p.strip()]
+    clean = [p.split('(')[0].strip() for p in parts]
+    if len(parts) > 1 and all(c in SPDX_IDS for c in clean):
+        return [{'expression': ' OR '.join(clean)}]
+    return [{'license': {'id': c} if c in SPDX_IDS else {'name': raw}}
+            for raw, c in zip(parts, clean)]
+
+
+def _purl(info):
+    """pkg:maven/<group>/<artifact>@<version>. group 을 못 찾으면 generic 으로 떨어뜨린다."""
+    ver = '' if info['version'] == '(unknown)' else f"@{info['version']}"
+    if info.get('group'):
+        return f"pkg:maven/{info['group']}/{info['artifact']}{ver}"
+    return f"pkg:generic/{info['artifact']}{ver}"
+
+
+def build_sbom(infos, product, source_desc):
+    """**폴딩 전 jar 단위**로 CycloneDX 1.6 문서를 만든다.
+
+    고지문은 flexmark 다모듈을 1건으로 접지만 SBOM 은 접지 않는다 — purl 이 artifact 단위
+    식별자라 접으면 나머지가 취약점 대조에서 사라진다. 대상 집합은 두 산출물이 같다.
+
+    timestamp·serialNumber 는 넣지 않는다(CycloneDX 선택 필드). 넣으면 같은 입력에서
+    매번 다른 파일이 나와 CI 의 커밋본 대조 게이트가 성립하지 않는다.
+    """
+    components = []
+    for i in infos:
+        c = {'type': 'library', 'name': i['artifact'], 'version': i['version'],
+             'purl': _purl(i)}
+        lic = _cdx_licenses(i)
+        if lic:
+            c['licenses'] = lic
+        if i.get('sha1'):
+            c['hashes'] = [{'alg': 'SHA-1', 'content': i['sha1']}]
+        if i.get('homepage'):
+            c['externalReferences'] = [{'type': 'website', 'url': i['homepage']}]
+        components.append(c)
+    return {
+        'bomFormat': 'CycloneDX',
+        'specVersion': '1.6',
+        'version': 1,
+        'metadata': {
+            'tools': {'components': [{'type': 'application', 'name': 'gen-oss-notices.py'}]},
+            'component': {'type': 'application', 'name': product},
+            'properties': [{'name': 'davis:source', 'value': source_desc}],
+        },
+        'components': components,
+    }
 
 
 LICENSE_TEXT_DIR = Path(__file__).resolve().parent / 'license-texts'
@@ -170,10 +238,13 @@ def licenses_from_pom(pom_xml):
 def probe(jar_rel):
     """jar 하나에서 고지에 필요한 정보를 뽑는다."""
     art, ver = artifact_of(jar_rel)
+    jar_path = os.path.join(PLUGIN, jar_rel)
     info = dict(artifact=art, version=ver, jar=os.path.basename(jar_rel),
                 license=None, copyright=[], notice=None, license_text=None,
-                source=None, homepage=None)
-    with zipfile.ZipFile(os.path.join(PLUGIN, jar_rel)) as z:
+                source=None, homepage=None,
+                # SBOM 전용 — 고지문은 안 쓴다. hash 는 동봉되는 jar 그 자체의 것이다.
+                group=None, sha1=hashlib.sha1(open(jar_path, 'rb').read()).hexdigest())
+    with zipfile.ZipFile(jar_path) as z:
         names = z.namelist()
 
         lic_names = [n for n in names if re.match(r'META-INF/LICENSE(\.txt|\.md)?$', n, re.I)]
@@ -185,6 +256,12 @@ def probe(jar_rel):
         info['notice'] = read_zip_text(z, not_names, 20000)
 
         poms = [n for n in names if re.match(r'META-INF/maven/.*/pom\.xml$', n)]
+        if poms:
+            # purl 의 maven namespace. pom 본문의 <groupId> 는 부모 POM 에만 있는 경우가
+            # 있어 비는 반면, 경로는 항상 group 을 담고 있다.
+            g = re.match(r'META-INF/maven/([^/]+)/', poms[0])
+            if g:
+                info['group'] = g.group(1)
         pom = read_zip_text(z, poms)
         if pom:
             lic = licenses_from_pom(pom)
@@ -243,6 +320,11 @@ def probe(jar_rel):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--sbom', default=None,
+                    help='CycloneDX SBOM 출력 경로 (예: davis-code-ide-plugin/OSS-SBOM.cdx.json)')
+    args = ap.parse_args()
+
     jars, missing, not_shipped = shipped_jars()
     if missing:
         print(f'경고: bin.includes 에 있으나 파일이 없는 jar {len(missing)}개 — {", ".join(missing)}',
@@ -271,6 +353,11 @@ def main():
         if not head['copyright']:
             head['copyright'] = next((m['copyright'] for m in members if m['copyright']), [])
         entries.append(head)
+        # SBOM 은 폴딩 전 jar 단위로 내므로 그룹에서 확정된 라이선스를 멤버에게 되돌린다.
+        # 같은 프로젝트의 다모듈이라 라이선스가 같다. 안 하면 SBOM 에서 flexmark 모듈들이
+        # 라이선스 미상이 된다(개별 jar 에는 메타가 없고 upstream LICENSE 가 전체에 걸린다).
+        for m in members:
+            m['license'] = m['license'] or head['license']
     entries.sort(key=lambda x: x['artifact'].lower())
 
     # jar 에 전문이 없는 구성요소는 **SPDX 공식 원문**으로 채운다(scripts/license-texts/).
@@ -386,6 +473,14 @@ def main():
 
     with open(OUT_FILE, 'w', encoding='utf-8') as f:
         f.write('\n'.join(L) + '\n')
+
+    if args.sbom:
+        sbom = build_sbom(infos, 'davis-code-eclipse', f'bin.includes shipped jars ({len(jars)})')
+        with open(args.sbom, 'w', encoding='utf-8') as f:
+            json.dump(sbom, f, ensure_ascii=False, indent=2)
+            f.write('\n')
+        print(f'{os.path.basename(args.sbom)} 생성: {len(sbom["components"])} components '
+              f'(CycloneDX 1.6 — 폴딩 전 jar 단위)')
 
     print(f'OSS-Notices.txt 생성: {len(entries)} components / shipped jars {len(jars)}')
     print(f'  라이선스 전문 미동봉: {len(no_text)}건 — {", ".join(e["artifact"] for e in no_text) or "없음"}')
