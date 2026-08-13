@@ -34,6 +34,20 @@ public class CancelStreamFunction extends BrowserFunction {
 
 	@Override
 	public Object function(Object[] arguments) {
+		// 중단 = 대기 중인 user_question 취소 포함 (VSCode 정본 포팅) — 위젯을 닫고
+		// 취소(answer=null)를 보내면 Runtime 이 취소 설명 문장으로 그래프를 재개·정리한다.
+		// HIL 대기 중(활성 스트림 없음)이면 이 취소 응답이 곧 턴 정리 경로이므로 아래의
+		// 취소 플래그·UI 정리·interrupted 라벨은 건너뛴다 — streamCancelled 를 켜면
+		// 취소 재개 스트림의 렌더까지 드롭된다. 이 함수가 stop 버튼·ESC의 실제 진입점.
+		if (chatView.shouldIgnoreStreamCancelForHilWait()) {
+			logger.debug("stream cancel → HIL user_question 취소로 처리 (턴은 취소 재개가 정리)");
+			Browser hilBrowser = getBrowser();
+			if (hilBrowser != null && !hilBrowser.isDisposed()) {
+				hilBrowser.execute("if (typeof davisCancelPendingUserQuestionsForStop === 'function') { davisCancelPendingUserQuestionsForStop(); }");
+			}
+			return null;
+		}
+
 		// 즉시 취소 — 활성 streamId 전부 quarantine (DC-836 VS Code parity)
 		chatView.setStreamCancelled(true);
 
