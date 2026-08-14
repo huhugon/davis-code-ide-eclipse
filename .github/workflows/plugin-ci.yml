@@ -161,6 +161,27 @@ jobs:
           # forceContextQualifier로 qualifier를 강제 지정하여 버전 일관성 보장
           mvn clean verify -B -DforceContextQualifier=${{ steps.version.outputs.qualifier }}
 
+      # OSS 고지문 게이트 (DC-1256) — 고지 없이 나간 배포물은 되돌릴 수 없다.
+      # 커밋본이 낡았는지도 본다: 의존성이 바뀌었는데 고지문을 재생성하지 않으면
+      # 산출물에는 옛 목록이 실린다(빌드는 조용히 통과한다).
+      - name: OSS notices gate
+        run: |
+          set -e
+          python3 scripts/gen-oss-notices.py \
+            --sbom davis-code-ide-plugin/OSS-SBOM.cdx.json   # 미표기 발견 시 exit 2
+          git diff --exit-code -- davis-code-ide-plugin/OSS-Notices.txt \
+                                  davis-code-ide-plugin/OSS-SBOM.cdx.json \
+            || { echo "::error::고지문/SBOM 이 낡았다 — scripts/gen-oss-notices.py 결과를 커밋하라"; exit 1; }
+          jar=$(find . -name 'com.skax.davis.ui_*.jar' | head -1)
+          unzip -l "$jar" | grep -q OSS-Notices.txt \
+            || { echo "::error::배포 jar 에 OSS-Notices.txt 가 없다"; exit 1; }
+          unzip -l "$jar" | grep -q OSS-SBOM.cdx.json \
+            || { echo "::error::배포 jar 에 OSS-SBOM.cdx.json 이 없다"; exit 1; }
+          unzip -l "$jar" | grep -q SOFTWARE_USE_NOTICE.txt \
+            || { echo "::error::배포 jar 에 SOFTWARE_USE_NOTICE.txt 가 없다"; exit 1; }
+          echo "OSS notices OK"
+
+
       - name: Coverage summary
         if: always()
         run: |

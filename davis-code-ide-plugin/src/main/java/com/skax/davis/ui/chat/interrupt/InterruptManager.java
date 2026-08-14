@@ -22,6 +22,11 @@ import com.skax.davis.ui.logger.LoggerFactory;
  * 31-second safety-net per kind is scheduled when the widget/modal is shown
  * (DC-723 FIFO queue — not at arrival). The webview carries the 30-second UX countdown
  * (ADR-010 §5). Ported from VSCode HilPendingRegistry (both kinds).
+ *
+ * user_question 은 예외 — 자동 취소 없이 사용자가 답하거나 명시적으로 취소할 때까지
+ * 위젯을 유지한다(웹뷰 카운트다운·Java 안전망 모두 미등록). 자동 취소는 입력 중이던
+ * 답변까지 유실시키고 에이전트가 임의 가정으로 진행하게 만든다. 표시 불능 시 즉시
+ * 취소(히스토리 재생 가드)와 Runtime 서버 측 감시는 별도로 유지된다.
  */
 public class InterruptManager {
 
@@ -145,7 +150,6 @@ public class InterruptManager {
 
     /**
      * user_question 수신 처리 — 중복 검사만 수행.
-     * 안전망은 위젯 표시 시 {@link #scheduleUserQuestionSafetyTimeout}에서 등록 (DC-723).
      *
      * @return true — 위젯 표시 진행, false — 중복·무시
      */
@@ -162,30 +166,22 @@ public class InterruptManager {
         return true;
     }
 
-    /** 위젯 표시 시 31초 안전망 등록 — JS가 응답하지 않을 경우 빈 답변 전송. */
+    /**
+     * user_question 은 자동 취소 안전망을 등록하지 않는다 — 표시된 질문은 사용자가
+     * 답하거나 명시적으로 취소할 때까지 대기가 정상이다. (과거 31초 만료 시 빈 답을
+     * 전송해 입력 중이던 답변까지 유실됐다.) 웹뷰 표시 훅과의 호환을 위해 메서드는
+     * 유지하되 no-op. 승인류 안전망({@link #scheduleSafetyTimeout})은 기존 유지.
+     */
     public void scheduleUserQuestionSafetyTimeout(String questionId, String chatId, String turnReqId) {
-        if (questionId == null || questionId.isEmpty()) {
-            logger.warn("scheduleUserQuestionSafetyTimeout: questionId missing");
-            return;
-        }
-        if (!activeQuestionIds.contains(questionId)) {
-            logger.warn("scheduleUserQuestionSafetyTimeout: unknown or resolved id={}", questionId);
-            return;
-        }
-        if (pendingQuestionTimeouts.containsKey(questionId)) {
-            logger.debug("scheduleUserQuestionSafetyTimeout: already scheduled id={}", questionId);
-            return;
-        }
+        logger.debug("user_question id={} displayed — no auto-cancel safety-net (waits for user)", questionId);
+    }
 
-        ScheduledFuture<?> timeoutFuture = timeoutScheduler.schedule(() -> {
-            if (pendingQuestionTimeouts.remove(questionId) != null) {
-                activeQuestionIds.remove(questionId);
-                logger.info("user_question id={} safety-net timeout — cancel", questionId);
-                wsManager.sendUserAnswer(questionId, "", chatId, turnReqId);
-            }
-        }, SAFETY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        pendingQuestionTimeouts.put(questionId, timeoutFuture);
-        logger.debug("user_question id={} safety-net scheduled on display ({}s)", questionId, SAFETY_TIMEOUT_SECONDS);
+    /**
+     * HIL 응답 대기 중인지 — 표시·대기 중인 interrupt 가 하나라도 있으면 true.
+     * 스트림 중단 처리에서 "취소할 스트림 없음 + HIL 응답 대기 = 턴 유지" 판정에 쓴다.
+     */
+    public boolean hasActiveInterrupts() {
+        return !activeQuestionIds.isEmpty() || !activeRequestIds.isEmpty() || !activePlanIds.isEmpty();
     }
 
     /** JS 위젯에서 tool_approval 응답 시 타임아웃 취소. */

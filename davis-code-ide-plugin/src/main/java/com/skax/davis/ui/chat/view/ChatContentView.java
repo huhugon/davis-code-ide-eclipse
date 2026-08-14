@@ -3235,6 +3235,10 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.STREAM_START:
 				firstTextChunk = true;    // DC-714: 첫 TEXT 청크 플래그 리셋
+				// 취소 플래그는 새 스트림 시작에서 리셋한다 — HIL 답변으로 재개된 스트림이
+				// 이전 중단의 플래그에 막혀 통째로 드롭되지 않게 한다 (VSCode/IntelliJ 패리티).
+				// 취소된 옛 스트림의 늦은 청크는 cancelledStreamIds(스트림별 격리)가 계속 막는다.
+				streamCancelled = false;
 				// 새 스트림에 이전 턴의 추론 잔여가 섞이지 않게 버퍼를 비운다.
 				this.pendingThinking.setLength(0);
 				this.lastThinkingFlushTime = 0;
@@ -3528,9 +3532,12 @@ public class ChatContentView implements
 					}
 					// 다음 세그먼트의 첫 TEXT 청크에서 다시 'responding' 으로 전환되도록 플래그만 리셋.
 					firstTextChunk = true;
-					// terminal=false 세그먼트도 정상 종료이므로 interrupted 복원 대상에서 제거
+					// terminal=false 세그먼트도 정상 종료이므로 interrupted 복원 대상에서 제거.
+					// activeStreamIds 도 함께 정리한다(VSCode/IntelliJ 패리티) — 남겨두면 HIL
+					// 대기 중 "취소할 활성 스트림 없음" 판정이 불가능해 stop no-op 가드가 불발한다.
 					if (chatResponse.getStreamId() != null && !chatResponse.getStreamId().isEmpty()) {
 						historyReplayOpenStreams.remove(chatResponse.getStreamId());
+						activeStreamIds.remove(chatResponse.getStreamId());
 					}
 					break;
 				}
@@ -5100,6 +5107,19 @@ public class ChatContentView implements
 		return websocketManager;
 	}
 
+	/**
+	 * HIL 응답 대기 중(질문 카드 등 표시)이고 취소할 활성 스트림이 없으면 true —
+	 * 중단(stop/ESC)을 no-op 처리해 카드·인디케이터·턴 상태를 유지한다. 취소할 스트림이
+	 * 없고 턴은 사용자 응답 대기로 살아있다 — VSCode 정본 동작과 동일
+	 * (D-progress-indicator.md §8-2: 가시성 = isStreaming || isAwaitingHil, 턴 내내 유지).
+	 * 여기서 streamCancelled 를 켜면 이후 HIL 답변으로 재개된 스트림의 청크까지 드롭된다.
+	 * 활성 스트림이 있으면(병렬 실행 등) false — 기존 취소 경로를 그대로 탄다.
+	 */
+	public boolean shouldIgnoreStreamCancelForHilWait() {
+		return activeStreamIds.isEmpty() && websocketManager != null
+				&& websocketManager.hasActiveInterrupts();
+	}
+
 	public void disconnectWebSocket() {
 		if (webSocketFacade != null) {
 			webSocketFacade.disconnect();
@@ -5200,6 +5220,10 @@ public class ChatContentView implements
 		String cur = this.stateManager.getCurrentStreamId();
 		if (cur != null && !cur.isEmpty()) {
 			sids.add(cur);
+		}
+		if (shouldIgnoreStreamCancelForHilWait()) {
+			logger.debug("stream cancel ignored — HIL 응답 대기 중 (턴 유지, 카드/인디케이터 보존)");
+			return;
 		}
 		streamCancelled = true;
 		for (String sid : sids) {
@@ -6103,6 +6127,49 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * 히스토리 재생 중 표시하지 못하고 버리는 interrupt 에 즉시 취소/거절 응답을 보내
+	 * Runtime pending 대기를 해제한다. 응답 없이 버리면 Runtime 턴이 영구 정지하고,
+	 * 사용자에게는 "대화 복귀 후 아무 반응 없음"으로 보인다 — 취소 응답을 받은 Runtime 은
+	 * 취소 설명 문장으로 그래프를 재개해 모델이 취소를 인지한다 (VSCode/IntelliJ 와 동일).
+	 */
+	private void cancelSuppressedInterrupt(String kind, ChatResponse response) {
+		java.util.Map<String, Object> data = response.getData();
+		if (data == null) {
+			return;
+		}
+		String chatId = response.getChatId() != null ? response.getChatId() : "";
+		String turnReqId = response.getReplyTo() != null && !response.getReplyTo().isEmpty()
+				? response.getReplyTo() : null;
+		if ("user_question".equals(kind)) {
+			Object idObj = data.get("questionId") != null ? data.get("questionId") : data.get("question_id");
+			String questionId = idObj != null ? idObj.toString() : null;
+			if (questionId == null || questionId.isEmpty()) {
+				return;
+			}
+			logger.warn("suppressed user_question id={} — immediate cancel", questionId);
+			// 중복 추적 셋 정리 후 전송 — 같은 id 가 이전 세션에서 등록돼 있어도 무해
+			getWebSocketManager().cancelUserQuestionTimeout(questionId);
+			getWebSocketManager().sendUserAnswer(questionId, null, chatId, turnReqId);
+		} else if ("tool_approval_request".equals(kind)) {
+			String requestId = data.get("requestId") != null ? data.get("requestId").toString() : null;
+			if (requestId == null || requestId.isEmpty()) {
+				return;
+			}
+			logger.warn("suppressed tool_approval_request id={} — immediate deny", requestId);
+			getWebSocketManager().cancelTimeout(requestId);
+			getWebSocketManager().sendToolApprovalResponse(requestId, false, "표시할 수 없어 자동 취소됨", chatId, turnReqId);
+		} else if ("plan_approval".equals(kind)) {
+			String planId = data.get("planId") != null ? data.get("planId").toString() : null;
+			if (planId == null || planId.isEmpty()) {
+				return;
+			}
+			logger.warn("suppressed plan_approval id={} — immediate reject", planId);
+			getWebSocketManager().cancelPlanTimeout(planId);
+			getWebSocketManager().sendPlanApprovalResponse(planId, false, "표시할 수 없어 자동 취소됨", chatId, turnReqId);
+		}
+	}
+
+	/**
 	 * HIL user_question — injects showUserQuestion() into the browser.
 	 *
 	 * data map fields: questionId (String), question (String), options (List, nullable)
@@ -6110,9 +6177,10 @@ public class ChatContentView implements
 	 */
 	@SuppressWarnings("unchecked")
 	private void handleUserQuestion(ChatResponse response) {
-		// 히스토리 재생 중에는 이미 답변 완료된 위젯을 다시 표시하지 않음
+		// 히스토리 재생 중 표시 불능 — 즉시 취소로 Runtime 대기 해제 (버리면 영구 정지)
 		if (isHistoryLoading) {
-			logger.debug("DC-631 user_question: skipped during history loading");
+			logger.debug("DC-631 user_question: suppressed during history loading — immediate cancel");
+			cancelSuppressedInterrupt("user_question", response);
 			return;
 		}
 
@@ -6185,8 +6253,10 @@ public class ChatContentView implements
 	 * JS responds via davisToolApprovalResponse(requestId, approved, chatId) → ToolApprovalResponseFunction.
 	 */
 	private void handleToolApprovalRequest(ChatResponse response) {
+		// 히스토리 재생 중 표시 불능 — 즉시 거절로 Runtime 대기 해제 (버리면 영구 정지)
 		if (isHistoryLoading) {
-			logger.debug("tool_approval_request: skipped during history loading");
+			logger.debug("tool_approval_request: suppressed during history loading — immediate deny");
+			cancelSuppressedInterrupt("tool_approval_request", response);
 			return;
 		}
 
@@ -6258,8 +6328,10 @@ public class ChatContentView implements
 	 * JS responds via dPlanApprovalResponse(planId, approved, comment, chatId) → PlanApprovalResponseFunction.
 	 */
 	private void handlePlanApproval(ChatResponse response) {
+		// 히스토리 재생 중 표시 불능 — 즉시 거절로 Runtime 대기 해제 (버리면 영구 정지)
 		if (isHistoryLoading) {
-			logger.debug("plan_approval: skipped during history loading");
+			logger.debug("plan_approval: suppressed during history loading — immediate reject");
+			cancelSuppressedInterrupt("plan_approval", response);
 			return;
 		}
 

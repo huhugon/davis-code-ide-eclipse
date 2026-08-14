@@ -260,6 +260,24 @@ public class PersonalLlmSection {
     } else if (providerCombo.getItemCount() > 0) {
       providerCombo.select(0);
     }
+    // provider가 바뀌면 이전 provider 기준으로 저장된 모델명/Base URL/API 키는
+    // 더 이상 유효하지 않으므로 비워서 다시 입력하도록 한다 (VSCode·Admin과 동일 UX).
+    providerCombo.addSelectionListener(new SelectionAdapter() {
+      @Override
+      public void widgetSelected(SelectionEvent e) {
+        if (modelCombo != null && !modelCombo.isDisposed()) {
+          modelCombo.removeAll();
+          modelCombo.setText("");
+        }
+        if (baseUrlText != null && !baseUrlText.isDisposed()) {
+          baseUrlText.setText("");
+        }
+        if (apiKeyText != null && !apiKeyText.isDisposed()) {
+          apiKeyPlaceholderShown = false;
+          apiKeyText.setText("");
+        }
+      }
+    });
 
     // API Key Text — Base URL/모델 조회에 필요한 값이라 먼저 배치 (Admin/VSCode와 동일 순서)
     Label apiKeyLabel = new Label(parent, SWT.NONE);

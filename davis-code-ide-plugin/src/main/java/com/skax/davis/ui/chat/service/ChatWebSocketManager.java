@@ -1266,6 +1266,19 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         interruptManager.cancelUserQuestionTimeout(questionId);
     }
 
+    public void cancelTimeout(String requestId) {
+        interruptManager.cancelTimeout(requestId);
+    }
+
+    public void cancelPlanTimeout(String planId) {
+        interruptManager.cancelPlanTimeout(planId);
+    }
+
+    /** HIL 응답 대기 중인지 (표시·대기 중 interrupt 존재 여부) — 중단 no-op 판정용. */
+    public boolean hasActiveInterrupts() {
+        return interruptManager.hasActiveInterrupts();
+    }
+
     public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId) {
         sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, null);
     }
@@ -1324,6 +1337,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     /**
      * DC-631: Sends user_answer to Runtime for HIL (ask_user) resume.
+     * answer null = 취소 신호(Runtime이 취소 상황 설명으로 정규화) — ""(빈 제출)와 구분.
      */
     public void sendUserAnswer(String questionId, String answer, String chatId, String turnReqId) {
         String resolvedChatId = (chatId != null && !chatId.isEmpty()) ? chatId : chatSessionId;
@@ -1333,7 +1347,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 .reqId(turnReqId != null ? turnReqId : com.skax.davis.util.PluginUniqueId.createReqId())
                 .chatId(resolvedChatId)
                 .addData("questionId", questionId)
-                .addData("answer", answer != null ? answer : "")
+                .addData("answer", answer)
                 .build();
         sendMessageDirect(MessageFactory.serialize(msg));
         logger.debug("DC-631 user_answer sent — questionId={} chatId={} jsTurnReqId={} reqId(turn)={}", questionId, resolvedChatId, turnReqId, msg.getReqId());

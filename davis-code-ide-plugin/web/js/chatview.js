@@ -8933,7 +8933,8 @@ function _drainUserQuestionQueue() {
 
 /**
  * Show a HIL question widget at the bottom of the chat area.
- * Design: header(확인 필요 | countdown) + question + options or textarea + footer
+ * Design: header(확인 필요) + question + options or textarea + footer
+ * 자동 취소 카운트다운 없음 — 사용자가 답하거나 취소할 때까지 위젯 유지.
  */
 function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
@@ -8957,13 +8958,7 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
     headerTitle.className = 'hil-header-title';
     headerTitle.textContent = '확인 필요';
 
-    var countdownEl = document.createElement('span');
-    countdownEl.className = 'hil-countdown';
-    countdownEl.id = 'hil-countdown-label';
-    countdownEl.textContent = '30s';
-
     header.appendChild(headerTitle);
-    header.appendChild(countdownEl);
     widget.appendChild(header);
 
     // ── 질문 텍스트 ──────────────────────────────────────────
@@ -9009,7 +9004,13 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
         submitBtn.textContent = '제출';
         submitBtn.onclick = function() {
             var el = document.getElementById('hil-free-input');
-            submitUserAnswer(questionId, el ? el.value : '');
+            var val = el ? el.value : '';
+            // 빈 제출은 무시 — 빈 답("")이 모델에 전달되지 않게 한다.
+            // 답 없이 넘기려면 명시적 취소 버튼 사용 (3사 공통 규약).
+            if (!val || !val.trim()) {
+                return;
+            }
+            submitUserAnswer(questionId, val);
         };
         footer.appendChild(submitBtn);
         widget.appendChild(footer);
@@ -9018,39 +9019,48 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
     content.appendChild(widget);
     content.scrollTop = content.scrollHeight;
 
-    // DC-723: Java 31s 안전망은 위젯 표시 시점에만 등록 (큐 대기 중 타이머 시작 방지)
+    // 표시 알림 (Java 측은 자동 취소 안전망을 등록하지 않음 — 로그·호환용)
     if (typeof davisUserQuestionDisplayed === 'function') {
         davisUserQuestionDisplayed(questionId, chatId || '', turnReqId || '');
     }
-    _startHilCountdown(questionId, 30);
 
     var fi = document.getElementById('hil-free-input');
     if (fi) fi.focus();
 }
 
+/**
+ * 채팅 중단 시 표시 중·큐 대기 중인 user_question 전부 취소(answer=null) + 위젯 닫기.
+ * 중단은 "이 턴을 그만두겠다"는 명시적 행위이므로 대기 중인 질문도 취소 대상이다
+ * (VSCode 정본 포팅). Runtime 이 취소를 상황 설명 문장으로 정규화해 턴을 정리한다.
+ * Java CancelStreamFunction 이 호출한다.
+ */
+window.davisCancelPendingUserQuestionsForStop = function() {
+    // 큐 대기분을 먼저 취소·비운다 — 열린 위젯 취소(submitUserAnswer)가 큐 drain으로
+    // 다음 질문을 띄우지 않게 순서 보장.
+    while (_userQuestionQueue.length > 0) {
+        var q = _userQuestionQueue.shift();
+        if (typeof davisUserAnswer === 'function') {
+            davisUserAnswer(q.questionId, null, q.chatId || '', q.turnReqId || '');
+        }
+    }
+    var widget = document.getElementById('hil-question-widget');
+    if (widget) {
+        var qid = widget.getAttribute('data-question-id');
+        submitUserAnswer(qid, null);
+    }
+};
+
 function _makeHilCancelButton(questionId) {
     var btn = document.createElement('button');
     btn.className = 'hil-cancel-button';
     btn.textContent = '취소';
-    btn.onclick = function() { submitUserAnswer(questionId, ''); };
+    // null = 명시적 취소 신호 — ''(빈 제출)와 구분되어 Runtime이 취소로 정규화한다
+    btn.onclick = function() { submitUserAnswer(questionId, null); };
     return btn;
 }
 
-function _startHilCountdown(questionId, seconds) {
-    var remaining = seconds;
-    _hilCountdownTimer = setInterval(function() {
-        remaining--;
-        var el = document.getElementById('hil-countdown-label');
-        if (el) el.textContent = remaining + 's';
-        if (remaining <= 0) {
-            clearInterval(_hilCountdownTimer);
-            _hilCountdownTimer = null;
-            submitUserAnswer(questionId, '');
-        }
-    }, 1000);
-}
-
 function _stopHilCountdown() {
+    // 과거 자동 취소 카운트다운의 잔여 타이머 정리용 (신규 타이머는 더 이상 없음)
     if (_hilCountdownTimer !== null) {
         clearInterval(_hilCountdownTimer);
         _hilCountdownTimer = null;
@@ -9077,7 +9087,8 @@ function submitUserAnswer(questionId, answer) {
     var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
     dismissUserQuestion();
     if (typeof davisUserAnswer === 'function') {
-        davisUserAnswer(questionId, answer || '', chatId || '', turnReqId || '');
+        // null(취소)은 그대로 전달 — || '' 로 뭉개면 취소·빈 제출 구분이 사라진다
+        davisUserAnswer(questionId, answer === null ? null : (answer || ''), chatId || '', turnReqId || '');
     }
     _drainUserQuestionQueue();
 }
