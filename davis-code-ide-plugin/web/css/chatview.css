@@ -626,7 +626,7 @@ body {
     color: #474f5a;
 }
 
-/* 서브 text/tool/list 도트는 L1 본문색을 55% 강도로 사용한다. */
+/* 서브 text/tool 도트 + 리스트 텍스트 불릿은 L1 본문색을 55% 강도로 사용한다. */
 .timeline-entry.timeline-text .timeline-dot,
 .timeline-entry.timeline-tool .timeline-dot,
 .agent-task-timeline .timeline-markdown li::before {
@@ -653,8 +653,7 @@ body {
 .timeline-entry.timeline-text .timeline-dot,
 .timeline-entry.timeline-tool .timeline-dot,
 .timeline-dot.is-cancelled,
-.timeline-entry.timeline-thought .timeline-dot,
-.agent-task-timeline .timeline-markdown li::before {
+.timeline-entry.timeline-thought .timeline-dot {
     background: currentColor;
 }
 
@@ -4532,7 +4531,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     box-sizing: border-box;
     font-size: inherit;
     line-height: inherit;
-    color: #c9d1d9;
+    color: var(--text-primary, #d6d9de);
     overflow-wrap: break-word;
     word-break: normal;
 }
@@ -4540,7 +4539,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 .timeline-body {
     font-size: inherit;
     line-height: inherit;
-    color: #c9d1d9;
+    color: var(--text-primary, #d6d9de);
     overflow-wrap: break-word;
     word-break: normal;
 }
@@ -4573,18 +4572,14 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     line-height: inherit;
 }
 
-/* 리스트 항목도 rail 위 도트 (timeline-dot 과 동일 축) */
+/* 리스트 항목은 일반 텍스트 불릿 — rail 도트(.timeline-dot)와 좌표·모양을 분리해 오인식 방지 (DC-1634) */
+/* 색상은 613행 부근 색상 규칙 그룹(.timeline-entry.timeline-text .timeline-dot 등과 공유)에서 지정 */
 .agent-task-timeline .timeline-markdown li::before {
-    content: '';
+    content: '\2022';
     position: absolute;
-    left: calc(-1 * var(--sub-timeline-dot-text-gap) - var(--sub-timeline-dot-size) / 2);
-    top: 0.55em;
-    width: var(--sub-timeline-dot-size);
-    height: var(--sub-timeline-dot-size);
-    border-radius: 50%;
-    background: currentColor;
-    box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
-    transform: translateY(-50%);
+    left: 2px;
+    top: 0;
+    line-height: inherit;
 }
 
 .agent-task-timeline .timeline-markdown li > p {
@@ -4636,7 +4631,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 
 .timeline-entry.timeline-text .timeline-body,
 .timeline-entry.timeline-task-desc .timeline-body {
-    color: #7d8590;
+    color: var(--text-primary, #d6d9de);
 }
 
 .timeline-entry.timeline-text .timeline-body p {
@@ -4697,7 +4692,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 
 .timeline-tool-in.has-content,
 .timeline-tool-out.has-content {
-    color: #c9d1d9;
+    color: var(--text-primary, #d6d9de);
 }
 
 .agent-task-timeline .timeline-io-label {

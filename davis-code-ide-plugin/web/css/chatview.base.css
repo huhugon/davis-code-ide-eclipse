@@ -458,10 +458,13 @@ hr {
 }
 
 /* DC-836: sub-agent expander — taz-expanded(.taz-area) 와 동일한 max-height/opacity/margin 트랜지션.
-   rail(::before) 은 bottom:0 이라 펼침 높이를 따라 자동 연장된다. */
+   rail(::before) 은 bottom:0 이라 펼침 높이를 따라 자동 연장된다.
+   DC-1634: overflow:hidden 이면 내용이 max-height 를 넘길 때 스크롤 자체가 불가능해 상단이 잘려 보인다
+   (scrollAgentTaskContentToBottom() 이 이미 taskContent.scrollTop 을 조작하지만 hidden 에선 무효).
+   VSCode(styles.css .agent-task-content: max-height 500px + overflow auto) 패리티로 자체 스크롤 허용. */
 .agent-task-content {
-  overflow: hidden;
-  max-height: 2000px;
+  overflow: auto;
+  max-height: 500px;
   margin-bottom: 6px;
   transition: max-height 220ms ease, opacity 200ms ease, margin-bottom 220ms ease;
 }
