@@ -1,0 +1,12 @@
+{
+  "action": "chat_history_export",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "chat_id": "chat-fixture-0001",
+    "path": "/home/user/.davis-code/runtime/workspaces/ws-fixture/exports/chat-fixture-0001.md"
+  },
+  "kind": "chat_history",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

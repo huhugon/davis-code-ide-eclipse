@@ -8,7 +8,6 @@
     "enabled": false,
     "message": "Using project default LLM",
     "model": "",
-    "personal_llm_disabled": false,
     "policy_enabled": true,
     "provider_type": "",
     "source": "project"
