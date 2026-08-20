@@ -143,6 +143,22 @@ body {
     gap: 8px;
 }
 
+/* 채팅 내보내기 드롭다운 — 색상(라이트). 레이아웃은 chatview.base.css */
+#export-menu-popup {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.15);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+#header-actions .export-menu-item {
+    color: #1f2328;
+}
+
+#header-actions .export-menu-item:hover {
+    background: rgba(0, 0, 0, 0.06);
+    border-color: transparent;
+}
+
 #header-actions button {
     background-color: transparent;
     border: 1px solid transparent;

@@ -745,6 +745,8 @@ function appendMessage(messageId, role, streamId) {
     if (role === 'user') {
         // 새 user 메시지 = 새 턴 시작. 이전 턴의 버블 재사용 매핑을 리셋.
         _activeTurnAssistantBubbleId = null;
+        // 내보낼 대화가 생겼으므로 내보내기 버튼 활성화 (라이브 전송·히스토리 재생 공통)
+        setExportButtonEnabled(true);
     }
 
     // HIL resume: 동일 턴 reqId로 STREAM_START가 다시 오면 기존 AI 버블 재사용 (빈 블록 방지)
@@ -1639,6 +1641,8 @@ function smoothScrollAfterRender() {
 function clearChat() {
     var content = document.getElementById('content');
     content.innerHTML = '';
+    // 대화가 비었으므로 내보내기 버튼 비활성화
+    setExportButtonEnabled(false);
 
     // Reset all message-related global state. Prior versions only cleared
     // the DOM and _codeDiffsByMessage, so every history switch left stale
@@ -3743,6 +3747,23 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
+    // 채팅 내보내기 — 진입점 1개(헤더 버튼), 드롭다운에서 파일 저장/클립보드 복사 선택.
+    // Markdown 생성은 Runtime, 저장/복사는 Java(davisExportChatSession)가 담당한다.
+    var exportBtn = document.getElementById('export-btn');
+    if (exportBtn) {
+        exportBtn.disabled = true; // 초기: 내보낼 대화 없음
+        exportBtn.onclick = function(e) {
+            e.stopPropagation();
+            if (!exportBtn.disabled) { toggleExportMenu(); }
+        };
+    }
+    document.addEventListener('click', function(e) {
+        var popup = document.getElementById('export-menu-popup');
+        if (!popup || popup.style.display === 'none') return;
+        var btn = document.getElementById('export-btn');
+        if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) { popup.style.display = 'none'; }
+    });
+
     // Add event listener for history button
     var historyBtn = document.getElementById('history-btn');
     if (historyBtn) {
@@ -5468,6 +5489,35 @@ function setNewChatEnabled(enabled) {
     if (newChatBtn) {
         newChatBtn.disabled = !enabled;
         console.debug('New chat button enabled:', enabled);
+    }
+}
+
+// 내보내기 버튼 활성/비활성 — 내보낼 메시지가 없으면 비활성 (setNewChatEnabled 패턴)
+function setExportButtonEnabled(enabled) {
+    var exportBtn = document.getElementById('export-btn');
+    if (exportBtn) {
+        exportBtn.disabled = !enabled;
+    }
+    if (!enabled) {
+        var popup = document.getElementById('export-menu-popup');
+        if (popup) { popup.style.display = 'none'; }
+    }
+}
+
+function toggleExportMenu() {
+    var popup = document.getElementById('export-menu-popup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+function handleExportMenuItem(mode) {
+    var popup = document.getElementById('export-menu-popup');
+    if (popup) { popup.style.display = 'none'; }
+    if (typeof davisExportChatSession === 'function') {
+        // 세션 제목을 저장 기본 파일명 힌트로 함께 전달 (다른 IDE 와 동일: {제목}.md)
+        var subtitleEl = document.getElementById('subtitle');
+        var title = subtitleEl ? (subtitleEl.textContent || '').trim() : '';
+        davisExportChatSession(mode, title);
     }
 }
 

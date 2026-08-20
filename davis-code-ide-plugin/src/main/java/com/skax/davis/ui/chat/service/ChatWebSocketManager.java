@@ -34,6 +34,7 @@ import org.java_websocket.handshake.ServerHandshake;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.ui.chat.protocol.ChatAction;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
@@ -106,6 +107,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // diff_engine 의 DiffEngineClient.sendAndWait 패턴을 chat 채널에 맞춰 옮긴 것.
     private static final long PROPOSED_DIFF_TIMEOUT_MS = 30_000L;
     private final Map<String, CompletableFuture<Map<String, Object>>> proposedDiffPending = new ConcurrentHashMap<>();
+
+    // 대화 Markdown export(chat_history_export)의 요청-응답 상관 — 같은 sendAndWait 패턴.
+    // 응답 payload 는 {chat_id, path} 뿐이고 Markdown 본문은 경로의 파일에서 읽는다.
+    private static final long CHAT_EXPORT_TIMEOUT_MS = 60_000L;
+    private final Map<String, CompletableFuture<Map<String, Object>>> chatExportPending = new ConcurrentHashMap<>();
 
     // Message queuing for auto-reconnect
     private String pendingMessage = null;
@@ -1571,6 +1577,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
+            // 대화 Markdown export 응답/에러 — 대기 future 로 라우팅 (chat 경로 제외).
+            // 가로채지 않으면 chat_history/chat_history_export 는 toLegacyChatResponse default
+            // 분기의 Unknown-type ERROR 버블이 되고, chat_history/error 는 채팅 에러 버블로 뜬다.
+            if (MessageKind.CHAT_HISTORY.equals(wsMessage.getKind())
+                    && (ChatAction.CHAT_HISTORY_EXPORT.equals(wsMessage.getAction())
+                        || ChatAction.ERROR.equals(wsMessage.getAction()))
+                    && handleChatExportReply(wsMessage)) {
+                return;
+            }
+
             // user_question 수신 로그 (라우팅 확인용)
             if ("chat".equals(wsMessage.getKind()) && "user_question".equals(wsMessage.getAction())) {
                 logger.info("DC-631 user_question received — data={}", wsMessage.getData());
@@ -2263,6 +2279,62 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         String id = (chatId == null || chatId.isEmpty()) ? this.chatSessionId : chatId;
         WebSocketMessage message = MessageFactory.createChatHistoryRename(id, title);
         sendWebSocketMessage(message);
+    }
+
+    /**
+     * 대화 Markdown export 요청 — Runtime 이 세션 저장소 옆에 .md 를 만들고 경로만 회신한다.
+     * chatId 가 비어 있으면 현재 활성 세션으로 해석한다 (rename 과 동일 규칙).
+     * 응답은 replyTo 로 매칭되며, 같은 reqId 의 chat_history/error·타임아웃 시 예외로 완료된다.
+     *
+     * @return Runtime 응답 data({chat_id, path})
+     */
+    public CompletableFuture<Map<String, Object>> exportChatHistory(String chatId) {
+        String id = (chatId == null || chatId.isEmpty()) ? this.chatSessionId : chatId;
+        WebSocketMessage msg = MessageFactory.createChatHistoryExport(id);
+        CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
+        final String reqId = msg.getReqId();
+
+        ScheduledFuture<?> timeout = scheduler.schedule(() -> {
+            CompletableFuture<Map<String, Object>> removed = chatExportPending.remove(reqId);
+            if (removed != null) {
+                removed.completeExceptionally(new TimeoutException("Chat export timed out"));
+            }
+        }, CHAT_EXPORT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        future.whenComplete((result, ex) -> timeout.cancel(false));
+
+        chatExportPending.put(reqId, future);
+        sendWebSocketMessage(msg);
+        return future;
+    }
+
+    /**
+     * chat_history_export 응답/에러를 대기 future 로 라우팅한다.
+     *
+     * @return true 면 대기 요청을 settle 했으므로 호출자는 메시지를 더 전파하지 않는다
+     */
+    private boolean handleChatExportReply(WebSocketMessage wsMessage) {
+        String replyTo = wsMessage.getReplyTo();
+        if (replyTo == null) {
+            return false;
+        }
+        CompletableFuture<Map<String, Object>> future = chatExportPending.remove(replyTo);
+        if (future == null) {
+            return false;
+        }
+        Map<String, Object> data = wsMessage.getData();
+        if (ChatAction.ERROR.equals(wsMessage.getAction())) {
+            Object detail = data != null ? data.get("message") : null;
+            future.completeExceptionally(new RuntimeException(
+                detail instanceof String ? (String) detail : "Chat export failed"));
+            return true;
+        }
+        Object path = data != null ? data.get("path") : null;
+        if (!(path instanceof String) || ((String) path).isEmpty()) {
+            future.completeExceptionally(new RuntimeException("Chat export reply has no path"));
+            return true;
+        }
+        future.complete(data);
+        return true;
     }
 
     /**

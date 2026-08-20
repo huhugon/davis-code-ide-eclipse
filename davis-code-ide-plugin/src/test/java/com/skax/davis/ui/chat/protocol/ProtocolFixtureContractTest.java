@@ -223,6 +223,18 @@ class ProtocolFixtureContractTest {
                     .build();
             }
 
+            // Chat History — 대화 Markdown export (픽스처는 Runtime 동기화 PR 로 유입)
+            if ("chat_history/chat_history_export".equals(route)) {
+                Map<String, Object> data = new HashMap<>();
+                data.put("chat_id", "chat-fixture-0001");
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.CHAT_HISTORY)
+                    .action(ChatAction.CHAT_HISTORY_EXPORT)
+                    .reqId("req-fixture-0001")
+                    .data(data)
+                    .build();
+            }
+
             // Chat
             if ("chat/chat_request".equals(route)) {
                 return createChatRequest(fixtureJson);

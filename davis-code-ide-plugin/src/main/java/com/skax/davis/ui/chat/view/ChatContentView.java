@@ -2462,6 +2462,87 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * 채팅 대화 Markdown 내보내기 — Runtime(chat_history_export)이 만든 .md 경로를 받아
+	 * 파일 저장(mode="save") 또는 클립보드 복사(mode="clipboard")를 수행한다.
+	 * Markdown 본문은 WS payload 에 실리지 않는다 (경로의 파일에서 읽음).
+	 */
+	public void exportChatSession(String mode, String title) {
+		if (chatSessionId == null || chatSessionId.isEmpty() || websocketManager == null) {
+			SwtUtils.invokeOnDisplayThread(() -> MessageDialog.openWarning(
+				PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+				"채팅 내보내기", "내보낼 대화가 없습니다. 먼저 대화를 시작해 주세요."), this.browser);
+			return;
+		}
+		final String chatId = chatSessionId;
+		websocketManager.exportChatHistory(chatId).whenComplete((data, ex) -> {
+			if (ex != null) {
+				String reason = ex.getMessage() != null ? ex.getMessage() : ex.toString();
+				SwtUtils.invokeOnDisplayThread(() -> MessageDialog.openError(
+					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+					"채팅 내보내기", "채팅 내보내기 실패: " + reason), this.browser);
+				return;
+			}
+			final String content;
+			try {
+				// 응답에는 경로만 실린다 — 본문은 여기(백그라운드)서 파일로 읽는다
+				content = java.nio.file.Files.readString(
+					java.nio.file.Path.of(String.valueOf(data.get("path"))),
+					java.nio.charset.StandardCharsets.UTF_8);
+			} catch (Exception ioEx) {
+				logger.error("Failed to read exported markdown", ioEx);
+				SwtUtils.invokeOnDisplayThread(() -> MessageDialog.openError(
+					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+					"채팅 내보내기", "채팅 내보내기 실패: " + ioEx.getMessage()), this.browser);
+				return;
+			}
+			if ("clipboard".equals(mode)) {
+				SwtUtils.copyToClipboard(this.browser, content);
+				logger.info("Chat exported to clipboard: chatId={}", chatId);
+				return;
+			}
+			SwtUtils.invokeOnDisplayThread(
+				() -> saveExportedMarkdown(content, exportFileBaseName(title, chatId)), this.browser);
+		});
+	}
+
+	/** 저장 기본 파일명 — 세션 제목을 파일명 안전 문자로 정리(60자 제한), 비면 chat_id (3-IDE 동일 규칙). */
+	static String exportFileBaseName(String title, String chatId) {
+		String base = title == null ? "" : title
+			.replaceAll("[\\\\/:*?\"<>|\\r\\n]+", " ")
+			.replaceAll("\\s+", " ")
+			.trim();
+		if (base.length() > 60) {
+			base = base.substring(0, 60).trim();
+		}
+		return base.isEmpty() ? chatId : base;
+	}
+
+	/** FileDialog(SWT.SAVE) 로 .md 저장 — UI 스레드에서만 호출. */
+	private void saveExportedMarkdown(String content, String baseName) {
+		org.eclipse.swt.widgets.FileDialog dialog = new org.eclipse.swt.widgets.FileDialog(
+			PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(), SWT.SAVE);
+		dialog.setText("채팅 내보내기");
+		dialog.setFileName(baseName + ".md");
+		dialog.setFilterExtensions(new String[] { "*.md", "*.*" });
+		dialog.setFilterNames(new String[] { "Markdown 파일 (*.md)", "모든 파일" });
+		dialog.setOverwrite(true);
+		String filePath = dialog.open();
+		if (filePath == null) {
+			return; // 사용자 취소
+		}
+		try {
+			java.nio.file.Files.writeString(java.nio.file.Path.of(filePath), content,
+				java.nio.charset.StandardCharsets.UTF_8);
+			logger.info("Chat exported to file: {}", filePath);
+		} catch (Exception e) {
+			logger.error("Failed to save exported markdown: {}", filePath, e);
+			MessageDialog.openError(
+				PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
+				"채팅 내보내기", "파일 저장 실패: " + e.getMessage());
+		}
+	}
+
+	/**
 	 * Opens a file dialog to select an image file and adds it to pending images.
 	 */
 	public void openImageFileDialog() {

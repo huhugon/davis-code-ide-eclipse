@@ -613,3 +613,45 @@ hr {
     font-size: 10px;
     opacity: 0.6;
 }
+
+/* 채팅 내보내기 드롭다운 — 레이아웃(테마 무관). 색상은 chatview.css / chatview.light.css 가 담당 */
+#header-actions {
+    position: relative; /* 드롭다운 앵커 */
+}
+
+#export-menu-popup {
+    position: absolute;
+    top: 32px;
+    right: 0;
+    min-width: 180px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 0;
+    z-index: 1000;
+}
+
+#header-actions .export-menu-item {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding: 6px 12px;
+    font-size: 13px;
+    text-align: left;
+    justify-content: flex-start;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+#header-actions button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+#header-actions button:disabled:hover {
+    background-color: transparent;
+    border-color: transparent;
+}
