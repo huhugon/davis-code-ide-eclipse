@@ -837,6 +837,8 @@ function resumeAssistantMessage(messageDiv, messageId, streamId) {
         messageDiv.classList.add('ai-message-empty');
     }
     showDavisingIndicator(messageDiv);
+    // 인터럽트 마킹으로 자동 접힘된 턴이 재개되면 다시 펼쳐 진행을 노출한다.
+    messageDiv.classList.remove('cc-turn-collapsed');
     // DC-1112: 재사용된(별칭) messageId 여도 스트리밍 대상은 항상 원본(=최초) 버블의 id로 고정.
     _currentStreamingMessageId = resolveBubbleMessageId(messageId);
     if (typeof window.davisOnStreamStart === 'function') {
@@ -7535,6 +7537,13 @@ function showDavisingIndicator(messageElement) {
     removeDavisingIndicator(messageElement);
     var container = createDavisingContainer();
     messageElement.appendChild(container);
+    // HIL 취소 후 재개 스트림: interrupted 라벨은 항상 턴 맨 끝 유지.
+    // 인디케이터를 끝에 붙였으므로 라벨을 그 뒤로 되돌린다 — appendTurnNode가
+    // 인디케이터 앞에 콘텐츠를 삽입하므로 재개 콘텐츠는 라벨 위에 쌓인다.
+    var interruptedLabel = messageElement.querySelector(':scope > .cc-interrupted-label');
+    if (interruptedLabel) {
+        messageElement.appendChild(interruptedLabel);
+    }
     attachDavisProgress(container);
     scheduleAssistantRailRefresh(messageElement);
 }
