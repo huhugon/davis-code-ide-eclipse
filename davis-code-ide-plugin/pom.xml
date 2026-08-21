@@ -7,7 +7,7 @@
     <parent>
         <groupId>com.skax.davis</groupId>
         <artifactId>davis-code-ide-eclipse-parent</artifactId>
-        <version>3.4.3-SNAPSHOT</version>
+        <version>3.5.1-SNAPSHOT</version>
     </parent>
 
     <artifactId>com.skax.davis.ui</artifactId>
