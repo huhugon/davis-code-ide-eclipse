@@ -2,7 +2,7 @@ name: Eclipse Plugin CI/CD
 
 on:
   push:
-    branches: [main, dev, develop, staging, 'release/**']
+    branches: [main, dev, staging, 'release/**']
     tags: ['v*.*.*']
     paths-ignore:
       - '**.md'
@@ -10,7 +10,7 @@ on:
       - '.gitignore'
       - 'LICENSE'
   pull_request:
-    branches: [main, dev, develop]
+    branches: [main, dev, staging]
     # paths-ignore 미설정 — required check 가 path 필터로 skip 되면 pending 으로 남아
     # docs-only PR 을 BLOCK 한다. 아래 changes job + job-level if 로 docs-only 를 처리.
   workflow_dispatch:
@@ -117,7 +117,7 @@ jobs:
             BASE_VERSION=$(grep -oP 'Bundle-Version: \K[0-9]+\.[0-9]+\.[0-9]+' davis-code-ide-plugin/META-INF/MANIFEST.MF)
 
             # 브랜치별 qualifier prefix (OSGi 형식: X.Y.Z.prefix_TIMESTAMP)
-            if [[ "$BRANCH_NAME" == "dev" || "$BRANCH_NAME" == "develop" ]]; then
+            if [[ "$BRANCH_NAME" == "dev" ]]; then
               QUALIFIER="dev${TIMESTAMP}"
             elif [[ "$BRANCH_NAME" == "staging" ]]; then
               QUALIFIER="staging${TIMESTAMP}"
@@ -374,7 +374,7 @@ jobs:
     needs: build
     runs-on:
       group: organization/Default
-    if: (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/develop') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - uses: peter-evans/repository-dispatch@v3
         with:

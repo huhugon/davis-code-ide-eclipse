@@ -1,5 +1,5 @@
 {
-  "count": 106,
+  "count": 108,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -11,6 +11,8 @@
     "chat.thinking_chunk.s2c.json",
     "chat_history.chat_history_add.c2s.json",
     "chat_history.chat_history_add.s2c.json",
+    "chat_history.chat_history_export.c2s.json",
+    "chat_history.chat_history_export.s2c.json",
     "chat_history.chat_history_list.c2s.json",
     "chat_history.chat_history_list.s2c.json",
     "chat_history.chat_history_load.c2s.json",

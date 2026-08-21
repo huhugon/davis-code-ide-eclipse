@@ -707,6 +707,21 @@ public class MessageFactory {
     }
 
     /**
+     * 대화 Markdown export 요청 — Runtime 이 {chat_id, path} 로 회신한다 (본문 미포함).
+     */
+    public static WebSocketMessage createChatHistoryExport(String chatSessionId) {
+    	Map<String, Object> data = new HashMap<>() {{
+    		put("chat_id", chatSessionId);
+    	}};
+        return WebSocketMessage.builder()
+                .kind(MessageKind.CHAT_HISTORY)
+                .action(ChatAction.CHAT_HISTORY_EXPORT)
+                .reqId(PluginUniqueId.createReqId())
+                .data(data)
+                .build();
+    }
+
+    /**
      * Create history load request message
      */
     public static WebSocketMessage createChatHistoryLoad(String chatSessionId) {

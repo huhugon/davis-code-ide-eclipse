@@ -1,0 +1,12 @@
+{
+  "action": "chat_history_export",
+  "chatId": null,
+  "data": {
+    "chat_id": "chat-fixture-0001",
+    "title": null
+  },
+  "kind": "chat_history",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

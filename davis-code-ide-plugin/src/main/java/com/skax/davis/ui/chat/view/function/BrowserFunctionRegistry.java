@@ -30,6 +30,7 @@ public class BrowserFunctionRegistry {
 		new ClearChatKeepSessionFunction(browser, "davisClearChatKeepSession", view);
 		new RemoveChatSessionFunction(browser, "davisRemoveChatSession", view);
 		new RenameChatSessionFunction(browser, "davisRenameChatSession", view); // DC-1043
+		new ExportChatSessionFunction(browser, "davisExportChatSession", view); // 대화 Markdown 내보내기
 		new SendMessageFunction(browser, "davisSendMessage", view);
 		new CancelStreamFunction(browser, "davisCancelStream", view);
 		// 응답 중 입력 큐잉 — 칩 제거 / 로컬 소비 후 다음 항목 flush

@@ -35,7 +35,8 @@ function appendTurnNode(container, node) {
     // 새 노드가 붙는다 = 추론 구간이 끝났다. 별도 종료 프레임 없이 여기서 라벨을 확정한다.
     closeOpenThinkingBlock(container);
     var anchor = container.querySelector(':scope > .diff-engine-panel') ||
-                 container.querySelector(':scope > .taz-thinking');
+                 container.querySelector(':scope > .taz-thinking') ||
+                 container.querySelector(':scope > .cc-interrupted-label');
     if (anchor) {
         container.insertBefore(node, anchor);
     } else {
@@ -71,7 +72,8 @@ function getOrCreateSegmentWrapper(container, segmentId, semanticType) {
     // 같은 segment면 재사용. 도구 등 다른 노드가 끼면 같은 segmentId여도 새 래퍼를 만든다
     // (segmentId가 도구 전후로 재사용되어도 옛 래퍼(중간)에 텍스트가 끼는 것을 방지).
     var anchor = container.querySelector(':scope > .diff-engine-panel') ||
-                 container.querySelector(':scope > .taz-thinking');
+                 container.querySelector(':scope > .taz-thinking') ||
+                 container.querySelector(':scope > .cc-interrupted-label');
     var last = anchor ? anchor.previousElementSibling : container.lastElementChild;
     if (last && last.classList && last.classList.contains('cc-assistant-message') &&
         last.getAttribute('data-seg') === segId) {
@@ -1606,6 +1608,12 @@ function finalizeTurn(messageId) {
     if (interrupted) {
         bubble.setAttribute('data-turn-interrupted', '1');
         freezeTurnDuration(bubble);
+        // HIL 취소 후 재개 콘텐츠가 라벨 뒤에 쌓였을 수 있으므로 라벨을 턴 맨 끝으로.
+        // (라벨은 항상 턴 말미 1회 — VSCode 정본과 동일)
+        var interruptedLabel = bubble.querySelector(':scope > .cc-interrupted-label');
+        if (interruptedLabel && bubble.lastElementChild !== interruptedLabel) {
+            bubble.appendChild(interruptedLabel);
+        }
     } else {
         bubble.setAttribute('data-turn-terminal', 'true');
     }
