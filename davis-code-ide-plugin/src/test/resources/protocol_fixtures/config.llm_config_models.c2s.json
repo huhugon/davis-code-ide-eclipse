@@ -1,0 +1,16 @@
+{
+  "action": "llm_config_models",
+  "chatId": null,
+  "data": {
+    "api_key": "sk-test-llm-key-for-models",
+    "api_version": null,
+    "base_url": "https://api.openai.com/v1",
+    "enabled": false,
+    "model": null,
+    "provider_type": "openai"
+  },
+  "kind": "llm_config",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

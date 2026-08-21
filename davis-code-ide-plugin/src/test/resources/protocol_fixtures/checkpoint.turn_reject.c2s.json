@@ -1,0 +1,16 @@
+{
+  "action": "turn_reject",
+  "chatId": null,
+  "data": {
+    "chatId": "chat-fixture-0001",
+    "filePaths": [
+      "/home/fixture/workspace/main.py"
+    ],
+    "turnId": "turn-fixture-001",
+    "workspaceId": "fixture-workspace"
+  },
+  "kind": "diff",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

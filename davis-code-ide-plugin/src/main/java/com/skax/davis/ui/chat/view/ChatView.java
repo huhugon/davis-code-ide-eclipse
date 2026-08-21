@@ -28,6 +28,7 @@ import com.skax.davis.ui.statusline.StatusLineRuntimeContribution;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
+import com.skax.davis.util.MementoTextPolicy;
 import com.skax.davis.util.StringEscapeUtil;
 
 /**
@@ -69,23 +70,34 @@ public class ChatView extends ViewPart {
 
 	// DC-777: StatusLine contribution for active isolated worktree
 	private com.skax.davis.ui.statusline.StatusLineWorktreeContribution worktreeStatusLineContribution;
+	private com.skax.davis.ui.statusline.StatusLineWorkingDirContribution workingDirStatusLineContribution;
+
+	// 사용자 대면 알림 미읽음 배지 (알림이 없으면 표시되지 않음)
+	private com.skax.davis.ui.statusline.StatusLineNotificationContribution notificationStatusLineContribution;
 
 	@Override
 	public void init(IViewSite site, IMemento memento) throws PartInitException {
 		super.init(site, memento);
 		this.savedMemento = memento;
 
-		// Restore message history from memento
+		// Restore message history from memento.
+		// 복원 실패가 뷰 초기화를 막지 않도록 격리한다 — 손상된 워크벤치 상태 때문에 채팅
+		// 자체를 못 쓰게 되면 사용자는 워크스페이스 상태 파일을 직접 지우는 것 외에 복구 수단이 없다.
 		if (memento != null) {
-			for (int i = 0; i < MAX_HISTORY_SIZE; i++) {
-				String message = memento.getString("recentRequestMessage_" + i);
-				if (message != null) {
-					recentRequestMessage.add(message);
-				} else {
-					break; // No more history items
+			try {
+				for (int i = 0; i < MAX_HISTORY_SIZE; i++) {
+					String message = memento.getString("recentRequestMessage_" + i);
+					if (message != null) {
+						recentRequestMessage.add(message);
+					} else {
+						break; // No more history items
+					}
 				}
+				logger.debug("Restored {} message history items", recentRequestMessage.size());
+			} catch (Exception e) {
+				recentRequestMessage.clear();
+				logger.warn("Failed to restore message history from memento — 히스토리를 비우고 계속 진행", e);
 			}
-			logger.debug("Restored {} message history items", recentRequestMessage.size());
 		}
 
 		logger.debug("ChatView init with memento");
@@ -379,7 +391,7 @@ public class ChatView extends ViewPart {
 	 *       재시작 없이 새 엔드포인트로 강제 재연결만 수행한다.</li>
 	 * </ul>
 	 *
-	 * 호출자: {@code ReloadRuntimeHandler}, {@code DavisRuntimePreferencePage}.
+	 * 호출자: {@code ReloadRuntimeHandler}, {@code DavisPreferencePage}.
 	 */
 	public static void restartRuntimeAndReconnect() {
 		final boolean external = DavisPreferenceUtil.isRuntimeExternal();
@@ -703,11 +715,24 @@ public class ChatView extends ViewPart {
 		memento.putInteger("tabCount", 1);				// 고정값 : 재실행 시 tab복원하지 않음.
 		memento.putInteger("activeTabIndex", 0);		// 고정값 : 재실행 시 tab복원하지 않음.
 
-		// Save global message history
-		for (int i = 0; i < recentRequestMessage.size() && i < MAX_HISTORY_SIZE; i++) {
-			memento.putString("recentRequestMessage_" + i, recentRequestMessage.get(i));
+		// Save global message history.
+		// 메멘토는 workbench.xml 로 직렬화되므로 (1) XML 1.0 금지 문자를 제거하고
+		// (2) 과대 항목(코드 대량 붙여넣기 등)은 저장을 건너뛴다 — 둘 다 워크스페이스 상태
+		// 파일을 직접 지우기 전까지 재시작·재설치로 복구되지 않는 손상으로 이어진다.
+		// 키는 0 부터 연속이어야 한다 (복원 루프가 첫 결번에서 멈춘다) → 저장한 개수로 인덱싱.
+		int savedCount = 0;
+		int skippedCount = 0;
+		for (int i = 0; i < recentRequestMessage.size() && savedCount < MAX_HISTORY_SIZE; i++) {
+			String message = MementoTextPolicy.stripXmlIllegalChars(recentRequestMessage.get(i));
+			if (!MementoTextPolicy.isPersistable(message)) {
+				skippedCount++;
+				continue;
+			}
+			memento.putString("recentRequestMessage_" + savedCount, message);
+			savedCount++;
 		}
-		logger.debug("Saved {} message history items", recentRequestMessage.size());
+		logger.debug("Saved {} message history items ({} skipped: over {} chars)",
+			savedCount, skippedCount, MementoTextPolicy.MAX_PERSISTED_CHARS);
 
 		// Save each tab's state
 		for (int i = 0; i < contentViews.size(); i++) {
@@ -725,6 +750,14 @@ public class ChatView extends ViewPart {
 	private void configureToolbar() {
 		// Status Line: Runtime status indicator with dropdown menu
 		IStatusLineManager statusLine = getViewSite().getActionBars().getStatusLineManager();
+
+		// 사용자 대면 알림 미읽음 배지 (미읽음 0이면 비표시) — 가장 왼쪽에 둔다
+		notificationStatusLineContribution = new com.skax.davis.ui.statusline.StatusLineNotificationContribution();
+		statusLine.add(notificationStatusLineContribution);
+
+		// ADR-036: 현재 세션 작업 경로 표시 (활성 시에만 노출) — worktree 표시의 왼쪽에 둔다
+		workingDirStatusLineContribution = new com.skax.davis.ui.statusline.StatusLineWorkingDirContribution();
+		statusLine.add(workingDirStatusLineContribution);
 
 		// DC-777: 격리 worktree 상태 표시 (활성 시에만 노출) — Runtime 상태 표시의 왼쪽에 둔다
 		worktreeStatusLineContribution = new com.skax.davis.ui.statusline.StatusLineWorktreeContribution();
@@ -762,6 +795,18 @@ public class ChatView extends ViewPart {
 		if (worktreeStatusLineContribution != null) {
 			worktreeStatusLineContribution.dispose();
 			worktreeStatusLineContribution = null;
+		}
+
+		// ADR-036: Dispose working directory status line contribution
+		if (workingDirStatusLineContribution != null) {
+			workingDirStatusLineContribution.dispose();
+			workingDirStatusLineContribution = null;
+		}
+
+		// 알림 배지 contribution 해제 (미해제 시 NotificationCenter listener 누수)
+		if (notificationStatusLineContribution != null) {
+			notificationStatusLineContribution.dispose();
+			notificationStatusLineContribution = null;
 		}
 
 		// Dispose all tabs

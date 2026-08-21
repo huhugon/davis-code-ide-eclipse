@@ -1,0 +1,14 @@
+{
+  "action": "ack",
+  "chatId": null,
+  "data": {
+    "models": [
+      "gpt-4.1",
+      "gpt-4o"
+    ]
+  },
+  "kind": "llm_config",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

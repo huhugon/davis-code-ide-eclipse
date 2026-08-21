@@ -132,14 +132,6 @@ public class DavisPreferenceUtil {
 	// isStopRuntimeOnExit() 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
 
 	/**
-	 * Check if runtime console window should be shown (Windows only)
-	 * @return true if console window should be shown, false otherwise (default: false)
-	 */
-	public static boolean isRuntimeShowConsole() {
-		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_SHOW_CONSOLE);
-	}
-
-	/**
 	 * Check if only stable versions should be downloaded
 	 * @return true if stable only, false for all versions including pre-release (default: true)
 	 */

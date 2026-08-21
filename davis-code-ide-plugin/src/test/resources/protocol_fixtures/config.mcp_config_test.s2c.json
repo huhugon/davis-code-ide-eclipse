@@ -1,0 +1,19 @@
+{
+  "action": "mcp_config_test",
+  "chatId": null,
+  "data": {
+    "client_id": null,
+    "message": "\uc5f0\uacb0 \uc131\uacf5: \ub3c4\uad6c 3\uac1c \ubc1c\uacac",
+    "oauth_error": null,
+    "oauth_server_name": null,
+    "oauth_success": null,
+    "policy_enabled": false,
+    "refresh_token": null,
+    "servers": [],
+    "token_endpoint": null
+  },
+  "kind": "mcp_config",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

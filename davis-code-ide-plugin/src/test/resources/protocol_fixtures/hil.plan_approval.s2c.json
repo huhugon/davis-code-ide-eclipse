@@ -1,0 +1,21 @@
+{
+  "action": "plan_approval",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "estimatedSteps": 3,
+    "filesToChange": [
+      "/src/main.py",
+      "/tests/test_main.py"
+    ],
+    "message": "",
+    "messageType": "plan_approval",
+    "planId": "plan-fixture-001",
+    "streamRole": null,
+    "summary": "Refactor main module",
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

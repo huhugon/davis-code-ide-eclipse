@@ -98,6 +98,13 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			logger.error("❌ Failed to dispose WebSocket managers", e);
 		}
 
+		// 공지 게시판 loopback 프록시 종료 (DC-993, macOS ATS 우회용 — 미기동이면 no-op)
+		try {
+			com.skax.davis.ui.board.LoopbackBoardProxy.getInstance().stop();
+		} catch (Exception e) {
+			logger.warn("❌ Failed to stop loopback board proxy: " + e.getMessage());
+		}
+
 		// ResourceSelectionManager 중지
 		try {
 			if (this.resourceSelectionManager != null && this.resourceSelectionManager.isStarted()) {

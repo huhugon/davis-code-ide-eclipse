@@ -1,0 +1,16 @@
+{
+  "action": "notify",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "attachments": [],
+    "message": "Loop stopped: reached max iterations (20)",
+    "refId": "loop-fixture-0001",
+    "source": "loop",
+    "status": "proactive",
+    "title": null
+  },
+  "kind": "notification",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

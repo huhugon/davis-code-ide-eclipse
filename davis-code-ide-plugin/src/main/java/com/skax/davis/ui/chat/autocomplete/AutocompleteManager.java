@@ -1,7 +1,11 @@
 package com.skax.davis.ui.chat.autocomplete;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 
 import org.eclipse.swt.SWT;
@@ -112,6 +116,12 @@ public class AutocompleteManager {
 			return;
 		}
 
+		// DC-980: '/' 슬래시 2단계 판정·팝업은 JS(DavisSlash) 로 일원화. Java 는 개입하지 않는다.
+		// (여기서 hidePopup 을 부르면 JS 가 렌더한 슬래시 팝업을 닫아버리므로 그냥 반환.)
+		if (text.startsWith("/")) {
+			return;
+		}
+
 		if (caretPos <= 0 || caretPos > text.length()) {
 			caretPos = text.length();
 		}
@@ -193,10 +203,7 @@ public class AutocompleteManager {
 		int pos = Math.min(caretPos, text.length());
 		String beforeCaret = text.substring(0, pos);
 
-		// '/' at position 0
-		if (beforeCaret.charAt(0) == '/' && !beforeCaret.contains(" ") && !beforeCaret.contains("\n")) {
-			return new TriggerInfo('/', 0);
-		}
+		// DC-980: '/' 슬래시는 JS(DavisSlash) 가 2단계로 처리 — Java detectTrigger 는 '@' 만 담당.
 
 		// Scan backwards for '@'
 		for (int i = pos - 1; i >= 0; i--) {
@@ -221,36 +228,26 @@ public class AutocompleteManager {
 		pendingSearch = () -> {
 			if (inputArea.isDisposed() || browser.isDisposed()) return;
 
-			List<AutocompleteItem> results;
-			if (activeTrigger == '@') {
-				results = fileSearchProvider.search(query);
-			} else if (activeTrigger == '/') {
-				// DC-1043: 클라이언트가 직접 처리하는 빌트인 슬래시 커맨드를 런타임 스킬 앞에 노출.
-				results = new ArrayList<>();
-				results.addAll(builtinSlashCommands(query));
-				results.addAll(skillsSearchProvider.search(query));
-			} else {
+			// DC-980: '/' 는 JS(DavisSlash) 로컬 처리로 이관 — Java 는 '@' 파일검색만 담당.
+			if (activeTrigger != '@') {
 				return;
 			}
+			List<AutocompleteItem> results = fileSearchProvider.search(query);
 
 			showPopup(results);
 		};
 
-		display.timerExec(activeTrigger == '@' ? 80 : 30, pendingSearch);
+		display.timerExec(80, pendingSearch);
 	}
 
 	/**
-	 * DC-1043: 클라이언트가 직접 처리하는 빌트인 슬래시 커맨드(런타임 미전송) 목록.
-	 * 선택 시 handleSelection 이 후행 공백을 붙여 인자를 이어 입력하게 한다.
+	 * DC-980/DC-1043: 클라이언트가 직접 처리하는 빌트인 커맨드(런타임 미전송). 슬래시 레지스트리에 병합된다.
+	 * canonical 이름은 접두사 없는 command 이므로 display == name.
 	 */
-	private List<AutocompleteItem> builtinSlashCommands(String query) {
+	private List<AutocompleteItem> builtinRegistryCommands() {
 		List<AutocompleteItem> builtins = new ArrayList<>();
-		String name = "rename";
-		String desc = "현재 채팅 제목 변경 — /rename 새 제목";
-		String lower = query == null ? "" : query.toLowerCase();
-		if (lower.isEmpty() || name.contains(lower) || desc.toLowerCase().contains(lower)) {
-			builtins.add(new AutocompleteItem(name, desc, "/" + name, null, AutocompleteItem.ItemType.COMMAND));
-		}
+		builtins.add(new AutocompleteItem("rename", "현재 채팅 제목 변경 — /rename 새 제목", "/rename", null, AutocompleteItem.ItemType.COMMAND));
+		builtins.add(new AutocompleteItem("clear", "새 채팅 시작 — /clear", "/clear", null, AutocompleteItem.ItemType.COMMAND));
 		return builtins;
 	}
 
@@ -296,7 +293,104 @@ public class AutocompleteManager {
 	// JSON escaping is now handled safely by Jackson ObjectMapper
 
 	public void refreshSkills() {
-		skillsSearchProvider.refresh();
+		// DC-980: 재로딩 시 캐시 무효화 + 병합 레지스트리 재push(§6).
+		refreshAndPushRegistry();
+	}
+
+	// ── DC-980: 슬래시 2단계 레지스트리 push (builtin + runtime 캐시 병합) ──────────
+
+	/**
+	 * 캐시가 없으면 lazy 로드 후 병합 레지스트리를 webview 로 push.
+	 * (webview 준비 시 / '/' 2단계 진입 시 cache miss lazy fetch 경로)
+	 */
+	public void pushRegistry() {
+		loadAndPush(false);
+	}
+
+	/**
+	 * 캐시를 강제 무효화·재로딩한 뒤 병합 레지스트리를 push. (RUNNING 전환·재로딩 시)
+	 */
+	public void refreshAndPushRegistry() {
+		loadAndPush(true);
+	}
+
+	private void loadAndPush(boolean force) {
+		// HTTP 로드가 UI 스레드를 막지 않도록 백그라운드에서 로드 후 UI 스레드에서 push.
+		Thread t = new Thread(() -> {
+			try {
+				if (force) {
+					skillsSearchProvider.refresh();
+				}
+			} catch (Exception e) {
+				// refresh 실패해도 스냅샷(기존 캐시 or defaults)으로 push. 다만 조용히 삼키면
+				// "레지스트리가 안 갱신되는데 이유가 없다"는 진단 불가로 이어지므로 로그는 남긴다.
+				logger.warn("Slash registry refresh failed; pushing existing snapshot", e);
+			}
+			List<AutocompleteItem> skills;
+			try {
+				skills = skillsSearchProvider.snapshot();
+			} catch (Exception e) {
+				logger.warn("Slash registry snapshot failed; pushing builtins only", e);
+				skills = new ArrayList<>();
+			}
+			pushRegistryNow(skills);
+		}, "davis-slash-registry");
+		t.setDaemon(true);
+		t.start();
+	}
+
+	private void pushRegistryNow(List<AutocompleteItem> skills) {
+		try {
+			List<Map<String, String>> reg = new ArrayList<>();
+			Set<String> seen = new HashSet<>();
+			for (AutocompleteItem b : builtinRegistryCommands()) {
+				addRegistryItem(reg, seen, b);
+			}
+			if (skills != null) {
+				for (AutocompleteItem s : skills) {
+					addRegistryItem(reg, seen, s);
+				}
+			}
+			String json = mapper.writeValueAsString(reg);
+			if (browser == null || browser.isDisposed()) return;
+			Display.getDefault().asyncExec(() -> {
+				if (browser == null || browser.isDisposed()) return;
+				String safe = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(json);
+				browser.execute("if(typeof window.davisSlashRegistry==='function')window.davisSlashRegistry('" + safe + "');");
+			});
+		} catch (Exception e) {
+			logger.error("Failed to push slash registry", e);
+		}
+	}
+
+	private void addRegistryItem(List<Map<String, String>> reg, Set<String> seen, AutocompleteItem it) {
+		String cat = typeToCategory(it.getType());
+		if (cat == null) return; // FILE/DIRECTORY 제외
+		String name = it.getDisplayName(); // canonical(와이어)명
+		if (name == null || name.isEmpty()) return;
+		String key = cat + " " + name;
+		if (!seen.add(key)) return; // builtin/runtime 중복 제거
+		Map<String, String> m = new LinkedHashMap<>();
+		m.put("name", name);
+		m.put("description", it.getDescription() == null ? "" : it.getDescription());
+		m.put("type", cat);
+		// DC-980: mcp-tool 은 소속 서버(canonical)를 JS 로 전달해야 힌트/고정이 동작.
+		if (it.getServer() != null && !it.getServer().isEmpty()) {
+			m.put("server", it.getServer());
+		}
+		reg.add(m);
+	}
+
+	private static String typeToCategory(AutocompleteItem.ItemType t) {
+		if (t == null) return null;
+		switch (t) {
+			case SKILL: return "skill";
+			case MCP: return "mcp";
+			case MCP_TOOL: return "mcp-tool";
+			case AGENT: return "agent";
+			case COMMAND: return "command";
+			default: return null;
+		}
 	}
 
 	public void dispose() {

@@ -1,0 +1,17 @@
+{
+  "action": "user_question",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "message": "",
+    "messageType": "user_question",
+    "options": null,
+    "question": "Should I proceed with modifying the config file?",
+    "questionId": "q-fixture-0001",
+    "streamRole": null,
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

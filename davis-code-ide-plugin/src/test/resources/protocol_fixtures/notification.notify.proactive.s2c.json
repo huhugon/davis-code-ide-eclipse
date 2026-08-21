@@ -1,0 +1,16 @@
+{
+  "action": "notify",
+  "chatId": null,
+  "data": {
+    "attachments": [],
+    "message": "Scheduled dependency audit found 2 vulnerable packages.",
+    "refId": null,
+    "source": "agent",
+    "status": "proactive",
+    "title": null
+  },
+  "kind": "notification",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

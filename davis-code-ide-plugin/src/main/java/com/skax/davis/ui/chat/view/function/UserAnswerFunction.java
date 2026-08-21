@@ -34,7 +34,8 @@ public class UserAnswerFunction extends BrowserFunction {
             return null;
         }
         String questionId = arguments[0] != null ? arguments[0].toString() : null;
-        String answer     = arguments[1] != null ? arguments[1].toString() : "";
+        // answer null = 명시적 취소 신호 — ""(빈 제출)와 구분해 그대로 전달한다
+        String answer     = arguments[1] != null ? arguments[1].toString() : null;
         String chatId     = arguments.length > 2 && arguments[2] != null ? arguments[2].toString() : "";
         String jsTurnReqId = arguments.length > 3 && arguments[3] != null ? arguments[3].toString() : "";
 

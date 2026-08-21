@@ -18,13 +18,13 @@ var DavisProgress = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // davis-code-ide-vscode/webview/lib/davis-progress/index.ts
-  var index_exports = {};
-  __export(index_exports, {
+  // webview/lib/davis-progress/progress.ts
+  var progress_exports = {};
+  __export(progress_exports, {
     createDavisProgress: () => createDavisProgress
   });
 
-  // davis-code-ide-vscode/webview/lib/davis-progress/progressLogo.ts
+  // webview/lib/davis-progress/progressLogo.ts
   var AXGENTIC_PROGRESS_LOGO_SVG = `
   <svg
     class="davis-progress__logo"
@@ -63,11 +63,12 @@ var DavisProgress = (() => {
   </svg>
 `;
 
-  // davis-code-ide-vscode/webview/lib/davis-progress/progress.ts
+  // webview/lib/davis-progress/progress.ts
   var CLOCK_INTERVAL_MS = 50;
   var STALL_THRESHOLD_MS = 3e3;
   var DEBOUNCE_DURATION_MS = 300;
   function createDavisProgress(container, opts) {
+    var _a;
     const { verbs, onStall } = opts;
     let currentMode = "idle";
     let currentHint = null;
@@ -81,7 +82,7 @@ var DavisProgress = (() => {
     let clockInterval = null;
     let containerIsHidden = false;
     let progressElement = null;
-    const SUFFIX = verbs.suffix ?? " \uC911...";
+    const SUFFIX = (_a = verbs.suffix) != null ? _a : " \uC911...";
     function getAllVerbs() {
       const all = [];
       Object.entries(verbs).forEach(([key, list]) => {
@@ -99,8 +100,9 @@ var DavisProgress = (() => {
       return text + SUFFIX;
     }
     function pickRandomVerb() {
+      var _a2;
       const all = getAllVerbs();
-      return all[Math.floor(Math.random() * all.length)] ?? "";
+      return (_a2 = all[Math.floor(Math.random() * all.length)]) != null ? _a2 : "";
     }
     function ensureElement() {
       if (!progressElement) {
@@ -131,7 +133,7 @@ var DavisProgress = (() => {
       }
       if (stallTimerMs >= STALL_THRESHOLD_MS && !stallNotified) {
         stallNotified = true;
-        onStall?.();
+        onStall == null ? void 0 : onStall();
       } else if (stallTimerMs < STALL_THRESHOLD_MS) {
         stallNotified = false;
       }
@@ -219,5 +221,5 @@ var DavisProgress = (() => {
       }
     };
   }
-  return __toCommonJS(index_exports);
+  return __toCommonJS(progress_exports);
 })();

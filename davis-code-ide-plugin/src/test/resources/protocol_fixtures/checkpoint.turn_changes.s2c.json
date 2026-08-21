@@ -1,0 +1,113 @@
+{
+  "action": "turn_changes",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "actions": [
+      "accept",
+      "reject"
+    ],
+    "chatId": "chat-fixture-0001",
+    "chatTurnId": null,
+    "decisionCount": 0,
+    "files": [
+      {
+        "additions": 1,
+        "afterContent": null,
+        "afterHash": null,
+        "afterTruncated": false,
+        "baseVersion": {
+          "encoding": "utf-8",
+          "eol": "\n",
+          "hash": "da3fa202a748f53abf03cd15ce12adabd096574332c608612ef0a4cc1726de64"
+        },
+        "baseline": "def main():\n    pass",
+        "changeBlocks": [
+          {
+            "deletedText": "    pass",
+            "kind": "replace",
+            "newRange": {
+              "endLine": 2,
+              "startLine": 2
+            },
+            "oldRange": {
+              "endLine": 2,
+              "startLine": 2
+            }
+          }
+        ],
+        "conflictReason": null,
+        "deletions": 1,
+        "diffId": null,
+        "diffText": "--- a/main.py\n+++ b/main.py\n@@ -1 +1 @@\n-    pass\n+    print('Hello')",
+        "modified": "def main():\n    print('Hello')",
+        "openable": true,
+        "operation": "modify",
+        "originalContent": "def main():\n    pass",
+        "originalTruncated": false,
+        "path": "/home/fixture/workspace/main.py"
+      },
+      {
+        "additions": 3,
+        "afterContent": null,
+        "afterHash": null,
+        "afterTruncated": false,
+        "baseVersion": {
+          "encoding": "utf-8",
+          "eol": "\r\n",
+          "hash": "71247ef2dae1055196be301793881de3b4d7985d9ec0e5c4c2903a82b68c50ce"
+        },
+        "baseline": {
+          "ref": "71247ef2dae1055196be301793881de3b4d7985d9ec0e5c4c2903a82b68c50ce"
+        },
+        "changeBlocks": [
+          {
+            "deletedText": null,
+            "kind": "insert",
+            "newRange": {
+              "endLine": 103,
+              "startLine": 101
+            },
+            "oldRange": {
+              "endLine": 100,
+              "startLine": 101
+            }
+          }
+        ],
+        "conflictReason": null,
+        "deletions": 0,
+        "diffId": null,
+        "diffText": null,
+        "modified": {
+          "ref": "fe600f9b72a74da048bfac2e3673954d7e009a41fe4574ccf40d513ecf2f968d"
+        },
+        "openable": true,
+        "operation": "modify",
+        "originalContent": null,
+        "originalTruncated": true,
+        "path": "/home/fixture/workspace/large_module.py"
+      }
+    ],
+    "isFinalized": false,
+    "isReplay": false,
+    "status": "PENDING_DECISION",
+    "summary": {
+      "additions": 4,
+      "deletions": 1,
+      "files": 2
+    },
+    "turnId": "turn-fixture-001",
+    "verification": {
+      "basis": "pattern:pytest",
+      "commands": [
+        "pytest tests/ -q"
+      ],
+      "reason": null,
+      "status": "verified"
+    },
+    "workspaceId": "fixture-workspace"
+  },
+  "kind": "diff",
+  "replyTo": null,
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

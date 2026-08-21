@@ -1,0 +1,20 @@
+{
+  "action": "llm_config_set",
+  "chatId": null,
+  "data": {
+    "allowed_models": "",
+    "allowed_providers": "openai,azure",
+    "base_url": "https://api.openai.com/v1",
+    "enabled": true,
+    "message": "Personal LLM configured successfully",
+    "model": "gpt-4",
+    "personal_llm_disabled": false,
+    "policy_enabled": true,
+    "provider_type": "openai",
+    "source": "personal"
+  },
+  "kind": "llm_config",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

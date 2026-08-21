@@ -3,6 +3,7 @@ package com.skax.davis.ui.chat.protocol;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
@@ -11,6 +12,7 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.PluginUniqueId;
 import com.skax.davis.ui.chat.protocol.DiffAction;
+import org.osgi.framework.FrameworkUtil;
 
 /**
  * Factory for WebSocket message serialization/deserialization
@@ -26,12 +28,6 @@ public class MessageFactory {
     public static ObjectMapper getObjectMapper() {
         return objectMapper;
     }
-
-    /**
-     * Thread-safe thinking 상태 관리
-     * 각 WebSocket 연결은 보통 별도 스레드에서 처리되므로 ThreadLocal 사용
-     */
-    private static final ThreadLocal<Boolean> isThinkingMode = ThreadLocal.withInitial(() -> false);
 
     /**
      * Parse JSON string to WebSocketMessage
@@ -55,12 +51,42 @@ public class MessageFactory {
         }
     }
 
+    public static WebSocketMessage createToolInvoke(
+            String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
+        Map<String, Object> data = new HashMap<>();
+        Map<String, Object> args = toolArgs != null ? toolArgs : new HashMap<>();
+        data.put("tool_name", toolName);
+        data.put("tool_args", args);
+        if (chatId != null && !chatId.trim().isEmpty()) {
+            data.put("chat_id", chatId);
+        }
+        // VSCode: requiresRuntimeApproval = (validation decision === 'ask')
+        // Tells Runtime whether to enforce HIL approval gate for this invocation.
+        if (requiresRuntimeApproval) {
+            data.put("requires_runtime_approval", true);
+        }
+
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.TOOL)
+            .action(ChatAction.TOOL_INVOKE)
+            .reqId(UUID.randomUUID().toString())
+            .data(data);
+        if (chatId != null && !chatId.trim().isEmpty()) {
+            builder.chatId(chatId);
+        }
+        return builder.build();
+    }
+
+    public static WebSocketMessage createToolInvoke(String toolName, Map<String, Object> toolArgs, String chatId) {
+        return createToolInvoke(toolName, toolArgs, chatId, false);
+    }
+
 
     /**
      * Convert new WebSocketMessage to legacy ChatResponse for backward compatibility
      *
      * @param message WebSocket message to convert
-     * @return ChatResponse or null if message should be filtered (e.g., thinking mode chunks)
+     * @return ChatResponse or null if message should be filtered (e.g., diff engine messages)
      */
     public static ChatResponse toLegacyChatResponse(ChatWebSocketManager websocketManager, WebSocketMessage message) {
         // Diff Engine messages are handled directly by DiffController
@@ -78,6 +104,8 @@ public class MessageFactory {
                 response.setChatId(message.getChatId());
                 // DC-949: 첨부 이미지 복원 (null-safe). Runtime 재생 shape: [{data, media_type}]
                 response.setImages(extractImages(message.getDataValue("images")));
+                // DC-1322: 모델 변경 안내선 복원용 — 저장된 요청의 model 오버라이드값(data.model).
+                response.setData(message.getData());
                 break;
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
@@ -85,6 +113,8 @@ public class MessageFactory {
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
                 response.setData(message.getData());
+                // DC-1019: extract tokenUsage from data if present
+                extractTokenUsage(response, message);
                 break;
             case "chat/stream_chunk":
                 response = convertStreamChunk(message);
@@ -123,14 +153,40 @@ public class MessageFactory {
             case "chat_history/chat_history_load_complete":
                 response = new ChatResponse(ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE, null);
                 break;
+            case "tool/tool_result":
+                // Run & Send 결과 — Runtime이 TOOL_INVOKE에 대한 응답으로 전송
+                // replyTo = 원 TOOL_INVOKE의 reqId (= IDE의 toolCallId)
+                response = convertToolResult(message);
+                break;
             case "auth/ack":
             case "workspace/ack":
             case "chat/ack":
             case "chat_history/ack":
+            case "system/ack":
             case "system/update_available":
             case "system/ping":
+            case "system/pong":
             	// do-nothing - these are handled elsewhere or not displayed in chat
+            	// system/ack, system/pong: 케이스 누락 시 default 분기의 SYSTEM 폴백이
+            	// "[ack] ...", "[pong] null" 을 채팅 버블로 노출한다 (다른 ack와 동일 취급).
             	break;
+            case "workspace/project_added":
+            case "workspace/project_updated":
+            case "workspace/project_removed":
+                // 프로젝트 델타 ack — 프로토콜 내부 응답이라 채팅에 표시하지 않는다.
+                // 케이스 누락 시 default 분기가 "[action] message"로 채팅 버블에 노출된다.
+                break;
+            case "loop/loop_create":
+            case "loop/loop_list":
+            case "loop/loop_status":
+            case "loop/loop_cancel":
+            case "loop/loop_finished":
+                // ADR-039 세션 루프 (runtime DC-1249) — 프로토콜 정본만 정의된 상태이고
+                // IDE에는 아직 루프 UI가 없다. 케이스 누락 시 kind가 SYSTEM/WORKSPACE가
+                // 아니므로 default 분기가 "Unknown message type: loop/..." 를 ERROR 버블로
+                // 채팅에 노출한다 (loop_finished는 replyTo=null push라 요청 없이도 도달 가능).
+                // 루프 UI 구현 시 이 자리에서 전용 ChatResponse로 변환할 것.
+                break;
             default:
                 // Handle system and workspace messages as info messages
                 if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {
@@ -150,9 +206,35 @@ public class MessageFactory {
             if (message.getStreamId() != null) {
                 response.setStreamId(message.getStreamId());
             }
+            // DC-1206: envelope chatId 보존 (활성 턴 응답만)
+            // 제외 대상: chat_history/*, error, auth/*, workspace/*, system/connected|disconnected, ping
+            if (isActiveResponseForChatIdRecovery(messageType)) {
+                if (message.getChatId() != null) {
+                    response.setChatId(message.getChatId());
+                }
+            }
         }
 
         return response;
+    }
+
+    /**
+     * DC-1206: 활성 턴 응답인지 판정.
+     * envelope chatId를 회수할 수 있는 메시지 타입 판별.
+     * 제외: chat_history/*, error, auth/*, workspace/*, system/connected|disconnected|ping.
+     */
+    private static boolean isActiveResponseForChatIdRecovery(String messageType) {
+        if (messageType == null) {
+            return false;
+        }
+        // Denylist: 제어/히스토리/인증 메시지
+        if (messageType.startsWith("chat_history/")) return false;
+        if (messageType.startsWith("auth/")) return false;
+        if (messageType.startsWith("workspace/")) return false;
+        if (messageType.startsWith("system/")) return false;
+        if (messageType.contains("error")) return false;
+        // 나머지 chat/* 메시지는 활성 응답
+        return messageType.startsWith("chat/");
     }
 
     private static ChatResponse convertPermissionModeChanged(WebSocketMessage message) {
@@ -243,36 +325,20 @@ public class MessageFactory {
         if ("text".equals(messageType)) {
             String textMessage = message.getDataString("message");
 
-            // Think 태그 감지 - THINKING_START/END ChatResponse 생성 및 상태 관리
-            if (textMessage != null) {
-                if (textMessage.equals("<think>") || textMessage.equals("<thinking>")) {
-                    isThinkingMode.set(true);
-                    return new ChatResponse(ChatResponse.Type.THINKING_START, "");
-                } else if (textMessage.equals("</think>") || textMessage.equals("</thinking>")) {
-                    isThinkingMode.set(false);
-                    return new ChatResponse(ChatResponse.Type.THINKING_END, "");
-                }
-            }
-
-            // Thinking 모드 중이면 THINKING_CHUNK로 반환 (UI에서 thinking 블록에 표시)
-            if (isThinkingMode.get()) {
-                ChatResponse thinkingResponse = new ChatResponse(ChatResponse.Type.THINKING_CHUNK, textMessage);
-                applyStreamChunkLaneFields(message, thinkingResponse);
-                return thinkingResponse;
-            }
-
-            // 구문 내에 <think>...</think>, <thinking>...</thinking>이 포함되어 있으면 제거 처리
-            if(textMessage.length() > 15 && textMessage.indexOf("<think") > -1) {
-            	// (?s)는 DOTALL 모드로 .이 개행 문자도 매칭하도록 함
-            	textMessage = textMessage.replaceAll("(?s)<think>.*?</think>", "");
-            	textMessage = textMessage.replaceAll("(?s)<thinking>.*?</thinking>", "");
-            	textMessage = textMessage.trim(); // 앞뒤 공백 제거
-            }
-            
             ChatResponse textResponse = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, textMessage);
             applyStreamChunkLaneFields(message, textResponse);
             applySemanticFields(message, textResponse);   // DC-822: semanticType/segmentId
             return textResponse;
+
+        } else if ("thinking".equals(messageType)) {
+            // 추론(reasoning) 델타. 답변 텍스트와 같은 stream_chunk 액션에 실려 오고
+            // messageType 으로만 갈린다 — 전용 액션도, start/end 프레임도 없다.
+            // message 는 누적본이 아니라 델타 슬라이스이고 segmentId 는 오지 않는다
+            // (답변 텍스트 segment 와 네임스페이스 분리).
+            ChatResponse thinkingResponse =
+                new ChatResponse(ChatResponse.Type.THINKING_CHUNK, message.getDataString("message"));
+            applyStreamChunkLaneFields(message, thinkingResponse);
+            return thinkingResponse;
 
         } else if ("tool_call".equals(messageType)) {
             ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, message.getDataString("message"));
@@ -449,6 +515,26 @@ public class MessageFactory {
         }
     }
 
+    /**
+     * tool/tool_result — IDE가 보낸 TOOL_INVOKE(Run & Send)에 대한 Runtime의 응답.
+     * ToolResultData 필드: tool_name, result, denied, deny_reason
+     * toolCallId는 원 TOOL_INVOKE의 reqId가 replyTo로 echoed back됨.
+     */
+    private static ChatResponse convertToolResult(WebSocketMessage message) {
+        ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, "");
+        response.setToolName(message.getDataString("tool_name"));
+        response.setStatus("end");
+        response.setResult(message.getDataValue("result"));
+        response.setToolCallId(message.getReplyTo());
+        Object denied = message.getDataValue("denied");
+        boolean isDenied = denied instanceof Boolean && (Boolean) denied;
+        response.setSuccess(!isDenied);
+        if (isDenied) {
+            response.setError(message.getDataString("deny_reason"));
+        }
+        return response;
+    }
+
     private static ChatResponse convertError(WebSocketMessage message) {
         ChatResponse response = new ChatResponse(ChatResponse.Type.ERROR, message.getDataString("message"));
 
@@ -465,6 +551,29 @@ public class MessageFactory {
         }
 
         return response;
+    }
+
+    /**
+     * DC-1019: stream_end 메시지에서 tokenUsage를 추출해 ChatResponse에 설정한다.
+     * data.tokenUsage가 있으면 TokenUsage 객체로 역직렬화해 설정한다.
+     * 없으면 무시 (하위호환성 — 기존 stream_end는 tokenUsage 없음).
+     */
+    private static void extractTokenUsage(ChatResponse response, WebSocketMessage message) {
+        try {
+            Object tokenUsageRaw = message.getDataValue("tokenUsage");
+            if (tokenUsageRaw == null) {
+                return;
+            }
+
+            // Convert raw object to TokenUsage via ObjectMapper
+            TokenUsage tokenUsage = objectMapper.convertValue(tokenUsageRaw, TokenUsage.class);
+            if (tokenUsage != null) {
+                response.setTokenUsage(tokenUsage);
+            }
+        } catch (Exception e) {
+            // Silently ignore parsing errors — tokenUsage is optional
+            // Log at debug level if logger available, but don't break stream_end handling
+        }
     }
 
     /**
@@ -636,6 +745,8 @@ public class MessageFactory {
         Map<String, Object> data = new HashMap<>();
         data.put("type", "license_key");
         data.put("credentials", credentials);
+        data.put("ide_type", "eclipse");
+        data.put("plugin_version", getPluginVersion());
 
         return WebSocketMessage.builder()
                 .kind(MessageKind.AUTH)
@@ -643,6 +754,23 @@ public class MessageFactory {
                 .reqId(PluginUniqueId.createReqId())
                 .data(data)
                 .build();
+    }
+
+    /**
+     * 현재 플러그인 번들 버전을 반환한다. OSGi 런타임이 없는 순수 유닛 테스트
+     * 환경에서는 null 을 반환한다 (auth 흐름에 영향 없음 — Runtime 옵션 필드).
+     *
+     * @return 번들 버전 문자열 또는 null
+     */
+    private static String getPluginVersion() {
+        // Throwable 로 방어: 비-OSGi 순수 유닛 테스트 환경에서 FrameworkUtil/Platform 초기화가
+        // ExceptionInInitializerError(Error) 를 던질 수 있다. 버전 취득 실패는 null 로 흡수한다.
+        try {
+            var bundle = FrameworkUtil.getBundle(MessageFactory.class);
+            return bundle != null ? bundle.getVersion().toString() : null;
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
 
@@ -762,6 +890,27 @@ public class MessageFactory {
      */
     public static WebSocketMessage createTurnReject(String workspaceId, String chatId, String turnId) {
         return createTurnReject(workspaceId, chatId, turnId, null);
+    }
+
+    /**
+     * 구조화 리뷰 페이로드 — turn_fetch_content 메시지 빌드.
+     *
+     * <p>turn_changes의 baseline/modified가 대용량 ref 마커({@code {ref: sha256}})로 온 경우
+     * 전문을 조회한다. 응답 data는 {@code {ok, ref, content|error}}. 식별자는 모두 data에
+     * 담는다 (wire 계약: envelope chatId는 null).</p>
+     */
+    public static WebSocketMessage createTurnFetchContent(String workspaceId, String chatId, String turnId, String ref) {
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind(MessageKind.DIFF)
+            .action(DiffAction.TURN_FETCH_CONTENT)
+            .reqId(PluginUniqueId.createReqId())
+            .addData("workspaceId", workspaceId)
+            .addData("turnId", turnId)
+            .addData("ref", ref);
+        if (chatId != null) {
+            builder.addData("chatId", chatId);
+        }
+        return builder.build();
     }
 
     /**

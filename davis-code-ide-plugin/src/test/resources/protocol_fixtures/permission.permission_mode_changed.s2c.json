@@ -1,0 +1,12 @@
+{
+  "action": "permission_mode_changed",
+  "chatId": null,
+  "data": {
+    "message": "Permission mode changed to acceptEdits",
+    "mode": "acceptEdits"
+  },
+  "kind": "workspace",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

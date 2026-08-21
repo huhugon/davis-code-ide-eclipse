@@ -1,0 +1,16 @@
+{
+  "action": "apply_proposed_diff",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "message": "Diff applied successfully",
+    "messageType": "text",
+    "segmentId": null,
+    "semanticType": null,
+    "streamRole": null,
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

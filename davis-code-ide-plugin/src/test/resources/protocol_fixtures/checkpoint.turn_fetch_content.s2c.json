@@ -1,0 +1,15 @@
+{
+  "action": "turn_fetch_content",
+  "chatId": null,
+  "data": {
+    "content": "# large module baseline text ...\r\n",
+    "error": null,
+    "messageType": "turn_fetch_content_result",
+    "ok": true,
+    "ref": "71247ef2dae1055196be301793881de3b4d7985d9ec0e5c4c2903a82b68c50ce"
+  },
+  "kind": "diff",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

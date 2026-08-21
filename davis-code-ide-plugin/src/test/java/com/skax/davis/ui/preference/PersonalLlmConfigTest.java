@@ -88,4 +88,32 @@ class PersonalLlmConfigTest {
     assertEquals("http://new", updated.baseUrl());
     assertEquals("model", updated.model());
   }
+
+  @Test
+  @DisplayName("toString() returns proper string representation")
+  void testToString() {
+    PersonalLlmConfig config = new PersonalLlmConfig(true, "vllm", "qwen-35b", "http://localhost:8000");
+    String str = config.toString();
+    assertNotNull(str);
+    assertTrue(str.contains("enabled=true"));
+    assertTrue(str.contains("vllm"));
+    assertTrue(str.contains("qwen-35b"));
+    assertTrue(str.contains("http://localhost:8000"));
+  }
+
+  @Test
+  @DisplayName("constructor with null values defaults to empty strings")
+  void testConstructorWithNullValues() {
+    PersonalLlmConfig config = new PersonalLlmConfig(true, null, null, null);
+    assertEquals("", config.providerType());
+    assertEquals("", config.model());
+    assertEquals("", config.baseUrl());
+  }
+
+  @Test
+  @DisplayName("isValid() with whitespace-only fields returns false")
+  void testIsValidWithWhitespaceFields() {
+    PersonalLlmConfig config = new PersonalLlmConfig(true, "  ", "  ", "  ");
+    assertFalse(config.isValid());
+  }
 }

@@ -11,6 +11,9 @@ public class WorkspaceAction {
     /** Server reports workspace state */
     public static final String WORKSPACE_STATE = "workspace_state";
 
+    /** Runtime → IDE: 현재 세션 작업 경로 push (헤더 갱신, ADR-036) */
+    public static final String WORKING_DIR_STATE = "working_dir_state";
+
     /** Client reports project addition */
     public static final String PROJECT_ADD = "project_added";
 

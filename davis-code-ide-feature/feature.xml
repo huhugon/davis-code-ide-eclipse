@@ -2,22 +2,42 @@
 <feature
       id="com.skax.davis.feature"
       label="AXGentic Code"
-      version="3.4.1.qualifier"
-      provider-name="SKAX"
+      version="3.4.3.qualifier"
+      provider-name="SK Inc. AX"
       plugin="com.skax.davis.ui"
       image="feature.png">
 
-   <description url="http://www.example.com/description">
+   <description>
       AXGentic Code - AI-powered coding assistant for Eclipse IDE.
       Provides intelligent code completion, chat interface, and AI-assisted development tools.
    </description>
 
-   <copyright url="http://www.example.com/copyright">
-      Copyright (c) 2024 SKAX. All rights reserved.
+   <copyright>
+      Copyright © SK Inc. AX. All Rights Reserved.
    </copyright>
 
-   <license url="http://www.example.com/license">
-      This software is provided under the terms of the Eclipse Public License v2.0.
+   <license>
+      AXgenticWire-SW Eng
+      Copyright © SK Inc. AX. All Rights Reserved.
+
+      본 제품은 SK주식회사AX(이하 "회사")가 회사 임직원 및 회사가 사전에 승인한 외주인력(이하
+      통합하여 "이용자")에게 제공하는 소프트웨어로서, 회사는 이용자에게 프로젝트 수행 또는 회사가
+      승인한 목적 범위 내에서만 본 제품을 사용할 수 있는 비독점적이고 양도 불가능한 사용권을
+      부여합니다.
+
+      이용자는 회사의 사전 서면 동의 없이 본 제품 또는 그 일부를 회사가 승인하지 않은 제3자에게
+      공개, 제공, 배포, 대여, 판매, 수정, 복제, 역분석 또는 리버스엔지니어링, 디컴파일 또는
+      디스어셈블하여서는 아니됩니다.
+
+      본 제품은 현 상태(as-is)로 제공되며, 회사는 상품성, 특정 목적 적합성, 무오류성, 성능 또는
+      지속적인 업데이트·버전업을 보증하지 않습니다.
+
+      본 제품 및 관련 문서의 지식재산권은 회사 또는 정당한 권리자에게 귀속되며, 본 고지는 이용자에게
+      사용권을 부여하는 것에 불과하고, 권리 이전 또는 양도를 의미하지 아니합니다.
+
+      본 제품에 포함된 제3자 오픈소스 구성요소는 각 해당 라이선스 조건이 우선 적용되며, 포함된
+      오픈소스의 목록·버전·라이선스·저작권 고지는 플러그인에 동봉된 OSS-Notices.txt 를
+      참조하십시오.
    </license>
 
    <plugin

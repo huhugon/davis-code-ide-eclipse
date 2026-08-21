@@ -24,6 +24,7 @@ import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 
+import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
@@ -1160,35 +1161,15 @@ public class RuntimeManager {
 
             // CLI 인자로 포트, 인스턴스 디렉토리 전달
             // --workspace 인자는 Runtime DC-305 머지 후 활성화 예정
-            // macOS: /bin/sh를 통해 간접 실행 (Gatekeeper 우회)
-            // Windows: 콘솔 표시 옵션에 따라 cmd.exe 사용 여부 결정
-            String platform = Platform.getOS();
+            // DC-1402: 전 플랫폼 공통으로 인자 배열을 직접 전달한다(셸 미경유).
+            // macOS도 /bin/sh -c 문자열 조합을 쓰지 않는다 — 경로에 작은따옴표/공백/한글이 있어도
+            // 셸 해석 없이 리터럴로 넘어가 명령 깨짐·주입이 없다. Gatekeeper 처리는 설치 시점의
+            // applyMacOSCodeSignature(xattr quarantine 제거 + ad-hoc codesign)가 담당하므로
+            // 실행 시 셸 우회가 필요하지 않다.
             // String workspacePath = getWorkspacePath(); // DC-305 머지 후 활성화
-            ProcessBuilder pb;
-            if (Platform.OS_MACOSX.equals(platform)) {
-                String command = String.format("'%s' --port %d --instance-dir '%s'",
-                    executable.toString(), runtimePort, instanceDir.toString());
-                pb = new ProcessBuilder("/bin/sh", "-c", command);
-            } else if (Platform.OS_WIN32.equals(platform) && DavisPreferenceUtil.isRuntimeShowConsole()) {
-                // Windows에서 콘솔 창 표시 옵션이 켜진 경우
-                // cmd.exe /c start로 새 콘솔 창에서 실행
-                // 주의: 이 모드에서는 Eclipse가 Runtime 프로세스를 직접 추적하지 못함
-                //       종료 시 포트 기반 종료 메커니즘 사용
-                logLifecycle(startContext, "Windows console mode enabled - starting with visible console window");
-                logLifecycle(startContext, "Note: Process tracking limited in console mode, using port-based management");
-                // cmd.exe /c "전체 명령어"  형식으로 실행
-                String command = String.format(
-                    "start \"AXGentic Runtime\" /wait \"%s\" --port %d --instance-dir \"%s\"",
-                    executable.toString(), runtimePort, instanceDir.toString()
-                );
-                pb = new ProcessBuilder("cmd.exe", "/c", command);
-            } else {
-                pb = new ProcessBuilder(
-                    executable.toString(),
-                    "--port", String.valueOf(runtimePort),
-                    "--instance-dir", instanceDir.toString()
-                );
-            }
+            ProcessBuilder pb = new ProcessBuilder(
+                RuntimeLaunchCommand.build(executable.toString(), runtimePort, instanceDir.toString())
+            );
             pb.directory(runtimeHome.toFile());
             pb.redirectErrorStream(true);
 
@@ -2401,6 +2382,37 @@ public class RuntimeManager {
             runtimeProcess = null;
             runtimePid = null;
         }
+    }
+
+    /**
+     * 채택(adopted) 런타임 사망 down-sync.
+     * 프로세스 핸들 없이 붙은 런타임(runtimeProcess=null — 창 리로드 후 재접속,
+     * 이전 세션 기동 런타임 등)이 죽으면 isProcessRunning() 경로가 동작하지 않아
+     * 내부 status가 RUNNING에 잔류한다. 이 경우 status를 STOPPED로 리셋한다.
+     * (VSCode maybeMarkStoppedWhenRunningButHealthDown 패리티)
+     *
+     * 호출자 책임: health 사망을 재확인(이중 확인)한 뒤에만 호출할 것 —
+     * 일시적 health 블립을 STOPPED로 오판하면 up-sync(syncStatusFromHealth)가
+     * startedByThisSession인 경우에만 복원되므로 오판 비용이 크다.
+     *
+     * startedByThisSession·manuallyStopped는 건드리지 않는다 — 오판 시
+     * evaluator STOPPED 분기의 health 재확인 → syncStatusFromHealth(true) 복원
+     * 경로를 보존하기 위함.
+     *
+     * @return status를 STOPPED로 리셋했으면 true
+     */
+    public synchronized boolean maybeMarkStoppedWhenRunningButHealthDown() {
+        boolean hasLiveManagedHandle = runtimeProcess != null && runtimeProcess.isAlive();
+        if (!AdoptedRuntimeDownSyncPolicy.isDownSyncCandidate(status, hasLiveManagedHandle)) {
+            return false;
+        }
+        logger.debug("Adopted runtime down-sync: RUNNING with no live managed handle and health confirmed down → STOPPED ("
+            + buildStateSnapshot() + ")");
+        status = RuntimeStatus.STOPPED;
+        isRunning = false;
+        runtimeProcess = null;
+        runtimePid = null;
+        return true;
     }
 
     /**

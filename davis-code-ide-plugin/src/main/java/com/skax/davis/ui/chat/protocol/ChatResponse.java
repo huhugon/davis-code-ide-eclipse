@@ -105,6 +105,9 @@ public class ChatResponse {
     @JsonProperty("images")
     private List<Map<String, Object>> images;
 
+    // DC-1019: token usage 및 context breakdown (stream_end의 data.tokenUsage에서 추출)
+    @JsonProperty("tokenUsage")
+    private TokenUsage tokenUsage;
 
     // data object (wildcard)
     @JsonProperty("data")
@@ -372,6 +375,15 @@ public class ChatResponse {
 		this.data = data;
 	}
 
+	// DC-1019: tokenUsage getters/setters
+	public TokenUsage getTokenUsage() {
+		return tokenUsage;
+	}
+
+	public void setTokenUsage(TokenUsage tokenUsage) {
+		this.tokenUsage = tokenUsage;
+	}
+
 	// DC-822: semantic message metadata getters/setters
 	public String getSemanticType() {
 		return semanticType;
@@ -449,11 +461,10 @@ public class ChatResponse {
         public static final String TURN_START = "turn_start";
         public static final String TURN_END = "turn_end";
 
-        // Think 상태 표시용
-        public static final String THINKING_START = "thinking_start";
+        // 추론(reasoning) 델타 — stream_chunk + messageType=thinking 으로 도착.
+        // start/end 프레임은 없다: 첫 청크가 블록을 열고, 다음 턴 노드가 붙으면 닫힌다.
         public static final String THINKING_CHUNK = "thinking_chunk";
-        public static final String THINKING_END = "thinking_end";
-        
+
         // workspace state
         public static final String WORKSPACE_STATE = "workspace_state";
         public static final String WORKSPACE_SYNC = "workspace_sync";

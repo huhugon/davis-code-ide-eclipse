@@ -54,7 +54,13 @@ jobs:
           changed=$(git diff --name-only --no-renames \
             "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
           echo "Changed files:"; printf '%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -vE '(\.md$|^docs/|^\.gitignore$|^LICENSE$)' | grep -q .; then
+          # grep -q 로 파이프하면 첫 매치에서 즉시 종료 → 상류(grep -v/printf)가 나머지를
+          # 다 쓰기 전에 SIGPIPE 를 받고, pipefail 이 이를 파이프 전체 실패로 취급해
+          # if 가 거짓으로 평가되는 레이스가 있었다(대량 diff PR 에서 code=false 오탐,
+          # required check 가 무검증 skip→success 로 새는 버그). command substitution 으로
+          # 상류를 끝까지 소비시켜 조기 종료 자체를 없앤다.
+          non_docs=$(printf '%s\n' "$changed" | grep -vE '(\.md$|^docs/|^\.gitignore$|^LICENSE$)' || true)
+          if [ -n "$non_docs" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
@@ -70,7 +76,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       base_version: ${{ steps.version.outputs.base_version }}
-      release_notes: ${{ steps.release-notes.outputs.notes }}
 
     steps:
       - name: Checkout code
@@ -78,26 +83,16 @@ jobs:
         with:
           fetch-depth: 20
 
-      - name: Generate Release Notes
-        id: release-notes
-        env:
-          PR_BODY: ${{ github.event.head_commit.message }}
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify shared davis-progress assets
+        shell: bash
         run: |
-          # PR 머지 커밋이면 PR body 추출
-          if echo "$PR_BODY" | grep -q "^Merge pull request"; then
-            PR_NUM=$(echo "$PR_BODY" | grep -oP '#\K[0-9]+' | head -1)
-            if [ -n "$PR_NUM" ]; then
-              NOTES=$(gh pr view "$PR_NUM" --json body -q '.body' 2>/dev/null || echo "")
-            fi
+          # 진행 표시 자산은 VS Code 리포에서 생성해 복사해 온 산출물이다. 여기서 직접
+          # 고치면 다음 동기화 때 덮여 사라지므로 매니페스트와 대조해 막는다.
+          # 갱신은 메타 리포에서 tools/sync-davis-progress.sh 를 실행한다.
+          if ! shasum -c davis-code-ide-plugin/web/.davis-progress-sync.sha256; then
+            echo "::error::공유 davis-progress 자산이 매니페스트와 다릅니다. 메타 리포에서 tools/sync-davis-progress.sh 를 실행해 갱신하세요."
+            exit 1
           fi
-          # PR body 없으면 최근 커밋 메시지
-          if [ -z "$NOTES" ] || [ "$NOTES" == "null" ]; then
-            NOTES=$(git log --oneline -10 --pretty=format:"- %s" 2>/dev/null || echo "- Initial release")
-          fi
-          echo "notes<<EOF" >> $GITHUB_OUTPUT
-          echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
@@ -166,6 +161,38 @@ jobs:
           # forceContextQualifier로 qualifier를 강제 지정하여 버전 일관성 보장
           mvn clean verify -B -DforceContextQualifier=${{ steps.version.outputs.qualifier }}
 
+      # OSS 고지문 게이트 (DC-1256) — 고지 없이 나간 배포물은 되돌릴 수 없다.
+      # 커밋본이 낡았는지도 본다: 의존성이 바뀌었는데 고지문을 재생성하지 않으면
+      # 산출물에는 옛 목록이 실린다(빌드는 조용히 통과한다).
+      - name: OSS notices gate
+        run: |
+          set -e
+          python3 scripts/gen-oss-notices.py \
+            --sbom davis-code-ide-plugin/OSS-SBOM.cdx.json   # 미표기 발견 시 exit 2
+          git diff --exit-code -- davis-code-ide-plugin/OSS-Notices.txt \
+                                  davis-code-ide-plugin/OSS-SBOM.cdx.json \
+            || { echo "::error::고지문/SBOM 이 낡았다 — scripts/gen-oss-notices.py 결과를 커밋하라"; exit 1; }
+          jar=$(find . -name 'com.skax.davis.ui_*.jar' | head -1)
+          unzip -l "$jar" | grep -q OSS-Notices.txt \
+            || { echo "::error::배포 jar 에 OSS-Notices.txt 가 없다"; exit 1; }
+          unzip -l "$jar" | grep -q OSS-SBOM.cdx.json \
+            || { echo "::error::배포 jar 에 OSS-SBOM.cdx.json 이 없다"; exit 1; }
+          unzip -l "$jar" | grep -q SOFTWARE_USE_NOTICE.txt \
+            || { echo "::error::배포 jar 에 SOFTWARE_USE_NOTICE.txt 가 없다"; exit 1; }
+          echo "OSS notices OK"
+
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          CSV=davis-code-ide-plugin/target/site/jacoco/jacoco.csv
+          if [ -f "$CSV" ]; then
+            PCT=$(python3 -c "import csv,sys; rows=list(csv.DictReader(open(sys.argv[1]))); missed=sum(int(r['LINE_MISSED']) for r in rows); covered=sum(int(r['LINE_COVERED']) for r in rows); total=missed+covered; print(f'{covered/total*100:.1f}' if total else '0.0')" "$CSV")
+            echo "## 🧪 Test Coverage Report" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "**Coverage (lines, davis-code-ide-plugin): ${PCT}%**" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Verify Update Site
         run: |
           if [ ! -d "davis-code-ide-update/target/repository" ]; then
@@ -202,44 +229,97 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
+      - name: Checkout code (full history + tags for release notes)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           name: update-site-${{ needs.build.outputs.version }}
 
+      # --- Production release notes: Qwen LLM 기반 고객용 노트 (DC-1359) ---
+      - name: Find previous release tag
+        id: prev_tag
+        run: |
+          # fetch 실패가 release 전체를 죽이지 않도록 — checkout(fetch-depth:0)이 태그를 이미 갖고 있음
+          git fetch --tags --prune --quiet || echo "::warning::tag fetch 실패 — 로컬 태그로 진행"
+          PREV=$(git describe --tags --match 'v*' --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          PREV_SHA=""
+          if [ -n "$PREV" ]; then
+            PREV_SHA=$(git rev-list -n 1 "$PREV" 2>/dev/null || echo "")
+          fi
+          echo "prev_tag=${PREV}"     >> "$GITHUB_OUTPUT"
+          echo "prev_sha=${PREV_SHA}" >> "$GITHUB_OUTPUT"
+          echo "직전 릴리즈 태그: ${PREV:-(없음)} (sha=${PREV_SHA:0:7})"
+
+      - name: Fetch release-notes.py from davis-code
+        env:
+          GH_TOKEN: ${{ secrets.CR_PAT || secrets.INFRA_DISPATCH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/skccmygit/davis-code/contents/tools/release-notes.py \
+            --jq '.content' -H 'Accept: application/vnd.github.v3+json' \
+            | base64 -d > /tmp/release-notes.py
+          echo "✓ release-notes.py 다운로드 ($(wc -l < /tmp/release-notes.py) lines)"
+
+      - name: Generate production release notes
+        env:
+          GH_TOKEN: ${{ secrets.CR_PAT || secrets.GITHUB_TOKEN }}
+          QWEN_ENDPOINT: ${{ secrets.QWEN_ENDPOINT }}
+          QWEN_API_KEY: ${{ secrets.QWEN_API_KEY }}
+          QWEN_MODEL: qwen3.5-122b
+          VERSION: ${{ needs.build.outputs.base_version }}
+        run: |
+          ARGS=(--repo "${{ github.repository }}"
+                --current-sha "${{ github.sha }}"
+                --version "${VERSION}"
+                --product "eclipse"
+                --audience production)
+          if [ -n "${{ steps.prev_tag.outputs.prev_sha }}" ]; then
+            ARGS+=(--prev-sha "${{ steps.prev_tag.outputs.prev_sha }}")
+          fi
+          python3 /tmp/release-notes.py "${ARGS[@]}" > /tmp/release_notes.md || {
+            echo "⚠️ release-notes.py 실패 — 최소 폴백"
+            printf -- '- v%s\n' "$VERSION" > /tmp/release_notes.md
+          }
+
+          # 생성된 고객 노트 뒤에 기존 Installation 블록 append (원본 static body 보존)
+          cat /tmp/release_notes.md > /tmp/release_final.md
+          cat >> /tmp/release_final.md <<'EOF'
+
+          ## Installation
+
+          1. In Eclipse, go to **Help > Install New Software...**
+          2. Click **Add...** and select **Archive...**
+          3. Select the downloaded `davis-plugin-update-site-${{ needs.build.outputs.version }}.zip`
+          4. Check **DAVIS Code** and click **Next**
+          5. Accept the license and complete installation
+
+          ### Requirements
+          - Eclipse 2023-09 or later
+          - Java 11 or later
+
+          ### Version Info
+          - Release: v${{ needs.build.outputs.base_version }}
+          - Build: ${{ needs.build.outputs.version }}
+          EOF
+
+          echo "----- release_final.md (head) -----"
+          head -60 /tmp/release_final.md
+
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
           name: Eclipse Plugin v${{ needs.build.outputs.base_version }}
-          generate_release_notes: true
-          body: |
-            ## Installation
-
-            1. In Eclipse, go to **Help > Install New Software...**
-            2. Click **Add...** and select **Archive...**
-            3. Select the downloaded `davis-plugin-update-site-${{ needs.build.outputs.version }}.zip`
-            4. Check **DAVIS Code** and click **Next**
-            5. Accept the license and complete installation
-
-            ### Requirements
-            - Eclipse 2023-09 or later
-            - Java 11 or later
-
-            ### Version Info
-            - Release: v${{ needs.build.outputs.base_version }}
-            - Build: ${{ needs.build.outputs.version }}
-
+          generate_release_notes: false
+          body_path: /tmp/release_final.md
           files: |
             davis-plugin-update-site-${{ needs.build.outputs.version }}.zip
           draft: false
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Checkout code (fixVersion git log)
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Extract DC issue keys for fixVersion
         id: jira_keys
@@ -302,7 +382,7 @@ jobs:
           repository: skccmygit/davis-code-infra
           event-type: deploy-eclipse
           client-payload: |-
-            {"deploy_type": "eclipse", "env": "dev", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}", "release_notes": ${{ toJSON(needs.build.outputs.release_notes) }}}
+            {"deploy_type": "eclipse", "env": "dev", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}"}
 
   deploy-staging:
     name: Dispatch Deploy (Staging)
@@ -317,7 +397,7 @@ jobs:
           repository: skccmygit/davis-code-infra
           event-type: deploy-eclipse
           client-payload: |-
-            {"deploy_type": "eclipse", "env": "staging", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}", "release_notes": ${{ toJSON(needs.build.outputs.release_notes) }}}
+            {"deploy_type": "eclipse", "env": "staging", "source_repo": "${{ github.repository }}", "run_id": "${{ github.run_id }}", "artifact_name": "update-site-${{ needs.build.outputs.version }}", "version": "${{ needs.build.outputs.version }}"}
 
 
   # 릴리즈 태그 push 시 dev 버전 자동 범프 — 직접 push 대신 PR 생성 (브랜치 보호 준수)

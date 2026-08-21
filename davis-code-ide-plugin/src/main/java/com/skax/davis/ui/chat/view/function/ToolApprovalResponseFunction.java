@@ -8,13 +8,14 @@ import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
- * DC-631: BrowserFunction called from chatview.js when the user approves or
+ * DC-631/DC-660: BrowserFunction called from chatview.js when the user approves or
  * denies a tool execution request shown in the chat panel.
  *
- * JS call signature: davisToolApprovalResponse(requestId, approved, chatId, toolName, sessionAutoApprove, jsTurnReqId)
- *   approved:           "true" | "false" (string from JS)
- *   sessionAutoApprove: "true" | "false" — 체크박스 선택 시 true
- *   jsTurnReqId:        original chat_request reqId from inbound message (for resume correlation)
+ * JS call signature: davisToolApprovalResponse(requestId, approved, chatId, toolName, followUpChoice, jsTurnReqId)
+ *   approved:       "true" | "false" (string from JS)
+ *   followUpChoice: "none" | "session" | "local" — 3택 라디오 그룹 선택값
+ *                    (none=이번만, session=이 세션 동안, local=이 PC에서 항상)
+ *   jsTurnReqId:    original chat_request reqId from inbound message (for resume correlation)
  *
  * Cancels the safety-net timeout and sends tool_approval_response to Runtime.
  */
@@ -34,33 +35,37 @@ public class ToolApprovalResponseFunction extends BrowserFunction {
             logger.warn("davisToolApprovalResponse called with insufficient arguments");
             return null;
         }
-        String requestId       = arguments[0] != null ? arguments[0].toString() : null;
-        boolean approved       = Boolean.parseBoolean(arguments[1] != null ? arguments[1].toString() : "false");
-        String chatId          = arguments.length > 2 && arguments[2] != null ? arguments[2].toString() : "";
-        String toolName        = arguments.length > 3 && arguments[3] != null ? arguments[3].toString() : "";
-        boolean sessionApprove = arguments.length > 4 && Boolean.parseBoolean(
-                arguments[4] != null ? arguments[4].toString() : "false");
-        String jsTurnReqId     = arguments.length > 5 && arguments[5] != null ? arguments[5].toString() : "";
+        String requestId      = arguments[0] != null ? arguments[0].toString() : null;
+        boolean approved      = Boolean.parseBoolean(arguments[1] != null ? arguments[1].toString() : "false");
+        String chatId         = arguments.length > 2 && arguments[2] != null ? arguments[2].toString() : "";
+        String toolName       = arguments.length > 3 && arguments[3] != null ? arguments[3].toString() : "";
+        String followUpChoice = arguments.length > 4 && arguments[4] != null ? arguments[4].toString() : "none";
+        String jsTurnReqId    = arguments.length > 5 && arguments[5] != null ? arguments[5].toString() : "";
 
         if (requestId == null || requestId.isEmpty()) {
             logger.warn("davisToolApprovalResponse: requestId is null or empty");
             return null;
         }
 
-        logger.debug("tool_approval response — requestId={} approved={} sessionApprove={} chatId={} jsTurnReqId={}",
-                requestId, approved, sessionApprove, chatId, jsTurnReqId);
+        logger.debug("tool_approval response — requestId={} approved={} toolName={} followUpChoice={} chatId={} jsTurnReqId={}",
+                requestId, approved, toolName, followUpChoice, chatId, jsTurnReqId);
 
         chatView.getWebSocketManager().cancelToolApprovalTimeout(requestId);
 
-        if (approved && sessionApprove && !toolName.isEmpty()) {
-            chatView.getWebSocketManager().registerSessionAutoApprove(toolName);
+        // DC-660/DC-921: "이 세션 동안"/"이 PC에서 항상" 모두 Runtime의 followUp('session_allow'/
+        // 'local_allow')으로 처리한다(각각 chat_id/project_id 한정). 과거 DC-966의 클라이언트 측
+        // 세션 캐시(registerSessionAutoApprove)는 cross-chat 누수 위험이 있어 제거됨 — Runtime이
+        // chat_id 단위로 직접 억제한다.
+        String runtimeFollowUp = null;
+        if (approved && "local".equals(followUpChoice)) {
+            runtimeFollowUp = "local_allow";
+        } else if (approved && "session".equals(followUpChoice)) {
+            runtimeFollowUp = "session_allow";
         }
 
         String comment = approved ? "사용자 승인" : "사용자 거부";
         String turnReqId = !jsTurnReqId.isEmpty() ? jsTurnReqId : null;
-        // DC-966: 세션 자동 승인 선택 시 autoApprove=true → Runtime SessionToolAutoApproveStore에 등록
-        boolean autoApprove = approved && sessionApprove;
-        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, autoApprove);
+        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, runtimeFollowUp);
         return null;
     }
 }

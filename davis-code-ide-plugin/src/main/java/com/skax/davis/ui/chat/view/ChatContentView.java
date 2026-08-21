@@ -7,6 +7,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -80,6 +81,11 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.commands.ActiveProjectInfo;
+import com.skax.davis.commands.ActiveProjectResolver;
+import com.skax.davis.commands.CommandValidationDecision;
+import com.skax.davis.commands.CommandValidator;
+import com.skax.davis.commands.EclipseCommandExecutor;
 import com.skax.davis.ui.chat.dnd.DropResult;
 import com.skax.davis.ui.chat.dnd.TransferHandlerFactory;
 import com.skax.davis.ui.chat.facade.ChatBrowserOperations;
@@ -102,6 +108,9 @@ import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
 import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
+import com.skax.davis.runtime.status.AuthFailedStatusGate;
+import com.skax.davis.runtime.status.AuthFailureDialogGate;
 import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
 import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
@@ -141,6 +150,12 @@ public class ChatContentView implements
 		ChatResourceOperations {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
+	private final CommandValidator commandValidator = new CommandValidator();
+	private final ActiveProjectResolver activeProjectResolver = new ActiveProjectResolver();
+	private final EclipseCommandExecutor commandExecutor = new EclipseCommandExecutor();
+	private final java.util.Set<String> inFlightRunAndSendCommands =
+		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+	private final Map<String, String> runAndSendKeysByToolCallId = new java.util.concurrent.ConcurrentHashMap<>();
 
 	// Parent container reference
 	private ChatView parentView;
@@ -149,6 +164,25 @@ public class ChatContentView implements
 
 	// Edit mode: "ask" (default), "auto", "plan"
 	private volatile String editMode = "ask";
+
+	// DC-1322: 채팅 요청별 모델 오버라이드. null = 오버라이드 없음(설정된 모델 사용).
+	// 사용자가 다시 바꾸거나 새 채팅을 시작하기 전까지 매 handleSendMessage 호출마다 그대로 유지된다.
+	private volatile String selectedModel = null;
+
+	/** DC-1322: 채팅 모델 스위처 — 지금 개인/프로젝트 LLM 중 어느 쪽인지. llm_config_status 응답으로 갱신. */
+	private volatile String llmSource = null;
+
+	/** DC-1322: 지금 설정된 실제 모델명(오버라이드 없을 때 적용되는 모델). llm_config_status 응답으로 갱신. */
+	private volatile String llmCurrentModel = null;
+
+	/** DC-1322: 모델 변경 안내선 비교 기준 — 직전에 렌더된 사용자 턴이 실제로 사용한 모델. */
+	private volatile String lastRenderedUserModel = null;
+
+	/** DC-1322: llm_config 응답 수신 리스너 (dispose 시 해제). */
+	private ChatWebSocketManager.LlmConfigListener llmConfigListener;
+
+	/** DC-1322: 이 뷰가 자체적으로 보낸 llm_config_models(모델 스위처용) 응답 대기 중 여부. */
+	private volatile boolean modelSwitcherModelsPending = false;
 
 	/**
 	 * Incremental rendering mode feature flag
@@ -169,6 +203,7 @@ public class ChatContentView implements
 
 	// Browser-based components
 	private Browser browser = null;
+	private volatile boolean webView2Unavailable = false;
 	private Text inputArea = null;
 	// DC-821: HTML 입력창 우클릭 시 띄울 "최근 메시지" SWT 컨텍스트 메뉴 (재사용)
 	private Menu recentRequestMenu = null;
@@ -212,7 +247,18 @@ public class ChatContentView implements
 	// DC-714: 첫 TEXT 청크 추적 (Runtime 신호용)
 	private volatile boolean firstTextChunk = true;
 
-	private static final long CANCEL_BUTTON_DELAY = 3000; // 3초 후 취소 버튼 표시
+	/**
+	 * 추론(reasoning) 델타 버퍼. 추론 청크는 실측 1~4자짜리가 한 턴에 수백 건 도착하므로
+	 * 청크마다 browser.execute 를 쏘면 UI 스레드가 잠긴다. 텍스트 청크와 같은 방식으로
+	 * 모아 두었다가 THINKING_FLUSH_INTERVAL 마다 한 번에 넘긴다.
+	 * 버퍼에 남은 내용은 답변 텍스트가 도착하거나 스트림이 끝날 때 flush 한다 —
+	 * 그래야 추론 블록이 닫히기 전에 마지막 조각까지 들어간다.
+	 */
+	private final StringBuilder pendingThinking = new StringBuilder();
+	private long lastThinkingFlushTime = 0;
+	private static final long THINKING_FLUSH_INTERVAL = 100;
+
+	private static final long CANCEL_BUTTON_DELAY = 0; // 스트림 시작 즉시 취소 버튼 표시
 
 	// Message input history is now managed globally by ChatView
 	// (removed local messageHistory field)
@@ -222,6 +268,9 @@ public class ChatContentView implements
 
 	// Autocomplete manager for @ mentions and / commands
 	private com.skax.davis.ui.chat.autocomplete.AutocompleteManager autocompleteManager = null;
+
+	// DC-980: RUNNING+WebSocket 연결 시 1회만 슬래시 레지스트리를 강제 재동기화하기 위한 가드.
+	private boolean slashRegistrySynced = false;
 
 	// DC-952: ESC handling. 단일 ESC=스트림 취소(스트리밍 중에만), 500ms 내 더블 ESC=입력창 비우기.
 	// keyPressed 는 항상 Display 스레드라 단일 스레드지만 기존 필드 컨벤션(volatile)을 따른다.
@@ -264,6 +313,26 @@ public class ChatContentView implements
 	// Pending image attachments for next chat message
 	private final List<ImageAttachmentItem> pendingImages = new ArrayList<>();
 
+	// ===== 응답 중 입력 큐잉 =====
+	// 동작 스펙: vscode 레포 docs/convention-guides/chat-input-queueing/README.md.
+	// 응답 처리 중(isProcessingMessage) 전송 시도는 즉시 전송 대신 이 큐에 스냅샷으로 쌓이고,
+	// 정상 turn 완료(terminal STREAM_END, 취소 아님)에서만 FIFO 로 자동 전송(flush)된다.
+	// 취소/에러로 턴이 끝나면 자동 전송하지 않고 입력창으로 복원한다 (오발사 방지).
+	private static final class QueuedChatMessage {
+		final int id;
+		final String wire;
+		final List<ImageAttachmentItem> images;
+
+		QueuedChatMessage(int id, String wire, List<ImageAttachmentItem> images) {
+			this.id = id;
+			this.wire = wire;
+			this.images = images;
+		}
+	}
+
+	private final List<QueuedChatMessage> queuedMessages = new ArrayList<>();
+	private int queuedMessageIdSeq = 0;
+
 	// DC-607: 탭(ChatContentView)마다 unique csid 발급해 다중 창 환경에서 채팅 세션 분리.
 	// 기존엔 PluginUniqueId.getInstance().getId()가 JVM 전역 singleton이라 모든 탭/창이 같은 csid를
 	// 공유했고, 한 창에서 보낸 메시지가 다른 창에 동일하게 표시되는 동작이었음. IntelliJ는 ChatPanel
@@ -286,13 +355,28 @@ public class ChatContentView implements
 	// RUNNING 상태에서 WebSocket이 끊겼을 때 자동 재연결 시도 스로틀
 	private static final long WS_AUTO_RECONNECT_INTERVAL_MS = 5000;
 	private volatile long lastWsAutoReconnectAttemptMs = 0L;
+	/** DC-1206: isChatSessionRequestPending 타임아웃 (ms) — 응답 유실 시 복구 */
+	private static final long CHAT_SESSION_REQUEST_TIMEOUT_MS = 5000;
+	private volatile long chatSessionRequestStartTimeMs = 0L;
+	/** DC-1206: SWT Display 타이머로 자동 해제 (응답 없을 때도 복구) */
+	private Runnable chatSessionRequestTimeoutCallback = null;
+	private volatile boolean chatSessionRequestTimeoutTimerActive = false;
+	/** DC-1206: 타이머를 등록한 Display — 취소 시 동일 Display로 timerExec(-1) 해야 취소가 유효 */
+	private org.eclipse.swt.widgets.Display chatSessionRequestTimeoutDisplay = null;
+	/** DC-1206: 재요청 횟수 제한 — 응답 영구 유실 시 무한 재요청 방지 */
+	private static final int MAX_CHAT_SESSION_RETRIES = 3;
+	private int chatSessionRetryCount = 0;
 	private org.eclipse.jface.util.IPropertyChangeListener externalModeListener;  // 외부 모드 변경 감지
 	/** Guard: only send workspace_sync once per connection after auth (VS Code parity; avoids duplicate on repeated auth_state/auth_request valid). */
 	private boolean workspaceSyncSentAfterAuth = false;
 	/** auth_required 자동 재인증 시도 카운터 (최대 3회, 신기능 2번) */
 	private AtomicInteger authRequiredRetryCount = new AtomicInteger(0);
+	/** Pending outbound message to resend after auth succeeds */
+	private String pendingResendMessage = null;
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
+	/** 인증 실패 에피소드당 팝업+설정 자동 오픈 1회 제한 게이트 (큐 누적 재오픈 방지) */
+	private final AuthFailureDialogGate authFailureDialogGate = new AuthFailureDialogGate();
 	private static final int MAX_AUTH_REQUIRED_RETRIES = 3;
 	private volatile boolean isHistoryLoading = false;
 	private Runnable historyReplayFallbackTimer = null;
@@ -311,6 +395,10 @@ public class ChatContentView implements
 	private final RuntimeStatusEvaluator runtimeStatusEvaluator = new RuntimeStatusEvaluator();
 	/** ProgressAdapter.completed 미발화(뷰 재오픈·캐시 setText) 시 init 중복 방지 */
 	private volatile boolean browserInitCompleted = false;
+	/** WebView2 controller-ready 후 초기화 시퀀스를 1회만 실행하도록 가드 */
+	private volatile boolean browserInitSequenceStarted = false;
+	/** warm-up completed 누락 대비 강제 진행 폴백 지연(ms) */
+	private static final int BROWSER_WARMUP_READY_FALLBACK_MS = 5_000;
 	
 	/**
 	 * Constructor for ChatContentView
@@ -454,21 +542,14 @@ public class ChatContentView implements
 		// Disable right-click context menu and keyboard shortcuts
 		setupBrowserRestrictions();
 		setupExternalLinkHandler();
-		setupBrowserInitJob();
 
-		// BrowserFunction을 setText(initializeBrowser)보다 "먼저" 등록한다.
-		// SWT BrowserFunction은 페이지 로드 completed 이벤트에서 바인딩을 주입하는데,
-		// 재오픈 시 HTML이 캐시돼 setText 로드가 동기적으로 빨리 끝나면 completed가
-		// 함수 등록 전에 터져 davis* 브릿지가 영영 바인딩되지 않는다(→ 채팅 전송 무반응,
-		// 테마 변경 후 창 재오픈 시 전송 불가 버그). 등록을 먼저 하면 타이밍과 무관하게
-		// 바인딩이 주입된다.
-		initializeBrowserFunctions();
-
-		// Initialize browser content
-		initializeBrowser();
-		
-		// completed 이벤트가 누락돼도 브릿지·폴러가 기동되도록 폴백 스케줄
-		scheduleBrowserInitFallback();
+		// WebView2(SWT.EDGE) controller 콜드스타트 레이스 회피 (2단계 초기화).
+		// new Browser 직후 controller 는 async 초기화 중이라, 지금 BrowserFunction 을 만들면
+		// SWT 내부 getWebView() 가 준비를 최대 5초 동기 대기하다 타임아웃나 뷰 생성이 실패한다.
+		// 반대로 실 페이지 completed 로 등록을 미루면 재오픈 캐시 로드 시 completed 가 먼저 터져
+		// davis* 브릿지가 안 붙는 원래 버그가 재발한다. 두 요구를 모두 만족시키기 위해 warm-up
+		// 빈 페이지의 completed(= controller ready) 이후, 실 HTML setText 전에 등록한다.
+		startBrowserInitAfterControllerReady();
 
 		// DC-726 후속: tool_approval_request 모달이 SWT dialog로 떠 있는 동안
 		// webview의 davis-progress가 STREAM_END로 사라지지 않도록 lifecycle hook
@@ -500,6 +581,11 @@ public class ChatContentView implements
 		// Browser takes 100%, SWT input hidden (1px to keep alive)
 		this.sashForm.setWeights(new int[] { 100, 0 });
 
+		// Check for WebView2 unavailability and show one-time notification
+		if (webView2Unavailable && isWindows()) {
+			showWebView2UnavailableNotification();
+		}
+
 		// Always show welcome message on initialization
 		showWelcomeMessage();
 
@@ -508,6 +594,11 @@ public class ChatContentView implements
 			this.websocketManager.addListener(this);
 			this.connectionAttempted = false;
 		}
+
+		// DC-1322: 채팅 모델 스위처가 소스(개인/프로젝트)·허용 모델 목록을 판단하려면
+		// llm_config_status 가 필요 — dispose에서 해제. 실제 조회 요청은 연결 성공 시점
+		// (initCommAfterConnected/proceedAfterAuth)에 트리거된다.
+		registerLlmConfigListener();
 
 		// Auto-connect to runtime on view open (initial connection).
 		// ensureOwnRuntimeBeforeConnect() inside connect() prevents connecting to a foreign runtime.
@@ -665,19 +756,46 @@ public class ChatContentView implements
 					Browser edgeBrowser = new Browser(parent, edgeStyle);
 					logger.debug("Using Edge WebView2 browser");
 					return edgeBrowser;
-				} catch (Exception e) {
-					// Edge WebView2 runtime not installed, fall back to default
+				} catch (Throwable e) {
+					// Edge WebView2 runtime not installed (SWTError for missing runtime, Exception for other issues)
+					// Fall back to default browser
 					logger.debug("Edge WebView2 not available, falling back to default browser: " + e.getMessage());
+					webView2Unavailable = true;
 				}
 			} catch (NoSuchFieldException e) {
 				// SWT.EDGE not available in this SWT version
 				logger.debug("SWT.EDGE not available in this Eclipse version");
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				logger.debug("Failed to check for Edge support: " + e.getMessage());
 			}
 		}
 
-		return new Browser(parent, style);
+		try {
+			// Fall back to default browser (SWT.NONE)
+			return new Browser(parent, style);
+		} catch (Throwable e) {
+			// Even default browser creation failed - create placeholder composite and log error
+			logger.error("Failed to create browser even with fallback, creating placeholder: " + e.getMessage(), e);
+			webView2Unavailable = true;
+
+			// Create placeholder composite with error message
+			Composite placeholder = new Composite(parent, SWT.NONE);
+			placeholder.setLayout(new GridLayout(1, false));
+
+			// Title label
+			org.eclipse.swt.widgets.Label titleLabel = new org.eclipse.swt.widgets.Label(placeholder, SWT.WRAP);
+			titleLabel.setText("WebView 부재");
+			titleLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+			// Message label
+			org.eclipse.swt.widgets.Label msgLabel = new org.eclipse.swt.widgets.Label(placeholder, SWT.WRAP);
+			msgLabel.setText("채팅 기능을 사용하려면 WebView2 런타임이 필요합니다.\n아래 링크에서 설치하세요.");
+			msgLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+			// This is a fallback and should not happen in practice
+			// Return a new Browser anyway to prevent null reference crashes
+			return new Browser(parent, style);
+		}
 	}
 
 	/**
@@ -736,7 +854,7 @@ public class ChatContentView implements
 				try {
 					executeJavaScript("if (typeof disableBrowserRestrictions === 'function') { disableBrowserRestrictions(); }");
 					logger.debug("Browser restrictions JavaScript injected successfully");
-					
+
 				} catch (Exception ex) {
 					logger.warn("Failed to inject browser restrictions JavaScript", ex);
 				}
@@ -760,6 +878,22 @@ public class ChatContentView implements
 		// H2: 자동완성/슬래시 팝업이 떠 있으면 ESC 를 팝업 닫기에 양보 (cancel/clear 선점 금지).
 		if (autocompleteManager != null && autocompleteManager.isPopupVisible()) {
 			return;
+		}
+
+		// IME 조합(취소) ESC 가드 — 조합 중/직후의 ESC 는 글자 조합 취소이지 스트림 취소·입력 비우기
+		// 의도가 아니다. 조합 상태는 HTML textarea(JS)만 알므로 evaluate 로 동기 질의한다.
+		// (Windows 한글 IME 는 compositionend 가 ESC 처리보다 먼저 올 수 있어 JS 쪽은
+		//  수동 추적 플래그 + 종료 직후 유예창으로 판정 — davisIsImeComposingRecently)
+		try {
+			if (browser != null && !browser.isDisposed()) {
+				Object composing = browser.evaluate(
+					"return (typeof davisIsImeComposingRecently === 'function') && davisIsImeComposingRecently();");
+				if (Boolean.TRUE.equals(composing)) {
+					return;
+				}
+			}
+		} catch (Exception ex) {
+			logger.debug("IME composition state query failed - treating as non-composing", ex);
 		}
 
 		long now = System.currentTimeMillis();
@@ -1199,6 +1333,68 @@ public class ChatContentView implements
 		}
 	}
 	
+	/**
+	 * WebView2 controller 준비 이후에 BrowserFunction 등록 + 실 HTML 로드를 진행한다.
+	 * <p>{@code new Browser(SWT.EDGE)} 직후엔 WebView2 controller 초기화가 async 로 진행 중이라,
+	 * 이 시점의 BrowserFunction 생성(내부적으로 execute → getWebView 동기 대기)이 controller
+	 * 미준비 시 최대 5초 뒤 "waiting for Edge operation to terminate timed out" 으로 실패한다.
+	 * warm-up 빈 페이지 로드의 completed(= controller ready)를 신호로 삼아 그 뒤에 등록·로드한다.
+	 * ({@code setText}/navigate 는 async 라 warm-up 트리거 자체는 blocking 하지 않는다.)</p>
+	 */
+	private void startBrowserInitAfterControllerReady() {
+		final ProgressAdapter warmupListener = new ProgressAdapter() {
+			@Override
+			public void completed(ProgressEvent event) {
+				if (browser != null && !browser.isDisposed()) {
+					browser.removeProgressListener(this);
+				}
+				runBrowserInitSequence();
+			}
+		};
+		browser.addProgressListener(warmupListener);
+
+		// warm-up 트리거: 캐시 대상이 아닌 최소 문서로 controller 초기화를 강제하고 completed 를 발화시킨다.
+		browser.setText("<!DOCTYPE html><html><head></head><body></body></html>");
+
+		// completed 가 끝내 오지 않는 극단 케이스(이벤트 누락) 대비 강제 진행 폴백.
+		Display.getDefault().timerExec(BROWSER_WARMUP_READY_FALLBACK_MS, () -> {
+			if (browser != null && !browser.isDisposed() && !browserInitSequenceStarted) {
+				browser.removeProgressListener(warmupListener);
+				runBrowserInitSequence();
+			}
+		});
+	}
+
+	/**
+	 * controller-ready 확정 후 1회만 실행되는 실제 초기화 시퀀스.
+	 * 등록은 실 HTML setText "전" 이라 재오픈 캐시 로드 시에도 davis* 브릿지 바인딩이 보존된다.
+	 */
+	private void runBrowserInitSequence() {
+		if (browserInitSequenceStarted) {
+			return;
+		}
+		browserInitSequenceStarted = true;
+		if (browser == null || browser.isDisposed()) {
+			return;
+		}
+
+		// 실 페이지 로드 completed → initViewAfterBrowserLoaded 리스너
+		setupBrowserInitJob();
+
+		// BrowserFunction 등록. warm-up 후라 controller ready 이나, 잔여 콜드스타트는 graceful degrade.
+		try {
+			initializeBrowserFunctions();
+		} catch (org.eclipse.swt.SWTException e) {
+			logger.error("BrowserFunction 등록 실패 — 채팅창이 제한 동작할 수 있음", e);
+		}
+
+		// 실 HTML 로드 (→ 실 completed → 브릿지·폴러 기동)
+		initializeBrowser();
+
+		// completed 누락 대비 브릿지·폴러 기동 폴백
+		scheduleBrowserInitFallback();
+	}
+
 	private void initializeBrowser() {
 		String htmlTemplate = getHtmlTemplate();
 		this.browser.setText(htmlTemplate);
@@ -1242,12 +1438,26 @@ public class ChatContentView implements
 		// [20260319] settings.json 읽기/쓰기 비활성화 — LoadSettings/SaveSettings BrowserFunction 제거
 
 		// Register runtime preferences browser functions
+		// (Runtime 설정은 메인 설정 페이지에 통합 — 두 JS 진입점 모두 같은 페이지를 연다)
 		new RuntimePreferencesBrowserFunction(this.browser, "davisGetRuntimePreferences");
-		new OpenRuntimePreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
+		new OpenPreferencesBrowserFunction(this.browser, "davisOpenRuntimePreferences");
 		new OpenPreferencesBrowserFunction(this.browser, "davisOpenPreferences");
 
 		// DC-821: HTML 입력창 우클릭 → "최근 메시지" SWT 메뉴 표시
 		new RecentMessagesMenuBrowserFunction(this.browser, "davisShowRecentMessages");
+
+		// DC-980: JS 가 '/' 오픈 시 레지스트리를 재요청 → builtin+runtime 병합 push.
+		// 프로젝트 agent/skill 은 세션 인증·컨텍스트 로드가 끝난 뒤에야 런타임 캐시에 채워지므로(§6),
+		// 최초 fetch 가 인증 전이면 agent 0개로 굳는다. 명시적 요청 시 캐시를 무효화·재로딩해 최신 목록을 가져온다(강제 refresh).
+		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisRequestSlashRegistry") {
+			@Override
+			public Object function(Object[] arguments) {
+				if (autocompleteManager != null) {
+					autocompleteManager.refreshAndPushRegistry();
+				}
+				return null;
+			}
+		};
 
 		// RuntimeStatusPoller is created here but started in initViewAfterBrowserLoaded()
 		// to ensure Browser HTML (including updateRuntimeStatus JS function) is fully loaded.
@@ -1327,30 +1537,6 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * BrowserFunction for opening Eclipse Runtime Preferences page
-	 */
-	private class OpenRuntimePreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
-		private static final String RUNTIME_PREFERENCE_PAGE_ID = "com.skax.davis.ui.preference.DavisRuntimePreferencePage";
-
-		public OpenRuntimePreferencesBrowserFunction(Browser browser, String name) {
-			super(browser, name);
-		}
-
-		@Override
-		public Object function(Object[] arguments) {
-			logger.debug("Opening Runtime preferences page from JavaScript");
-			Display.getDefault().asyncExec(() -> {
-				org.eclipse.swt.widgets.Shell shell = Display.getDefault().getActiveShell();
-				org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
-					shell, PlatformUI.getWorkbench().getPreferenceManager());
-				dialog.setSelectedNode(RUNTIME_PREFERENCE_PAGE_ID);
-				dialog.open();
-			});
-			return null;
-		}
-	}
-
-	/**
 	 * BrowserFunction for opening Eclipse DAVIS Code main Preferences page
 	 */
 	private class OpenPreferencesBrowserFunction extends org.eclipse.swt.browser.BrowserFunction {
@@ -1391,7 +1577,7 @@ public class ChatContentView implements
 					org.eclipse.jface.preference.PreferenceDialog dialog = new org.eclipse.jface.preference.PreferenceDialog(
 						Display.getDefault().getActiveShell(),
 						PlatformUI.getWorkbench().getPreferenceManager());
-					dialog.setSelectedNode("com.skax.davis.ui.preference.DavisRuntimePreferencePage");
+					dialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
 					dialog.open();
 				}, this.browser);
 				return;
@@ -1849,6 +2035,35 @@ public class ChatContentView implements
 		}, this.browser);
 	}
 
+	/**
+	 * Show one-time WebView2 unavailability notification.
+	 * Uses preference store to ensure the notification is shown only once per workspace.
+	 */
+	private void showWebView2UnavailableNotification() {
+		final String WEBVIEW2_NOTIFIED_KEY = "webview2_unavailable_notified";
+		org.eclipse.jface.preference.IPreferenceStore preferenceStore = DavisCodeUI.getPlugin().getPreferenceStore();
+
+		// Check if we've already shown this notification
+		if (preferenceStore.getBoolean(WEBVIEW2_NOTIFIED_KEY)) {
+			return;
+		}
+
+		// Mark notification as shown
+		preferenceStore.setValue(WEBVIEW2_NOTIFIED_KEY, true);
+
+		// Show one-time dialog
+		SwtUtils.invokeOnDisplayThread(() -> {
+			MessageDialog.openWarning(
+				null,
+				"WebView2 Runtime Not Found",
+				"WebView2 runtime is not installed on this system.\n\n" +
+				"For optimal chat experience, please install Microsoft Edge WebView2 Runtime:\n" +
+				"https://developer.microsoft.com/en-us/microsoft-edge/webview2/\n\n" +
+				"The chat may work with limited functionality, but installation is recommended."
+			);
+		}, this.browser);
+	}
+
 	/*
 	private void showChatInterface() {
 		SwtUtils.invokeOnDisplayThread(() -> {
@@ -1913,6 +2128,13 @@ public class ChatContentView implements
 			return null;
 		}
 
+		// 응답 진행 중 전송 시도 → 즉시 전송 대신 큐잉 (입력 시점 이미지 스냅샷 포함).
+		// flush 는 정상 turn 완료(STREAM_END terminal) 경로의 maybeFlushQueuedMessage 가 수행.
+		if (this.isProcessingMessage) {
+			enqueueQueuedMessage(message.trim());
+			return null;
+		}
+
 		// diff 세션 초기화 (어떤 경로로 전송하든 공통 처리)
 		if (getDiffController() != null) {
 			getDiffController().discardPendingDiffs();
@@ -1926,10 +2148,11 @@ public class ChatContentView implements
 			this.isHistoryLoading = false;
 			clearStreamLaneTracking();
 
-			// Clear input
+			// Clear input — 입력창은 잠그지 않는다(응답 중 큐잉 입력 허용).
+			// 전송 버튼만 비활성(취소 버튼이 대체), SWT/HTML textarea 는 enabled 유지.
 			SwtUtils.invokeOnDisplayThread(() -> {
 				this.inputArea.setText("");
-				this.setInputEnabled(false);
+				this.setProcessingInputState();
 			}, this.inputArea);
 
 			// Check activeEditorEnabled from JavaScript
@@ -1953,6 +2176,9 @@ public class ChatContentView implements
 			this.stateManager.setCurrentReqId(tempReqId);
 			this.lastRenderedAiMessageId = null;
 
+			// DC-1322: 직전 사용자 턴과 실제 적용 모델이 다르면 새 버블 앞에 전환 안내선 삽입.
+			maybeInsertModelChangeDivider(resolveEffectiveModel(this.selectedModel));
+
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
 
@@ -1973,6 +2199,8 @@ public class ChatContentView implements
 			// Set mode on WebSocket manager before sending
 			this.websocketManager.setChatMode(this.currentMode);
 			this.websocketManager.setEditMode(this.editMode);
+			// DC-1322: 요청별 모델 오버라이드 — 선택돼 있으면 이 메시지에도 그대로 실린다.
+			this.websocketManager.setSelectedModel(this.selectedModel);
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
@@ -2092,6 +2320,145 @@ public class ChatContentView implements
 				executeJavaScript("updateImagePreviews(" + jsArray.toString() + ");");
 			}
 		}, this.browser);
+	}
+
+	// ===== 응답 중 입력 큐잉 — 큐 관리 =====
+
+	/**
+	 * 응답 처리 중 전송 시도를 큐에 쌓는다. 입력 시점 상태(wire 텍스트 + 첨부 이미지)를
+	 * 스냅샷으로 보존하고, 입력창·이미지 프리뷰는 일반 전송과 동일하게 비운다.
+	 */
+	private void enqueueQueuedMessage(String wire) {
+		List<ImageAttachmentItem> imagesSnapshot = new ArrayList<>(pendingImages);
+		pendingImages.clear();
+		queuedMessages.add(new QueuedChatMessage(++queuedMessageIdSeq, wire, imagesSnapshot));
+		logger.debug("Chat message queued while processing (queue size={})", queuedMessages.size());
+		renderQueuedChipsInBrowser();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("clearImagePreviews();");
+			if (this.inputArea != null && !this.inputArea.isDisposed()) {
+				this.inputArea.setText("");
+			}
+		}, this.inputArea);
+	}
+
+	/** 큐 칩 UI 갱신 — JS renderQueuedChips([{id, text}]) 호출. */
+	private void renderQueuedChipsInBrowser() {
+		StringBuilder jsArray = new StringBuilder("[");
+		for (int i = 0; i < queuedMessages.size(); i++) {
+			if (i > 0) jsArray.append(",");
+			QueuedChatMessage q = queuedMessages.get(i);
+			jsArray.append("{'id':").append(q.id)
+				.append(",'text':'").append(StringEscapeUtil.escapeJavaScript(q.wire)).append("'}");
+		}
+		jsArray.append("]");
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("if (typeof renderQueuedChips === 'function') renderQueuedChips(" + jsArray + ");");
+		}, this.browser);
+	}
+
+	/** 큐 칩 ✕ 클릭 — 해당 항목만 제거 (RemoveQueuedMessageFunction 진입점). */
+	public void removeQueuedMessageById(int id) {
+		boolean removed = queuedMessages.removeIf(q -> q.id == id);
+		if (removed) {
+			renderQueuedChipsInBrowser();
+		}
+	}
+
+	/**
+	 * 정상 turn 완료 시 큐 선두를 자동 전송한다 (FIFO).
+	 *
+	 * <p>호출 지점은 STREAM_END(terminal=true) 처리 끝 — 이 경로 자체가 "정상 완료 신호"다.
+	 * 취소로 끝난 턴(streamCancelled)은 늦은 STREAM_END 가 와도 flush 하지 않고 복원한다.
+	 * 세그먼트 종료(terminal=false)·HIL 대기는 이 지점에 도달하지 않으므로 턴 중간
+	 * 새치기가 없다. 슬래시 인터셉트(/clear·/rename·/model)는 JS davisDispatchQueuedWire 가
+	 * flush 시점에 판정한다 (FlushQueuedNextFunction 과 연동).</p>
+	 */
+	public void maybeFlushQueuedMessage() {
+		if (queuedMessages.isEmpty()) {
+			return;
+		}
+		if (this.isProcessingMessage) {
+			return;
+		}
+		if (this.streamCancelled) {
+			restoreQueuedMessagesToInput();
+			return;
+		}
+		QueuedChatMessage next = queuedMessages.remove(0);
+		renderQueuedChipsInBrowser();
+		// 스냅샷 이미지를 pendingImages 로 복원 — 이어지는 handleSendMessage 가 소비한다.
+		pendingImages.clear();
+		pendingImages.addAll(next.images);
+		updateImagePreviewInBrowser();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("if (typeof davisDispatchQueuedWire === 'function') davisDispatchQueuedWire('"
+				+ StringEscapeUtil.escapeJavaScript(next.wire) + "');");
+		}, this.browser);
+	}
+
+	/**
+	 * 취소/에러로 턴이 끝났을 때 큐 전체를 입력창으로 복원한다 (자동 전송 금지).
+	 * 텍스트는 큐 순서대로 줄바꿈 join 해 기존 입력 앞에, 이미지는 pendingImages 로 병합.
+	 */
+	private void restoreQueuedMessagesToInput() {
+		if (queuedMessages.isEmpty()) {
+			return;
+		}
+		StringBuilder joined = new StringBuilder();
+		List<ImageAttachmentItem> restoredImages = new ArrayList<>();
+		for (QueuedChatMessage q : queuedMessages) {
+			if (joined.length() > 0) joined.append("\n");
+			joined.append(q.wire);
+			restoredImages.addAll(q.images);
+		}
+		queuedMessages.clear();
+		renderQueuedChipsInBrowser();
+		if (!restoredImages.isEmpty()) {
+			pendingImages.addAll(restoredImages);
+			updateImagePreviewInBrowser();
+		}
+		final String joinedText = joined.toString();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript("if (typeof restoreQueuedTextToInput === 'function') restoreQueuedTextToInput('"
+				+ StringEscapeUtil.escapeJavaScript(joinedText) + "');");
+			if (this.inputArea != null && !this.inputArea.isDisposed()) {
+				String existing = this.inputArea.getText();
+				this.inputArea.setText(existing == null || existing.trim().isEmpty()
+					? joinedText : joinedText + "\n" + existing);
+			}
+		}, this.inputArea);
+	}
+
+	/** 새 채팅 전환·히스토리 로드 시 큐 폐기 — 이전 세션 맥락이 새 세션으로 새지 않게. */
+	public void clearQueuedMessages() {
+		if (queuedMessages.isEmpty()) {
+			return;
+		}
+		queuedMessages.clear();
+		renderQueuedChipsInBrowser();
+	}
+
+	/**
+	 * 응답 처리 중 입력 상태 — 입력창(SWT + HTML)은 enabled 유지(큐잉 입력 허용),
+	 * 전송 버튼만 비활성(취소 버튼이 대체). stateManager 는 기존 시맨틱(처리 중 = 입력잠금)을
+	 * 유지해 상태 폴러의 자동 복구 가드가 종전대로 동작하게 한다.
+	 */
+	private void setProcessingInputState() {
+		if (stateManager != null) {
+			stateManager.setInputEnabled(false);
+		}
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.inputArea != null && !this.inputArea.isDisposed()) {
+				this.inputArea.setEnabled(true);
+			}
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("setSendButtonEnabled(false);");
+				this.browser.execute("setHtmlTextareaEnabled(true);");
+				this.browser.execute("if (typeof davisSetProcessing === 'function') davisSetProcessing(true);");
+				this.browser.execute("document.getElementById('chat-input') && document.getElementById('chat-input').focus();");
+			}
+		}, this.inputArea);
 	}
 
 	/**
@@ -2362,6 +2729,8 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(" + effectiveEnabled + ");");
 				this.browser.execute("setHtmlTextareaEnabled(" + effectiveEnabled + ");");
+				// 어느 방향이든 "처리 중 큐잉 모드"는 해제 — 큐잉 모드 진입은 setProcessingInputState 전용.
+				this.browser.execute("if (typeof davisSetProcessing === 'function') davisSetProcessing(false);");
 			}
 
 			// 3. 활성화 시 HTML textarea에 포커스 설정
@@ -2401,6 +2770,8 @@ public class ChatContentView implements
 	public void onStreamCancelledFinalize() {
 		this.isProcessingMessage = false;
 		setInputEnabled(true);
+		// 사용자 취소 — 큐잉 메시지는 자동 전송하지 않고 입력창으로 복원 (Claude Code 패턴)
+		restoreQueuedMessagesToInput();
 	}
 
 	/**
@@ -2447,6 +2818,12 @@ public class ChatContentView implements
 		// Remove listener from websocket manager
 		if (this.websocketManager != null) {
 			this.websocketManager.removeListener(this);
+		}
+
+		// DC-1322
+		if (this.llmConfigListener != null) {
+			ChatWebSocketManager.removeLlmConfigListener(this.llmConfigListener);
+			this.llmConfigListener = null;
 		}
 
 		// Remove and disconnect this chat session's WebSocket manager from registry
@@ -2636,6 +3013,11 @@ public class ChatContentView implements
 	
 	private void initCommAfterConnected() {
 
+		// DC-1322: 로컬에 저장된 개인 LLM 설정을 Runtime에 즉시 동기화한다. 이게 없으면
+		// Runtime은 매 연결마다 "미설정(프로젝트 모드)" 상태로 시작해, 설정 화면에서 다시
+		// Apply를 눌러야만 개인 LLM이 인식되고 채팅 모델 스위처가 뜨는 버그가 있었다.
+		syncPersonalLlmConfigOnConnect();
+
 		// Diff Engine controller 초기화
 		initDiffController();
 
@@ -2669,6 +3051,9 @@ public class ChatContentView implements
 			// DC-777: 연결 시 현재 worktree 상태 동기화 (상태바)
 			this.websocketManager.sendWorktreeStatus();
 		}
+
+		// DC-1322: 연결(재연결 포함)될 때마다 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화.
+		requestLlmConfigStatusForModelSwitcher();
 	}
 
 	private void initDiffController() {
@@ -2693,6 +3078,9 @@ public class ChatContentView implements
 		// External Runtime 모드 상태를 JS에 전달
 		boolean isExternal = DavisPreferenceUtil.isRuntimeExternal();
 		browser.execute("setExternalMode(" + isExternal + ");");
+
+		// DC-993: 공지 게시판 가용 여부는 davisOpenBoard(Java)가 클릭 시점에 판정한다(반환 boolean).
+		// 뷰 init 이후 adminBackendUrl 이 설정돼도 stale 없이 반영되도록 캐시 플래그를 두지 않는다.
 
 		// 외부 모드 변경 시 실시간 반영
 		externalModeListener = new org.eclipse.jface.util.IPropertyChangeListener() {
@@ -2726,10 +3114,24 @@ public class ChatContentView implements
 
 		// RuntimeStatusPoller가 상태를 폴링하므로 별도 체크 불필요
 
+		// DC-1509: 웹소켓 연결(initCommAfterConnected)이 webview 준비보다 먼저 끝나면
+		// 그때 보낸 llm_config_status 응답을 JS 브릿지가 아직 없어 못 받는다. webview 준비가
+		// 끝난 이 시점에 이미 연결돼 있다면 다시 조회해 모델 스위처 상태를 채운다.
+		if (this.websocketManager != null && this.websocketManager.isConnected()) {
+			requestLlmConfigStatusForModelSwitcher();
+		}
+
 		// Initialize active editor display with delay to ensure JavaScript is ready
 		Display.getDefault().timerExec(200, () -> {
 			if (browser != null && !browser.isDisposed()) {
 				initializeActiveEditorDisplay();
+			}
+		});
+
+		// DC-980: webview 준비 후 슬래시 2단계 레지스트리 prewarm push(§6). JS 브릿지 정의 보장을 위해 약간 지연.
+		Display.getDefault().timerExec(300, () -> {
+			if (autocompleteManager != null && browser != null && !browser.isDisposed()) {
+				autocompleteManager.pushRegistry();
 			}
 		});
 
@@ -2793,6 +3195,17 @@ public class ChatContentView implements
 	
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
+		// DC-1206: 활성 응답에서 envelope chatId 회수 (chatSessionId 유실 복구)
+		attemptChatIdRecoveryFromActiveResponse(chatResponse);
+
+		// 추론 블록은 "다음 턴 노드가 붙는 순간" 닫힌다. 그 노드를 만드는 프레임이
+		// 텍스트인지 도구인지 서브에이전트인지 가리지 않으므로, 추론이 아닌 프레임이
+		// 오면 여기서 일괄로 남은 델타를 내보낸다. 안 그러면 마지막 조각이 블록이 닫힌
+		// 뒤에 도착해 새 추론 블록으로 새어 나간다.
+		if (!ChatResponse.Type.THINKING_CHUNK.equals(chatResponse.getType())) {
+			flushPendingThinking();
+		}
+
 		switch (chatResponse.getType()) {
 			case ChatResponse.Type.CHAT_REQUEST:	// history load 시에만 전달
 				setInputEnabled(false);
@@ -2810,6 +3223,10 @@ public class ChatContentView implements
 				String userMessage = chatResponse.getMessage();
 				if (userMessage != null) {
 					String messageId = PluginUniqueId.createReqId();	// TODO : 받은 걸로 써야 하나????/
+					// DC-1322: 저장된 요청의 model 오버라이드(chat_request.data.model)로 안내선 복원.
+					Object savedModel = chatResponse.getData() != null ? chatResponse.getData().get("model") : null;
+					maybeInsertModelChangeDivider(
+						resolveEffectiveModel(savedModel != null ? String.valueOf(savedModel) : null));
 					appendUserMessageSync(messageId, userMessage);
 					// DC-949: 첨부 이미지 복원 — 텍스트 버블 아래 썸네일 렌더
 					appendUserMessageImagesFromData(messageId, chatResponse.getImages());
@@ -2818,6 +3235,13 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.STREAM_START:
 				firstTextChunk = true;    // DC-714: 첫 TEXT 청크 플래그 리셋
+				// 취소 플래그는 새 스트림 시작에서 리셋한다 — HIL 답변으로 재개된 스트림이
+				// 이전 중단의 플래그에 막혀 통째로 드롭되지 않게 한다 (VSCode/IntelliJ 패리티).
+				// 취소된 옛 스트림의 늦은 청크는 cancelledStreamIds(스트림별 격리)가 계속 막는다.
+				streamCancelled = false;
+				// 새 스트림에 이전 턴의 추론 잔여가 섞이지 않게 버퍼를 비운다.
+				this.pendingThinking.setLength(0);
+				this.lastThinkingFlushTime = 0;
 				String streamReplyToForStart = chatResponse.getReplyTo();
 				String aiMessageIdForStart = streamReplyToForStart != null ? streamReplyToForStart + "_ai" : null;
 				boolean isTurnStreamResume = aiMessageIdForStart != null
@@ -2832,7 +3256,14 @@ public class ChatContentView implements
 						historyReplayOpenStreams.put(chatResponse.getStreamId(), aiMessageIdForStart);
 					}
 				}
-				setInputEnabled(false);
+				// 라이브 턴의 스트림 시작은 큐잉 입력 상태 유지(입력창 enabled + 전송 버튼만 비활성).
+				// 히스토리 replay·비진행 stray 스트림은 종전대로 입력을 잠근다 — replay 중
+				// setProcessingInputState 를 타면 재생 도중 입력이 열려버린다.
+				if (!this.isHistoryLoading && this.isProcessingMessage) {
+					setProcessingInputState();
+				} else {
+					setInputEnabled(false);
+				}
 
 				// 응답 중 새 채팅(+) 버튼 비활성화
 				SwtUtils.invokeOnDisplayThread(() -> {
@@ -2841,9 +3272,7 @@ public class ChatContentView implements
 					this.browser.execute("window.davisSetMode('requesting');");
 				}, this.browser);
 
-				// Reset thinking state and hide thinking status
 				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
 					// Enable auto-scroll when stream starts
 					this.browser.execute("if (typeof autoScrollEnabled !== 'undefined') { autoScrollEnabled = true; console.debug('Auto-scroll enabled (stream start)'); }");
 				}, this.browser);
@@ -2877,49 +3306,34 @@ public class ChatContentView implements
 				}
 				break;
 
-			case ChatResponse.Type.THINKING_START:
-				// Start thinking mode - show status indicator and create inline thinking block
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("showThinkingStatus();");
-					String currentReqId = this.stateManager.getCurrentReqId();
-					if (currentReqId != null) {
-						this.browser.execute("startThinkingBlock('" + currentReqId + "_ai');");
-					}
-				}, this.browser);
-				break;
-
-			case ChatResponse.Type.THINKING_CHUNK:
-				// Append thinking content to inline block
+			case ChatResponse.Type.THINKING_CHUNK: {
+				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				// 서브 lane 추론은 메인 타임라인에 섞지 않는다 — 서브에이전트 인라인 타임라인은
+				// 자체 노드 집합을 쓰므로 메인 버블에 붙이면 순서가 뒤엉킨다.
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					break;
+				}
 				String thinkingContent = chatResponse.getMessage();
 				if (thinkingContent != null && !thinkingContent.isEmpty()) {
-					String escapedThinking = StringEscapeUtil.escapeJavaScript(thinkingContent);
-					// DC-499: 고빈도 스트림 청크는 asyncExec로 전환. syncExec을 쓰면 java-websocket
-					// 리더 스레드가 UI 스레드 완료까지 대기해 뒤따라 오는 system/ping 수신이 밀려
-					// runtime의 15초 pong timeout을 넘기고 disconnect된다.
-					// async로 돌리는 대신 reqId는 reader 스레드에서 미리 캡처해 런어블 실행 중
-					// 다른 스트림이 시작되어 currentReqId가 바뀌어도 영향받지 않도록 한다.
-					final String thinkingReqId = this.stateManager.getCurrentReqId();
-					if (thinkingReqId != null) {
-						SwtUtils.invokeOnDisplayThreadAsync(() -> {
-							this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escapedThinking + "');");
-						}, this.browser);
+					this.pendingThinking.append(thinkingContent);
+					long now = System.currentTimeMillis();
+					if (this.lastThinkingFlushTime == 0
+							|| now - this.lastThinkingFlushTime > THINKING_FLUSH_INTERVAL) {
+						flushPendingThinking();
 					}
 				}
 				break;
-
-			case ChatResponse.Type.THINKING_END:
-				// End thinking mode - collapse thinking block
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
-					String currentReqId = this.stateManager.getCurrentReqId();
-					if (currentReqId != null) {
-						this.browser.execute("endThinkingBlock('" + currentReqId + "_ai');");
-					}
-				}, this.browser);
-				break;
+			}
 
 			case ChatResponse.Type.CHAT_MESSAGE:
 				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				// 히스토리 재생 시 런타임의 취소 안내 문구는 숨긴다 — interrupted 라벨이 동일 정보를 표시
+				if (this.isHistoryLoading && chatResponse.getMessage() != null
+						&& "스트리밍이 취소되었습니다.".equals(chatResponse.getMessage().trim())) {
 					break;
 				}
 				// DC-836: 서브 lane — 메인 AI 버퍼 제외 (taskId·streamRole=sub)
@@ -3118,9 +3532,12 @@ public class ChatContentView implements
 					}
 					// 다음 세그먼트의 첫 TEXT 청크에서 다시 'responding' 으로 전환되도록 플래그만 리셋.
 					firstTextChunk = true;
-					// terminal=false 세그먼트도 정상 종료이므로 interrupted 복원 대상에서 제거
+					// terminal=false 세그먼트도 정상 종료이므로 interrupted 복원 대상에서 제거.
+					// activeStreamIds 도 함께 정리한다(VSCode/IntelliJ 패리티) — 남겨두면 HIL
+					// 대기 중 "취소할 활성 스트림 없음" 판정이 불가능해 stop no-op 가드가 불발한다.
 					if (chatResponse.getStreamId() != null && !chatResponse.getStreamId().isEmpty()) {
 						historyReplayOpenStreams.remove(chatResponse.getStreamId());
+						activeStreamIds.remove(chatResponse.getStreamId());
 					}
 					break;
 				}
@@ -3142,6 +3559,10 @@ public class ChatContentView implements
 				Object lastInputTokens = null;
 				Object contextLength = null;
 				Object contextUsageRatio = null;
+				// DC-1019: context breakdown, warning level, effective window
+				Map<String, Object> contextBreakdown = null;
+				Object usageWarningLevel = null;
+				Object effectiveWorkingWindow = null;
 				if (chatResponse.getData() != null) {
 					Map<String, Object> data = chatResponse.getData();
 					promptTokens = data.get("prompt_tokens");
@@ -3153,6 +3574,7 @@ public class ChatContentView implements
 
 					// DC-426: tokenUsage 필드 추가 파싱
 					// DC-747: lastInputTokens / contextLength / contextUsageRatio 함께 파싱
+					// DC-1019: contextBreakdown / usageWarningLevel / effectiveWorkingWindow 파싱
 					Object tokenUsageObj = data.get("tokenUsage");
 					if (tokenUsageObj instanceof Map) {
 						@SuppressWarnings("unchecked")
@@ -3174,6 +3596,16 @@ public class ChatContentView implements
 						lastInputTokens = tokenUsage.get("lastInputTokens");
 						contextLength = tokenUsage.get("contextLength");
 						contextUsageRatio = tokenUsage.get("contextUsageRatio");
+
+						// DC-1019: Extract context breakdown (systemPrompt, agent, memory, skills, conversation, toolResults)
+						Object breakdownObj = tokenUsage.get("contextBreakdown");
+						if (breakdownObj instanceof Map) {
+							@SuppressWarnings("unchecked")
+							Map<String, Object> breakdown = (Map<String, Object>) breakdownObj;
+							contextBreakdown = new java.util.HashMap<>(breakdown);
+						}
+						usageWarningLevel = tokenUsage.get("usageWarningLevel");
+						effectiveWorkingWindow = tokenUsage.get("effectiveWorkingWindow");
 					}
 				}
 
@@ -3203,10 +3635,6 @@ public class ChatContentView implements
 				}
 
 				clearSubTaskStreamState();
-				// Reset thinking state and hide thinking status
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
-				}, this.browser);
 
 				// Cancel timer, clear streamId and hide cancel button
 				cancelButtonTimerCancel();
@@ -3222,17 +3650,18 @@ public class ChatContentView implements
 				setInputEnabled(true);
 				this.isProcessingMessage = false;  // 메시지 처리 완료
 
+				// 정상 turn 완료 — 큐잉된 다음 메시지 자동 전송 (취소로 끝난 턴은 내부에서 복원 처리)
+				maybeFlushQueuedMessage();
+
 				// Final render to ensure code blocks are properly formatted
-				// Per-message token usage is appended AFTER final render to avoid being overwritten
-				final Object fPromptTokens = promptTokens;
-				final Object fCompletionTokens = completionTokens;
+				// DC-987: 컨텍스트 사용량 게이지는 최종 렌더 뒤에 갱신(DOM 안정화 후)
 				final Object fTotalTokens = totalTokens;
-				final Object fCost = cost;
-				final Object fModel = tokenModel;
-				final Object fDuration = tokenDuration;
 				final Object fLastInputTokens = lastInputTokens;
 				final Object fContextLength = contextLength;
-				final Object fContextUsageRatio = contextUsageRatio;
+				// DC-1019: context breakdown and warning levels
+				final Map<String, Object> fContextBreakdown = contextBreakdown;
+				final Object fUsageWarningLevel = usageWarningLevel;
+				final Object fEffectiveWorkingWindow = effectiveWorkingWindow;
 				// DC-822 E: 취소 여부를 람다 밖에서 캡처 (streamCancelled는 다음 STREAM_START에서 리셋)
 				final boolean wasCancelled = this.streamCancelled;
 				final String cancelledReqId = this.stateManager.getCurrentReqId();
@@ -3266,18 +3695,27 @@ public class ChatContentView implements
 
 							// Per-message token usage (after final render so DOM is stable)
 							if (fTotalTokens != null) {
-								String msgId = this.stateManager.getCurrentReqId() + "_ai";
-								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
-								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
-									(fPromptTokens != null ? fPromptTokens : 0) + "," +
-									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
-									fTotalTokens + "," +
-									(fCost != null ? fCost : 0) + "," +
-									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + "," +
+								// DC-1019: serialize context breakdown to JSON string
+								String contextBreakdownJson = "null";
+								if (fContextBreakdown != null && !fContextBreakdown.isEmpty()) {
+									try {
+										com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+										String json = mapper.writeValueAsString(fContextBreakdown);
+										contextBreakdownJson = "'" + StringEscapeUtil.escapeJavaScript(json) + "'";
+									} catch (Exception e) {
+										// Silently fallback to null on serialization error
+									}
+								}
+								String warningLevelStr = fUsageWarningLevel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fUsageWarningLevel)) + "'" : "null";
+
+								// DC-987: 턴별 하단 토큰 요약(updateMessageTokenUsage)은 VSCode 파리티로 삭제 —
+								// 입력창 툴바 도넛 게이지(updateContextUsageGauge)로 통합.
+								this.browser.execute("updateContextUsageGauge(" +
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
-									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
+									contextBreakdownJson + "," +
+									warningLevelStr + "," +
+									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
 							}
 							// DC-822 E: 취소 시 턴 말미 interrupted 라벨
 							if (wasCancelled && cancelledReqId != null) {
@@ -3296,18 +3734,27 @@ public class ChatContentView implements
 							}
 							// Per-message token usage (even when no AI message content, e.g. tool-only responses)
 							if (fTotalTokens != null && this.stateManager.getCurrentReqId() != null) {
-								String msgId = this.stateManager.getCurrentReqId() + "_ai";
-								String modelStr = fModel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fModel)) + "'" : "null";
-								this.browser.execute("updateMessageTokenUsage('" + msgId + "'," +
-									(fPromptTokens != null ? fPromptTokens : 0) + "," +
-									(fCompletionTokens != null ? fCompletionTokens : 0) + "," +
-									fTotalTokens + "," +
-									(fCost != null ? fCost : 0) + "," +
-									modelStr + "," +
-									(fDuration != null ? fDuration : 0) + "," +
+								// DC-1019: serialize context breakdown to JSON string
+								String contextBreakdownJson = "null";
+								if (fContextBreakdown != null && !fContextBreakdown.isEmpty()) {
+									try {
+										com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+										String json = mapper.writeValueAsString(fContextBreakdown);
+										contextBreakdownJson = "'" + StringEscapeUtil.escapeJavaScript(json) + "'";
+									} catch (Exception e) {
+										// Silently fallback to null on serialization error
+									}
+								}
+								String warningLevelStr = fUsageWarningLevel != null ? "'" + StringEscapeUtil.escapeJavaScript(String.valueOf(fUsageWarningLevel)) + "'" : "null";
+
+								// DC-987: 턴별 하단 토큰 요약(updateMessageTokenUsage)은 VSCode 파리티로 삭제 —
+								// 입력창 툴바 도넛 게이지(updateContextUsageGauge)로 통합.
+								this.browser.execute("updateContextUsageGauge(" +
 									(fLastInputTokens != null ? fLastInputTokens : 0) + "," +
 									(fContextLength != null ? fContextLength : 0) + "," +
-									(fContextUsageRatio != null ? fContextUsageRatio : 0) + ");");
+									contextBreakdownJson + "," +
+									warningLevelStr + "," +
+									(fEffectiveWorkingWindow != null ? fEffectiveWorkingWindow : 0) + ");");
 							}
 							// DC-822 E: 취소 시 턴 말미 interrupted 라벨 (tool-only 경로)
 							if (wasCancelled && cancelledReqId != null) {
@@ -3354,14 +3801,12 @@ public class ChatContentView implements
 					this.browser.execute("window.davisSetMode('idle');");
 				}, this.browser);
 
-				// Reset thinking state and hide thinking status
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("hideThinkingStatus();");
-				}, this.browser);
-
 				// Re-enable input and finalize message
 				setInputEnabled(true);
 				this.isProcessingMessage = false;  // 메시지 처리 완료
+
+				// 에러로 끝난 턴 — 큐잉 메시지는 자동 전송하지 않고 입력창으로 복원 (오발사 방지)
+				restoreQueuedMessagesToInput();
 
 				// Extract error information
 				String errorCode = chatResponse.getErrorCode();
@@ -3392,6 +3837,10 @@ public class ChatContentView implements
 					.title(friendlyTitle)
 					.message(friendlyMessage)
 					.addAction("상세 보기", "toggle_details");
+				// DC-1046: personal_llm_forced 위반 시 설정 화면으로 바로 이동하는 액션 추가
+				if ("PERSONAL_LLM_REQUIRED".equals(errorCode)) {
+					notifyBuilder.addAction("설정하러 가기", "open_personal_llm_settings");
+				}
 				if (errorCode != null && !errorCode.isEmpty()) {
 					notifyBuilder.errorCode(errorCode);
 				}
@@ -3536,6 +3985,11 @@ public class ChatContentView implements
 					// 입력바 위 thinking indicator는 채팅 버블 내 tool display와 중복되므로 생략.
 
 				} else if ("end".equalsIgnoreCase(status)) {
+					// Peek before remove to extract parentReqId + command stored by runAndSend
+					String runAndSendStored = runAndSendKeysByToolCallId.get(toolCallId);
+					boolean wasRunAndSend = runAndSendStored != null;
+					completeRunAndSend(toolCallId);
+
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
 						(chatResponse.getMessage() != null ? chatResponse.getMessage() : "");
@@ -3559,76 +4013,98 @@ public class ChatContentView implements
 						}
 					}
 
-					// Find the display tool ID using tracking key with replyTo context
-					String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
-					String storedValue = toolMessageIds.get(trackingKey);
+					if (wasRunAndSend) {
+						// Parse stored "parentReqId|projectName:command"
+						String[] storedParts = runAndSendStored.split("\\|", 2);
+						String parentReqId = storedParts[0].isEmpty() ? targetReplyTo : storedParts[0];
+						String storedKey = storedParts.length > 1 ? storedParts[1] : "";
+						// key format: "projectName:command" — extract command after first ':'
+						String runCmd = storedKey.contains(":") ? storedKey.substring(storedKey.indexOf(':') + 1) : storedKey;
 
-					logger.debug("🔍 Looking up tool result: trackingKey={}, storedValue={}, toolMessageIds={}",
-						trackingKey, storedValue, toolMessageIds);
-
-					if (storedValue != null) {
-						String[] parts = storedValue.split(":");
-						String displayToolId = parts[0];
-						String storedReplyTO = parts.length > 1 ? parts[1] : targetReplyTo;
-
+						final String finalParentReqId = parentReqId != null ? parentReqId : targetReplyTo;
+						final String finalTcId = toolCallId;
+						final String finalCmd = runCmd;
 						final String finalResult = resultString;
 						final boolean finalSuccess = isSuccess;
 
-						final String finalStoredReplyTo = storedReplyTO;
-						final String finalDisplayToolId = displayToolId;
 						SwtUtils.invokeOnDisplayThread(() -> {
-							executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
+							// Retroactively create tool start element, then fill result
+							browser.execute(String.format(
+								"appendToolStartIncremental('%s', '%s', 'run_command', '%s');",
+								StringEscapeUtil.escapeJavaScript(finalParentReqId + "_ai"),
+								StringEscapeUtil.escapeJavaScript(finalTcId),
+								StringEscapeUtil.escapeJavaScript(finalCmd)
+							));
+							executeToolEndInBrowser(finalParentReqId, finalTcId, finalResult, finalSuccess);
 						}, this.browser);
 
-						// Remove from tracking map
-						toolMessageIds.remove(trackingKey);
+						logger.debug("ℹ️ Run&Send tool bubble displayed: toolCallId={}, parentReqId={}", toolCallId, finalParentReqId);
 					} else {
-						logger.warn("⚠️ Tool result received but no matching tool call found: toolCallId={}, replyTo={}",
-							toolCallId, replyTo);
+						// Find the display tool ID using tracking key with replyTo context
+						String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
+						String storedValue = toolMessageIds.get(trackingKey);
 
-						// Try to find by toolCallId only (without replyTo)
-						boolean found = false;
-						for (Map.Entry<String, String> entry : toolMessageIds.entrySet()) {
-							if (entry.getKey().endsWith(":" + toolCallId) || entry.getKey().equals(toolCallId)) {
-								logger.debug("🔎 Found tool by ID only: key={}, value={}", entry.getKey(), entry.getValue());
+						logger.debug("🔍 Looking up tool result: trackingKey={}, storedValue={}, toolMessageIds={}",
+							trackingKey, storedValue, toolMessageIds);
 
-								String[] parts = entry.getValue().split(":");
-								String displayToolId = parts[0];
-								String storedReplyTo = parts.length > 1 ? parts[1] : targetReplyTo;
+						if (storedValue != null) {
+							String[] parts = storedValue.split(":");
+							String displayToolId = parts[0];
+							String storedReplyTO = parts.length > 1 ? parts[1] : targetReplyTo;
 
-								final String finalResult = resultString;
-								final boolean finalSuccess = isSuccess;
-								final String finalStoredReplyTo = storedReplyTo;
-								final String finalDisplayToolId = displayToolId;
-
-								SwtUtils.invokeOnDisplayThread(() -> {
-									executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
-								}, this.browser);
-
-								// Remove from tracking map
-								toolMessageIds.remove(entry.getKey());
-								found = true;
-								break;
-							}
-						}
-
-						if (!found && targetReplyTo != null) {
 							final String finalResult = resultString;
 							final boolean finalSuccess = isSuccess;
-							final String orphanReplyTo = targetReplyTo;
-							final String orphanToolId = toolCallId;
+
+							final String finalStoredReplyTo = storedReplyTO;
+							final String finalDisplayToolId = displayToolId;
 							SwtUtils.invokeOnDisplayThread(() -> {
-								executeToolEndInBrowser(orphanReplyTo, orphanToolId, finalResult, finalSuccess);
+								executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
 							}, this.browser);
+
+							// Remove from tracking map
+							toolMessageIds.remove(trackingKey);
+						} else {
+							logger.warn("⚠️ Tool result received but no matching tool call found: toolCallId={}, replyTo={}",
+								toolCallId, replyTo);
+
+							// Try to find by toolCallId only (without replyTo)
+							boolean found = false;
+							for (Map.Entry<String, String> entry : toolMessageIds.entrySet()) {
+								if (entry.getKey().endsWith(":" + toolCallId) || entry.getKey().equals(toolCallId)) {
+									logger.debug("🔎 Found tool by ID only: key={}, value={}", entry.getKey(), entry.getValue());
+
+									String[] parts = entry.getValue().split(":");
+									String displayToolId = parts[0];
+									String storedReplyTo = parts.length > 1 ? parts[1] : targetReplyTo;
+
+									final String finalResult = resultString;
+									final boolean finalSuccess = isSuccess;
+									final String finalStoredReplyTo = storedReplyTo;
+									final String finalDisplayToolId = displayToolId;
+
+									SwtUtils.invokeOnDisplayThread(() -> {
+										executeToolEndInBrowser(finalStoredReplyTo, finalDisplayToolId, finalResult, finalSuccess);
+									}, this.browser);
+
+									// Remove from tracking map
+									toolMessageIds.remove(entry.getKey());
+									found = true;
+									break;
+								}
+							}
+
+							if (!found && targetReplyTo != null) {
+								final String finalResult = resultString;
+								final boolean finalSuccess = isSuccess;
+								final String orphanReplyTo = targetReplyTo;
+								final String orphanToolId = toolCallId;
+								SwtUtils.invokeOnDisplayThread(() -> {
+									executeToolEndInBrowser(orphanReplyTo, orphanToolId, finalResult, finalSuccess);
+								}, this.browser);
+							}
 						}
-
 					}
-
-					// 도구 실행 완료 시 상태바 스피너 숨김
-					SwtUtils.invokeOnDisplayThread(() -> {
-						this.browser.execute("hideThinkingStatus();");
-					}, this.browser);
-				}
+				} // end of "end" status
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_START:
@@ -3708,13 +4184,6 @@ public class ChatContentView implements
 					}, this.browser);
 				}
 
-				// Show thinking indicator in status area with agent task message (always, VSCode parity)
-				String thinkingMsg = (finalTaskStartMessage != null && !finalTaskStartMessage.isEmpty())
-					? finalTaskStartMessage : "Processing...";
-				final String escapedThinkingMsg = StringEscapeUtil.escapeJavaScript(thinkingMsg);
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("showThinkingStatusWithMessage('" + escapedThinkingMsg + "');");
-				}, this.browser);
 				break;
 
 			case ChatResponse.Type.AGENT_TASK_END:
@@ -3918,12 +4387,27 @@ public class ChatContentView implements
 			//case ChatResponse.Type.WORKSPACE_SYNC:
 				String workspaceState = chatResponse.getState();
 				logger.debug("🔍 workspace sync state : {}", workspaceState);
+
+				// Resend cached message after workspace sync completes.
+				// Must go through resendRawMessage — sendMessage() would wrap the
+				// raw JSON into a brand-new chat_request (sent as chat text).
+				if ("ready".equals(workspaceState) && pendingResendMessage != null) {
+					String messageToResend = pendingResendMessage;
+					pendingResendMessage = null;
+					logger.debug("Workspace ready, resending cached message after auth rejection");
+					this.websocketManager.resendRawMessage(messageToResend);
+				}
+
 				// chat_id는 isUseServerSession 여부와 무관하게 항상 서버에서 발급받아야 함.
 				// 미발급 시 런타임이 턴마다 새 chat_id를 생성하여 대화 컨텍스트가 초기화된다.
 				if(!this.isChatSessionReady && !this.isChatSessionRequestPending
 						&& "ready".equals(workspaceState)) {
 					this.isChatSessionRequestPending = true;
+					this.chatSessionRequestStartTimeMs = System.currentTimeMillis();
+					this.chatSessionRetryCount = 0;  // 새 요청 사이클 시작 — 재시도 카운터 리셋
 					sendChatHistoryAdd();
+					// DC-1206: 5초 타이머 등록 (응답 유실 시 자동 복구)
+					registerChatSessionRequestTimeout();
 				}
 				break;
 				
@@ -3982,7 +4466,8 @@ public class ChatContentView implements
 		
 			case ChatResponse.Type.CHAT_HISTORY_ADD:
 				String chatId = chatResponse.getChatId();
-				this.isChatSessionRequestPending = false;
+				// 응답이 도착했으므로 pending·재시도·타이머를 일괄 정리 (유령 재요청 방지)
+				resetChatSessionRequestState();
 				if (chatId == null || chatId.trim().isEmpty()) {
 					logger.error("chat_history_add response did not contain a valid chatId; data={}",
 						chatResponse.getData());
@@ -4117,12 +4602,38 @@ public class ChatContentView implements
 
 	private void finishHistoryReplay() {
 		cancelHistoryReplayFallback();
+		restoreInterruptedHistoryTurns();
 		if (this.websocketManager != null) {
 			this.websocketManager.clearPendingHistoryLoadReqId();
 		}
 		if (this.isHistoryLoading) {
 			setHistoryLoading(false);
 		}
+		// interrupted 세션은 기록에 STREAM_END가 없어 입력 재활성화(3284행) 경로를
+		// 타지 못한다 — replay 종료 시점에 입력·버튼을 명시적으로 복구 (완료 세션엔 no-op)
+		this.isProcessingMessage = false;
+		hideCancelButton();
+		setInputEnabled(true);
+		// 히스토리 로드 — 이전 세션 맥락의 큐는 폐기
+		clearQueuedMessages();
+	}
+
+	/**
+	 * DC-822 G 마무리: replay 종료 시점까지 STREAM_END를 못 받은(=interrupted) 스트림들을
+	 * historyReplayOpenStreams에서 꺼내 markStreamInterrupted를 호출해 화면을 정리한다.
+	 * (VSCode/IntelliJ는 이 소비 단계가 있어 정상 동작하지만 Eclipse는 누락되어 있었다.)
+	 */
+	private void restoreInterruptedHistoryTurns() {
+		if (this.historyReplayOpenStreams.isEmpty()) {
+			return;
+		}
+		java.util.Set<String> aiMessageIds = new java.util.LinkedHashSet<>(this.historyReplayOpenStreams.values());
+		this.historyReplayOpenStreams.clear();
+		SwtUtils.invokeOnDisplayThread(() -> {
+			for (String aiMessageId : aiMessageIds) {
+				this.browser.execute("markStreamInterrupted('" + StringEscapeUtil.escapeJavaScript(aiMessageId) + "');");
+			}
+		}, this.browser);
 	}
 
 	private void scheduleHistoryReplayFallback() {
@@ -4162,15 +4673,16 @@ public class ChatContentView implements
 		// Reset message processing state
 		this.isProcessingMessage = false;
 
+		// 연결 끊김→재연결로 턴이 끝남 — 큐잉 메시지는 입력창으로 복원 (오발사 방지).
+		// 새 채팅 흐름은 ClearChatFunction 이 먼저 큐를 폐기하므로 여기선 no-op 이 된다.
+		restoreQueuedMessagesToInput();
+
 		// Clear current stream state
 		this.stateManager.clearCurrentStreamId();
 		this.stateManager.clearCurrentAiMessage();
 
 		// Enable input
 		if(!DavisPreferenceUtil.isUseServerSession()) setInputEnabled(true);
-
-		// Hide any thinking status
-		this.browser.execute("hideThinkingStatus();");
 
 		// Hide cancel button if visible
 		hideCancelButton();
@@ -4197,6 +4709,7 @@ public class ChatContentView implements
 		this.isChatSessionReady = false;
 		this.isChatSessionRequestPending = false;
 		this.workspaceSyncSentAfterAuth = false;
+		this.pendingResendMessage = null;
 		this.isProcessingMessage = false;
 		this.stateManager.clearCurrentStreamId();
 		this.stateManager.clearCurrentAiMessage();
@@ -4211,7 +4724,6 @@ public class ChatContentView implements
 		try {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("resetChatForLicenseChange();");
-				this.browser.execute("hideThinkingStatus();");
 			}
 		} catch (Exception e) {
 			logger.warn("resetChatForLicenseChange UI step failed", e);
@@ -4248,14 +4760,45 @@ public class ChatContentView implements
 		}
 
 		if (!isConnected) {
-			// 연결 끊김: thinking 상태 숨기기, workspace_sync 가드 리셋
+			// 연결 끊김: workspace_sync 가드·보류 재전송 원문 리셋
 			workspaceSyncSentAfterAuth = false;
-			this.isChatSessionRequestPending = false;
-			SwtUtils.invokeOnDisplayThread(() -> {
-				if (this.browser != null && !this.browser.isDisposed()) {
-					this.browser.execute("hideThinkingStatus();");
+			pendingResendMessage = null;
+			// DC-1206: 연결 끊김 이벤트에서도 세션 요청 상태·타이머를 정리 (리소스 누수 방지)
+			resetChatSessionRequestState();
+			// Run & Send 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
+			// key를 유지하면 동일 명령 재실행 불가 및 맵 누수 발생
+			clearRunAndSendState();
+
+			// 진행 중 턴이 끊김 — 턴 완료 신호(STREAM_END)가 더 이상 오지 않으므로
+			// 큐잉 메시지를 입력창으로 복원한다 (오발사 방지). 재연결 성공 시점
+			// (resetUIStateForReconnection)만으로는 프로세스가 죽은 채 재연결이 안 되는
+			// 경우 복원이 영영 실행되지 않는다.
+			restoreQueuedMessagesToInput();
+
+			// 죽은 턴의 처리 상태 종결 — stale isProcessingMessage 가 남으면 큐 분기가
+			// 이 플래그를 키로 쓰므로 재연결 후 모든 전송이 큐로 들어가 버린다
+			// (끊김 전엔 이 플래그가 전송을 막지 않아 잠복해 있던 결함).
+			if (this.isProcessingMessage) {
+				// 화면 정리에 쓸 턴 식별자는 상태 종결 전에 확보한다.
+				String interruptedReqId = this.stateManager.getCurrentReqId();
+				this.isProcessingMessage = false;
+				this.stateManager.clearCurrentStreamId();
+				cancelButtonTimerCancel();
+				hideCancelButton();
+
+				// 죽은 턴의 화면 종결 — 상태 플래그만 정리하면 웹뷰는 스피너가 계속 돌고
+				// 중단 표기도 없어 사용자가 멈춘 것을 알 수 없다. markStreamInterrupted는
+				// idempotent(.cc-interrupted-label 중복 가드)라 늦은 STREAM_END에서 다시
+				// 불려도 안전하다.
+				if (interruptedReqId != null) {
+					final String aiMessageId = StringEscapeUtil.escapeJavaScript(interruptedReqId) + "_ai";
+					SwtUtils.invokeOnDisplayThread(() -> {
+						if (this.browser != null && !this.browser.isDisposed()) {
+							this.browser.execute("markStreamInterrupted('" + aiMessageId + "');");
+						}
+					}, this.browser);
 				}
-			}, this.browser);
+			}
 
 			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
 			if (false && !isProcessingMessage) {
@@ -4420,7 +4963,141 @@ public class ChatContentView implements
 			this.browser.execute("addToolSection('" + toolId + "', " + sectionJson + ");");
 		}, this.browser);
 	}
-	
+
+	public void handleCodeCommandAction(String command, String mode, String sourceMessageId) {
+		String normalizedCommand = command != null ? command.trim() : "";
+		if (normalizedCommand.isEmpty()) {
+			showCommandWarning("실행할 명령이 없습니다.");
+			return;
+		}
+
+		ActiveProjectInfo projectInfo = activeProjectResolver.resolve();
+		if (projectInfo == null) {
+			showCommandWarning("명령을 실행할 프로젝트를 찾을 수 없습니다.");
+			return;
+		}
+		if (websocketManager == null || !websocketManager.isConnected()) {
+			showCommandError("명령을 검증할 수 없어 실행하지 않았습니다. Runtime 연결을 확인해주세요.");
+			return;
+		}
+
+		String executionMode = "tool".equals(mode) ? "tool" : "terminal";
+		CommandValidationDecision decision = commandValidator.validate(
+			websocketManager.getRuntimeHttpUrl(),
+			websocketManager.getRuntimeSessionId(),
+			normalizedCommand,
+			executionMode,
+			projectInfo.getName()
+		);
+		if (decision == null) {
+			return;
+		}
+		if (decision.isDeny()) {
+			showCommandError(nonBlank(decision.getMessage(), "이 명령은 보안 정책상 실행할 수 없습니다."));
+			return;
+		}
+
+		if ("tool".equals(executionMode)) {
+			// VSCode: requiresRuntimeApproval = (decision === 'ask') — pass to Runtime
+			runAndSend(normalizedCommand, projectInfo, decision.isAsk(), sourceMessageId);
+			return;
+		}
+
+		// Terminal paste: isAsk() = potentially dangerous, require confirmation before pasting.
+		if (decision.isAsk() && !confirmTerminalExecution(normalizedCommand, decision)) {
+			return;
+		}
+		commandExecutor.runInTerminal(normalizedCommand, projectInfo);
+	}
+
+	private void runAndSend(String command, ActiveProjectInfo projectInfo, boolean requiresRuntimeApproval,
+			String sourceMessageId) {
+		String key = projectInfo.getName() + ":" + command;
+		if (!inFlightRunAndSendCommands.add(key)) {
+			showCommandWarning("이미 실행 중인 명령입니다.");
+			return;
+		}
+		try {
+			Map<String, Object> args = new HashMap<>();
+			args.put("command", command);
+			args.put("project", projectInfo.getName());
+			String toolCallId = websocketManager.invokeTool(
+				"run_command", args, websocketManager.getChatSessionId(), requiresRuntimeApproval);
+			if (toolCallId != null && !toolCallId.trim().isEmpty()) {
+				// Store "parentReqId|key" so the result handler can attach the bubble to the right message.
+				// Prefer the reqId captured from the clicked code block's own bubble (sourceMessageId) over
+				// the globally "current" turn, which may have moved on by the time TOOL_RESULT arrives.
+				String parentReqId = sourceMessageId != null && !sourceMessageId.trim().isEmpty()
+					? sourceMessageId
+					: this.stateManager.getCurrentReqId();
+				runAndSendKeysByToolCallId.put(toolCallId, (parentReqId != null ? parentReqId : "") + "|" + key);
+			} else {
+				inFlightRunAndSendCommands.remove(key);
+			}
+		} catch (RuntimeException e) {
+			inFlightRunAndSendCommands.remove(key);
+			throw e;
+		}
+	}
+
+	private void completeRunAndSend(String toolCallId) {
+		if (toolCallId == null || toolCallId.trim().isEmpty()) {
+			return;
+		}
+		String stored = runAndSendKeysByToolCallId.remove(toolCallId);
+		if (stored != null) {
+			// Stored format: "parentReqId|projectName:command" (new) or "projectName:command" (legacy)
+			String key = stored.contains("|") ? stored.split("\\|", 2)[1] : stored;
+			inFlightRunAndSendCommands.remove(key);
+		}
+	}
+
+	private boolean confirmTerminalExecution(String command, CommandValidationDecision decision) {
+		final boolean[] approved = { false };
+		Display.getDefault().syncExec(() -> {
+			String reason = nonBlank(decision.getMessage(), "잠재적으로 위험한 명령입니다.");
+			String message = "[주의] " + reason
+				+ "\n\n명령어: " + command
+				+ "\n\n터미널에 붙여넣기만 합니다. 실행은 사용자가 Enter를 눌러야 합니다.";
+			approved[0] = MessageDialog.openQuestion(
+				Display.getDefault().getActiveShell(),
+				"⚠ 명령 확인 필요",
+				message
+			);
+		});
+		return approved[0];
+	}
+
+	public void showCommandError(String message) {
+		showCommandDialog("AXGentic Code", nonBlank(message, "명령 실행 중 오류가 발생했습니다."), true);
+	}
+
+	private void showCommandWarning(String message) {
+		showCommandDialog("AXGentic Code", message, false);
+	}
+
+	private void showCommandDialog(String title, String message, boolean error) {
+		Display.getDefault().asyncExec(() -> {
+			if (error) {
+				MessageDialog.openError(Display.getDefault().getActiveShell(), title, message);
+			} else {
+				MessageDialog.openWarning(Display.getDefault().getActiveShell(), title, message);
+			}
+		});
+	}
+
+	private static String nonBlank(String value, String fallback) {
+		return value != null && !value.trim().isEmpty() ? value : fallback;
+	}
+
+	/** WebSocket 단절 또는 세션 초기화 시 Run & Send 진행 중 상태를 초기화한다.
+	 *  TOOL_RESULT가 도착하지 않은 채 단절되면 두 맵이 영구 누수되고
+	 *  재연결 후 동일 명령을 재실행할 수 없게 된다. */
+	private void clearRunAndSendState() {
+		runAndSendKeysByToolCallId.clear();
+		inFlightRunAndSendCommands.clear();
+	}
+
 
 	//////////////////////////////////////////////////////
 	// WebSocket Management (delegated to WebSocketFacade since v2.0.0)
@@ -4428,6 +5105,19 @@ public class ChatContentView implements
 
 	public ChatWebSocketManager getWebSocketManager() {
 		return websocketManager;
+	}
+
+	/**
+	 * HIL 응답 대기 중(질문 카드 등 표시)이고 취소할 활성 스트림이 없으면 true —
+	 * 중단(stop/ESC)을 no-op 처리해 카드·인디케이터·턴 상태를 유지한다. 취소할 스트림이
+	 * 없고 턴은 사용자 응답 대기로 살아있다 — VSCode 정본 동작과 동일
+	 * (D-progress-indicator.md §8-2: 가시성 = isStreaming || isAwaitingHil, 턴 내내 유지).
+	 * 여기서 streamCancelled 를 켜면 이후 HIL 답변으로 재개된 스트림의 청크까지 드롭된다.
+	 * 활성 스트림이 있으면(병렬 실행 등) false — 기존 취소 경로를 그대로 탄다.
+	 */
+	public boolean shouldIgnoreStreamCancelForHilWait() {
+		return activeStreamIds.isEmpty() && websocketManager != null
+				&& websocketManager.hasActiveInterrupts();
 	}
 
 	public void disconnectWebSocket() {
@@ -4469,6 +5159,8 @@ public class ChatContentView implements
 	}
  */
 	public void clearWebSocketSession() {
+		// DC-1206: 세션 요청 상태 일괄 초기화 (disconnect 시 — pending·재시도·타이머)
+		resetChatSessionRequestState();
 		if (webSocketFacade != null) {
 			webSocketFacade.clearSession();
 		} else if (websocketManager != null) {
@@ -4528,6 +5220,10 @@ public class ChatContentView implements
 		String cur = this.stateManager.getCurrentStreamId();
 		if (cur != null && !cur.isEmpty()) {
 			sids.add(cur);
+		}
+		if (shouldIgnoreStreamCancelForHilWait()) {
+			logger.debug("stream cancel ignored — HIL 응답 대기 중 (턴 유지, 카드/인디케이터 보존)");
+			return;
 		}
 		streamCancelled = true;
 		for (String sid : sids) {
@@ -4625,11 +5321,201 @@ public class ChatContentView implements
 		return currentMode;
 	}
 
+	/** DC-1322: 채팅 요청별 모델 오버라이드 설정 (HtmlSendMessageFunction 이 매 전송 직전 호출). */
+	public void setSelectedModel(String model) {
+		this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+	}
+
+	public String getSelectedModel() {
+		return this.selectedModel;
+	}
+
+	/**
+	 * DC-1322: 연결/재연결 시 로컬(secure storage)에 저장된 개인 LLM 설정을 Runtime에
+	 * 반영(핫 리로드)한다. 유효한 설정이 없으면 아무 것도 하지 않는다 — Runtime은 기존처럼
+	 * 프로젝트 공용 LLM 모드로 남는다.
+	 */
+	private void syncPersonalLlmConfigOnConnect() {
+		if (this.websocketManager == null) {
+			return;
+		}
+		com.skax.davis.ui.preference.PersonalLlmConfig config =
+			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
+		if (!config.isValid()) {
+			return;
+		}
+		try {
+			this.websocketManager.sendLlmConfigSet(
+				config, com.skax.davis.ui.preference.PersonalLlmManager.getApiKey());
+		} catch (Exception e) {
+			logger.debug("Failed to sync personal LLM config on connect: {}", e.getMessage());
+		}
+	}
+
+	/** DC-1322: 이번 요청에 실제 적용되는 모델명 — 오버라이드가 있으면 그 값, 없으면 지금 설정된 모델. */
+	private String resolveEffectiveModel(String requestModel) {
+		if (requestModel != null && !requestModel.isBlank()) {
+			return requestModel.trim();
+		}
+		return this.llmCurrentModel;
+	}
+
+	/**
+	 * DC-1322: 직전에 렌더된 사용자 턴과 이번 턴의 실제 적용 모델이 다르면, 새 user 버블 앞에
+	 * "Model changed from A to B" 안내선을 삽입한다. 라이브 전송과 히스토리 복원 양쪽에서 호출된다.
+	 */
+	private void maybeInsertModelChangeDivider(String effectiveModel) {
+		String previous = this.lastRenderedUserModel;
+		if (effectiveModel != null && !effectiveModel.isBlank()
+				&& previous != null && !previous.isBlank()
+				&& !effectiveModel.equals(previous)) {
+			String from = StringEscapeUtil.escapeJavaScript(previous);
+			String to = StringEscapeUtil.escapeJavaScript(effectiveModel);
+			SwtUtils.invokeOnDisplayThread(
+				() -> this.browser.execute("appendModelChangeDivider('" + from + "', '" + to + "');"),
+				this.browser);
+		}
+		if (effectiveModel != null && !effectiveModel.isBlank()) {
+			this.lastRenderedUserModel = effectiveModel;
+		}
+	}
+
+	// ── DC-1322: 채팅 모델 스위처 — llm_config 응답 수신 + JS 상태 push ──────────
+
+	/** 뷰가 열릴 때(재방문 포함) Runtime에 개인/프로젝트 LLM 상태를 조회한다. */
+	private void requestLlmConfigStatusForModelSwitcher() {
+		if (this.websocketManager != null && this.websocketManager.isConnected()) {
+			this.websocketManager.sendLlmConfigStatus();
+		}
+	}
+
+	private void registerLlmConfigListener() {
+		this.llmConfigListener = (action, msg) -> Display.getDefault().asyncExec(() -> {
+			if (this.browser == null || this.browser.isDisposed()) {
+				return;
+			}
+			if ("llm_config_status".equals(action)) {
+				handleLlmConfigStatusForModelSwitcher(msg);
+			} else if ("ack".equals(action) && this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(msg != null ? msg.models : null);
+			} else if ("error".equals(action) && this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(null);
+			}
+		});
+		ChatWebSocketManager.addLlmConfigListener(this.llmConfigListener);
+	}
+
+	/**
+	 * llm_config_status 응답 처리 — source(개인/프로젝트) 판단 + JS로 상태 push.
+	 * source=="personal" 이면 제한이 없으므로 그 즉시 실제 모델 목록을 조회한다(DC-1319 패턴 재사용).
+	 * source=="project" 면 allowed_models(csv)만 그대로 JS에 넘기고, 비어있으면 JS 쪽에서
+	 * fail-closed 로 스위처 버튼 자체를 숨긴다.
+	 */
+	private void handleLlmConfigStatusForModelSwitcher(com.skax.davis.ui.chat.protocol.LlmConfigMessage msg) {
+		if (msg == null) {
+			return;
+		}
+		this.llmSource = msg.source;
+		java.util.List<String> allowedModels = new ArrayList<>();
+		if (msg.allowedModels != null && !msg.allowedModels.isBlank()) {
+			for (String m : msg.allowedModels.split(",")) {
+				String trimmed = m.trim();
+				if (!trimmed.isEmpty()) {
+					allowedModels.add(trimmed);
+				}
+			}
+		}
+
+		String currentModel = msg.model != null ? msg.model : "";
+		this.llmCurrentModel = currentModel.isBlank() ? null : currentModel;
+		this.browser.execute(
+			"if (typeof window.davisOnLlmConfigStatus === 'function') window.davisOnLlmConfigStatus('"
+				+ StringEscapeUtil.escapeJavaScript(msg.source != null ? msg.source : "") + "', '"
+				+ StringEscapeUtil.escapeJavaScript(currentModel) + "', "
+				+ toJsStringArrayLiteral(allowedModels) + ");");
+
+		com.skax.davis.ui.preference.PersonalLlmConfig savedPersonal =
+			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
+		if ("project".equals(msg.source) && !msg.enabled && !msg.policyEnabled && savedPersonal.enabled()) {
+			com.skax.davis.ui.preference.PersonalLlmManager.saveConfig(
+				savedPersonal.withEnabled(false), "");
+			Map<String, Object> notification = new HashMap<>();
+			notification.put("source", "llm");
+			notification.put("status", "normal");
+			notification.put("title", "LLM 전환");
+			notification.put("message", msg.message != null && !msg.message.isBlank()
+				? msg.message
+				: "관리자 정책으로 개인 LLM 사용이 비활성화되어 프로젝트 LLM으로 전환되었습니다.");
+			com.skax.davis.ui.notification.NotificationCenter.getInstance().handlePush(notification, null);
+		}
+
+		if ("personal".equals(msg.source)) {
+			fetchPersonalModelsForModelSwitcher(msg.providerType, msg.baseUrl);
+		}
+	}
+
+	/** DC-1319 PersonalLlmSection.handleFetchModels() 와 동일 패턴 — 저장된 API 키로 조회. */
+	private void fetchPersonalModelsForModelSwitcher(String providerType, String baseUrl) {
+		if (this.modelSwitcherModelsPending || this.websocketManager == null) {
+			return;
+		}
+		this.modelSwitcherModelsPending = true;
+		String apiKey = com.skax.davis.ui.preference.PersonalLlmManager.getApiKey();
+		try {
+			this.websocketManager.sendLlmConfigModels(providerType, baseUrl, apiKey);
+		} catch (Exception e) {
+			this.modelSwitcherModelsPending = false;
+			pushPersonalModelsToJs(null);
+			return;
+		}
+		Display.getDefault().timerExec(20000, () -> {
+			if (this.modelSwitcherModelsPending) {
+				this.modelSwitcherModelsPending = false;
+				pushPersonalModelsToJs(null);
+			}
+		});
+	}
+
+	private void pushPersonalModelsToJs(java.util.List<String> models) {
+		if (this.browser == null || this.browser.isDisposed()) {
+			return;
+		}
+		this.browser.execute(
+			"if (typeof window.davisOnPersonalLlmModels === 'function') window.davisOnPersonalLlmModels("
+				+ toJsStringArrayLiteral(models) + ");");
+	}
+
+	private static String toJsStringArrayLiteral(java.util.List<String> values) {
+		if (values == null || values.isEmpty()) {
+			return "[]";
+		}
+		StringBuilder sb = new StringBuilder("[");
+		for (int i = 0; i < values.size(); i++) {
+			if (i > 0) {
+				sb.append(",");
+			}
+			sb.append("'").append(StringEscapeUtil.escapeJavaScript(values.get(i))).append("'");
+		}
+		sb.append("]");
+		return sb.toString();
+	}
+
 	@Override
 	public void clearInputArea() {
 		if (inputArea != null && !inputArea.isDisposed()) {
 			inputArea.setText("");
 		}
+		// HTML chat-input 미러도 함께 비운다 — SWT 쪽만 비우면 두 미러가 어긋나
+		// 새 채팅 후 이전 초안(ESC 복원 텍스트 포함)이 화면에 그대로 남고,
+		// isPromptInputBusy(SWT 기준) 판정도 실제 화면과 어긋난다.
+		SwtUtils.invokeOnDisplayThread(() -> {
+			executeJavaScript(
+				"var ci=document.getElementById('chat-input');"
+				+ "if(ci){ci.value='';ci.style.height='auto';}"
+				+ "if(typeof updateChatInputHighlight==='function'){updateChatInputHighlight();}");
+		}, this.browser);
 	}
 
 	@Override
@@ -4638,7 +5524,10 @@ public class ChatContentView implements
 
 		this.chatSessionId = "";
 		this.isChatSessionReady = false;
-		this.isChatSessionRequestPending = false;
+		// DC-1322: 새 채팅은 별개 대화 — 이전 세션의 모델 변경 비교 기준을 들고 오지 않는다.
+		this.lastRenderedUserModel = null;
+		// DC-1206: 이전 세션 요청 상태(pending·재시도·타이머) 정리
+		resetChatSessionRequestState();
 		if (this.websocketManager != null) {
 			this.websocketManager.clearSession();
 		}
@@ -4646,7 +5535,11 @@ public class ChatContentView implements
 
 		if (this.websocketManager != null && this.websocketManager.isConnected()) {
 			this.isChatSessionRequestPending = true;
+			this.chatSessionRequestStartTimeMs = System.currentTimeMillis();
+			this.chatSessionRetryCount = 0;
 			sendChatHistoryAdd();
+			// DC-1206: 응답 유실 시 자동 복구 타이머 등록 (workspace ready 경로와 동일)
+			registerChatSessionRequestTimeout();
 			logger.debug("New chat session requested on existing WebSocket connection");
 		} else if (this.websocketManager != null) {
 			boolean connectionAttempted = this.websocketManager.connect();
@@ -5118,7 +6011,8 @@ public class ChatContentView implements
 		String state = response.getState();
 		String serverMessage = response.getMessage();
 		String errorCode = response.getAuthErrorCode();
-		logger.debug("🔐 Auth state received: {} {} (errorCode={})", state, serverMessage != null ? serverMessage : "", errorCode);
+		String replyTo = response.getReplyTo();
+		logger.debug("🔐 Auth state received: {} {} (errorCode={}, replyTo={})", state, serverMessage != null ? serverMessage : "", errorCode, replyTo);
 
 		// AUTH_REQUIRED: 미인증 세션에서 요청 시 Runtime이 반환 → 자동 재인증 (신기능 2번)
 		if (ChatResponse.AuthErrorCode.AUTH_REQUIRED.equals(errorCode)) {
@@ -5130,6 +6024,7 @@ public class ChatContentView implements
 			// 인증 성공: auth_required 재시도 카운터 리셋
 			authRequiredRetryCount.set(0);
 			authFailed = false;
+			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -5140,6 +6035,17 @@ public class ChatContentView implements
 		} else {
 			// invalid: unauthenticated / auth failed -> send auth_request
 			// expired: JWT expired -> resend auth_request (reauthentication, protocol B-3)
+			// Try to recover the original request if this is a rejection
+			if (replyTo != null && !replyTo.isEmpty()) {
+				String cachedMessage = this.websocketManager.getOutboundResendMessage(replyTo);
+				if (cachedMessage != null) {
+					pendingResendMessage = cachedMessage;
+					// Reset workspace sync guard so that after re-auth, proceedAfterAuth will
+					// send workspace_sync again, triggering workspace_state(ready) → resend
+					workspaceSyncSentAfterAuth = false;
+					logger.debug("Cached original request for resend: reqId={}", replyTo);
+				}
+			}
 			if (ChatResponse.AuthState.EXPIRED.equals(state)) {
 				logger.debug("Token expired, re-authenticating: {}", serverMessage != null ? serverMessage : "Session token expired.");
 			} else {
@@ -5166,6 +6072,19 @@ public class ChatContentView implements
 		logger.debug("AUTH_REQUIRED received, auto re-authenticating (attempt {}/{})",
 			authRequiredRetryCount.get(), MAX_AUTH_REQUIRED_RETRIES);
 
+		// Try to recover the original request if this is a rejection
+		String replyTo = response.getReplyTo();
+		if (replyTo != null && !replyTo.isEmpty()) {
+			String cachedMessage = this.websocketManager.getOutboundResendMessage(replyTo);
+			if (cachedMessage != null) {
+				pendingResendMessage = cachedMessage;
+				// Reset workspace sync guard so that after re-auth, proceedAfterAuth will
+				// send workspace_sync again, triggering workspace_state(ready) → resend
+				workspaceSyncSentAfterAuth = false;
+				logger.debug("Cached original request for resend: reqId={}", replyTo);
+			}
+		}
+
 		// 백그라운드 재인증 (UI 표시 없음)
 		String licenseKey = DavisPreferenceUtil.getLicenseKey();
 		if (licenseKey != null && !licenseKey.trim().isEmpty()) {
@@ -5191,6 +6110,7 @@ public class ChatContentView implements
 			// 인증 성공: 플래그 리셋
 			authRequiredRetryCount.set(0);
 			authFailed = false;
+			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_request VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -5207,6 +6127,49 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * 히스토리 재생 중 표시하지 못하고 버리는 interrupt 에 즉시 취소/거절 응답을 보내
+	 * Runtime pending 대기를 해제한다. 응답 없이 버리면 Runtime 턴이 영구 정지하고,
+	 * 사용자에게는 "대화 복귀 후 아무 반응 없음"으로 보인다 — 취소 응답을 받은 Runtime 은
+	 * 취소 설명 문장으로 그래프를 재개해 모델이 취소를 인지한다 (VSCode/IntelliJ 와 동일).
+	 */
+	private void cancelSuppressedInterrupt(String kind, ChatResponse response) {
+		java.util.Map<String, Object> data = response.getData();
+		if (data == null) {
+			return;
+		}
+		String chatId = response.getChatId() != null ? response.getChatId() : "";
+		String turnReqId = response.getReplyTo() != null && !response.getReplyTo().isEmpty()
+				? response.getReplyTo() : null;
+		if ("user_question".equals(kind)) {
+			Object idObj = data.get("questionId") != null ? data.get("questionId") : data.get("question_id");
+			String questionId = idObj != null ? idObj.toString() : null;
+			if (questionId == null || questionId.isEmpty()) {
+				return;
+			}
+			logger.warn("suppressed user_question id={} — immediate cancel", questionId);
+			// 중복 추적 셋 정리 후 전송 — 같은 id 가 이전 세션에서 등록돼 있어도 무해
+			getWebSocketManager().cancelUserQuestionTimeout(questionId);
+			getWebSocketManager().sendUserAnswer(questionId, null, chatId, turnReqId);
+		} else if ("tool_approval_request".equals(kind)) {
+			String requestId = data.get("requestId") != null ? data.get("requestId").toString() : null;
+			if (requestId == null || requestId.isEmpty()) {
+				return;
+			}
+			logger.warn("suppressed tool_approval_request id={} — immediate deny", requestId);
+			getWebSocketManager().cancelTimeout(requestId);
+			getWebSocketManager().sendToolApprovalResponse(requestId, false, "표시할 수 없어 자동 취소됨", chatId, turnReqId);
+		} else if ("plan_approval".equals(kind)) {
+			String planId = data.get("planId") != null ? data.get("planId").toString() : null;
+			if (planId == null || planId.isEmpty()) {
+				return;
+			}
+			logger.warn("suppressed plan_approval id={} — immediate reject", planId);
+			getWebSocketManager().cancelPlanTimeout(planId);
+			getWebSocketManager().sendPlanApprovalResponse(planId, false, "표시할 수 없어 자동 취소됨", chatId, turnReqId);
+		}
+	}
+
+	/**
 	 * HIL user_question — injects showUserQuestion() into the browser.
 	 *
 	 * data map fields: questionId (String), question (String), options (List, nullable)
@@ -5214,9 +6177,10 @@ public class ChatContentView implements
 	 */
 	@SuppressWarnings("unchecked")
 	private void handleUserQuestion(ChatResponse response) {
-		// 히스토리 재생 중에는 이미 답변 완료된 위젯을 다시 표시하지 않음
+		// 히스토리 재생 중 표시 불능 — 즉시 취소로 Runtime 대기 해제 (버리면 영구 정지)
 		if (isHistoryLoading) {
-			logger.debug("DC-631 user_question: skipped during history loading");
+			logger.debug("DC-631 user_question: suppressed during history loading — immediate cancel");
+			cancelSuppressedInterrupt("user_question", response);
 			return;
 		}
 
@@ -5289,8 +6253,10 @@ public class ChatContentView implements
 	 * JS responds via davisToolApprovalResponse(requestId, approved, chatId) → ToolApprovalResponseFunction.
 	 */
 	private void handleToolApprovalRequest(ChatResponse response) {
+		// 히스토리 재생 중 표시 불능 — 즉시 거절로 Runtime 대기 해제 (버리면 영구 정지)
 		if (isHistoryLoading) {
-			logger.debug("tool_approval_request: skipped during history loading");
+			logger.debug("tool_approval_request: suppressed during history loading — immediate deny");
+			cancelSuppressedInterrupt("tool_approval_request", response);
 			return;
 		}
 
@@ -5317,6 +6283,11 @@ public class ChatContentView implements
 		if (!getWebSocketManager().handleToolApprovalIncoming(requestId, toolName, chatId, turnReqId)) {
 			return;
 		}
+
+		// Run & Send 도 일반 AI 도구 호출과 동일하게 HIL 모달(이번만/세션/항상)을 표시한다.
+		// VSCode: tool mode ask → requiresRuntimeApproval:true → Runtime이 tool_approval_request 전송
+		//         → HIL 모달 표시 (PreValidationApprover 팝업 없음, 단 HIL 모달은 있음)
+		// 과거 자동 승인 블록은 삭제: 사용자가 "이 세션 동안" 선택 시 Runtime이 알아서 억제함
 
 		String argsJson = "null";
 		Object argsObj = data.get("args");
@@ -5357,8 +6328,10 @@ public class ChatContentView implements
 	 * JS responds via dPlanApprovalResponse(planId, approved, comment, chatId) → PlanApprovalResponseFunction.
 	 */
 	private void handlePlanApproval(ChatResponse response) {
+		// 히스토리 재생 중 표시 불능 — 즉시 거절로 Runtime 대기 해제 (버리면 영구 정지)
 		if (isHistoryLoading) {
-			logger.debug("plan_approval: skipped during history loading");
+			logger.debug("plan_approval: suppressed during history loading — immediate reject");
+			cancelSuppressedInterrupt("plan_approval", response);
 			return;
 		}
 
@@ -5451,11 +6424,22 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기
+	 * 인증 실패 메시지 표시 + 설정 다이얼로그 자동 열기.
+	 * 에피소드(인증 실패 시작 ~ 성공/핀 해제)당 1회만 연다 — 반복 실패로 큐에 쌓인
+	 * 핸들러가 설정 창을 닫는 순간 재오픈하는 루프 방지. 반복 실패 표시는
+	 * 상태 UI(AUTH_FAILED + settings 버튼)에 위임한다.
 	 */
 	private void showAuthFailureAndOpenSettings(String message) {
+		// 인증 최종 실패: 보류 중인 재전송 원문을 폐기 (다른 계정/세션으로의 유출 방지)
+		// 게이트와 무관하게 매 실패마다 수행한다.
+		pendingResendMessage = null;
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
+				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
+				// 큐에 누적된 핸들러들이 스킵된다.
+				if (!authFailureDialogGate.shouldShowDialog()) {
+					return;
+				}
 				MessageDialog.openError(
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 					"인증 실패",
@@ -5478,11 +6462,17 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용)
+	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용).
+	 * 에피소드당 1회 제한은 showAuthFailureAndOpenSettings와 동일 게이트를 공유한다.
 	 */
 	private void showAuthFailureAndOpenRuntimeSettings(String message) {
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
+				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
+				// 큐에 누적된 핸들러들이 스킵된다.
+				if (!authFailureDialogGate.shouldShowDialog()) {
+					return;
+				}
 				MessageDialog.openError(
 					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 					"인증 실패",
@@ -5496,7 +6486,7 @@ public class ChatContentView implements
 					new org.eclipse.jface.preference.PreferenceDialog(
 						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 						PlatformUI.getWorkbench().getPreferenceManager());
-				prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisRuntimePreferencePage");
+				prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
 				prefDialog.open();
 			} catch (Exception e) {
 				logger.error("Failed to open runtime settings dialog after auth failure", e);
@@ -5546,6 +6536,10 @@ public class ChatContentView implements
 		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
 		// DC-777: 인증 후 현재 worktree 상태 동기화 (상태바)
 		this.websocketManager.sendWorktreeStatus();
+		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
+		requestLlmConfigStatusForModelSwitcher();
+
+		// If auth recovered a cached message, it will be resent after workspace sync completes
 	}
 
 	/**
@@ -5634,6 +6628,11 @@ public class ChatContentView implements
 			this.lastConfirmedPosition = 0;
 			this.lastRenderedAiMessageId = null;
 			this.lastUpdateTime = 0;
+			// DC-1322: 다른 대화를 불러오는 시점 — 모델 변경 비교 기준을 이 대화의 재생분부터 새로 쌓는다.
+			this.lastRenderedUserModel = null;
+			// 직전 라이브 세션의 취소 상태(streamCancelled 등)가 남아 replay 메시지를
+			// 드롭시키지 않도록 세션 전환 시점에 리셋 (미리셋 시 본문·턴 헤더 미표시, 입력 잠금 고착)
+			clearStreamLaneTracking();
 			clearSubTaskStreamState();
 			scheduleHistoryReplayFallback();
 		} else {
@@ -5763,12 +6762,41 @@ public class ChatContentView implements
 		private void updateStatus() {
 			if (disposed) return;
 
-			// 인증 실패 상태이면 폴러가 상태를 덮어쓰지 않음
-			if (authFailed) return;
-
 			RuntimeManager manager = RuntimeManager.getInstance();
 			RuntimeHealthSnapshot snapshot = runtimeStatusEvaluator.determineStatus(manager);
 			RuntimeStatus newStatus = snapshot.getStatus();
+
+			// 채택(adopted) 런타임 사망 감지: 프로세스 핸들 없이 붙은 런타임이 죽으면
+			// 내부 status가 RUNNING에 잔류해 evaluator가 ERROR를 반환하고, ERROR는
+			// 핀 해제 조건(STOPPED/NOT_INSTALLED)이 아니라 "인증 실패" 고착이 재현된다.
+			// ERROR + 핀 상태에서 health 사망을 이중 확인한 뒤 내부 status를
+			// STOPPED로 down-sync하고 재판정 — 이후 기존 게이트가 자연스럽게 핀을 푼다.
+			// (관리 핸들 생존 여부는 maybeMarkStoppedWhenRunningButHealthDown 내부에서
+			// AdoptedRuntimeDownSyncPolicy로 재검증된다. 핸들이 죽은 경우는 위
+			// determineStatus 안의 getStatus() 자체 복구가 이미 STOPPED로 내렸으므로,
+			// 여기 도달한 ERROR+RUNNING은 채택 런타임 케이스다.)
+			if (authFailed && newStatus == RuntimeStatus.ERROR
+					&& manager.isInternalMode()
+					&& manager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING
+					&& confirmRuntimeDeadByHealth(manager)
+					&& manager.maybeMarkStoppedWhenRunningButHealthDown()) {
+				snapshot = runtimeStatusEvaluator.determineStatus(manager);
+				newStatus = snapshot.getStatus();
+			}
+
+			// 인증 실패 핀: 런타임이 살아있는 동안은 폴러가 상태를 덮어쓰지 않음
+			// (잘못된 키로 무한 재인증 방지). 단, 런타임 부재(STOPPED/NOT_INSTALLED)가
+			// 확인되면 핀을 해제하고 실제 상태를 표시 — 죽은 런타임에 인증 실패
+			// 컨텍스트는 무의미하고, 해제하지 않으면 "인증 실패" 표시에 고착된다.
+			if (authFailed) {
+				if (!AuthFailedStatusGate.releasesAuthFailed(newStatus)) {
+					return;
+				}
+				logger.debug("[RuntimeStatusPoller] auth-failed pin released (runtime absent: {})", newStatus);
+				authFailed = false;
+				authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
+			}
+
 			llmProvider = snapshot.getLlmProvider();
 			llmModel = snapshot.getLlmModel();
 			llmError = snapshot.getLlmError();
@@ -5805,6 +6833,34 @@ public class ChatContentView implements
 				updateRuntimeStatusUI(finalStatus, llmProvider, llmModel, llmError);
 			}, browser);
 		}
+
+		/**
+		 * 런타임 사망을 health 재확인으로 이중 검증.
+		 * WS 연결 여부(isRunning())로 판정하면 인증 실패 시 WS가 이미 끊겨 있어
+		 * 살아있는 런타임까지 부재로 오판하므로, 짧은 간격의 health 재시도로만 확인한다
+		 * (VSCode checkHealthAndSync 재시도 패리티). 폴러 전용 백그라운드 스레드에서
+		 * 호출되므로 blocking 가능.
+		 *
+		 * @return 모든 재확인이 사망 근거이면 true
+		 */
+		private boolean confirmRuntimeDeadByHealth(RuntimeManager manager) {
+			for (int i = 0; i < AdoptedRuntimeDownSyncPolicy.CONFIRM_PROBE_COUNT; i++) {
+				try {
+					Thread.sleep(AdoptedRuntimeDownSyncPolicy.CONFIRM_PROBE_INTERVAL_MS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					return false;
+				}
+				if (disposed) return false;
+				RuntimeStatus probe = runtimeStatusEvaluator.checkHealthStatus(manager).getStatus();
+				if (!AdoptedRuntimeDownSyncPolicy.isDeadHealthProbe(probe)) {
+					logger.debug("[RuntimeStatusPoller] health re-probe {} shows runtime alive ({}), keeping auth-failed pin",
+						i + 1, probe);
+					return false;
+				}
+			}
+			return true;
+		}
 	}
 
 	/**
@@ -5814,11 +6870,6 @@ public class ChatContentView implements
 		if (browser == null || browser.isDisposed()) return;
 
 		boolean wsConnected = websocketManager != null && websocketManager.isConnected();
-
-		// Hide thinking indicator on runtime error or when runtime is not running (VSCode parity)
-		if (status == RuntimeStatus.AUTH_FAILED || status == RuntimeStatus.ERROR || status == RuntimeStatus.DEGRADED || status == RuntimeStatus.STOPPED || status == RuntimeStatus.NOT_INSTALLED) {
-			browser.execute("hideThinkingStatus();");
-		}
 
 		// Determine action based on status
 		String action;
@@ -5844,7 +6895,9 @@ public class ChatContentView implements
 				break;
 			case DEGRADED:
 			case ERROR:
+			case AUTH_FAILED:
 				// DEGRADED: LLM 설정 필요, ERROR: 서버 주소 등 설정 문제 가능
+				// AUTH_FAILED: 라이선스 키 등 인증 설정 확인 필요
 				// 사용자가 설정을 확인/수정할 수 있도록 settings 버튼 표시
 				action = "settings";
 				break;
@@ -5874,11 +6927,17 @@ public class ChatContentView implements
 					setInputEnabled(true);
 					logger.debug("Input enabled - health=healthy (RUNNING + WebSocket connected)");
 				}
+				// DC-980: RUNNING+연결 전환 시 1회 슬래시 레지스트리 강제 재동기화(§6 stale≠미존재).
+				if (autocompleteManager != null && !slashRegistrySynced) {
+					slashRegistrySynced = true;
+					autocompleteManager.refreshAndPushRegistry();
+				}
 			} else {
 				browser.execute("showConnectionCheckingMessage('Agent 재연결 중...');");
 				if (!isProcessingMessage) {
 					setInputEnabled(false);
 				}
+				slashRegistrySynced = false; // 재연결 시 다음 연결에서 재동기화
 				tryAutoReconnectWebSocket();
 			}
 		} else {
@@ -5887,6 +6946,7 @@ public class ChatContentView implements
 				setInputEnabled(false);
 				logger.debug("Input disabled - runtime status is {}", status.name());
 			}
+			slashRegistrySynced = false; // 상태 이탈 시 다음 RUNNING 진입에서 재동기화
 		}
 	}
 
@@ -5930,58 +6990,18 @@ public class ChatContentView implements
 	}
 
 	// ── 에러 메시지 매핑: web/config/error-messages.json에서 로드 (DC-425) ──
-
-	private static java.util.Map<String, java.util.Map<String, String>> errorMessages;
-	private static java.util.Map<String, String> defaultErrorMessage;
-
-	static {
-		loadErrorMessages();
-	}
-
-	@SuppressWarnings("unchecked")
-	private static void loadErrorMessages() {
-		try {
-			java.io.InputStream is = com.skax.davis.ui.DavisCodeUI.getDefault()
-				.getClass().getClassLoader().getResourceAsStream("web/config/error-messages.json");
-			if (is != null) {
-				com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
-				java.util.Map<String, Object> root = om.readValue(is, java.util.Map.class);
-				errorMessages = (java.util.Map<String, java.util.Map<String, String>>) root.get("errors");
-				defaultErrorMessage = (java.util.Map<String, String>) root.get("default");
-				is.close();
-			}
-		} catch (Exception e) {
-			// 로드 실패 시 빈 맵
-		}
-		if (errorMessages == null) errorMessages = new java.util.HashMap<>();
-		if (defaultErrorMessage == null) {
-			defaultErrorMessage = new java.util.HashMap<>();
-			defaultErrorMessage.put("title", "오류가 발생했습니다");
-			defaultErrorMessage.put("message", "알 수 없는 오류가 발생했습니다.\n다시 시도해주세요.");
-			defaultErrorMessage.put("severity", "error");
-		}
-	}
+	// 실제 로딩·조회 로직은 ErrorMessageResolver 로 위임 (DC-1059, StreamLaneUtil 과 동일 분리 패턴 — 단위 테스트 가능하도록 UI 클래스 밖으로 추출).
 
 	private String getUserFriendlyErrorTitle(String errorCode) {
-		if (errorCode != null && errorMessages.containsKey(errorCode)) {
-			return errorMessages.get(errorCode).getOrDefault("title", defaultErrorMessage.get("title"));
-		}
-		return defaultErrorMessage.get("title");
+		return ErrorMessageResolver.getTitle(errorCode);
 	}
 
 	private String getUserFriendlyErrorMessage(String errorCode) {
-		if (errorCode != null && errorMessages.containsKey(errorCode)) {
-			return errorMessages.get(errorCode).getOrDefault("message", defaultErrorMessage.get("message"));
-		}
-		return defaultErrorMessage.get("message");
+		return ErrorMessageResolver.getMessage(errorCode);
 	}
 
 	private NotifyMessage.Type getErrorSeverity(String errorCode) {
-		String severity = defaultErrorMessage.get("severity");
-		if (errorCode != null && errorMessages.containsKey(errorCode)) {
-			severity = errorMessages.get(errorCode).getOrDefault("severity", severity);
-		}
-		switch (severity) {
+		switch (ErrorMessageResolver.getSeverity(errorCode)) {
 			case "warning": return NotifyMessage.Type.WARNING;
 			case "info": return NotifyMessage.Type.INFO;
 			default: return NotifyMessage.Type.ERROR;
@@ -5996,8 +7016,42 @@ public class ChatContentView implements
 		streamCancelled = false;
 	}
 
+	/**
+	 * 모아둔 추론 델타를 브라우저로 넘긴다. 대상이 없거나 버퍼가 비면 no-op.
+	 *
+	 * DC-499 와 동일한 이유로 asyncExec 를 쓴다 — syncExec 이면 java-websocket 리더 스레드가
+	 * UI 스레드를 기다리다 뒤따르는 ping 수신이 밀려 runtime pong timeout 에 걸린다.
+	 * reqId 는 리더 스레드에서 미리 캡처해, 런어블 실행 시점에 다른 스트림이 시작돼
+	 * currentReqId 가 바뀌어도 엉뚱한 버블에 붙지 않게 한다.
+	 */
+	private void flushPendingThinking() {
+		if (this.pendingThinking.length() == 0) {
+			return;
+		}
+		final String batch = this.pendingThinking.toString();
+		this.pendingThinking.setLength(0);
+		this.lastThinkingFlushTime = System.currentTimeMillis();
+
+		final String thinkingReqId = this.stateManager.getCurrentReqId();
+		if (thinkingReqId == null) {
+			return;
+		}
+		final String escaped = StringEscapeUtil.escapeJavaScript(batch);
+		Runnable append = () ->
+			this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escaped + "');");
+		// 히스토리 재생은 syncExec — 뒤이어 동기 렌더되는 텍스트 노드보다 반드시 먼저 붙어야
+		// 추론 블록이 도착 순서대로 자리잡는다.
+		if (this.isHistoryLoading) {
+			SwtUtils.invokeOnDisplayThread(append, this.browser);
+		} else {
+			SwtUtils.invokeOnDisplayThreadAsync(append, this.browser);
+		}
+	}
+
 	private boolean shouldDropStreamChunk(ChatResponse chatResponse) {
-		if (streamCancelled) {
+		// 히스토리 replay 중에는 라이브 취소 플래그를 적용하지 않는다 — 취소는 라이브
+		// 스트림에 대한 상태이지 과거 기록 재생과는 무관 (전환 시 리셋 누락 이중 방어)
+		if (streamCancelled && !isHistoryLoading) {
 			return true;
 		}
 		String streamId = chatResponse.getStreamId();
@@ -6174,6 +7228,149 @@ public class ChatContentView implements
 			SwtUtils.invokeOnDisplayThreadAsync(subToolEnd, this.browser);
 		}
 		beginSubTaskTextSegment(taskId);
+	}
+
+	/**
+	 * DC-1206: 활성 응답에서 envelope chatId를 회수해 세션에 저장.
+	 * chatSessionId가 비어 있고 응답에 chatId가 있으면 채택.
+	 * 제외 대상: 제어·히스토리·인증 메시지.
+	 */
+	private void attemptChatIdRecoveryFromActiveResponse(ChatResponse chatResponse) {
+		if (chatResponse == null) {
+			return;
+		}
+		// 이미 chatSessionId가 있으면 회수 불필요
+		if (this.chatSessionId != null && !this.chatSessionId.isEmpty()) {
+			return;
+		}
+		String chatId = chatResponse.getChatId();
+		if (chatId == null || chatId.isEmpty()) {
+			return;
+		}
+		// Denylist: 제어 메시지 제외
+		String type = chatResponse.getType();
+		if (ChatResponse.Type.CHAT_HISTORY_ADD.equals(type) ||
+		    ChatResponse.Type.CHAT_HISTORY_LIST.equals(type) ||
+		    ChatResponse.Type.CHAT_HISTORY_REMOVE.equals(type) ||
+		    ChatResponse.Type.CHAT_HISTORY_TITLE.equals(type) ||
+		    ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE.equals(type) ||
+		    ChatResponse.Type.ERROR.equals(type) ||
+		    ChatResponse.Type.AUTH_STATE.equals(type) ||
+		    ChatResponse.Type.AUTH_REQUEST.equals(type) ||
+		    ChatResponse.Type.WORKSPACE_STATE.equals(type) ||
+		    ChatResponse.Type.WORKSPACE_SYNC.equals(type) ||
+		    ChatResponse.Type.PERMISSION_MODE_CHANGED.equals(type)) {
+			return;
+		}
+		// 활성 응답이면 chatId 회수 + 입력 활성화
+		this.chatSessionId = chatId.trim();
+		this.websocketManager.setChatSessionId(this.chatSessionId);
+		this.isChatSessionReady = true;
+		// 세션 요청 상태 일괄 초기화 (pending·재시도·타이머)
+		resetChatSessionRequestState();
+		logger.debug("🔍 DC-1206: Recovered chatId from active response: {}", this.chatSessionId);
+		// RUNNING 상태일 때만 입력 활성화
+		if (runtimeStatusPoller != null && runtimeStatusPoller.currentStatus == RuntimeStatus.RUNNING) {
+			setInputEnabled(true);
+		}
+	}
+
+	/**
+	 * DC-1206: Display.timerExec()로 5초 타이머 등록.
+	 * 응답 유실 시 타임아웃 콜백이 재요청(최대 {@link #MAX_CHAT_SESSION_RETRIES}회)하거나 플래그를 해제한다.
+	 * 상태 필드(pending·callback·retryCount·display)는 모두 synchronized(this) 아래에서 조작한다.
+	 */
+	private synchronized void registerChatSessionRequestTimeout() {
+		if (this.chatSessionRequestTimeoutCallback != null) {
+			// 중복 타이머 방지
+			logger.debug("⚠️ DC-1206: Chat session request timeout already registered, skipping");
+			return;
+		}
+		this.chatSessionRequestTimeoutCallback = this::onChatSessionRequestTimeout;
+		try {
+			Display display = this.browser != null && !this.browser.isDisposed()
+				? this.browser.getDisplay()
+				: Display.getDefault();
+			this.chatSessionRequestTimeoutDisplay = display;
+			this.chatSessionRequestTimeoutTimerActive = true;
+			display.timerExec((int) CHAT_SESSION_REQUEST_TIMEOUT_MS, this.chatSessionRequestTimeoutCallback);
+			logger.debug("🔍 DC-1206: Chat session request timeout timer registered ({}ms)", CHAT_SESSION_REQUEST_TIMEOUT_MS);
+		} catch (Exception e) {
+			logger.warn("⚠️ DC-1206: Failed to register timeout timer", e);
+			this.chatSessionRequestTimeoutCallback = null;
+			this.chatSessionRequestTimeoutTimerActive = false;
+			this.chatSessionRequestTimeoutDisplay = null;
+		}
+	}
+
+	/**
+	 * DC-1206: 타임아웃 콜백 본체 (Display UI 스레드에서 실행).
+	 * 응답이 아직 없으면 재시도 한도 내에서만 재요청하고, 한도를 넘으면 중단한다.
+	 */
+	private synchronized void onChatSessionRequestTimeout() {
+		this.chatSessionRequestTimeoutCallback = null;
+		this.chatSessionRequestTimeoutTimerActive = false;
+		this.chatSessionRequestTimeoutDisplay = null;
+		if (!this.isChatSessionRequestPending) {
+			// 이미 응답 수신·회수됨
+			return;
+		}
+		if (this.chatSessionRetryCount >= MAX_CHAT_SESSION_RETRIES) {
+			logger.warn("⚠️ DC-1206: Chat session request retry limit ({}) reached, giving up until next trigger",
+				MAX_CHAT_SESSION_RETRIES);
+			this.isChatSessionRequestPending = false;
+			this.chatSessionRequestStartTimeMs = 0L;
+			this.chatSessionRetryCount = 0;  // 다음 트리거를 위해 카운터 초기화
+			return;
+		}
+		if (this.websocketManager != null && this.websocketManager.isConnected()) {
+			this.chatSessionRetryCount++;
+			this.chatSessionRequestStartTimeMs = System.currentTimeMillis();
+			logger.warn("⚠️ DC-1206: Chat session request timeout, retry {}/{}",
+				this.chatSessionRetryCount, MAX_CHAT_SESSION_RETRIES);
+			sendChatHistoryAdd();
+			registerChatSessionRequestTimeout();
+		} else {
+			// 연결이 끊겼으면 재요청하지 않고 플래그만 해제
+			this.isChatSessionRequestPending = false;
+			this.chatSessionRequestStartTimeMs = 0L;
+		}
+	}
+
+	/**
+	 * DC-1206: 타이머 취소. 응답 수신·회수·disconnect 시 호출.
+	 * 등록에 사용한 Display로 timerExec(-1) 해야 취소가 유효하다.
+	 */
+	private synchronized void cancelChatSessionRequestTimeout() {
+		if (this.chatSessionRequestTimeoutCallback == null) {
+			return;
+		}
+		try {
+			Display display = this.chatSessionRequestTimeoutDisplay != null
+					&& !this.chatSessionRequestTimeoutDisplay.isDisposed()
+				? this.chatSessionRequestTimeoutDisplay
+				: Display.getDefault();
+			// timerExec에 음수를 전달하면 등록된 runnable을 취소
+			display.timerExec(-1, this.chatSessionRequestTimeoutCallback);
+			logger.debug("🔍 DC-1206: Chat session request timeout timer cancelled");
+		} catch (Exception e) {
+			logger.debug("⚠️ DC-1206: Failed to cancel timeout timer (likely already fired)", e);
+		} finally {
+			this.chatSessionRequestTimeoutCallback = null;
+			this.chatSessionRequestTimeoutTimerActive = false;
+			this.chatSessionRequestTimeoutDisplay = null;
+		}
+	}
+
+	/**
+	 * DC-1206: 세션 요청 상태를 일괄 초기화 (회수·정상 응답·disconnect 공통).
+	 * pending·재시도 카운터를 리셋하고 타이머를 취소한다.
+	 */
+	private synchronized void resetChatSessionRequestState() {
+		this.isChatSessionRequestPending = false;
+		this.chatSessionRequestStartTimeMs = 0L;
+		this.chatSessionRetryCount = 0;
+		cancelChatSessionRequestTimeout();
 	}
 
 }

@@ -22,6 +22,16 @@
             name="Git Diff Sample">
       </view>
    </extension>
+   <!-- DC-993: 공지 게시판 에디터 (에디터 영역 탭, SWT Browser, 배너 클릭 시 on-demand 표시) -->
+   <extension
+         point="org.eclipse.ui.editors">
+      <editor
+            class="com.skax.davis.ui.board.BoardEditor"
+            icon="icons/chat/icon_logo_daviscode.png"
+            id="com.skax.davis.ui.board.BoardEditor"
+            name="AXGentic 공지 게시판">
+      </editor>
+   </extension>
    <extension
          point="org.eclipse.ui.perspectiveExtensions">
       <perspectiveExtension
@@ -304,10 +314,6 @@
             commandId="com.skax.davis.ui.commands.ReloadRuntime">
       </handler>
       <handler
-            class="com.skax.davis.ui.handler.OpenRuntimePreferencesHandler"
-            commandId="com.skax.davis.ui.commands.OpenRuntimePreferences">
-      </handler>
-      <handler
             class="com.skax.davis.ui.handler.OpenDavisPreferencesHandler"
             commandId="com.skax.davis.ui.commands.OpenDavisPreferences">
       </handler>
@@ -402,11 +408,6 @@
             category="com.skax.davis.ui.command"
             id="com.skax.davis.ui.commands.ReloadRuntime"
             name="Runtime 재시작">
-      </command>
-      <command
-            category="com.skax.davis.ui.command"
-            id="com.skax.davis.ui.commands.OpenRuntimePreferences"
-            name="Runtime 설정">
       </command>
       <command
             category="com.skax.davis.ui.command"
@@ -506,12 +507,6 @@
             class="com.skax.davis.ui.preference.DavisPreferencePage"
             id="com.skax.davis.ui.preference.DavisPreferencePage"
             name="AXGentic Code">
-      </page>
-      <page
-            category="com.skax.davis.ui.preference.DavisPreferencePage"
-            class="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
-            id="com.skax.davis.ui.preference.DavisRuntimePreferencePage"
-            name="Runtime">
       </page>
    </extension>
 

@@ -23,6 +23,7 @@ public class BrowserFunctionRegistry {
 		new InsertCodeFunction(browser, "davisInsertCode", view);
 		new DiffCodeFunction(browser, "davisDiffCode", view);
 		new DiffCodeAutoSaveFunction(browser, "davisDiffCodeAutoSave", view);
+		new RunCodeCommandFunction(browser, "davisRunCodeCommand", view);
 
 		// Chat control functions
 		new ClearChatFunction(browser, "davisClearChat", view);
@@ -31,6 +32,9 @@ public class BrowserFunctionRegistry {
 		new RenameChatSessionFunction(browser, "davisRenameChatSession", view); // DC-1043
 		new SendMessageFunction(browser, "davisSendMessage", view);
 		new CancelStreamFunction(browser, "davisCancelStream", view);
+		// 응답 중 입력 큐잉 — 칩 제거 / 로컬 소비 후 다음 항목 flush
+		new RemoveQueuedMessageFunction(browser, "davisRemoveQueuedMessage", view);
+		new FlushQueuedNextFunction(browser, "davisFlushQueuedNext", view);
 
 		// Settings and navigation functions
 		new OpenSettingsFunction(browser, "davisOpenSettings");
@@ -68,6 +72,9 @@ public class BrowserFunctionRegistry {
 
 		// Announcement functions
 		new DismissAnnouncementFunction(browser, "davisDismissAnnouncement");
+
+		// DC-993: 공지 게시판 열기 (JS 배너 클릭 → Java SWT Browser)
+		new OpenBoardFunction(browser, "davisOpenBoard");
 
 		// Edit mode function (legacy DC-426)
 		new SetEditModeFunction(browser, "davisSetEditMode", view);

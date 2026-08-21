@@ -67,11 +67,6 @@ public class ChatViewFacade {
 	public void clearChatAndReconnect() {
 		logger.debug("Clearing chat and requesting a fresh session");
 
-		// 새 대화 시작 — 세션 자동 승인 목록 초기화
-		if (webSocketFacade.getManager() != null) {
-			webSocketFacade.getManager().clearSessionAutoApprove();
-		}
-
 		// Clear state
 		stateManager.clearAll();
 

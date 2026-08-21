@@ -28,6 +28,9 @@ public class HtmlSendMessageFunction extends BrowserFunction {
 			String message = ((String) arguments[0]).trim();
 			String mode = (arguments.length > 1 && arguments[1] instanceof String)
 				? (String) arguments[1] : "quick";
+			// DC-1322: 채팅 요청별 모델 오버라이드. 미선택(null/빈 문자열)이면 기본값 유지.
+			String model = (arguments.length > 2 && arguments[2] instanceof String)
+				? (String) arguments[2] : null;
 
 			if (!message.isEmpty()) {
 				logger.debug("HTML send [{}]: {}", mode, message.substring(0, Math.min(50, message.length())));
@@ -35,6 +38,7 @@ public class HtmlSendMessageFunction extends BrowserFunction {
 					try {
 						// Store mode for WebSocket message construction
 						view.setCurrentMode(mode);
+						view.setSelectedModel(model);
 						view.handleSendMessage(message);
 					} catch (Exception e) {
 						logger.error("Error sending message from HTML input", e);

@@ -1,0 +1,15 @@
+{
+  "action": "turn_status",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "chat_id": "chat-fixture-0001",
+    "message": "Turn changes applied successfully",
+    "status": "applied",
+    "turn_id": "turn-fixture-001",
+    "workspace_id": "fixture-workspace"
+  },
+  "kind": "diff",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
