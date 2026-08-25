@@ -29,8 +29,11 @@ public class StringEscapeUtil {
 	}
 
 	/**
-	 * Escape string for JSON context.
-	 * Escapes backslash, double quote, newline, carriage return, and tab.
+	 * Escape string for JSON context (RFC 8259).
+	 * Delegates to the bundled Jackson escaper so every control character
+	 * (U+0000..U+001F) is escaped, not just backslash/quote/\n/\r/\t —
+	 * a hand-rolled escaper repeatedly misses characters (DC-1602).
+	 * Output is the escaped content only, without surrounding quotes.
 	 * Returns empty string if input is null.
 	 *
 	 * @param text the text to escape
@@ -40,11 +43,7 @@ public class StringEscapeUtil {
 		if (text == null) {
 			return "";
 		}
-		return text.replace("\\", "\\\\")
-				   .replace("\"", "\\\"")
-				   .replace("\n", "\\n")
-				   .replace("\r", "\\r")
-				   .replace("\t", "\\t");
+		return new String(com.fasterxml.jackson.core.io.JsonStringEncoder.getInstance().quoteAsString(text));
 	}
 
 	/**
