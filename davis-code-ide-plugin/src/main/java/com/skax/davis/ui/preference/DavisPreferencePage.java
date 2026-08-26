@@ -24,11 +24,13 @@ import org.eclipse.ui.IWorkbenchPreferencePage;
 import com.skax.davis.runtime.update.UpdateManager;
 import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.view.ChatView;
 
 public class DavisPreferencePage extends FieldEditorPreferencePage implements IWorkbenchPreferencePage {
 
 	private StringFieldEditor licenseKeyEditor;
+	private StringFieldEditor adminUrlEditor;
 	private StringFieldEditor portEditor;
 	private IPropertyChangeListener portChangeListener;
 
@@ -114,7 +116,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		// Admin Backend URL — 빈 값 허용: 미설정 상태에서도 라이선스 키 등 다른 설정을
 		// 저장할 수 있어야 한다 (설치/업데이트 액션이 빈 URL을 별도 안내로 처리)
-		StringFieldEditor adminUrlEditor = new StringFieldEditor(
+		adminUrlEditor = new StringFieldEditor(
 				DavisPreferenceConstants.ADMIN_BACKEND_URL,
 				"Admin Backend URL:",
 				parent);
@@ -214,8 +216,30 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			}
 		}
 
+		// Admin Backend URL이 함께 바뀌는 저장이면, 라이선스 키 저장이 쏘는 즉시 재연결을 막는다.
+		// 그 시점의 Runtime은 아직 이전 Admin URL(ADMIN_API_URL 환경변수)로 떠 있어서, 새 키를
+		// 이전 서버가 검증하게 되어 "라이선스 키 오류"로 실패한다. 재연결은 아래 재시작 흐름
+		// (ChatView.restartRuntimeAndReconnect)이 새 URL로 Runtime을 띄운 뒤 수행한다.
+		// 외부 Runtime 모드는 IDE가 프로세스를 재시작하지 않으므로 위임이 성립하지 않아 제외한다.
+		// 저장 순서상 라이선스 키가 URL보다 먼저 store되므로(필드 등록 순서), 리스너가 store의
+		// URL을 읽어 판단할 수는 없다 — 저장 구간 전체를 감싸는 플래그로 신호한다.
+		final boolean suppressLicenseReconnect = adminUrlEditor != null
+				&& originalAdminUrl != null
+				&& !originalAdminUrl.equals(adminUrlEditor.getStringValue())
+				&& !DavisPreferenceUtil.isRuntimeExternal();
+
 		// 필드 에디터 저장 후 섹션 저장 — 섹션 검증 실패 시 페이지를 닫지 않는다
-		boolean fieldsOk = super.performOk();
+		boolean fieldsOk;
+		if (suppressLicenseReconnect) {
+			ChatWebSocketManager.setLicenseKeyReconnectSuppressed(true);
+		}
+		try {
+			fieldsOk = super.performOk();
+		} finally {
+			if (suppressLicenseReconnect) {
+				ChatWebSocketManager.setLicenseKeyReconnectSuppressed(false);
+			}
+		}
 		boolean ok = fieldsOk;
 		if (personalLlmSection != null) {
 			ok = personalLlmSection.performOk() && ok;
@@ -240,9 +264,16 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 				final boolean external = DavisPreferenceUtil.isRuntimeExternal();
 				final String dialogTitle = external ? "Runtime 재연결" : "Runtime 재시작";
-				final String dialogMessage = external
+				String message = external
 					? "설정이 변경되었습니다. 외부 Runtime에 새 설정으로 다시 연결하시겠습니까?"
 					: "설정이 변경되었습니다. Runtime을 재시작하시겠습니까?";
+				// Admin URL이 바뀐 경우 재시작 전까지는 Runtime이 이전 Admin 서버를 계속 바라본다.
+				// 재시작을 거절하면 새 설정이 적용되지 않는다는 점을 선택 전에 알린다.
+				if (!external && adminUrlChanged) {
+					message += "\n\n재시작하지 않으면 Runtime이 이전 Admin Backend 서버로 계속 동작하여"
+						+ " 변경한 설정(라이선스 키 포함)이 적용되지 않습니다.";
+				}
+				final String dialogMessage = message;
 				final boolean checkUpdateAfterRestart = adminUrlChanged;
 
 				Display.getDefault().asyncExec(() -> {

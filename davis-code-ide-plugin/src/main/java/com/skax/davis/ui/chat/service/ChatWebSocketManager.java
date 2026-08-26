@@ -125,6 +125,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // 이후 키가 다시 비워지는 경우 한 번 더 안내한다.
     private static final AtomicBoolean licenseDialogShownInSession = new AtomicBoolean(false);
 
+    // 라이선스 키 변경 시 즉시 재연결 억제 플래그.
+    // Admin Backend URL과 라이선스 키를 함께 저장하는 구간에서만 DavisPreferencePage가 켜고 끈다
+    // (저장 구간을 감싸는 try/finally로 해제 보장). 그 시점의 Runtime은 아직 이전 Admin URL로
+    // 떠 있어 새 키 인증이 실패하므로, 재연결은 Runtime 재시작 흐름에 맡긴다.
+    private static final AtomicBoolean licenseKeyReconnectSuppressed = new AtomicBoolean(false);
+
     // Chat history manager
     private IChatHistoryManager historyManager = null;
 
@@ -2435,13 +2441,27 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
     
+    /**
+     * 라이선스 키 변경 시그널에 따른 즉시 재연결을 억제할지 설정한다.
+     *
+     * <p>Admin Backend URL과 라이선스 키를 함께 저장하는 구간에서만 켠다. 켠 쪽이
+     * 반드시 finally로 해제해야 한다 (영구 잠금 방지).</p>
+     */
+    public static void setLicenseKeyReconnectSuppressed(boolean suppressed) {
+        licenseKeyReconnectSuppressed.set(suppressed);
+    }
+
     @Override
     public void propertyChange(PropertyChangeEvent event) {
         if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
             // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
             // DC-744: 키 변경 시 다이얼로그 가드 리셋 — 키가 다시 비워지는 경우 한 번 더 안내 가능.
             licenseDialogShownInSession.set(false);
-            logger.debug("[ChatWebSocketManager] License key changed, resetting chat session then reconnecting (csid={})", csid);
+            // Admin URL도 함께 바뀌는 중이면 세션 리셋까지만 하고 재연결은 건너뛴다 — 지금 연결하면
+            // 아직 이전 Admin URL로 떠 있는 Runtime이 새 키를 검증해 실패한다. 억제 플래그는
+            // 저장 구간에서만 유효하므로 이벤트 시점에 값을 확정해 Job으로 넘긴다.
+            final boolean deferReconnect = licenseKeyReconnectSuppressed.get();
+            logger.debug("[ChatWebSocketManager] License key changed, resetting chat session (reconnect deferred={}, csid={})", deferReconnect, csid);
             org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("AXGentic License Key Reconnect") {
                 @Override
                 protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
@@ -2456,6 +2476,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                                 }
                             }
                         });
+                        if (deferReconnect) {
+                            // 재연결은 ChatView.restartRuntimeAndReconnect()가 새 Admin URL로
+                            // Runtime을 다시 띄운 뒤 수행한다. 다만 기존 소켓은 여기서 끊는다 —
+                            // 살려두면 재시작을 거절했을 때 "새 채팅" 한 번으로 이전 키·이전 Admin
+                            // 서버 세션이 그대로 되살아나, 설정에는 새 키가 보이는데 실제 대화는
+                            // 이전 테넌트에서 처리되는 조용한 오작동이 된다.
+                            disconnect();
+                            return org.eclipse.core.runtime.Status.OK_STATUS;
+                        }
                         disconnect();
                         Thread.sleep(300);
                         resetReconnectAttempts();
