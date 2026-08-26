@@ -220,7 +220,12 @@ public class PersonalMcpSection {
     if (control instanceof ScrolledComposite) {
       ScrolledComposite scrolled = (ScrolledComposite) control;
       Control content = scrolled.getContent();
-      if (content != null && !content.isDisposed()) {
+      if (content instanceof Composite && !content.isDisposed()) {
+        // 같은 내용의 status가 다시 도착해 전체 크기가 변하지 않으면(OAuth 세션 복구 후
+        // 재조회 등) requestLayout()만으로는 리사이즈가 연쇄되지 않아, dispose 후 새로 만든
+        // 서버 행 위젯들이 배치되지 못하고 0×0으로 남는다 — 크기 변화와 무관하게 강제 재귀
+        // 레이아웃으로 배치를 보장한다 (PersonalLlmSection과 동일 패턴).
+        ((Composite) content).layout(true, true);
         scrolled.setMinSize(content.computeSize(SWT.DEFAULT, SWT.DEFAULT));
       }
     }
