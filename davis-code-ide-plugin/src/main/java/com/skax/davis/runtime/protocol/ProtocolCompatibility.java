@@ -98,24 +98,39 @@ public final class ProtocolCompatibility {
         return CompatResult.COMPATIBLE;
     }
 
-    /** 사용자 노출용 메시지 생성. */
-    public static String resultMessage(
-            CompatResult result, String runtimeProtocol, String runtimeVersion) {
-        String rtLabel = (runtimeVersion != null && !runtimeVersion.isEmpty())
-                ? " v" + runtimeVersion : "";
-        String protoLabel = runtimeProtocol != null ? runtimeProtocol : "?";
-        switch (result) {
-            case COMPATIBLE:
-                return "Runtime" + rtLabel + " protocol " + protoLabel + " compatible";
-            case DEGRADED:
-                return "Runtime" + rtLabel + " protocol " + protoLabel
-                        + " differs — some features may be unavailable";
-            case INCOMPATIBLE:
-                return "Runtime" + rtLabel + " protocol " + protoLabel
-                        + " incompatible with IDE protocol " + IDE_PROTOCOL_VERSION
-                        + " — please update";
-            default:
-                return "Runtime" + rtLabel + " protocol " + protoLabel;
+    /**
+     * 사용자 노출용 메시지 생성 (상태 표시줄 툴팁 · 로그 공용).
+     *
+     * <p>표시 측에서 앞에 {@code "⚠ "}를 붙인다 — 이 메서드는 본문만 돌려준다.
+     * COMPATIBLE 메시지는 로그 전용이며 툴팁에는 노출하지 않는다.</p>
+     *
+     * @param result          호환성 판정 결과
+     * @param runtimeProtocol Runtime이 알린 프로토콜 버전 (null·형식오류면 미고지)
+     */
+    public static String resultMessage(CompatResult result, String runtimeProtocol) {
+        if (!parseVersion(runtimeProtocol).valid) {
+            return "런타임이 통신 규약 버전을 알리지 않습니다 — 구버전 런타임일 수 있습니다";
         }
+        String versions = " (런타임 " + runtimeProtocol.trim()
+                + " / 플러그인 " + IDE_PROTOCOL_VERSION + ")";
+        switch (result) {
+            case DEGRADED:
+                return "통신 규약이 다릅니다" + versions + " — 일부 기능이 제한될 수 있습니다";
+            case INCOMPATIBLE:
+                return "통신 규약이 호환되지 않습니다" + versions
+                        + " — " + updateTarget(runtimeProtocol);
+            case COMPATIBLE:
+            default:
+                return "통신 규약 호환" + versions;
+        }
+    }
+
+    /** 비호환 시 업데이트 대상 — 플러그인이 더 높으면 런타임, 아니면 플러그인. */
+    private static String updateTarget(String runtimeProtocol) {
+        ParsedVersion ide = parseVersion(IDE_PROTOCOL_VERSION);
+        ParsedVersion rt = parseVersion(runtimeProtocol);
+        boolean ideNewer = ide.major > rt.major
+                || (ide.major == rt.major && ide.minor > rt.minor);
+        return ideNewer ? "런타임을 업데이트하세요" : "플러그인을 업데이트하세요";
     }
 }

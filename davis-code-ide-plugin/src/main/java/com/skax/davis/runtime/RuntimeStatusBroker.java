@@ -48,10 +48,15 @@ public class RuntimeStatusBroker {
         public final String llmSetupGuide;
         public final String compatibilityWarning;
         public final String runtimeVersion;
+        /**
+         * WebSocket 연결 시점의 통신 규약(프로토콜) 호환 경고.
+         * {@link #compatibilityWarning}(런타임 바이너리 버전 경고)과 별개 슬롯 — 동시에 뜰 수 있다.
+         */
+        public final String protocolWarning;
 
         public Snapshot(RuntimeStatus status, String llmProvider, String llmModel, String llmError,
                         String llmStatusMessage, String llmSetupGuide, String compatibilityWarning,
-                        String runtimeVersion) {
+                        String runtimeVersion, String protocolWarning) {
             this.status = status;
             this.llmProvider = llmProvider;
             this.llmModel = llmModel;
@@ -60,6 +65,7 @@ public class RuntimeStatusBroker {
             this.llmSetupGuide = llmSetupGuide;
             this.compatibilityWarning = compatibilityWarning;
             this.runtimeVersion = runtimeVersion;
+            this.protocolWarning = protocolWarning;
         }
     }
 
@@ -69,7 +75,9 @@ public class RuntimeStatusBroker {
 
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
     private volatile Snapshot currentSnapshot = new Snapshot(RuntimeStatus.UNKNOWN, null, null, null,
-        null, null, null, null);
+        null, null, null, null, null);
+    /** 마지막 system/connected 판정 결과. polling과 무관하게 push로만 갱신된다. */
+    private volatile String protocolWarning = null;
     private volatile boolean started = false;
     private volatile boolean disposed = false;
     private Runnable pollRunnable;
@@ -113,6 +121,27 @@ public class RuntimeStatusBroker {
 
     public Snapshot getCurrentSnapshot() {
         return currentSnapshot;
+    }
+
+    /**
+     * 통신 규약 호환 경고 설정. 호환이면 {@code null}로 해제한다.
+     *
+     * <p>ChatWebSocketManager가 system/connected 판정 직후 호출한다. polling을 기다리지 않도록
+     * 현재 snapshot을 즉시 갱신해 listener에 알린다.</p>
+     */
+    public void setProtocolWarning(String warning) {
+        String previous = this.protocolWarning;
+        if (previous == null ? warning == null : previous.equals(warning)) {
+            return;
+        }
+        this.protocolWarning = warning;
+
+        Snapshot base = currentSnapshot;
+        Snapshot updated = new Snapshot(base.status, base.llmProvider, base.llmModel, base.llmError,
+            base.llmStatusMessage, base.llmSetupGuide, base.compatibilityWarning, base.runtimeVersion,
+            warning);
+        currentSnapshot = updated;
+        notifyListeners(updated);
     }
 
     private synchronized void start() {
@@ -193,7 +222,8 @@ public class RuntimeStatusBroker {
         return new Snapshot(
             status,
             llmInfo[0], llmInfo[1], llmInfo[2], llmInfo[3], llmInfo[4],
-            compatInfo[0], compatInfo[1]
+            compatInfo[0], compatInfo[1],
+            protocolWarning
         );
     }
 

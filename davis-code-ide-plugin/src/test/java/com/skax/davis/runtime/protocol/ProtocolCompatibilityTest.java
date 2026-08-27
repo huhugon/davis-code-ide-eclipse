@@ -137,28 +137,67 @@ class ProtocolCompatibilityTest {
     class ResultMessageTest {
 
         @Test
-        @DisplayName("includes runtime version when provided")
-        void withRuntimeVersion() {
-            String msg = ProtocolCompatibility.resultMessage(CompatResult.COMPATIBLE, "2.5", "2.5.1");
-            assertTrue(msg.contains("v2.5.1"));
-            assertTrue(msg.contains("2.5"));
-            assertTrue(msg.toLowerCase().contains("compatible"));
+        @DisplayName("DEGRADED — 규약 차이와 양쪽 버전을 한국어로 알린다")
+        void degradedMessage() {
+            String msg = ProtocolCompatibility.resultMessage(CompatResult.DEGRADED, "2.9");
+            assertEquals("통신 규약이 다릅니다 (런타임 2.9 / 플러그인 "
+                    + ProtocolCompatibility.IDE_PROTOCOL_VERSION
+                    + ") — 일부 기능이 제한될 수 있습니다", msg);
         }
 
         @Test
-        @DisplayName("handles missing runtime version")
-        void withoutRuntimeVersion() {
-            String msg = ProtocolCompatibility.resultMessage(CompatResult.DEGRADED, "2.4", null);
-            assertFalse(msg.contains("null"));
-            assertTrue(msg.contains("differs"));
+        @DisplayName("INCOMPATIBLE — 플러그인이 더 낮으면 플러그인 업데이트를 가리킨다")
+        void incompatibleIdeOlder() {
+            // Runtime MAJOR가 더 높으므로 IDE 상수 값과 무관하게 '플러그인이 더 낮음'
+            String msg = ProtocolCompatibility.resultMessage(CompatResult.INCOMPATIBLE, "9.0");
+            assertEquals("통신 규약이 호환되지 않습니다 (런타임 9.0 / 플러그인 "
+                    + ProtocolCompatibility.IDE_PROTOCOL_VERSION
+                    + ") — 플러그인을 업데이트하세요", msg);
         }
 
         @Test
-        @DisplayName("provides actionable message for INCOMPATIBLE")
-        void incompatibleMessage() {
-            String msg = ProtocolCompatibility.resultMessage(CompatResult.INCOMPATIBLE, "3.0", "3.0.0");
-            assertTrue(msg.toLowerCase().contains("incompatible"));
-            assertTrue(msg.toLowerCase().contains("update"));
+        @DisplayName("INCOMPATIBLE — 플러그인이 더 높으면 런타임 업데이트를 가리킨다")
+        void incompatibleIdeNewer() {
+            // Runtime MAJOR가 더 낮으므로 IDE 상수 값과 무관하게 '플러그인이 더 높음'
+            String msg = ProtocolCompatibility.resultMessage(CompatResult.INCOMPATIBLE, "1.0");
+            assertEquals("통신 규약이 호환되지 않습니다 (런타임 1.0 / 플러그인 "
+                    + ProtocolCompatibility.IDE_PROTOCOL_VERSION
+                    + ") — 런타임을 업데이트하세요", msg);
+        }
+
+        @ParameterizedTest
+        @NullSource
+        @ValueSource(strings = {"", "unknown"})
+        @DisplayName("런타임이 규약 버전을 안 알리면 구버전 런타임 안내")
+        void runtimeOmitsProtocol(String runtimeProtocol) {
+            String msg = ProtocolCompatibility.resultMessage(CompatResult.DEGRADED, runtimeProtocol);
+            assertEquals("런타임이 통신 규약 버전을 알리지 않습니다 — 구버전 런타임일 수 있습니다", msg);
+        }
+
+        @Test
+        @DisplayName("COMPATIBLE 문구는 로그용 — 경고 표식이 없다")
+        void compatibleMessage() {
+            String ide = ProtocolCompatibility.IDE_PROTOCOL_VERSION;
+            String msg = ProtocolCompatibility.resultMessage(CompatResult.COMPATIBLE, ide);
+            assertEquals("통신 규약 호환 (런타임 " + ide + " / 플러그인 " + ide + ")", msg);
+            assertFalse(msg.contains("업데이트"));
+        }
+
+        @Test
+        @DisplayName("어떤 문구에도 ⚠ 를 포함하지 않는다 (표시 측에서 붙인다)")
+        void noWarningSignInBody() {
+            for (CompatResult result : CompatResult.values()) {
+                assertFalse(ProtocolCompatibility.resultMessage(result, "9.0").contains("⚠"));
+                assertFalse(ProtocolCompatibility.resultMessage(result, null).contains("⚠"));
+            }
+        }
+
+        @Test
+        @DisplayName("null 런타임 버전이 문구에 그대로 새지 않는다")
+        void noNullLeak() {
+            for (CompatResult result : CompatResult.values()) {
+                assertFalse(ProtocolCompatibility.resultMessage(result, null).contains("null"));
+            }
         }
     }
 }

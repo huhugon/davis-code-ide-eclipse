@@ -49,6 +49,7 @@ import com.skax.davis.worktree.WorktreeStatusBroker;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.RuntimeStatusBroker;
 import com.skax.davis.runtime.protocol.ProtocolCompatibility;
 import com.skax.davis.runtime.protocol.ProtocolCompatibility.CompatResult;
 import com.skax.davis.runtime.protocol.SystemData;
@@ -1730,6 +1731,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * - COMPATIBLE: info 로그
      * - DEGRADED:   warn 로그
      * - INCOMPATIBLE: error 로그
+     *
+     * COMPATIBLE이 아니면 판정 문구를 {@link RuntimeStatusBroker}에 밀어 넣어
+     * 상태 표시줄 툴팁의 경고 줄로 노출한다.
      */
     private void handleSystemConnected(WebSocketMessage wsMessage) {
         try {
@@ -1752,8 +1756,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     ProtocolCompatibility.IDE_PROTOCOL_VERSION,
                     data.getProtocolVersion(),
                     data.getMinProtocolVersion());
-            String msg = ProtocolCompatibility.resultMessage(
-                    result, data.getProtocolVersion(), data.getRuntimeVersion());
+            String msg = ProtocolCompatibility.resultMessage(result, data.getProtocolVersion());
             String instanceShort = data.getInstanceId() != null && data.getInstanceId().length() >= 8
                     ? data.getInstanceId().substring(0, 8) : "?";
 
@@ -1768,6 +1771,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     logger.error("ChatWebSocketManager: " + msg);
                     break;
             }
+
+            // 판정 결과를 상태 표시줄 툴팁으로 노출한다 (호환이면 해제).
+            // 연결을 막지 않으며, 상태 라벨·색은 건드리지 않는다.
+            RuntimeStatusBroker.getInstance().setProtocolWarning(
+                    result == CompatResult.COMPATIBLE ? null : msg);
         } catch (Exception e) {
             logger.debug("Failed to parse system/connected SystemData: " + e.getMessage());
         }
