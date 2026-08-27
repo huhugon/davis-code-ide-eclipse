@@ -1094,6 +1094,93 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    // ── DC-1502: 이 PC에 저장된 도구 허용 설정(local_allow/session_allow) 조회·해제 ──
+
+    /**
+     * DC-1502: Send tool_permission_status to Runtime (local_allow(현재 프로젝트) +
+     * session_allow(chatId가 있으면 해당 대화) 통합 조회).
+     *
+     * @param chatId 세션 룰도 함께 조회하려면 현재 대화의 chatId, 없으면 null(local만 조회)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionStatus(String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_status")
+                .reqId(reqId)
+                .addData("rule_id", null)
+                .addData("source", null);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_status sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_status: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1502: Send tool_permission_revoke to Runtime (rule_id 단위 개별 해제).
+     *
+     * @param ruleId 해제할 룰의 rule_id
+     * @param source "local" | "session"
+     * @param chatId source="session"이면 필수(해당 대화의 session 룰 저장소를 식별)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionRevoke(String ruleId, String source, String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_revoke")
+                .reqId(reqId)
+                .addData("rule_id", ruleId)
+                .addData("source", source);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_revoke sent: ruleId={}, source={}", ruleId, source);
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_revoke: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1502: Send tool_permission_reset to Runtime (현재 프로젝트의 local 룰 전체 +
+     * chatId가 있으면 해당 대화의 session 룰 전체 초기화).
+     *
+     * @param chatId 세션 룰도 함께 초기화하려면 현재 대화의 chatId, 없으면 null(local만 초기화)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionReset(String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_reset")
+                .reqId(reqId)
+                .addData("rule_id", null)
+                .addData("source", null);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_reset sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_reset: {}", e.getMessage());
+            return null;
+        }
+    }
+
     // ── DC-1227: 개인 원격 MCP OAuth 2.1 로그인 ──
 
     /**
@@ -1510,6 +1597,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             // DC-1225: Handle personal MCP credential messages (status, success, error)
             if ("mcp_config".equals(wsMessage.getKind())) {
                 handleMcpConfigMessage(wsMessage);
+                return; // Don't process as chat message
+            }
+
+            // DC-1502: 이 PC/이 세션에 저장된 도구 허용 설정 조회·해제 응답 — 설정 UI로 라우팅
+            if ("tool_permission".equals(wsMessage.getKind())) {
+                handleToolPermissionMessage(wsMessage);
                 return; // Don't process as chat message
             }
 
@@ -2707,6 +2800,66 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 listener.onMcpConfigMessage(action, replyTo, msg);
             } catch (Exception e) {
                 logger.warn("McpConfigListener 처리 실패: {}", e.getMessage());
+            }
+        }
+    }
+
+    // ── DC-1502: 설정 UI용 tool_permission 응답 리스너 ──────────────────────
+    // mcp_config와 동일하게 응답이 어느 매니저(채팅 탭)로 오든 설정 페이지가 받을 수 있도록
+    // static 보관. reqId(replyTo) 매칭은 이 기능에서는 불필요(rules 전체 목록을 매 응답마다
+    // 그대로 반영) — 리스너는 action/msg만 받는다.
+
+    private void handleToolPermissionMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            Object data = wsMessage.getData();
+
+            if (data == null) {
+                logger.warn("tool_permission message has no data payload");
+                return;
+            }
+
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg =
+                mapper.convertValue(data, com.skax.davis.ui.chat.protocol.ToolPermissionMessage.class);
+
+            if ("error".equals(action)) {
+                logger.error("Tool permission error: {}", msg.message != null ? msg.message : "Unknown error");
+            } else {
+                logger.info("Tool permission {}: rules={}, sessionRulesIncluded={}",
+                    action, msg.rules != null ? msg.rules.size() : 0, msg.sessionRulesIncluded);
+            }
+
+            notifyToolPermissionListeners(action, msg);
+        } catch (Exception e) {
+            logger.warn("Failed to handle tool_permission message: {}", e.getMessage());
+        }
+    }
+
+    public interface ToolPermissionListener {
+        void onToolPermissionMessage(String action, com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg);
+    }
+
+    private static final java.util.List<ToolPermissionListener> toolPermissionListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addToolPermissionListener(ToolPermissionListener listener) {
+        if (listener != null && !toolPermissionListeners.contains(listener)) {
+            toolPermissionListeners.add(listener);
+        }
+    }
+
+    public static void removeToolPermissionListener(ToolPermissionListener listener) {
+        toolPermissionListeners.remove(listener);
+    }
+
+    private static void notifyToolPermissionListeners(
+            String action, com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg) {
+        for (ToolPermissionListener listener : toolPermissionListeners) {
+            try {
+                listener.onToolPermissionMessage(action, msg);
+            } catch (Exception e) {
+                logger.warn("ToolPermissionListener 처리 실패: {}", e.getMessage());
             }
         }
     }

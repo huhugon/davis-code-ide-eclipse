@@ -1,0 +1,13 @@
+{
+  "action": "tool_permission_reset",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "message": "\ub3c4\uad6c \ud5c8\uc6a9 \uc124\uc815\uc744 \ucd08\uae30\ud654\ud588\uc2b5\ub2c8\ub2e4. (local 1\uac74)",
+    "rules": [],
+    "session_rules_included": true
+  },
+  "kind": "tool_permission",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

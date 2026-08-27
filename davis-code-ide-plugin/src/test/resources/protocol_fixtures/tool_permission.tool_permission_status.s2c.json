@@ -1,0 +1,30 @@
+{
+  "action": "tool_permission_status",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "message": "",
+    "rules": [
+      {
+        "args_pattern": "git",
+        "created_at": "2026-01-01T00:00:00Z",
+        "permission": "allow",
+        "rule_id": "rule-fixture-local-0001",
+        "source": "local",
+        "tool_name": "run_command"
+      },
+      {
+        "args_pattern": null,
+        "created_at": "2026-01-01T00:00:00Z",
+        "permission": "allow",
+        "rule_id": "rule-fixture-session-0001",
+        "source": "session",
+        "tool_name": "save_memory"
+      }
+    ],
+    "session_rules_included": true
+  },
+  "kind": "tool_permission",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

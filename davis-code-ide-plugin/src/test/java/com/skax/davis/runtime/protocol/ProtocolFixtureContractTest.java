@@ -96,6 +96,9 @@ class ProtocolFixtureContractTest {
         "mcp_config/mcp_config_test",
         "mcp_config/mcp_oauth_complete",
         "mcp_config/ack",
+        "tool_permission/tool_permission_status",
+        "tool_permission/tool_permission_revoke",
+        "tool_permission/tool_permission_reset",
         "worktree/worktree_state",
         "workspace/working_dir_state", // ADR-036 handleWorkingDirMessage가 상태바로 라우팅
         "system/announcement",         // AnnouncementManager.handlePushAnnouncement로 라우팅

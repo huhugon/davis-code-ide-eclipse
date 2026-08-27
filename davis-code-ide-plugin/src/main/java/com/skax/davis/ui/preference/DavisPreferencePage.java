@@ -43,6 +43,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	/** 개인 MCP 자격 섹션 (DC-1225) */
 	private PersonalMcpSection personalMcpSection;
 
+	/** 이 PC에 저장된 도구 허용 설정 조회·해제 섹션 (DC-1502) */
+	private PersonalToolPermissionSection personalToolPermissionSection;
+
 	public DavisPreferencePage() {
 		super(GRID);
 		setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
@@ -67,6 +70,12 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		GridData mcpGd = new GridData(SWT.FILL, SWT.TOP, true, false);
 		mcpGd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
 		mcpSection.setLayoutData(mcpGd);
+
+		personalToolPermissionSection = new PersonalToolPermissionSection();
+		Control toolPermissionSection = personalToolPermissionSection.create(fieldEditorParent);
+		GridData toolPermissionGd = new GridData(SWT.FILL, SWT.TOP, true, false);
+		toolPermissionGd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
+		toolPermissionSection.setLayoutData(toolPermissionGd);
 
 		return fieldEditorParent;
 	}
@@ -247,6 +256,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		if (personalMcpSection != null) {
 			ok = personalMcpSection.performOk() && ok;
 		}
+		if (personalToolPermissionSection != null) {
+			ok = personalToolPermissionSection.performOk() && ok;
+		}
 
 		// Runtime 설정 변경 시 재시작 확인 — 필드 저장(super.performOk) 결과 기준.
 		// 섹션 검증 실패로 페이지가 열려 있어도 Runtime 값은 이미 저장된 상태이기 때문.
@@ -329,6 +341,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		if (personalMcpSection != null) {
 			personalMcpSection.performDefaults();
 		}
+		if (personalToolPermissionSection != null) {
+			personalToolPermissionSection.performDefaults();
+		}
 	}
 
 	@Override
@@ -354,6 +369,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		if (personalMcpSection != null) {
 			personalMcpSection.dispose();
 			personalMcpSection = null;
+		}
+		if (personalToolPermissionSection != null) {
+			personalToolPermissionSection.dispose();
+			personalToolPermissionSection = null;
 		}
 		super.dispose();
 	}

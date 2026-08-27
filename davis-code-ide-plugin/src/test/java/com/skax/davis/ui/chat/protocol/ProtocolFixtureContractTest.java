@@ -272,6 +272,15 @@ class ProtocolFixtureContractTest {
             if ("mcp_config/mcp_config_set".equals(route)) {
                 return createMcpConfigSet(fixtureJson);
             }
+            if ("tool_permission/tool_permission_status".equals(route)) {
+                return createToolPermissionRequest("tool_permission_status", fixtureJson);
+            }
+            if ("tool_permission/tool_permission_revoke".equals(route)) {
+                return createToolPermissionRequest("tool_permission_revoke", fixtureJson);
+            }
+            if ("tool_permission/tool_permission_reset".equals(route)) {
+                return createToolPermissionRequest("tool_permission_reset", fixtureJson);
+            }
 
             // System
             if ("system/ping".equals(route)) {
@@ -473,6 +482,20 @@ class ProtocolFixtureContractTest {
             .reqId("req-fixture-0001")
             .data(data)
             .build();
+    }
+
+    private WebSocketMessage createToolPermissionRequest(String action, JsonNode fixture) {
+        Map<String, Object> data = extractDataFromFixture(fixture);
+        WebSocketMessage.Builder builder = WebSocketMessage.builder()
+            .kind("tool_permission")
+            .action(action)
+            .reqId("req-fixture-0001")
+            .data(data);
+        JsonNode chatIdNode = fixture.get("chatId");
+        if (chatIdNode != null && !chatIdNode.isNull()) {
+            builder.chatId(chatIdNode.asText());
+        }
+        return builder.build();
     }
 
     private Map<String, Object> extractDataFromFixture(JsonNode fixture) {
