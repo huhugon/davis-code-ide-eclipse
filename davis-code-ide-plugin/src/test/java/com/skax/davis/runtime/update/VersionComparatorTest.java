@@ -4,12 +4,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link VersionComparator#compareVersions(String, String)} 단위 테스트.
+ * {@link VersionComparator} 단위 테스트.
  *
- * <p>compareVersions(v1, v2): v1=서버(remote), v2=로컬(installed). 양수면 업데이트 가능.
+ * <p>compareVersions(v1, v2): v1=서버(remote), v2=로컬(installed)의 순서 비교.
+ * 설치 필요 여부는 부호가 아니라 differsFromDesignated(지정, 설치)로 판정한다.
  * 순수 로직이라 OSGi/Eclipse Platform 컨텍스트 없이 실행된다.
  */
 class VersionComparatorTest {
@@ -71,5 +73,36 @@ class VersionComparatorTest {
         // matches 가드가 없으면 "202606xyz"가 0(parseLong 실패)으로 떨어져 오판한다.
         // 가드 덕분에 사전식 비교('202606…' > '202605…')로 폴백된다.
         assertTrue(VersionComparator.compareVersions("3.2.0-dev.202606xyz", "3.2.0-dev.202605000000") > 0);
+    }
+
+    @Test
+    @DisplayName("되돌리기: 서버가 이전 버전을 지정해도 맞춰야 함으로 판정한다")
+    void designatedRollbackStillNeedsApply() {
+        // 이 테스트가 이 판정의 핵심이다. "더 높은가"로 판정하던 시절엔 false 였다.
+        assertTrue(VersionComparator.differsFromDesignated("3.1.0", "3.2.0"));
+        assertTrue(VersionComparator.differsFromDesignated("3.2.0-dev.202605281112", "3.2.0-dev.202606090903"));
+        // 정식 → pre-release 되돌리기도 마찬가지
+        assertTrue(VersionComparator.differsFromDesignated("3.0.1-dev.202604300824", "3.0.1"));
+    }
+
+    @Test
+    @DisplayName("지정과 같으면 맞출 것이 없다")
+    void sameAsDesignatedNeedsNothing() {
+        assertFalse(VersionComparator.differsFromDesignated("3.2.0", "3.2.0"));
+        assertFalse(VersionComparator.differsFromDesignated("3.2.0-dev.202606090903", "3.2.0-dev.202606090903"));
+    }
+
+    @Test
+    @DisplayName("지정보다 높은 버전이 설치돼 있어도 맞춰야 함 (기존 동작 유지)")
+    void upgradeStillNeedsApply() {
+        assertTrue(VersionComparator.differsFromDesignated("3.2.0", "3.1.0"));
+    }
+
+    @Test
+    @DisplayName("미설치·수동 설치는 지정과 다르므로 맞춰야 함")
+    void unknownOrManualNeedsApply() {
+        assertTrue(VersionComparator.differsFromDesignated("3.2.0", "unknown"));
+        assertTrue(VersionComparator.differsFromDesignated("3.2.0", "manual"));
+        assertTrue(VersionComparator.differsFromDesignated("3.2.0", null));
     }
 }

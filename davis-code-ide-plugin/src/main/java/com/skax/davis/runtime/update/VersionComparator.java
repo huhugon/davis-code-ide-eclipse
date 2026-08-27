@@ -4,7 +4,7 @@ package com.skax.davis.runtime.update;
  * 버전 문자열 비교 유틸리티.
  *
  * <p>Eclipse Platform/OSGi 의존성이 없는 순수 로직이라 단위 테스트가 가능하다.
- * {@link VersionChecker#compareVersions(String, String)}는 본 클래스에 위임한다.
+ * {@link VersionChecker}의 업데이트 판정이 본 클래스에 위임한다.
  *
  * <p>지원 형식:
  * <ul>
@@ -19,11 +19,29 @@ public final class VersionComparator {
     }
 
     /**
+     * 설치 버전이 서버 지정 버전과 다른지 판정한다.
+     *
+     * <p>어느 쪽이 높은지 따지지 않는다 — 관리자가 지정을 이전 버전으로 되돌리면
+     * 그것도 "맞춰야 함"이다(ADR-054). 미설치("unknown")·수동 설치("manual")도
+     * 지정과 다르므로 자연히 맞춰야 함이 된다.
+     *
+     * @param designatedVersion 서버가 지정한 버전
+     * @param installedVersion  현재 설치된 버전
+     * @return 두 버전이 다르면 true
+     */
+    public static boolean differsFromDesignated(String designatedVersion, String installedVersion) {
+        return compareVersions(designatedVersion, installedVersion) != 0;
+    }
+
+    /**
      * 두 버전 문자열을 비교한다.
+     *
+     * <p>설치 필요 여부 판정에는 이 메서드의 부호가 아니라
+     * {@link #differsFromDesignated(String, String)}를 쓴다.
      *
      * @param v1 서버(remote) 버전
      * @param v2 로컬(installed) 버전
-     * @return v1 &gt; v2이면 양수(업데이트 가능), 같으면 0, v1 &lt; v2이면 음수
+     * @return v1 &gt; v2이면 양수, 같으면 0, v1 &lt; v2이면 음수
      */
     public static int compareVersions(String v1, String v2) {
         if (v1 == null && v2 == null) return 0;

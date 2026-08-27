@@ -80,35 +80,37 @@ public class UpdateManager {
             logger.info("User requested update check");
 
             // 1. 먼저 버전 체크 (빠른 작업이므로 동기적으로)
+            //    매니페스트는 다운로드 URL·sha256 때문에 어차피 필요하다 (설치 아티팩트 출처)
             String platform = versionChecker.getCurrentPlatform();
             VersionInfo currentVersion = versionChecker.getCurrentVersion();
             VersionInfo latestVersion = versionChecker.getLatestVersion(platform);
 
             if (latestVersion == null) {
-                MessageDialog.openWarning(shell, "Update Check Failed",
-                    "Failed to check for updates.\n\n" +
+                MessageDialog.openWarning(shell, "Version Check Failed",
+                    "Failed to check the designated Runtime version.\n\n" +
                     "Please check your network connection and Admin Backend settings.");
                 return;
             }
 
             String currentVersionStr = currentVersion != null ? currentVersion.version : "unknown";
 
-            // 2. 업데이트 필요 여부 확인
-            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) > 0;
+            // 2. 설치 필요 여부는 서버 판정을 따른다 (클라이언트가 버전 크기를 비교하지 않는다)
+            boolean updateNeeded = versionChecker.isUpdateNeeded(
+                currentVersionStr, platform, latestVersion.version);
 
             if (!updateNeeded) {
-                MessageDialog.openInformation(shell, "No Update Available",
-                    "Runtime is up to date.\n\n" +
+                MessageDialog.openInformation(shell, "Runtime Version Matches",
+                    "Runtime matches the version designated by the server.\n\n" +
                     "Current version: " + currentVersionStr);
                 return;
             }
 
             // 3. 사용자 확인
-            boolean confirmed = MessageDialog.openQuestion(shell, "Update Available",
-                "A new Runtime version is available.\n\n" +
+            boolean confirmed = MessageDialog.openQuestion(shell, "Runtime Version Change",
+                "The server designates a different Runtime version.\n\n" +
                 "Current version: " + currentVersionStr + "\n" +
-                "New version: " + latestVersion.version + "\n\n" +
-                "Do you want to update now?\n" +
+                "Designated version: " + latestVersion.version + "\n\n" +
+                "Do you want to apply it now?\n" +
                 "(The current session will be interrupted)");
 
             if (!confirmed) {
@@ -130,8 +132,8 @@ public class UpdateManager {
                 });
             } catch (InvocationTargetException e) {
                 logger.error("Update failed", e.getCause());
-                MessageDialog.openError(shell, "Update Failed",
-                    "Runtime update failed:\n" + e.getCause().getMessage());
+                MessageDialog.openError(shell, "Version Change Failed",
+                    "Failed to apply the designated Runtime version:\n" + e.getCause().getMessage());
             } catch (InterruptedException e) {
                 logger.info("Update cancelled by user");
                 Thread.currentThread().interrupt();
@@ -154,7 +156,7 @@ public class UpdateManager {
         Path runtimeHome = runtimeManager.getRuntimeHome();
 
         try {
-            monitor.beginTask("Updating AXGentic Runtime", 100);
+            monitor.beginTask("Applying the designated AXGentic Runtime version", 100);
 
             // 1. 다운로드
             monitor.subTask("Downloading Runtime " + updateInfo.version + "...");
@@ -206,8 +208,8 @@ public class UpdateManager {
             // 8. 완료 알림 및 재연결
             final String version = updateInfo.version;
             Display.getDefault().asyncExec(() -> {
-                MessageDialog.openInformation(shell, "Update Complete",
-                    "Runtime has been updated to version " + version + ".");
+                MessageDialog.openInformation(shell, "Version Applied",
+                    "Runtime is now on version " + version + ".");
 
                 // ChatView 재연결 트리거
                 triggerChatViewReconnect();
@@ -232,10 +234,10 @@ public class UpdateManager {
     /**
      * 백그라운드 업데이트 체크 (Eclipse 시작 시)
      *
-     * 사용자 확인 없이 업데이트 가능 여부만 확인하고,
-     * 업데이트가 있으면 StatusLine에 표시
+     * 사용자 확인 없이 서버 지정 버전과 다른지만 확인하고,
+     * 다르면 StatusLine에 표시
      *
-     * @return VersionInfo if update available, null otherwise
+     * @return VersionInfo if the designated version differs, null otherwise
      */
     public VersionInfo checkForUpdateSilently() {
         try {
@@ -248,10 +250,11 @@ public class UpdateManager {
             }
 
             String currentVersionStr = currentVersion != null ? currentVersion.version : "unknown";
-            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) > 0;
+            boolean updateNeeded = versionChecker.isUpdateNeeded(
+                currentVersionStr, platform, latestVersion.version);
 
             if (updateNeeded) {
-                logger.info("Update available: " + currentVersionStr + " -> " + latestVersion.version);
+                logger.info("Designated version differs: " + currentVersionStr + " -> " + latestVersion.version);
                 return latestVersion;
             }
 

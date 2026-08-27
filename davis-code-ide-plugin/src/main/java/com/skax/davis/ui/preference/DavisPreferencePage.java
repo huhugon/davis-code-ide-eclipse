@@ -180,7 +180,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				"Stable 버전만 업데이트",
 				parent));
 
-		addDescription(parent, "체크하면 안정화된 버전만 업데이트합니다. 해제하면 최신 버전(테스트 포함)을 받습니다.");
+		addDescription(parent, "체크하면 안정화 채널의 서버 지정 버전에 맞춥니다. 해제하면 개발 채널(테스트 포함)의 서버 지정 버전에 맞춥니다.");
 
 		addSpacing(parent);
 
