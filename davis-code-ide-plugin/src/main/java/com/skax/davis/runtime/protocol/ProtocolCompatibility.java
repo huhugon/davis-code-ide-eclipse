@@ -11,7 +11,7 @@ public final class ProtocolCompatibility {
     /**
      * IDE가 지원하는 프로토콜 버전. Runtime 업데이트에 맞춰 이 상수를 수정.
      */
-    public static final String IDE_PROTOCOL_VERSION = "2.5";
+    public static final String IDE_PROTOCOL_VERSION = "2.6";
 
     public enum CompatResult {
         /** MAJOR/MINOR 동일 — 정상 동작 */

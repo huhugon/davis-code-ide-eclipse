@@ -126,9 +126,9 @@ class ProtocolCompatibilityTest {
     class ConstantTest {
 
         @Test
-        @DisplayName("is set to 2.5")
+        @DisplayName("is set to 2.6")
         void ideProtocolVersion() {
-            assertEquals("2.5", ProtocolCompatibility.IDE_PROTOCOL_VERSION);
+            assertEquals("2.6", ProtocolCompatibility.IDE_PROTOCOL_VERSION);
         }
     }
 
