@@ -42,6 +42,7 @@
         "modified": "def main():\n    print('Hello')",
         "openable": true,
         "operation": "modify",
+        "origin": "tool",
         "originalContent": "def main():\n    pass",
         "originalTruncated": false,
         "path": "/home/fixture/workspace/main.py"
@@ -82,6 +83,7 @@
         },
         "openable": true,
         "operation": "modify",
+        "origin": "shell",
         "originalContent": null,
         "originalTruncated": true,
         "path": "/home/fixture/workspace/large_module.py"

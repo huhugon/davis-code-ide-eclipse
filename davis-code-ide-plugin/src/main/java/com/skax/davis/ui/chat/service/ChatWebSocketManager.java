@@ -49,6 +49,7 @@ import com.skax.davis.worktree.WorktreeStatusBroker;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.RuntimeStatusBroker;
 import com.skax.davis.runtime.protocol.ProtocolCompatibility;
 import com.skax.davis.runtime.protocol.ProtocolCompatibility.CompatResult;
 import com.skax.davis.runtime.protocol.SystemData;
@@ -124,6 +125,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // 사용자가 라이선스 키를 입력하면 propertyChange에서 false로 리셋하여
     // 이후 키가 다시 비워지는 경우 한 번 더 안내한다.
     private static final AtomicBoolean licenseDialogShownInSession = new AtomicBoolean(false);
+
+    // 라이선스 키 변경 시 즉시 재연결 억제 플래그.
+    // Admin Backend URL과 라이선스 키를 함께 저장하는 구간에서만 DavisPreferencePage가 켜고 끈다
+    // (저장 구간을 감싸는 try/finally로 해제 보장). 그 시점의 Runtime은 아직 이전 Admin URL로
+    // 떠 있어 새 키 인증이 실패하므로, 재연결은 Runtime 재시작 흐름에 맡긴다.
+    private static final AtomicBoolean licenseKeyReconnectSuppressed = new AtomicBoolean(false);
 
     // Chat history manager
     private IChatHistoryManager historyManager = null;
@@ -1088,6 +1095,93 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    // ── DC-1502: 이 PC에 저장된 도구 허용 설정(local_allow/session_allow) 조회·해제 ──
+
+    /**
+     * DC-1502: Send tool_permission_status to Runtime (local_allow(현재 프로젝트) +
+     * session_allow(chatId가 있으면 해당 대화) 통합 조회).
+     *
+     * @param chatId 세션 룰도 함께 조회하려면 현재 대화의 chatId, 없으면 null(local만 조회)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionStatus(String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_status")
+                .reqId(reqId)
+                .addData("rule_id", null)
+                .addData("source", null);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_status sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_status: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1502: Send tool_permission_revoke to Runtime (rule_id 단위 개별 해제).
+     *
+     * @param ruleId 해제할 룰의 rule_id
+     * @param source "local" | "session"
+     * @param chatId source="session"이면 필수(해당 대화의 session 룰 저장소를 식별)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionRevoke(String ruleId, String source, String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_revoke")
+                .reqId(reqId)
+                .addData("rule_id", ruleId)
+                .addData("source", source);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_revoke sent: ruleId={}, source={}", ruleId, source);
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_revoke: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1502: Send tool_permission_reset to Runtime (현재 프로젝트의 local 룰 전체 +
+     * chatId가 있으면 해당 대화의 session 룰 전체 초기화).
+     *
+     * @param chatId 세션 룰도 함께 초기화하려면 현재 대화의 chatId, 없으면 null(local만 초기화)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionReset(String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_reset")
+                .reqId(reqId)
+                .addData("rule_id", null)
+                .addData("source", null);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_reset sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_reset: {}", e.getMessage());
+            return null;
+        }
+    }
+
     // ── DC-1227: 개인 원격 MCP OAuth 2.1 로그인 ──
 
     /**
@@ -1507,6 +1601,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return; // Don't process as chat message
             }
 
+            // DC-1502: 이 PC/이 세션에 저장된 도구 허용 설정 조회·해제 응답 — 설정 UI로 라우팅
+            if ("tool_permission".equals(wsMessage.getKind())) {
+                handleToolPermissionMessage(wsMessage);
+                return; // Don't process as chat message
+            }
+
             // DC-777: worktree 상태/응답 — 상태바 broker로 라우팅 (chat 경로 제외)
             if (MessageKind.WORKTREE.equals(wsMessage.getKind())) {
                 handleWorktreeMessage(wsMessage);
@@ -1631,6 +1731,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * - COMPATIBLE: info 로그
      * - DEGRADED:   warn 로그
      * - INCOMPATIBLE: error 로그
+     *
+     * COMPATIBLE이 아니면 판정 문구를 {@link RuntimeStatusBroker}에 밀어 넣어
+     * 상태 표시줄 툴팁의 경고 줄로 노출한다.
      */
     private void handleSystemConnected(WebSocketMessage wsMessage) {
         try {
@@ -1653,8 +1756,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     ProtocolCompatibility.IDE_PROTOCOL_VERSION,
                     data.getProtocolVersion(),
                     data.getMinProtocolVersion());
-            String msg = ProtocolCompatibility.resultMessage(
-                    result, data.getProtocolVersion(), data.getRuntimeVersion());
+            String msg = ProtocolCompatibility.resultMessage(result, data.getProtocolVersion());
             String instanceShort = data.getInstanceId() != null && data.getInstanceId().length() >= 8
                     ? data.getInstanceId().substring(0, 8) : "?";
 
@@ -1669,6 +1771,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     logger.error("ChatWebSocketManager: " + msg);
                     break;
             }
+
+            // 판정 결과를 상태 표시줄 툴팁으로 노출한다 (호환이면 해제).
+            // 연결을 막지 않으며, 상태 라벨·색은 건드리지 않는다.
+            RuntimeStatusBroker.getInstance().setProtocolWarning(
+                    result == CompatResult.COMPATIBLE ? null : msg);
         } catch (Exception e) {
             logger.debug("Failed to parse system/connected SystemData: " + e.getMessage());
         }
@@ -2435,13 +2542,27 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
     
+    /**
+     * 라이선스 키 변경 시그널에 따른 즉시 재연결을 억제할지 설정한다.
+     *
+     * <p>Admin Backend URL과 라이선스 키를 함께 저장하는 구간에서만 켠다. 켠 쪽이
+     * 반드시 finally로 해제해야 한다 (영구 잠금 방지).</p>
+     */
+    public static void setLicenseKeyReconnectSuppressed(boolean suppressed) {
+        licenseKeyReconnectSuppressed.set(suppressed);
+    }
+
     @Override
     public void propertyChange(PropertyChangeEvent event) {
         if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
             // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
             // DC-744: 키 변경 시 다이얼로그 가드 리셋 — 키가 다시 비워지는 경우 한 번 더 안내 가능.
             licenseDialogShownInSession.set(false);
-            logger.debug("[ChatWebSocketManager] License key changed, resetting chat session then reconnecting (csid={})", csid);
+            // Admin URL도 함께 바뀌는 중이면 세션 리셋까지만 하고 재연결은 건너뛴다 — 지금 연결하면
+            // 아직 이전 Admin URL로 떠 있는 Runtime이 새 키를 검증해 실패한다. 억제 플래그는
+            // 저장 구간에서만 유효하므로 이벤트 시점에 값을 확정해 Job으로 넘긴다.
+            final boolean deferReconnect = licenseKeyReconnectSuppressed.get();
+            logger.debug("[ChatWebSocketManager] License key changed, resetting chat session (reconnect deferred={}, csid={})", deferReconnect, csid);
             org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("AXGentic License Key Reconnect") {
                 @Override
                 protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
@@ -2456,6 +2577,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                                 }
                             }
                         });
+                        if (deferReconnect) {
+                            // 재연결은 ChatView.restartRuntimeAndReconnect()가 새 Admin URL로
+                            // Runtime을 다시 띄운 뒤 수행한다. 다만 기존 소켓은 여기서 끊는다 —
+                            // 살려두면 재시작을 거절했을 때 "새 채팅" 한 번으로 이전 키·이전 Admin
+                            // 서버 세션이 그대로 되살아나, 설정에는 새 키가 보이는데 실제 대화는
+                            // 이전 테넌트에서 처리되는 조용한 오작동이 된다.
+                            disconnect();
+                            return org.eclipse.core.runtime.Status.OK_STATUS;
+                        }
                         disconnect();
                         Thread.sleep(300);
                         resetReconnectAttempts();
@@ -2678,6 +2808,66 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 listener.onMcpConfigMessage(action, replyTo, msg);
             } catch (Exception e) {
                 logger.warn("McpConfigListener 처리 실패: {}", e.getMessage());
+            }
+        }
+    }
+
+    // ── DC-1502: 설정 UI용 tool_permission 응답 리스너 ──────────────────────
+    // mcp_config와 동일하게 응답이 어느 매니저(채팅 탭)로 오든 설정 페이지가 받을 수 있도록
+    // static 보관. reqId(replyTo) 매칭은 이 기능에서는 불필요(rules 전체 목록을 매 응답마다
+    // 그대로 반영) — 리스너는 action/msg만 받는다.
+
+    private void handleToolPermissionMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            Object data = wsMessage.getData();
+
+            if (data == null) {
+                logger.warn("tool_permission message has no data payload");
+                return;
+            }
+
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg =
+                mapper.convertValue(data, com.skax.davis.ui.chat.protocol.ToolPermissionMessage.class);
+
+            if ("error".equals(action)) {
+                logger.error("Tool permission error: {}", msg.message != null ? msg.message : "Unknown error");
+            } else {
+                logger.info("Tool permission {}: rules={}, sessionRulesIncluded={}",
+                    action, msg.rules != null ? msg.rules.size() : 0, msg.sessionRulesIncluded);
+            }
+
+            notifyToolPermissionListeners(action, msg);
+        } catch (Exception e) {
+            logger.warn("Failed to handle tool_permission message: {}", e.getMessage());
+        }
+    }
+
+    public interface ToolPermissionListener {
+        void onToolPermissionMessage(String action, com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg);
+    }
+
+    private static final java.util.List<ToolPermissionListener> toolPermissionListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addToolPermissionListener(ToolPermissionListener listener) {
+        if (listener != null && !toolPermissionListeners.contains(listener)) {
+            toolPermissionListeners.add(listener);
+        }
+    }
+
+    public static void removeToolPermissionListener(ToolPermissionListener listener) {
+        toolPermissionListeners.remove(listener);
+    }
+
+    private static void notifyToolPermissionListeners(
+            String action, com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg) {
+        for (ToolPermissionListener listener : toolPermissionListeners) {
+            try {
+                listener.onToolPermissionMessage(action, msg);
+            } catch (Exception e) {
+                logger.warn("ToolPermissionListener 처리 실패: {}", e.getMessage());
             }
         }
     }

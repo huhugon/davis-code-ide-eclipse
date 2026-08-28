@@ -1,5 +1,12 @@
 {
   "action": "connected",
+  "data": {
+    "min_protocol_version": "2.0",
+    "protocol_version": "2.6",
+    "runtime_version": "3.4.0",
+    "sessionId": "session-fixture-0001",
+    "timestamp": "2026-01-01T00:00:00Z"
+  },
   "kind": "system",
   "timestamp": "2026-01-01T00:00:00Z"
 }

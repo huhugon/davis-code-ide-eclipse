@@ -1,5 +1,5 @@
 {
-  "count": 108,
+  "count": 114,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -97,6 +97,12 @@
     "tool.tool_invoke.c2s.json",
     "tool.tool_result.s2c.json",
     "tool.tool_result_denied.s2c.json",
+    "tool_permission.tool_permission_reset.c2s.json",
+    "tool_permission.tool_permission_reset.s2c.json",
+    "tool_permission.tool_permission_revoke.c2s.json",
+    "tool_permission.tool_permission_revoke.s2c.json",
+    "tool_permission.tool_permission_status.c2s.json",
+    "tool_permission.tool_permission_status.s2c.json",
     "workspace.project_added.c2s.json",
     "workspace.project_added.s2c.json",
     "workspace.project_removed.c2s.json",

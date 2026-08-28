@@ -1,5 +1,9 @@
 package com.skax.davis.ui.preference;
 
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.preference.BooleanFieldEditor;
 import org.eclipse.jface.preference.FieldEditorPreferencePage;
@@ -17,12 +21,16 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
+import com.skax.davis.runtime.update.UpdateManager;
+import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.view.ChatView;
 
 public class DavisPreferencePage extends FieldEditorPreferencePage implements IWorkbenchPreferencePage {
 
 	private StringFieldEditor licenseKeyEditor;
+	private StringFieldEditor adminUrlEditor;
 	private StringFieldEditor portEditor;
 	private IPropertyChangeListener portChangeListener;
 
@@ -34,6 +42,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	/** 개인 MCP 자격 섹션 (DC-1225) */
 	private PersonalMcpSection personalMcpSection;
+
+	/** 이 PC에 저장된 도구 허용 설정 조회·해제 섹션 (DC-1502) */
+	private PersonalToolPermissionSection personalToolPermissionSection;
 
 	public DavisPreferencePage() {
 		super(GRID);
@@ -59,6 +70,12 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		GridData mcpGd = new GridData(SWT.FILL, SWT.TOP, true, false);
 		mcpGd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
 		mcpSection.setLayoutData(mcpGd);
+
+		personalToolPermissionSection = new PersonalToolPermissionSection();
+		Control toolPermissionSection = personalToolPermissionSection.create(fieldEditorParent);
+		GridData toolPermissionGd = new GridData(SWT.FILL, SWT.TOP, true, false);
+		toolPermissionGd.horizontalSpan = ((GridLayout) fieldEditorParent.getLayout()).numColumns;
+		toolPermissionSection.setLayoutData(toolPermissionGd);
 
 		return fieldEditorParent;
 	}
@@ -108,7 +125,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		// Admin Backend URL — 빈 값 허용: 미설정 상태에서도 라이선스 키 등 다른 설정을
 		// 저장할 수 있어야 한다 (설치/업데이트 액션이 빈 URL을 별도 안내로 처리)
-		StringFieldEditor adminUrlEditor = new StringFieldEditor(
+		adminUrlEditor = new StringFieldEditor(
 				DavisPreferenceConstants.ADMIN_BACKEND_URL,
 				"Admin Backend URL:",
 				parent);
@@ -163,7 +180,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				"Stable 버전만 업데이트",
 				parent));
 
-		addDescription(parent, "체크하면 안정화된 버전만 업데이트합니다. 해제하면 최신 버전(테스트 포함)을 받습니다.");
+		addDescription(parent, "체크하면 안정화 채널의 서버 지정 버전에 맞춥니다. 해제하면 개발 채널(테스트 포함)의 서버 지정 버전에 맞춥니다.");
 
 		addSpacing(parent);
 
@@ -208,14 +225,39 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			}
 		}
 
+		// Admin Backend URL이 함께 바뀌는 저장이면, 라이선스 키 저장이 쏘는 즉시 재연결을 막는다.
+		// 그 시점의 Runtime은 아직 이전 Admin URL(ADMIN_API_URL 환경변수)로 떠 있어서, 새 키를
+		// 이전 서버가 검증하게 되어 "라이선스 키 오류"로 실패한다. 재연결은 아래 재시작 흐름
+		// (ChatView.restartRuntimeAndReconnect)이 새 URL로 Runtime을 띄운 뒤 수행한다.
+		// 외부 Runtime 모드는 IDE가 프로세스를 재시작하지 않으므로 위임이 성립하지 않아 제외한다.
+		// 저장 순서상 라이선스 키가 URL보다 먼저 store되므로(필드 등록 순서), 리스너가 store의
+		// URL을 읽어 판단할 수는 없다 — 저장 구간 전체를 감싸는 플래그로 신호한다.
+		final boolean suppressLicenseReconnect = adminUrlEditor != null
+				&& originalAdminUrl != null
+				&& !originalAdminUrl.equals(adminUrlEditor.getStringValue())
+				&& !DavisPreferenceUtil.isRuntimeExternal();
+
 		// 필드 에디터 저장 후 섹션 저장 — 섹션 검증 실패 시 페이지를 닫지 않는다
-		boolean fieldsOk = super.performOk();
+		boolean fieldsOk;
+		if (suppressLicenseReconnect) {
+			ChatWebSocketManager.setLicenseKeyReconnectSuppressed(true);
+		}
+		try {
+			fieldsOk = super.performOk();
+		} finally {
+			if (suppressLicenseReconnect) {
+				ChatWebSocketManager.setLicenseKeyReconnectSuppressed(false);
+			}
+		}
 		boolean ok = fieldsOk;
 		if (personalLlmSection != null) {
 			ok = personalLlmSection.performOk() && ok;
 		}
 		if (personalMcpSection != null) {
 			ok = personalMcpSection.performOk() && ok;
+		}
+		if (personalToolPermissionSection != null) {
+			ok = personalToolPermissionSection.performOk() && ok;
 		}
 
 		// Runtime 설정 변경 시 재시작 확인 — 필드 저장(super.performOk) 결과 기준.
@@ -234,9 +276,17 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 				final boolean external = DavisPreferenceUtil.isRuntimeExternal();
 				final String dialogTitle = external ? "Runtime 재연결" : "Runtime 재시작";
-				final String dialogMessage = external
+				String message = external
 					? "설정이 변경되었습니다. 외부 Runtime에 새 설정으로 다시 연결하시겠습니까?"
 					: "설정이 변경되었습니다. Runtime을 재시작하시겠습니까?";
+				// Admin URL이 바뀐 경우 재시작 전까지는 Runtime이 이전 Admin 서버를 계속 바라본다.
+				// 재시작을 거절하면 새 설정이 적용되지 않는다는 점을 선택 전에 알린다.
+				if (!external && adminUrlChanged) {
+					message += "\n\n재시작하지 않으면 Runtime이 이전 Admin Backend 서버로 계속 동작하여"
+						+ " 변경한 설정(라이선스 키 포함)이 적용되지 않습니다.";
+				}
+				final String dialogMessage = message;
+				final boolean checkUpdateAfterRestart = adminUrlChanged;
 
 				Display.getDefault().asyncExec(() -> {
 					boolean confirmed = MessageDialog.openQuestion(
@@ -246,11 +296,40 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 					if (confirmed) {
 						ChatView.restartRuntimeAndReconnect();
 					}
+					// 업데이트 확인은 재시작 다이얼로그가 닫힌 뒤에 시작한다 — modal이 겹치지 않도록.
+					// 재시작 여부와 무관하게, 새 Admin Backend 기준으로 확인한다.
+					if (checkUpdateAfterRestart) {
+						scheduleRuntimeUpdateCheck();
+					}
 				});
 			}
 		}
 
 		return ok;
+	}
+
+	/**
+	 * Admin Backend URL이 바뀐 직후 Runtime 업데이트 확인을 이어서 수행한다.
+	 *
+	 * <p>백그라운드 Job에서 silent 체크를 먼저 하고, 새 버전이 있을 때만 UI 스레드에서
+	 * 대화형 업데이트 플로우로 진입한다. 새 버전이 없거나 확인에 실패하면 아무 다이얼로그도
+	 * 띄우지 않는다 — 자동 트리거가 사용자 modal 위로 겹치지 않게 하기 위함이다.</p>
+	 */
+	private void scheduleRuntimeUpdateCheck() {
+		Job job = new Job("AXGentic Runtime 업데이트 확인") {
+			@Override
+			protected IStatus run(IProgressMonitor monitor) {
+				VersionInfo available = UpdateManager.getInstance().checkForUpdateSilently();
+				if (available != null) {
+					Display.getDefault().asyncExec(() ->
+						UpdateManager.getInstance().checkAndPerformUpdate(
+							Display.getDefault().getActiveShell()));
+				}
+				return Status.OK_STATUS;
+			}
+		};
+		job.setSystem(true);
+		job.schedule();
 	}
 
 	@Override
@@ -261,6 +340,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		}
 		if (personalMcpSection != null) {
 			personalMcpSection.performDefaults();
+		}
+		if (personalToolPermissionSection != null) {
+			personalToolPermissionSection.performDefaults();
 		}
 	}
 
@@ -287,6 +369,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		if (personalMcpSection != null) {
 			personalMcpSection.dispose();
 			personalMcpSection = null;
+		}
+		if (personalToolPermissionSection != null) {
+			personalToolPermissionSection.dispose();
+			personalToolPermissionSection = null;
 		}
 		super.dispose();
 	}

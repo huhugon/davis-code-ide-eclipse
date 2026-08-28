@@ -1605,7 +1605,7 @@ public class ChatContentView implements
 							runtimeMgr.restart();
 							break;
 						case "update":
-							monitor.setTaskName("Runtime 업데이트 중...");
+							monitor.setTaskName("Runtime 버전 적용 중...");
 							runtimeMgr.stop();
 							runtimeMgr.downloadOnly(monitor);
 							runtimeMgr.start();

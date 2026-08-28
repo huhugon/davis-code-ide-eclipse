@@ -44,6 +44,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 	private String llmSetupGuide = null;
 	private String compatibilityWarning = null;
 	private String runtimeVersion = null;
+	private String protocolWarning = null;
 
 	private volatile boolean disposed = false;
 	private RuntimeStatusBroker.Listener brokerListener;
@@ -101,6 +102,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 			llmSetupGuide = snapshot.llmSetupGuide;
 			compatibilityWarning = snapshot.compatibilityWarning;
 			runtimeVersion = snapshot.runtimeVersion;
+			protocolWarning = snapshot.protocolWarning;
 
 			// DEGRADED 상태일 때 status_message 사용 (있으면)
 			String displayText = currentStatus.getDisplayText();
@@ -160,9 +162,14 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		}
 		tooltip.append("\n");
 
-		// 버전 호환성 경고
+		// 런타임 바이너리 버전 호환성 경고
 		if (compatibilityWarning != null && currentStatus == RuntimeStatus.INCOMPATIBLE) {
 			tooltip.append("⚠ ").append(compatibilityWarning.split("\n")[0]).append("\n");
+		}
+
+		// 통신 규약(프로토콜) 호환성 경고. 위 바이너리 경고와 별개로 함께 표시될 수 있다.
+		if (protocolWarning != null) {
+			tooltip.append("⚠ ").append(protocolWarning).append("\n");
 		}
 
 		if (llmProvider != null) {

@@ -601,7 +601,7 @@ function updateRuntimeActionButton(btn, action) {
             btn.onclick = function() { runtimeActionClicked('restart'); };
             break;
         case 'update':
-            btn.textContent = '업데이트';
+            btn.textContent = '적용';
             btn.className = 'update';
             btn.style.display = 'inline-block';
             btn.disabled = false;
@@ -6235,7 +6235,7 @@ function renderUpdateSection(data) {
             '<div class="version-section-title" style="' + titleStyle + '">업데이트 상태</div>' +
             '<div class="version-row" style="' + rowStyle + '">' +
             '<span class="version-label" style="' + labelStyle + '">상태</span>' +
-            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">최신 버전입니다</span>' +
+            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">서버 지정과 일치</span>' +
             '</div>' +
             '</div>';
         return;
@@ -6250,7 +6250,7 @@ function renderUpdateSection(data) {
     var html = '<div class="update-section" style="background: ' + bgColor + '; border: 1px solid ' + borderColor + '; border-radius: 8px; padding: 12px; margin-top: 12px;">';
     html += '<div class="update-section-header" style="margin-bottom: 8px;">';
     html += '<span class="update-section-icon" style="margin-right: 8px;">' + (isCritical ? SVG.warn : SVG.info) + '</span>';
-    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
+    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 버전 변경' : '서버 지정과 다름') + '</span>';
     html += '</div>';
 
     html += '<div class="update-section-version" style="font-size: 12px; color: #e2e8f0; margin-bottom: 8px;">';
@@ -6392,7 +6392,7 @@ function showUpdateBanner(data) {
 
     var textEl = banner.querySelector('.update-text');
     if (textEl) {
-        textEl.textContent = '새 버전 ' + (latest.version || '') + ' 이(가) 있습니다!';
+        textEl.textContent = '서버가 다른 버전을 지정했습니다: ' + (latest.version || '');
         textEl.style.color = isCritical ? '#f56565' : '#fbbf24';
     }
 
@@ -6993,7 +6993,7 @@ function showDownloadComplete(progress) {
         '<div class="download-complete-container" style="text-align: center; padding: 16px 12px;">' +
         '<div class="download-complete-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #48bb78; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✓</div>' +
         '<div class="download-complete-text" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 8px;">버전 ' + (progress.version || '') + ' 다운로드 완료</div>' +
-        '<div class="download-complete-hint" style="font-size: 12px; color: #718096;">설치 버튼을 클릭하여 업데이트를 적용하세요.</div>' +
+        '<div class="download-complete-hint" style="font-size: 12px; color: #718096;">설치 버튼을 클릭하여 지정된 버전을 적용하세요.</div>' +
         '</div>' +
         '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
         '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">나중에</button>' +
@@ -7231,7 +7231,7 @@ function showInstallComplete(version) {
         '<div class="install-complete-container" style="text-align: center; padding: 24px 16px;">' +
         '<div class="install-complete-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #48bb78; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✓</div>' +
         '<div class="install-complete-text" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 8px;">버전 ' + (version || '') + ' 설치 완료</div>' +
-        '<div class="install-complete-hint" style="font-size: 12px; color: #718096;">리로드 후 업데이트가 적용됩니다.</div>' +
+        '<div class="install-complete-hint" style="font-size: 12px; color: #718096;">리로드 후 적용됩니다.</div>' +
         '</div>' +
         '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
         '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">나중에</button>' +

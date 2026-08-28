@@ -1,0 +1,12 @@
+{
+  "action": "tool_permission_reset",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "rule_id": null,
+    "source": null
+  },
+  "kind": "tool_permission",
+  "reqId": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
