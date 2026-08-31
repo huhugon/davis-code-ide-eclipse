@@ -6729,6 +6729,8 @@ public class ChatContentView implements
 				this.browser.execute("dismissUserQuestion();");
 				this.browser.execute(
 					"if (typeof dismissToolApproval === 'function') dismissToolApproval();");
+				this.browser.execute(
+					"if (typeof dismissPlanApproval === 'function') dismissPlanApproval();");
 			}
 		}, this.browser);
 	}
