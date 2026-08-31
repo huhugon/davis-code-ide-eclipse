@@ -104,30 +104,25 @@ jobs:
         id: version
         run: |
           # 타임스탬프 생성 (모든 빌드에 포함 - Eclipse P2 버전 비교를 위해)
-          TIMESTAMP=$(date +%Y%m%d%H%M)
-          BRANCH_NAME="${GITHUB_REF#refs/heads/}"
+          # 초까지 쓴다. 분 단위면 같은 분에 만들어진 dev 빌드와 staging 빌드가 같은
+          # 문자열이 되어, 갈래 이름이 빠진 뒤로는 서로 구별되지 않는다 (DC-1560).
+          TIMESTAMP=$(date +%Y%m%d%H%M%S)
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            # 태그 빌드: v2.2.0 -> 2.2.0.202601271200
+            # 태그 빌드: v2.2.0 -> 2.2.0.20260127120000
             BASE_VERSION=${GITHUB_REF#refs/tags/v}
-            QUALIFIER="${TIMESTAMP}"
             IS_RELEASE=true
           else
             # 브랜치 빌드: MANIFEST.MF에서 버전 추출
             BASE_VERSION=$(grep -oP 'Bundle-Version: \K[0-9]+\.[0-9]+\.[0-9]+' davis-code-ide-plugin/META-INF/MANIFEST.MF)
-
-            # 브랜치별 qualifier prefix (OSGi 형식: X.Y.Z.prefix_TIMESTAMP)
-            if [[ "$BRANCH_NAME" == "dev" ]]; then
-              QUALIFIER="dev${TIMESTAMP}"
-            elif [[ "$BRANCH_NAME" == "staging" ]]; then
-              QUALIFIER="staging${TIMESTAMP}"
-            elif [[ "$BRANCH_NAME" == release/* ]]; then
-              QUALIFIER="rc${TIMESTAMP}"
-            else
-              QUALIFIER="alpha${TIMESTAMP}"
-            fi
             IS_RELEASE=false
           fi
+
+          # qualifier는 시각만 쓴다 (OSGi 형식: X.Y.Z.TIMESTAMP).
+          # 이렇게 하면 서버가 기록하는 버전이 실제 설치되는 번들 버전과 같아진다 —
+          # 지금은 폴더 이름에만 갈래가 붙어 둘이 어긋나 있다.
+          # 갈래(dev/staging/정식)는 업데이트 사이트 경로로 갈라져 있어 이름은 불필요하다.
+          QUALIFIER="${TIMESTAMP}"
 
           VERSION="${BASE_VERSION}.${QUALIFIER}"
           echo "base_version=$BASE_VERSION" >> $GITHUB_OUTPUT
