@@ -234,7 +234,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	 * 업데이트 채널 드롭다운을 만든다.
 	 *
 	 * <p>목록은 이 Admin 서버가 "목표가 지정돼 있다"고 알려준 채널만 담는다. 확정할 수
-	 * 없으면(조회 실패·구버전 서버·목표 0건) {@code 정식} 하나만 보여준다 — 서버가 갖고
+	 * 없으면(조회 실패·구버전 서버·목표 0건) {@code release} 하나만 보여준다 — 서버가 갖고
 	 * 있다고 말한 적 없는 채널을 고를 수 있는 것처럼 보이면 안 된다.
 	 *
 	 * <p>컨트롤은 PersonalLlmSection의 provider 드롭다운과 같은
@@ -353,7 +353,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		if (updateChannelNotice != null && !updateChannelNotice.isDisposed()) {
 			updateChannelNotice.setText(view.isResolved() ? ""
-					: "서버에서 채널 목록을 가져오지 못해 정식만 표시합니다."
+					: "서버에서 채널 목록을 가져오지 못해 release만 표시합니다."
 					+ " 이미 골라 둔 채널이 있으면 그대로 유지됩니다.");
 			updateChannelNotice.requestLayout();
 		}

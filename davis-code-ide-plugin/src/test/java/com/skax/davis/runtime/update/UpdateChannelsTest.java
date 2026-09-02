@@ -66,28 +66,45 @@ class UpdateChannelsTest {
     }
 
     @Nested
-    @DisplayName("표시 이름")
+    @DisplayName("표시 이름 — 번역하지 않고 원시 값 그대로")
     class DisplayNames {
 
         @Test
-        @DisplayName("기본 3종은 한글로 옮긴다")
-        void translatesBaseChannels() {
-            assertEquals("정식", UpdateChannels.displayName("release"));
-            assertEquals("검증", UpdateChannels.displayName("staging"));
-            assertEquals("개발", UpdateChannels.displayName("dev"));
+        @DisplayName("기본 3종을 한글로 옮기지 않는다")
+        void doesNotTranslateBaseChannels() {
+            assertEquals("release", UpdateChannels.displayName("release"));
+            assertEquals("staging", UpdateChannels.displayName("staging"));
+            assertEquals("dev", UpdateChannels.displayName("dev"));
         }
 
         @Test
-        @DisplayName("고객사 채널은 접두사만 떼고 대소문자는 그대로 둔다")
-        void stripsCustomerPrefixOnly() {
-            assertEquals("SKON", UpdateChannels.displayName("customer/SKON"));
+        @DisplayName("고객사 채널은 접두사를 떼지 않고 전체 문자열을 보여준다")
+        void keepsCustomerPrefix() {
+            assertEquals("customer/SKON", UpdateChannels.displayName("customer/SKON"));
+            assertEquals("customer/ACME", UpdateChannels.displayName("customer/ACME"));
+            assertEquals("customer/", UpdateChannels.displayName("customer/"));
         }
 
         @Test
-        @DisplayName("알 수 없는 값은 원시 값 그대로 보여준다 — 숨기면 선택값이 사라진다")
+        @DisplayName("알 수 없는 값도 원시 값 그대로 — 숨기면 선택값이 사라진다")
         void keepsUnknownRaw() {
             assertEquals("nightly", UpdateChannels.displayName("nightly"));
-            assertEquals("customer/", UpdateChannels.displayName("customer/"));
+        }
+
+        @Test
+        @DisplayName("표시 이름이 곧 채널 값이라 서버 로그·DB 값과 화면이 같다")
+        void displayNameEqualsChannelValue() {
+            for (String channel : UpdateChannels.sorted(
+                    Arrays.asList("release", "staging", "dev", "customer/SKON", "nightly"))) {
+                assertEquals(channel, UpdateChannels.displayName(channel));
+            }
+        }
+
+        @Test
+        @DisplayName("null·빈 값은 빈 문자열")
+        void blankForMissing() {
+            assertEquals("", UpdateChannels.displayName(null));
+            assertEquals("", UpdateChannels.displayName("   "));
         }
     }
 

@@ -23,7 +23,6 @@ public final class UpdateChannels {
     public static final String RELEASE = "release";
     public static final String STAGING = "staging";
     public static final String DEV = "dev";
-    public static final String CUSTOMER_PREFIX = "customer/";
 
     /**
      * 채널을 확정할 수 없을 때의 목록. 기본 3종으로 떨어지지 않는다 —
@@ -114,27 +113,15 @@ public final class UpdateChannels {
     }
 
     /**
-     * 화면 표시 이름. 매핑에 없는 값은 원시 값 그대로 돌려준다.
+     * 화면 표시 이름 — <b>서버가 준 원시 값 그대로</b>다. 번역하지 않는다.
      *
-     * <p>고객사 채널은 접두사만 떼고 이름은 서버가 준 대소문자 그대로 쓴다.
+     * <p>한글로 옮기던 것을 걷어냈다. {@code 개발}·{@code 검증}은 <b>서버 이름</b>에서 온 말이고
+     * {@code 정식}은 <b>빌드의 성격</b>이라 축이 달라 나란히 놓으면 어색했다. 원시 값으로 두면
+     * 그 축 문제가 사라지고, 화면이 서버 로그·DB 값과 같아져 문의 대응이 쉬워진다.
+     *
+     * <p>고객사 채널도 접두사를 떼지 않고 {@code customer/SKON} 전체를 보여준다.
      */
     public static String displayName(String channel) {
-        if (channel == null || channel.trim().isEmpty()) {
-            return "";
-        }
-        String value = channel.trim();
-        if (RELEASE.equals(value)) {
-            return "정식";
-        }
-        if (STAGING.equals(value)) {
-            return "검증";
-        }
-        if (DEV.equals(value)) {
-            return "개발";
-        }
-        if (value.startsWith(CUSTOMER_PREFIX) && value.length() > CUSTOMER_PREFIX.length()) {
-            return value.substring(CUSTOMER_PREFIX.length());
-        }
-        return value;
+        return channel == null ? "" : channel.trim();
     }
 }

@@ -70,21 +70,21 @@ class UpdateChannelViewTest {
     class ShowsCurrentChannel {
 
         @Test
-        @DisplayName("Stable 켬 → 정식")
+        @DisplayName("Stable 켬 → release")
         void stableOnShowsRelease() {
             UpdateChannelView view = UpdateChannelView.of(parse(STAGING_SERVER), true, null);
             assertEquals("release", view.selected());
         }
 
         @Test
-        @DisplayName("Stable 끔 + staging 목표 있음 → 검증 (개발이 뜨면 설계 위반)")
+        @DisplayName("Stable 끔 + staging 목표 있음 → staging (dev 가 뜨면 설계 위반)")
         void stableOffPrefersStaging() {
             UpdateChannelView view = UpdateChannelView.of(parse(STAGING_SERVER), false, null);
             assertEquals("staging", view.selected());
         }
 
         @Test
-        @DisplayName("Stable 끔 + dev 목표만 → 개발")
+        @DisplayName("Stable 끔 + dev 목표만 → dev")
         void stableOffFallsToDev() {
             UpdateChannelView view = UpdateChannelView.of(parse(DEV_SERVER), false, null);
             assertEquals("dev", view.selected());
@@ -134,11 +134,11 @@ class UpdateChannelViewTest {
     }
 
     @Nested
-    @DisplayName("⭐ 채널을 확정할 수 없으면 정식 하나")
+    @DisplayName("⭐ 채널을 확정할 수 없으면 release 하나")
     class CannotDetermine {
 
         @Test
-        @DisplayName("조회 실패·404 → 정식 하나 + 안내 문구")
+        @DisplayName("조회 실패·404 → release 하나 + 안내 문구")
         void fetchFailureShowsReleaseOnly() {
             UpdateChannelView view = UpdateChannelView.of(null, false, null);
             assertEquals(Collections.singletonList("release"), view.options());
@@ -147,7 +147,7 @@ class UpdateChannelViewTest {
         }
 
         @Test
-        @DisplayName("목표 0건 → 정식 하나. 다만 정상 상태라 안내 문구는 없다")
+        @DisplayName("목표 0건 → release 하나. 다만 정상 상태라 안내 문구는 없다")
         void noTargetsShowsReleaseOnlyWithoutNotice() {
             UpdateChannelView view = UpdateChannelView.of(parse(NO_TARGETS), false, null);
             assertEquals(Collections.singletonList("release"), view.options());
@@ -156,7 +156,7 @@ class UpdateChannelViewTest {
         }
 
         @Test
-        @DisplayName("목표 0건 + Stable 끔이어도 개발로 보이지 않는다")
+        @DisplayName("목표 0건 + Stable 끔이어도 dev 로 보이지 않는다")
         void noTargetsIgnoresLegacyResolution() {
             // legacy_resolution.newest 는 dev 지만 그 서버에선 무엇을 골라도 받을 것이 없다
             UpdateChannelView view = UpdateChannelView.of(parse(NO_TARGETS), false, null);
@@ -182,16 +182,16 @@ class UpdateChannelViewTest {
             // 개발서버(dev만 목표) + Stable 켬 → 유효 채널 release 가 목록에 없는데도 선택된다
             UpdateChannelView view = UpdateChannelView.of(parse(DEV_SERVER), true, null);
             assertEquals(Arrays.asList("release", "dev"), view.options());
-            assertEquals("정식 (이 서버에 없음)", view.label("release"));
-            assertEquals("개발", view.label("dev"));
+            assertEquals("release (이 서버에 없음)", view.label("release"));
+            assertEquals("dev", view.label("dev"));
         }
 
         @Test
         @DisplayName("서버 목록에 다 있으면 아무 항목에도 안 붙는다")
         void noMarkerWhenAllPresent() {
             UpdateChannelView view = UpdateChannelView.of(parse(STAGING_SERVER), true, null);
-            assertEquals("정식", view.label("release"));
-            assertEquals("검증", view.label("staging"));
+            assertEquals("release", view.label("release"));
+            assertEquals("staging", view.label("staging"));
             assertFalse(view.isMissingFromServer("release"));
         }
 
@@ -200,8 +200,8 @@ class UpdateChannelViewTest {
         void noMarkerWhenUnresolved() {
             UpdateChannelView view = UpdateChannelView.of(null, true, "staging");
             assertEquals(Arrays.asList("release", "staging"), view.options());
-            assertEquals("정식", view.label("release"));
-            assertEquals("검증", view.label("staging"));
+            assertEquals("release", view.label("release"));
+            assertEquals("staging", view.label("staging"));
             assertFalse(view.isMissingFromServer("staging"));
         }
 
@@ -210,7 +210,7 @@ class UpdateChannelViewTest {
         void marksWhenServerHasNoTargets() {
             UpdateChannelView view = UpdateChannelView.of(parse(NO_TARGETS), false, null);
             assertEquals(Collections.singletonList("release"), view.options());
-            assertEquals("정식 (이 서버에 없음)", view.label("release"));
+            assertEquals("release (이 서버에 없음)", view.label("release"));
             assertTrue(view.isMissingFromServer("release"));
         }
 
@@ -218,8 +218,8 @@ class UpdateChannelViewTest {
         @DisplayName("저장해 둔 값이 서버에 없으면 그 항목에 붙는다")
         void marksStoredValueMissingFromServer() {
             UpdateChannelView view = UpdateChannelView.of(parse(DEV_SERVER), true, "customer/SKON");
-            assertEquals("SKON (이 서버에 없음)", view.label("customer/SKON"));
-            assertEquals("개발", view.label("dev"));
+            assertEquals("customer/SKON (이 서버에 없음)", view.label("customer/SKON"));
+            assertEquals("dev", view.label("dev"));
         }
 
         @Test
