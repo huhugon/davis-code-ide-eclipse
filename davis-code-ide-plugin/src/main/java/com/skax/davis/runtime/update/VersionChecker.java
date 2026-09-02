@@ -211,10 +211,15 @@ public class VersionChecker {
         }
 
         boolean stableOnly = RuntimeManager.getInstance().isStableOnly();
+        // DC-1558: 채널을 고르지 않았으면 채널을 URL에 싣지 않는다 — 오늘과 같은 URL이 나가고
+        // 서버가 옛 어휘를 번역한다. 고른 뒤에만 그 채널을 보낸다.
+        String channel = RuntimeManager.getInstance().getUpdateChannel();
 
-        String manifestUrl = adminApiUrl + "/deployments/runtime/manifest.json?stable_only=" + stableOnly;
+        String manifestUrl = adminApiUrl + "/deployments/runtime/manifest.json"
+                + UpdateChannels.manifestQuery(channel, stableOnly);
 
-        logger.debug("Fetching latest version from: " + manifestUrl + " (stableOnly=" + stableOnly + ")");
+        logger.debug("Fetching latest version from: " + manifestUrl
+                + " (channel=" + channel + ", stableOnly=" + stableOnly + ")");
 
         HttpURLConnection conn = null;
         try {
@@ -403,8 +408,9 @@ public class VersionChecker {
         HttpURLConnection conn = null;
         try {
             // 1. 요청 JSON 생성
-            boolean stableOnly = RuntimeManager.getInstance().isStableOnly();
-            String channel = stableOnly ? "stable" : "dev";
+            // DC-1558: 채널 미설정이면 옛 어휘(stable/dev)를 그대로 보낸다 — 이 기능 도입
+            // 이전과 완전히 같은 바디가 나가고, 번역은 서버가 한다.
+            String channel = DavisPreferenceUtil.getRuntimeUpdateChannel();
 
             String requestJson = buildCheckUpdateRequest(currentVersion, channel, platform);
             byte[] requestBytes = requestJson.getBytes("UTF-8");

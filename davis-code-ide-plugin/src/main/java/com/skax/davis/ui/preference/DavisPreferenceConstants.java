@@ -18,8 +18,17 @@ public class DavisPreferenceConstants {
 	// STOP_RUNTIME_ON_EXIT 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
 
 	// Runtime 업데이트 설정
+	// RUNTIME_STABLE_ONLY: DC-1558로 설정 UI에서는 내려갔지만 키는 그대로 둔다 —
+	// 채널 미설정 상태의 요청이 이 값으로 옛 어휘를 만들고(동작 불변), 채팅 뷰의
+	// 업데이트 확인 경로(ChatContentView.RuntimePreferencesBrowserFunction)도 이 값을 읽는다.
 	public static final String RUNTIME_STABLE_ONLY = "davis.runtime.stable.only";
 	public static final String RUNTIME_AUTO_UPDATE_CHECK = "davis.runtime.auto.update.check";
+
+	/**
+	 * 업데이트 채널 (DC-1558). Admin 서버별로 갈라 담는 JSON 객체 문자열.
+	 * 예: {@code {"http://dev-server:8001":"dev"}}. 빈 값 = 아직 고르지 않음.
+	 */
+	public static final String RUNTIME_UPDATE_CHANNEL = "davis.runtime.update.channel";
 
 	// 자동 컨텍스트 수집 (열린 에디터 탭 + 최근 수정 파일)
 	public static final String AUTO_CONTEXT_ENABLED = "davis.auto.context.enabled";

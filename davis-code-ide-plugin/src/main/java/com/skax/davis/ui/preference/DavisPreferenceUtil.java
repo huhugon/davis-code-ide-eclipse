@@ -2,6 +2,8 @@ package com.skax.davis.ui.preference;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
+import com.skax.davis.runtime.update.UpdateChannelStore;
+import com.skax.davis.runtime.update.UpdateChannels;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -137,6 +139,42 @@ public class DavisPreferenceUtil {
 	 */
 	public static boolean isRuntimeStableOnly() {
 		return getStore().getBoolean(DavisPreferenceConstants.RUNTIME_STABLE_ONLY);
+	}
+
+	/**
+	 * DC-1558: 지금 붙어 있는 Admin 서버에 대해 사용자가 고른 업데이트 채널.
+	 *
+	 * <p>채널은 서버에 매인 값이라 Admin URL별로 갈라 담는다. 처음 가보는 서버는
+	 * 미설정이므로 null이 되고, 호출자는 옛 어휘로 요청해 서버가 번역하게 둔다.
+	 *
+	 * @return 고른 채널, 아직 고르지 않았으면 null
+	 */
+	public static String getUpdateChannel() {
+		return UpdateChannelStore.read(getUpdateChannelRaw(), getAdminBackendUrl());
+	}
+
+	/**
+	 * DC-1558: Runtime 업데이트 요청에 실을 채널 값.
+	 *
+	 * <p>아직 고르지 않았으면 옛 어휘({@code stable}/{@code dev})를 그대로 돌려준다 —
+	 * 이 기능 도입 이전과 완전히 같은 요청이 나가고, 번역은 서버가 한다.
+	 */
+	public static String getRuntimeUpdateChannel() {
+		String channel = getUpdateChannel();
+		if (channel != null) {
+			return channel;
+		}
+		return UpdateChannels.legacyRuntimeToken(isRuntimeStableOnly());
+	}
+
+	/** DC-1558: 서버별 채널 맵 원본 문자열 (설정 화면 저장 경로 전용). */
+	public static String getUpdateChannelRaw() {
+		return getStore().getString(DavisPreferenceConstants.RUNTIME_UPDATE_CHANNEL);
+	}
+
+	/** DC-1558: 서버별 채널 맵 원본 문자열 저장 (설정 화면 저장 경로 전용). */
+	public static void setUpdateChannelRaw(String value) {
+		getStore().setValue(DavisPreferenceConstants.RUNTIME_UPDATE_CHANNEL, value == null ? "" : value);
 	}
 
 	/**

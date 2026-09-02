@@ -43,6 +43,15 @@ public class RuntimeManager {
     private static RuntimeManager INSTANCE;
 
     /**
+     * DC-1558: 고른 채널에 목표가 없어 서버가 다른 채널 빌드를 내려줬을 때의 통지 훅.
+     * (요청 채널, 실제로 받은 채널)을 받는다.
+     *
+     * <p>이 클래스는 SWT/JFace를 import하지 않는 UI-free 모듈이라 표시를 직접 하지 않고
+     * 훅으로 넘긴다 (DavisCodeUI.start에서 등록).
+     */
+    private static volatile java.util.function.BiConsumer<String, String> channelFallbackNotifier;
+
+    /**
      * Runtime 상태
      */
     public enum RuntimeStatus {
@@ -524,8 +533,13 @@ public class RuntimeManager {
             // 1. Manifest 조회 (최신 버전 확인)
             monitor.subTask("버전 정보 확인 중...");
             boolean stableOnly = isStableOnly();
-            logger.debug("Fetching runtime manifest (stableOnly=" + stableOnly + ")...");
-            RuntimeManifest manifest = getDownloader().fetchManifest(stableOnly);
+            final String requestedChannel = getUpdateChannel();
+            logger.debug("Fetching runtime manifest (channel=" + requestedChannel
+                    + ", stableOnly=" + stableOnly + ")...");
+            // DC-1558: 여기는 설치 경로다. 고른 채널에 목표가 없어 서버가 다른 채널 빌드로
+            // 폴백하면 사실을 알린다 — 설치는 그대로 진행한다 (ADR-054 결정 1).
+            RuntimeManifest manifest = getDownloader().fetchManifest(requestedChannel, stableOnly,
+                    servedChannel -> notifyChannelFallback(requestedChannel, servedChannel));
             monitor.worked(5);
 
             // 2. 현재 플랫폼 감지
@@ -791,9 +805,9 @@ public class RuntimeManager {
             }
             String localVersion = Files.readString(versionFile).trim();
 
-            // 서버 버전 확인 (stable_only 설정 적용)
+            // 서버 버전 확인 (채널 미설정이면 stable_only 설정 적용)
             boolean stableOnly = isStableOnly();
-            RuntimeManifest manifest = getDownloader().fetchManifest(stableOnly);
+            RuntimeManifest manifest = getDownloader().fetchManifest(getUpdateChannel(), stableOnly);
             String remoteVersion = manifest.version;
 
             boolean updateNeeded = !localVersion.equals(remoteVersion);
@@ -880,7 +894,7 @@ public class RuntimeManager {
 
         try {
             boolean stableOnly = isStableOnly();
-            RuntimeManifest manifest = getDownloader().fetchManifest(stableOnly);
+            RuntimeManifest manifest = getDownloader().fetchManifest(getUpdateChannel(), stableOnly);
             return manifest.version;
         } catch (Exception e) {
             logger.warn("Failed to fetch available version: " + e.getMessage());
@@ -2425,6 +2439,49 @@ public class RuntimeManager {
         boolean result = DavisPreferenceUtil.isRuntimeStableOnly();
         logger.debug("isStableOnly: " + result + " (from Eclipse Preferences)");
         return result;
+    }
+
+    /**
+     * DC-1558: 지금 붙어 있는 Admin 서버에 대해 고른 업데이트 채널.
+     *
+     * @return 고른 채널, 아직 고르지 않았으면 null (호출자는 옛 어휘로 요청한다)
+     */
+    public String getUpdateChannel() {
+        return DavisPreferenceUtil.getUpdateChannel();
+    }
+
+    /**
+     * DC-1558: 폴백 고지 훅 등록 (ADR-054 결정 1).
+     *
+     * <p>고른 채널에 목표가 지정되지 않아 서버가 다른 채널 빌드를 내려주면 사용자에게
+     * 알린다. <b>설치를 막지는 않는다</b> — 최초 설치 경로에서 막으면 그 채널을 고른
+     * 사용자는 런타임을 아예 설치하지 못한다.
+     */
+    public static void setChannelFallbackNotifier(java.util.function.BiConsumer<String, String> notifier) {
+        channelFallbackNotifier = notifier;
+    }
+
+    /**
+     * DC-1558: 요청한 채널과 실제로 받은 채널이 다르면 알린다.
+     *
+     * <p>채널을 고르지 않은 사용자(requestedChannel == null)에게는 조용하다 — 요청에
+     * 채널을 싣지 않으므로 "요청한 채널"이 없다. 오늘 동작과 같다.
+     */
+    static void notifyChannelFallback(String requestedChannel, String servedChannel) {
+        if (requestedChannel == null || requestedChannel.trim().isEmpty()
+                || servedChannel == null || servedChannel.trim().isEmpty()
+                || requestedChannel.trim().equals(servedChannel.trim())) {
+            return;
+        }
+        logger.warn("Runtime channel fallback: requested=" + requestedChannel + ", served=" + servedChannel);
+        java.util.function.BiConsumer<String, String> notifier = channelFallbackNotifier;
+        if (notifier != null) {
+            try {
+                notifier.accept(requestedChannel.trim(), servedChannel.trim());
+            } catch (Exception e) {
+                logger.warn("Channel fallback notifier failed: " + e.getMessage());
+            }
+        }
     }
 
     /**

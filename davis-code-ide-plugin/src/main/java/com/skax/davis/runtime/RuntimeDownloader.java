@@ -12,10 +12,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.function.Consumer;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.runtime.update.UpdateChannels;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -100,11 +102,30 @@ public class RuntimeDownloader {
     /**
      * 최신 버전 정보 조회
      *
-     * @param stableOnly true면 stable 버전만 조회, false면 모든 버전 중 최신
+     * @param channel    DC-1558: 사용자가 고른 채널. null이면 채널을 URL에 싣지 않고
+     *                   {@code stable_only}만 붙인다 — 이 기능 도입 이전과 완전히 같은 URL
+     * @param stableOnly channel이 null일 때만 쓰인다. true면 stable 버전만 조회
      */
-    public RuntimeManifest fetchManifest(boolean stableOnly) throws IOException {
-        String manifestUrl = baseUrl + "/api/deployments/runtime/manifest.json?stable_only=" + stableOnly;
-        logger.debug("Fetching manifest from: " + manifestUrl + " (stableOnly=" + stableOnly + ")");
+    public RuntimeManifest fetchManifest(String channel, boolean stableOnly) throws IOException {
+        return fetchManifest(channel, stableOnly, null);
+    }
+
+    /**
+     * 최신 버전 정보 조회 (서버가 실제로 내려준 채널을 함께 확인)
+     *
+     * @param channel           고른 채널. null이면 {@code stable_only}만 붙인다
+     * @param stableOnly        channel이 null일 때만 쓰인다
+     * @param servedChannelSink DC-1558: 응답 헤더 {@code X-Release-Channel} 수신자.
+     *                          목표가 지정되지 않은 채널을 골랐을 때 서버가 다른 채널
+     *                          빌드로 폴백하는 것을 호출자가 알 수 있게 한다 (ADR-054 결정 1).
+     *                          헤더가 없으면 호출되지 않는다 (best-effort). null 허용
+     */
+    public RuntimeManifest fetchManifest(String channel, boolean stableOnly,
+                                         Consumer<String> servedChannelSink) throws IOException {
+        String manifestUrl = baseUrl + "/api/deployments/runtime/manifest.json"
+                + UpdateChannels.manifestQuery(channel, stableOnly);
+        logger.debug("Fetching manifest from: " + manifestUrl
+                + " (channel=" + channel + ", stableOnly=" + stableOnly + ")");
 
         HttpURLConnection conn = null;
         try {
@@ -119,6 +140,13 @@ public class RuntimeDownloader {
             // HTTP 응답 코드 확인
             int responseCode = conn.getResponseCode();
             logger.debug("Manifest response code: " + responseCode);
+
+            if (servedChannelSink != null) {
+                String servedChannel = conn.getHeaderField("X-Release-Channel");
+                if (servedChannel != null && !servedChannel.trim().isEmpty()) {
+                    servedChannelSink.accept(servedChannel.trim());
+                }
+            }
 
             if (responseCode >= 400) {
                 String errorMessage = readErrorStream(conn);
