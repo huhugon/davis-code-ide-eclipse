@@ -152,6 +152,13 @@ public class ChatContentView implements
 		ChatResourceOperations {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
+	/** 검증 왕복 중 같은 명령을 다시 클릭했을 때. IntelliJ {@code CommandActionCoordinator.DUPLICATE_MESSAGE} 와 동일 문구. */
+	private static final String COMMAND_DUPLICATE_MESSAGE = "이미 검증 중인 명령입니다.";
+
+	/** 검증 결과를 신뢰할 수 없어 실행하지 않을 때. {@code CommandValidator} 의 deny 폴백과 같은 문구. */
+	private static final String COMMAND_VALIDATION_FAILURE_MESSAGE =
+		"명령을 검증할 수 없어 실행하지 않았습니다. Runtime 연결을 확인해주세요.";
+
 	private final CommandValidator commandValidator = new CommandValidator();
 	private final ActiveProjectResolver activeProjectResolver = new ActiveProjectResolver();
 	private final EclipseCommandExecutor commandExecutor = new EclipseCommandExecutor();
@@ -5083,21 +5090,48 @@ public class ChatContentView implements
 			return;
 		}
 		if (websocketManager == null || !websocketManager.isConnected()) {
-			showCommandError("명령을 검증할 수 없어 실행하지 않았습니다. Runtime 연결을 확인해주세요.");
+			showCommandError(COMMAND_VALIDATION_FAILURE_MESSAGE);
 			return;
 		}
 
 		String executionMode = "tool".equals(mode) ? "tool" : "terminal";
+		// 판정은 이 세션의 정책·워크스페이스 roots 기준으로 계산된다. 아래에서 재확인하려고 잡아둔다.
+		String requestSessionId = websocketManager.getRuntimeSessionId();
 		CommandValidationDecision decision = commandValidator.validate(
 			websocketManager.getRuntimeHttpUrl(),
-			websocketManager.getRuntimeSessionId(),
+			requestSessionId,
 			normalizedCommand,
 			executionMode,
 			projectInfo.getName()
 		);
-		if (decision == null) {
+		// 검증에 최대 3초가 걸리는 동안 뷰가 닫혔으면 여기서 끝낸다. dispose() 가
+		// runAndSendTracker/스케줄러를 정리하는 것과 같은 방침이다 — 닫힌 뷰가 시작한 명령은
+		// 결과를 내지 않는다. 이 가드가 없으면 사라진 뷰를 위해 승인 모달이 뜨거나
+		// tool_invoke 가 나간다. (Job.cancel() 은 블로킹된 HTTP 를 못 끊으므로 여기서 막는다.)
+		if (!isViewAlive()) {
+			logger.debug("[RunCommand] 검증 중 뷰가 닫혀 실행을 중단한다: mode={}", executionMode);
 			return;
 		}
+
+		if (decision == null) {
+			// 같은 명령이 이미 검증 중 — 무표시로 끝내면 사용자는 클릭이 먹었는지 알 수 없다.
+			// 억제 창의 길이는 /validate 응답 시간과 같아서, Runtime 이 느릴수록(=사용자가
+			// 연타할 확률이 높을수록) 이 경로를 탄다. 모달은 연타 시 겹쳐 뜨므로 토스트를 쓴다.
+			showCommandToast(COMMAND_DUPLICATE_MESSAGE);
+			return;
+		}
+
+		// 여기부터는 실제로 왕복해 받은 판정이다. 그 3초 창에 재연결·재인증·워크스페이스 전환이
+		// 끼면 판정을 계산한 세션이 더 이상 없다. 옛 세션의 정책과 roots 로 받은 allow 를 새
+		// 세션에서 실행하면 정책 우회가 된다. VSCode CommandValidator 의
+		// "session changed while validation was in flight" 가드와 동일한 처리.
+		if (!websocketManager.isConnected()
+				|| !java.util.Objects.equals(requestSessionId, websocketManager.getRuntimeSessionId())) {
+			logger.warn("[RunCommand] 검증 중 Runtime 세션이 바뀌어 판정을 폐기한다: mode={}", executionMode);
+			showCommandError(COMMAND_VALIDATION_FAILURE_MESSAGE);
+			return;
+		}
+
 		if (decision.isDeny()) {
 			showCommandError(nonBlank(decision.getMessage(), "이 명령은 보안 정책상 실행할 수 없습니다."));
 			return;
@@ -5181,6 +5215,11 @@ public class ChatContentView implements
 		final boolean[] approved = { false };
 		final String message = CommandApprovalText.plainMessage(command, decision);
 		Display.getDefault().syncExec(() -> {
+			// 호출부 가드와 이 디스패치 사이에 뷰가 닫힐 수 있다. 닫혔으면 승인을 묻지 않고
+			// 미승인(false)으로 둔다 — 호출부가 붙여넣기를 건너뛴다.
+			if (!isViewAlive()) {
+				return;
+			}
 			approved[0] = MessageDialog.openQuestion(
 				Display.getDefault().getActiveShell(),
 				CommandApprovalText.TITLE,
@@ -5200,12 +5239,51 @@ public class ChatContentView implements
 
 	private void showCommandDialog(String title, String message, boolean error) {
 		Display.getDefault().asyncExec(() -> {
+			// 명령 다이얼로그의 유일한 출구 — 여기서 막으면 호출부마다 가드를 흩뿌릴 필요가 없다.
+			// 특히 RunCodeCommandFunction 의 catch 경로는 handleCodeCommandAction 의 가드를
+			// 지나지 않으므로, 닫힌 뷰를 위한 에러 모달이 이 지점에서만 걸러진다.
+			if (!isViewAlive()) {
+				return;
+			}
 			if (error) {
 				MessageDialog.openError(Display.getDefault().getActiveShell(), title, message);
 			} else {
 				MessageDialog.openWarning(Display.getDefault().getActiveShell(), title, message);
 			}
 		});
+	}
+
+	/**
+	 * 뷰가 아직 살아 있는지 — 백그라운드 Job 이 결과를 적용해도 되는지 판단하는 기준.
+	 *
+	 * <p>{@code ChatContentView} 에는 별도 dispose 플래그가 없어 브라우저 위젯의 수명을 그대로
+	 * 쓴다. 이 파일의 다른 지점들도 같은 방식으로 판단한다.
+	 */
+	private boolean isViewAlive() {
+		return this.browser != null && !this.browser.isDisposed();
+	}
+
+	/**
+	 * 웹뷰 토스트로 가벼운 안내를 띄운다 — 모달과 달리 흐름을 끊지 않는다.
+	 *
+	 * <p>ADR-012 §결정 2 는 이런 피드백에 "토스트/배너" 를 명시한다. 백그라운드 Job 에서
+	 * 호출되므로 UI 스레드로 올린다. JS 인라인 삽입이라 {@code escapeJavaScript} 필수
+	 * (AGENTS.md 함정 9 — U+2028/U+2029).
+	 */
+	private void showCommandToast(String message) {
+		if (message == null || message.isEmpty()) {
+			return;
+		}
+		SwtUtils.invokeOnDisplayThread(() -> {
+			// SwtUtils 는 control 이 dispose 됐을 때 인자 없는 오버로드로 폴백해 runnable 을
+			// 그대로 실행한다. 디스패치 사이에 뷰가 닫히면 여기까지 오므로 안에서 다시 확인한다.
+			if (!isViewAlive()) {
+				return;
+			}
+			String js = "if (typeof showToast === 'function') { showToast('"
+				+ StringEscapeUtil.escapeJavaScript(message) + "'); }";
+			this.browser.execute(js);
+		}, this.browser);
 	}
 
 	private static String nonBlank(String value, String fallback) {
