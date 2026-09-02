@@ -83,20 +83,68 @@ public class CommandValidator {
                 return denyFallback();
             }
 
-            JsonNode node = OBJECT_MAPPER.readTree(responseBody);
-            String decision = text(node, "decision");
-            String message = text(node, "message");
-            if (!"allow".equals(decision) && !"ask".equals(decision) && !"deny".equals(decision)) {
+            CommandValidationDecision parsed = parseDecision(OBJECT_MAPPER.readTree(responseBody));
+            if (parsed == null) {
                 logger.warn("[CommandValidator] Runtime returned a malformed validation response");
                 return denyFallback();
             }
-            return new CommandValidationDecision(decision, message);
+            return parsed;
         } catch (Exception e) {
             logger.warn("[CommandValidator] Validation request failed: {}", e.getMessage());
             return denyFallback();
         } finally {
             pending.remove(key);
         }
+    }
+
+    /**
+     * ADR-012 §결정 2 응답을 POJO 로 매핑한다.
+     *
+     * <p>{@code decision} / {@code reason.type} / {@code message} 중 하나라도 계약을 벗어나면
+     * {@code null} 을 돌려 호출부가 deny 폴백을 쓰게 한다 — VSCode {@code parseDecision()} 과 동일 기준.
+     *
+     * <p>이 엄격함이 핵심이다. 예전에는 {@code decision} 값만 보고 통과시켜
+     * {@code {"decision":"allow"}} 처럼 {@code reason}·{@code message} 가 없는 계약 위반 응답도
+     * allow 로 흘렸다 — <b>검증 실패가 안전한 쪽이 아니라 위험한 쪽으로 떨어지는 fail-open</b> 이었다.
+     */
+    private static CommandValidationDecision parseDecision(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        String decision = text(node, "decision");
+        if (!"allow".equals(decision) && !"ask".equals(decision) && !"deny".equals(decision)) {
+            return null;
+        }
+        JsonNode messageNode = node.get("message");
+        if (messageNode == null || !messageNode.isTextual()) {
+            return null;
+        }
+        CommandDecisionReason reason = parseReason(node.get("reason"));
+        if (reason == null) {
+            return null;
+        }
+        return new CommandValidationDecision(decision, reason, messageNode.asText());
+    }
+
+    private static CommandDecisionReason parseReason(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        String type = text(node, "type");
+        if (!CommandDecisionReason.isKnownType(type)) {
+            return null;
+        }
+        JsonNode ruleNode = node.get("rule");
+        CommandRuleRef rule = ruleNode != null && ruleNode.isObject()
+            ? new CommandRuleRef(text(ruleNode, "source"), text(ruleNode, "rule_id"), text(ruleNode, "rule_content"))
+            : null;
+        return new CommandDecisionReason(
+            type,
+            rule,
+            text(node, "mode"),
+            text(node, "safety_check"),
+            text(node, "default_category")
+        );
     }
 
     private String buildBody(String sessionId, String command, String executionMode, String projectName) throws Exception {
