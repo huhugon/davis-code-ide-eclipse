@@ -21,12 +21,8 @@ import com.skax.davis.ui.preference.DavisPreferenceUtil;
  *
  * IDE 주도 업데이트 아키텍처에서:
  * 1. Runtime의 /api/version 엔드포인트에서 현재 버전 조회
- * 2. Backend check-update로 "서버 지정 버전과 다른지" 판정을 위임
- * 3. Backend 응답을 쓸 수 없을 때만 매니페스트 지정 버전과 다른지 확인
- *
- * <p>판정 기준은 "더 높은가"가 아니라 "서버 지정과 다른가"다(ADR-054). 관리자가 지정을
- * 이전 버전으로 되돌리면 클라이언트도 그 버전으로 되돌아간다. 어느 경로에서도 클라이언트가
- * 버전의 크기를 비교해 설치 여부를 결정하지 않는다.
+ * 2. Admin API에서 최신 버전 조회
+ * 3. 버전 비교하여 업데이트 필요 여부 결정
  */
 public class VersionChecker {
 
@@ -59,8 +55,7 @@ public class VersionChecker {
      *
      * Backend API 응답:
      * {
-     *   "update_available": boolean,   // 서버 지정 버전과 다르면 true
-     *   "change_kind": String|null,    // upgrade|downgrade|switch. 신 서버는 null이어도 키를 항상 내려준다
+     *   "update_available": boolean,
      *   "current_version": String,
      *   "latest_version": String|null,
      *   "download_url": String|null,
@@ -70,7 +65,6 @@ public class VersionChecker {
      */
     public static class CheckUpdateResponse {
         public boolean updateAvailable;
-        public String changeKind;
         public String currentVersion;
         public String latestVersion;
         public String downloadUrl;
@@ -80,7 +74,6 @@ public class VersionChecker {
         @Override
         public String toString() {
             return "CheckUpdateResponse{updateAvailable=" + updateAvailable +
-                   ", changeKind='" + changeKind + "'" +
                    ", currentVersion='" + currentVersion + "'" +
                    ", latestVersion='" + latestVersion + "'}";
         }
@@ -195,10 +188,9 @@ public class VersionChecker {
     }
 
     /**
-     * Admin API 매니페스트에서 서버 지정 Runtime 버전 조회
+     * Admin API에서 최신 Runtime 버전 조회 (legacy manifest fallback 경로)
      *
-     * <p>다운로드 URL·sha256·파일 크기는 매니페스트에만 있으므로 설치 경로가 이 값을 쓴다.
-     * 판정(설치 필요 여부)의 대체 경로이기도 하다 — Backend check-update를 쓸 수 없을 때만.
+     * TODO(DC-934): Backend 위임 안정화 후 이 메서드 및 isUpdateAvailable() 폴백 경로 제거
      *
      * @param platform 플랫폼 식별자 (예: "windows-x64", "macos-arm64")
      * @return 최신 버전 정보, 조회 실패 시 null
@@ -269,61 +261,44 @@ public class VersionChecker {
     }
 
     /**
-     * 설치 버전이 서버 지정 버전과 다른지 판정한다. 업데이트 판정의 유일한 지점이다.
+     * 업데이트 필요 여부 확인 (병행 폴백 구조, DC-933)
      *
-     * <p>1차는 Backend check-update 위임 — 클라이언트가 다시 계산하지 않는다.
-     * 응답을 쓸 수 없으면(구 서버 응답·요청 실패) 매니페스트 지정 버전과 다른지로 물러선다.
-     * 대체 경로도 "더 높은가"가 아니라 "다른가"다 — 여기서 크기 비교를 되살리면 서버가
-     * 잠깐 안 될 때 조용히 옛 동작(되돌리기 무시)으로 돌아간다.
+     * 1차: Backend의 check-update 엔드포인트로 위임
+     * 2차: Backend 실패 시 legacy manifest 비교로 폴백 (manifest 폴백 경로 유지)
      *
-     * @param currentVersion    설치된 버전 (확인 불가 시 "unknown")
-     * @param platform          플랫폼 식별자 (예: "windows-x64")
-     * @param designatedVersion 호출자가 이미 조회해 둔 매니페스트 지정 버전.
-     *                          null이면 대체 경로에서만 직접 조회한다
-     * @return 서버 지정 버전과 달라 설치가 필요하면 true
-     */
-    public boolean isUpdateNeeded(String currentVersion, String platform, String designatedVersion) {
-        // 1차: Backend check-update 판정을 그대로 따른다
-        CheckUpdateResponse response = checkUpdateViaBackend(currentVersion, platform);
-        if (response != null) {
-            logger.debug("Update decision via Backend: current=" + currentVersion +
-                        ", designated=" + response.latestVersion +
-                        ", changeKind=" + response.changeKind +
-                        ", updateAvailable=" + response.updateAvailable);
-            return response.updateAvailable;
-        }
-
-        // 2차: 구 서버·요청 실패 — 매니페스트 지정 버전과 다른지로 물러선다
-        logger.warn("Backend check-update unusable (old server or request failed), falling back to manifest comparison");
-        String designated = designatedVersion;
-        if (designated == null) {
-            VersionInfo latest = getLatestVersion(platform);
-            designated = latest != null ? latest.version : null;
-        }
-        if (designated == null || designated.isEmpty()) {
-            logger.warn("Manifest fallback also failed (no designated version found), assuming nothing to apply");
-            return false;
-        }
-
-        boolean updateNeeded = VersionComparator.differsFromDesignated(designated, currentVersion);
-        logger.debug("Update decision via manifest fallback: current=" + currentVersion +
-                    ", designated=" + designated + ", updateAvailable=" + updateNeeded);
-
-        return updateNeeded;
-    }
-
-    /**
-     * 업데이트 필요 여부 확인 (현재 버전을 스스로 조회하는 편의 진입점)
-     *
-     * @return 서버 지정 버전과 달라 설치가 필요하면 true
+     * @return true if update is available, false otherwise
      */
     public boolean isUpdateAvailable() {
         VersionInfo current = getCurrentVersion();
         if (current == null) {
-            logger.debug("Cannot determine current version, assuming nothing to apply");
+            logger.debug("Cannot determine current version, assuming no update needed");
             return false;
         }
-        return isUpdateNeeded(current.version, current.platform, null);
+
+        // 1차: Backend check-update 엔드포인트로 위임
+        CheckUpdateResponse response = checkUpdateViaBackend(current.version, current.platform);
+        if (response != null) {
+            logger.debug("Version check via Backend: current=" + current.version +
+                        ", latest=" + response.latestVersion + ", updateAvailable=" + response.updateAvailable);
+            return response.updateAvailable;
+        }
+
+        // 2차: Backend 실패 시 legacy manifest 폴백 (DC-934: Backend 안정화 후 제거 예정)
+        logger.warn("Backend check-update failed or returned null, falling back to legacy manifest comparison");
+        VersionInfo latest = getLatestVersion(current.platform);
+        if (latest == null || latest.version == null || latest.version.isEmpty()) {
+            logger.warn("Legacy manifest fallback also failed (no latest version found), assuming no update needed");
+            return false;
+        }
+
+        // manifest에서 최신 버전을 찾았으므로 비교
+        int cmp = compareVersions(latest.version, current.version);
+        boolean updateAvailable = cmp > 0;  // latest > current이면 업데이트 필요
+
+        logger.debug("Version check via legacy manifest: current=" + current.version +
+                    ", latest=" + latest.version + ", updateAvailable=" + updateAvailable);
+
+        return updateAvailable;
     }
 
     /**
@@ -355,6 +330,18 @@ public class VersionChecker {
     }
 
     /**
+     * 버전 문자열 비교. 순수 비교 로직은 {@link VersionComparator}에 위임한다
+     * (OSGi 의존성 없이 단위 테스트가 가능하도록 분리).
+     *
+     * @param v1 첫 번째 버전(서버/remote)
+     * @param v2 두 번째 버전(로컬/installed)
+     * @return v1 < v2이면 음수, v1 == v2이면 0, v1 > v2이면 양수
+     */
+    public static int compareVersions(String v1, String v2) {
+        return VersionComparator.compareVersions(v1, v2);
+    }
+
+    /**
      * Admin API URL 가져오기
      * @return Admin API URL, 설정되지 않은 경우 null
      */
@@ -379,16 +366,11 @@ public class VersionChecker {
      *
      * POST {adminApiUrl}/deployments/runtime/check-update
      * Request JSON: {"current_version": String, "channel": "dev"|"stable", "platform": String|null}
-     * Response JSON: {"update_available": boolean, "change_kind": String|null, "latest_version": String|null, ...}
-     *
-     * <p>구 서버는 같은 엔드포인트가 "최신 > 현재" 판정을 200으로 돌려준다. 그대로 믿으면
-     * 되돌리기가 깎이므로, {@code change_kind} 키가 없으면 구 서버로 보고 null을 반환해
-     * 호출자가 대체 경로로 물러서게 한다. 신 서버는 값이 null이어도 키를 항상 직렬화하므로
-     * 값이 아니라 키의 존재로 판별한다.
+     * Response JSON: {"update_available": boolean, "current_version": String, "latest_version": String|null, ...}
      *
      * @param currentVersion 현재 설치된 Runtime 버전
      * @param platform 플랫폼 식별자 (예: "windows-x64", null 시 무시)
-     * @return CheckUpdateResponse 또는 null (호출 실패/비200 응답/구 서버 응답)
+     * @return CheckUpdateResponse 또는 null (호출 실패/비200 응답)
      */
     private CheckUpdateResponse checkUpdateViaBackend(String currentVersion, String platform) {
         String adminApiUrl = getAdminApiUrl();
@@ -397,7 +379,7 @@ public class VersionChecker {
             return null;
         }
 
-        String checkUpdateUrl = adminApiUrl + "/deployments/runtime/check-update";
+        String checkUpdateUrl = adminApiUrl + "deployments/runtime/check-update";
         logger.debug("Calling Backend check-update: " + checkUpdateUrl);
 
         HttpURLConnection conn = null;
@@ -441,18 +423,8 @@ public class VersionChecker {
                 }
 
                 JsonNode root = objectMapper.readTree(json.toString());
-
-                // 신 계약 판별: change_kind 키가 없으면 구 서버("최신 > 현재" 판정)다.
-                // 그 판정을 믿으면 되돌리기가 깎이므로 대체 경로로 물러선다.
-                if (!root.path("update_available").isBoolean() || !root.has("change_kind")) {
-                    logger.warn("Backend check-update response is not the current contract (no change_kind); " +
-                                "treating as old server and falling back");
-                    return null;
-                }
-
                 CheckUpdateResponse response = new CheckUpdateResponse();
                 response.updateAvailable = root.path("update_available").asBoolean(false);
-                response.changeKind = root.path("change_kind").isTextual() ? root.path("change_kind").asText() : null;
                 response.currentVersion = root.path("current_version").asText();
                 response.latestVersion = root.path("latest_version").asText(null);
                 response.downloadUrl = root.path("download_url").asText(null);

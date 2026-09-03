@@ -1,9 +1,5 @@
 package com.skax.davis.ui.preference;
 
-import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.Status;
-import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.preference.BooleanFieldEditor;
 import org.eclipse.jface.preference.FieldEditorPreferencePage;
@@ -21,8 +17,6 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
-import com.skax.davis.runtime.update.UpdateManager;
-import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.view.ChatView;
@@ -180,7 +174,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				"Stable 버전만 업데이트",
 				parent));
 
-		addDescription(parent, "체크하면 안정화 채널의 서버 지정 버전에 맞춥니다. 해제하면 개발 채널(테스트 포함)의 서버 지정 버전에 맞춥니다.");
+		addDescription(parent, "체크하면 안정화된 버전만 업데이트합니다. 해제하면 최신 버전(테스트 포함)을 받습니다.");
 
 		addSpacing(parent);
 
@@ -286,7 +280,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 						+ " 변경한 설정(라이선스 키 포함)이 적용되지 않습니다.";
 				}
 				final String dialogMessage = message;
-				final boolean checkUpdateAfterRestart = adminUrlChanged;
 
 				Display.getDefault().asyncExec(() -> {
 					boolean confirmed = MessageDialog.openQuestion(
@@ -296,40 +289,11 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 					if (confirmed) {
 						ChatView.restartRuntimeAndReconnect();
 					}
-					// 업데이트 확인은 재시작 다이얼로그가 닫힌 뒤에 시작한다 — modal이 겹치지 않도록.
-					// 재시작 여부와 무관하게, 새 Admin Backend 기준으로 확인한다.
-					if (checkUpdateAfterRestart) {
-						scheduleRuntimeUpdateCheck();
-					}
 				});
 			}
 		}
 
 		return ok;
-	}
-
-	/**
-	 * Admin Backend URL이 바뀐 직후 Runtime 업데이트 확인을 이어서 수행한다.
-	 *
-	 * <p>백그라운드 Job에서 silent 체크를 먼저 하고, 새 버전이 있을 때만 UI 스레드에서
-	 * 대화형 업데이트 플로우로 진입한다. 새 버전이 없거나 확인에 실패하면 아무 다이얼로그도
-	 * 띄우지 않는다 — 자동 트리거가 사용자 modal 위로 겹치지 않게 하기 위함이다.</p>
-	 */
-	private void scheduleRuntimeUpdateCheck() {
-		Job job = new Job("AXGentic Runtime 업데이트 확인") {
-			@Override
-			protected IStatus run(IProgressMonitor monitor) {
-				VersionInfo available = UpdateManager.getInstance().checkForUpdateSilently();
-				if (available != null) {
-					Display.getDefault().asyncExec(() ->
-						UpdateManager.getInstance().checkAndPerformUpdate(
-							Display.getDefault().getActiveShell()));
-				}
-				return Status.OK_STATUS;
-			}
-		};
-		job.setSystem(true);
-		job.schedule();
 	}
 
 	@Override
