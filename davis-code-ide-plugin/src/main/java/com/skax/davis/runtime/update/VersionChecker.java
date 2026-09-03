@@ -293,7 +293,7 @@ public class VersionChecker {
 
         // manifest에서 최신 버전을 찾았으므로 비교
         int cmp = compareVersions(latest.version, current.version);
-        boolean updateAvailable = cmp > 0;  // latest > current이면 업데이트 필요
+        boolean updateAvailable = cmp != 0;  // 서버가 가리키는 버전과 다르면 업데이트 필요 (되돌리기 포함)
 
         logger.debug("Version check via legacy manifest: current=" + current.version +
                     ", latest=" + latest.version + ", updateAvailable=" + updateAvailable);

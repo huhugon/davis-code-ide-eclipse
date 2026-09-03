@@ -202,7 +202,7 @@ public class UpdateScheduler {
 
             // 버전 비교
             int comparison = VersionChecker.compareVersions(latestVersion.version, currentVersion.version);
-            updateAvailable = comparison > 0;
+            updateAvailable = comparison != 0;
 
             logger.info("Update check complete: current=" + currentVersion.version +
                        ", latest=" + latestVersion.version +

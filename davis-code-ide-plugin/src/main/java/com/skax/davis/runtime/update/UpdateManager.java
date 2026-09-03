@@ -94,7 +94,7 @@ public class UpdateManager {
             String currentVersionStr = currentVersion != null ? currentVersion.version : "unknown";
 
             // 2. 업데이트 필요 여부 확인
-            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) > 0;
+            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) != 0;
 
             if (!updateNeeded) {
                 MessageDialog.openInformation(shell, "No Update Available",
@@ -248,7 +248,7 @@ public class UpdateManager {
             }
 
             String currentVersionStr = currentVersion != null ? currentVersion.version : "unknown";
-            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) > 0;
+            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) != 0;
 
             if (updateNeeded) {
                 logger.info("Update available: " + currentVersionStr + " -> " + latestVersion.version);
