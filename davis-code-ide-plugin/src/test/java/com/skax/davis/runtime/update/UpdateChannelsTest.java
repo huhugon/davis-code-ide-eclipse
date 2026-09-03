@@ -141,4 +141,42 @@ class UpdateChannelsTest {
             assertEquals("?channel=customer%2FSKON", UpdateChannels.manifestQuery("customer/SKON", true));
         }
     }
+
+    /**
+     * {@code dev}는 "고른 개발 채널"과 "안 고른 사람의 옛 어휘(최신 아무거나)" 두 뜻으로 나간다.
+     * 서버는 표시가 없으면 후자로 번역해 검증 빌드를 먼저 주므로, 고른 경우에만 표시를 붙인다.
+     */
+    @Nested
+    @DisplayName("⭐ check-update 요청 본문 — 명시 채널 표시")
+    class CheckUpdateBody {
+
+        @Test
+        @DisplayName("고른 채널이면 channel_explicit:true가 붙는다")
+        void picked() {
+            assertEquals("{\"current_version\":\"3.4.0\",\"channel\":\"dev\",\"platform\":\"windows-x64\","
+                    + "\"channel_explicit\":true}",
+                    UpdateChannels.checkUpdateBody("3.4.0", "dev", "windows-x64", true));
+        }
+
+        @Test
+        @DisplayName("안 고른 폴백이면 키 자체가 없다 — 오늘 나가던 본문 그대로")
+        void unsetKeepsTodaysBody() {
+            assertEquals("{\"current_version\":\"3.4.0\",\"channel\":\"dev\",\"platform\":\"windows-x64\"}",
+                    UpdateChannels.checkUpdateBody("3.4.0", UpdateChannels.legacyRuntimeToken(false),
+                            "windows-x64", false));
+            assertEquals("{\"current_version\":\"3.4.0\",\"channel\":\"stable\",\"platform\":\"windows-x64\"}",
+                    UpdateChannels.checkUpdateBody("3.4.0", UpdateChannels.legacyRuntimeToken(true),
+                            "windows-x64", false));
+        }
+
+        @Test
+        @DisplayName("platform이 없으면 오늘처럼 null을 싣고, 표시는 그 뒤에 붙는다")
+        void nullPlatform() {
+            assertEquals("{\"current_version\":\"3.4.0\",\"channel\":\"dev\",\"platform\":null}",
+                    UpdateChannels.checkUpdateBody("3.4.0", "dev", null, false));
+            assertEquals("{\"current_version\":\"3.4.0\",\"channel\":\"dev\",\"platform\":null,"
+                    + "\"channel_explicit\":true}",
+                    UpdateChannels.checkUpdateBody("3.4.0", "dev", null, true));
+        }
+    }
 }

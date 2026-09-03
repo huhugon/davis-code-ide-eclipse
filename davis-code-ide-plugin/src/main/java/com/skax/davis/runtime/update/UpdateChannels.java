@@ -113,6 +113,54 @@ public final class UpdateChannels {
     }
 
     /**
+     * check-update 요청 본문 JSON (DC-1558).
+     *
+     * <p>{@code dev}는 두 뜻으로 쓰인다 — 사용자가 고른 <b>개발 채널</b>과, 아무것도 고르지 않은
+     * 사람에게 붙던 옛 어휘("최신 아무거나", {@link #legacyRuntimeToken}). 서버는 표시가 없으면
+     * 후자로 번역해 검증(staging) 빌드를 먼저 주므로, 드롭다운에서 {@code dev}를 골라도
+     * staging이 내려왔다. 고른 값일 때만 {@code channel_explicit}를 실어 구분한다.
+     *
+     * <p><b>안 고른 경우에는 키를 넣지 않는다</b> — 폴백 요청 본문이 이 변경 전과 한 글자도
+     * 다르지 않아야 받는 빌드가 그대로다(서버 기본값 false).
+     *
+     * <p>OSGi/preference store와 분리해 순수 단위 테스트가 가능하게 여기에 둔다.
+     *
+     * @param currentVersion  설치된 Runtime 버전
+     * @param channel         요청 채널 — 고른 값이 있으면 그 값, 없으면 옛 어휘
+     * @param platform        플랫폼 식별자, 없으면 null (그때는 {@code "platform":null})
+     * @param channelExplicit 그 채널을 사용자가 직접 고른 값인가
+     */
+    public static String checkUpdateBody(String currentVersion, String channel, String platform,
+                                         boolean channelExplicit) {
+        StringBuilder json = new StringBuilder();
+        json.append("{");
+        json.append("\"current_version\":\"").append(escapeJson(currentVersion)).append("\"");
+        json.append(",\"channel\":\"").append(channel).append("\"");
+        if (platform != null) {
+            json.append(",\"platform\":\"").append(escapeJson(platform)).append("\"");
+        } else {
+            json.append(",\"platform\":null");
+        }
+        if (channelExplicit) {
+            json.append(",\"channel_explicit\":true");
+        }
+        json.append("}");
+        return json.toString();
+    }
+
+    /**
+     * JSON 문자열 이스케이프
+     */
+    private static String escapeJson(String str) {
+        if (str == null) return "";
+        return str.replace("\\", "\\\\")
+                  .replace("\"", "\\\"")
+                  .replace("\n", "\\n")
+                  .replace("\r", "\\r")
+                  .replace("\t", "\\t");
+    }
+
+    /**
      * 화면 표시 이름 — <b>서버가 준 원시 값 그대로</b>다. 번역하지 않는다.
      *
      * <p>한글로 옮기던 것을 걷어냈다. {@code 개발}·{@code 검증}은 <b>서버 이름</b>에서 온 말이고
