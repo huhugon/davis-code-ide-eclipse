@@ -27,9 +27,6 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		// Runtime 업데이트 설정
 		store.setDefault(DavisPreferenceConstants.RUNTIME_STABLE_ONLY, true);  // 기본값: stable 버전만
 		store.setDefault(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK, false);  // 기본값: 자동 체크 비활성 (모달 중첩 회피)
-		// DC-1558: 채널 미설정 = 빈 값. 이 상태에서는 RUNTIME_STABLE_ONLY로 옛 어휘를 만들어
-		// 보내므로 요청이 이 기능 도입 이전과 완전히 같다.
-		store.setDefault(DavisPreferenceConstants.RUNTIME_UPDATE_CHANNEL, "");
 
 		// 자동 컨텍스트 수집 (기본 활성화)
 		store.setDefault(DavisPreferenceConstants.AUTO_CONTEXT_ENABLED, true);

@@ -211,15 +211,10 @@ public class VersionChecker {
         }
 
         boolean stableOnly = RuntimeManager.getInstance().isStableOnly();
-        // DC-1558: 채널을 고르지 않았으면 채널을 URL에 싣지 않는다 — 오늘과 같은 URL이 나가고
-        // 서버가 옛 어휘를 번역한다. 고른 뒤에만 그 채널을 보낸다.
-        String channel = RuntimeManager.getInstance().getUpdateChannel();
 
-        String manifestUrl = adminApiUrl + "/deployments/runtime/manifest.json"
-                + UpdateChannels.manifestQuery(channel, stableOnly);
+        String manifestUrl = adminApiUrl + "/deployments/runtime/manifest.json?stable_only=" + stableOnly;
 
-        logger.debug("Fetching latest version from: " + manifestUrl
-                + " (channel=" + channel + ", stableOnly=" + stableOnly + ")");
+        logger.debug("Fetching latest version from: " + manifestUrl + " (stableOnly=" + stableOnly + ")");
 
         HttpURLConnection conn = null;
         try {
@@ -383,8 +378,7 @@ public class VersionChecker {
      * Backend check-update 엔드포인트 호출
      *
      * POST {adminApiUrl}/deployments/runtime/check-update
-     * Request JSON: {"current_version": String, "channel": "dev"|"stable", "platform": String|null,
-     *                "channel_explicit": true (고른 채널일 때만 — {@link UpdateChannels#checkUpdateBody})}
+     * Request JSON: {"current_version": String, "channel": "dev"|"stable", "platform": String|null}
      * Response JSON: {"update_available": boolean, "change_kind": String|null, "latest_version": String|null, ...}
      *
      * <p>구 서버는 같은 엔드포인트가 "최신 > 현재" 판정을 200으로 돌려준다. 그대로 믿으면
@@ -409,14 +403,10 @@ public class VersionChecker {
         HttpURLConnection conn = null;
         try {
             // 1. 요청 JSON 생성
-            // DC-1558: 채널 미설정이면 옛 어휘(stable/dev)를 그대로 보낸다 — 이 기능 도입
-            // 이전과 완전히 같은 바디가 나가고, 번역은 서버가 한다.
-            String channel = DavisPreferenceUtil.getRuntimeUpdateChannel();
-            // DC-1558: 고른 값일 때만 명시 표시를 붙인다. 서버는 표시가 없는 "dev"를 옛 어휘로
-            // 번역해 staging을 먼저 주므로, 표시가 있어야 개발 채널 그 자체로 읽힌다.
-            boolean channelExplicit = DavisPreferenceUtil.getUpdateChannel() != null;
+            boolean stableOnly = RuntimeManager.getInstance().isStableOnly();
+            String channel = stableOnly ? "stable" : "dev";
 
-            String requestJson = UpdateChannels.checkUpdateBody(currentVersion, channel, platform, channelExplicit);
+            String requestJson = buildCheckUpdateRequest(currentVersion, channel, platform);
             byte[] requestBytes = requestJson.getBytes("UTF-8");
 
             // 2. HTTP POST 연결
@@ -485,6 +475,35 @@ public class VersionChecker {
                 conn.disconnect();
             }
         }
+    }
+
+    /**
+     * check-update 요청 JSON 생성
+     */
+    private String buildCheckUpdateRequest(String currentVersion, String channel, String platform) {
+        StringBuilder json = new StringBuilder();
+        json.append("{");
+        json.append("\"current_version\":\"").append(escapeJson(currentVersion)).append("\"");
+        json.append(",\"channel\":\"").append(channel).append("\"");
+        if (platform != null) {
+            json.append(",\"platform\":\"").append(escapeJson(platform)).append("\"");
+        } else {
+            json.append(",\"platform\":null");
+        }
+        json.append("}");
+        return json.toString();
+    }
+
+    /**
+     * JSON 문자열 이스케이프
+     */
+    private String escapeJson(String str) {
+        if (str == null) return "";
+        return str.replace("\\", "\\\\")
+                  .replace("\"", "\\\"")
+                  .replace("\n", "\\n")
+                  .replace("\r", "\\r")
+                  .replace("\t", "\\t");
     }
 
     /**

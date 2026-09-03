@@ -1,9 +1,5 @@
 package com.skax.davis.ui.preference;
 
-import java.util.Collections;
-import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
-
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -16,13 +12,8 @@ import org.eclipse.jface.resource.JFaceResources;
 import org.eclipse.jface.util.IPropertyChangeListener;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.SWT;
-import org.eclipse.swt.events.FocusAdapter;
-import org.eclipse.swt.events.FocusEvent;
-import org.eclipse.swt.events.SelectionAdapter;
-import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
-import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -30,10 +21,6 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
-import com.skax.davis.runtime.update.ChannelCatalog;
-import com.skax.davis.runtime.update.ChannelCatalogClient;
-import com.skax.davis.runtime.update.UpdateChannelStore;
-import com.skax.davis.runtime.update.UpdateChannelView;
 import com.skax.davis.runtime.update.UpdateManager;
 import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
 import com.skax.davis.ui.DavisCodeUI;
@@ -49,23 +36,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 	private String originalAdminUrl;
 	private String originalPort;
-
-	// ===== 업데이트 채널 (DC-1558) =====
-	private Combo updateChannelCombo;
-	/** 채널을 확정하지 못했을 때만 문구가 채워지는 안내 라벨. */
-	private Label updateChannelNotice;
-	/** 드롭다운 항목의 원시 채널 값 (표시 이름과 같은 순서). */
-	private List<String> updateChannelOptions = Collections.emptyList();
-	/** 지금 화면의 목록·표시값을 만들어 준 서버 — 저장 키가 된다. */
-	private String updateChannelSourceUrl;
-	/** 표시값이 근거 있는 값인가 (서버가 알려줬거나 이미 저장돼 있다). */
-	private boolean updateChannelKnown;
-	/** 사용자가 이 화면에서 직접 골랐는가. */
-	private boolean updateChannelPicked;
-	/** 같은 서버를 거듭 조회하지 않기 위한 직전 조회 대상. */
-	private String lastChannelFetchUrl;
-	/** 늦게 도착한 옛 서버 응답을 버리기 위한 요청 일련번호. */
-	private final AtomicInteger channelFetchSeq = new AtomicInteger();
 
 	/** 사용자 지정 LLM 섹션 (DC-895: 단독 페이지 → 메인 페이지 통합) */
 	private PersonalLlmSection personalLlmSection;
@@ -204,10 +174,15 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		// 경로(DiffController.handleLLMResponse/onChangeSetParsed)가 참조 중이라 남아있음 —
 		// 해당 경로 자체의 정리는 DC-1385에서 처리.
 
-		// DC-1558: "Stable 버전만 업데이트" 체크박스는 업데이트 채널 드롭다운으로 대체됐다.
-		// preference key(RUNTIME_STABLE_ONLY)와 isRuntimeStableOnly()는 그대로 둔다 —
-		// 채널 미설정 상태의 요청이 이 값으로 옛 어휘를 만들고(동작 불변), 채팅 뷰의
-		// 업데이트 확인 경로도 이 값을 읽는다.
+		// Stable 버전만 체크박스
+		addField(new BooleanFieldEditor(
+				DavisPreferenceConstants.RUNTIME_STABLE_ONLY,
+				"Stable 버전만 업데이트",
+				parent));
+
+		addDescription(parent, "체크하면 안정화 채널의 서버 지정 버전에 맞춥니다. 해제하면 개발 채널(테스트 포함)의 서버 지정 버전에 맞춥니다.");
+
+		addSpacing(parent);
 
 		// 자동 업데이트 체크
 		addField(new BooleanFieldEditor(
@@ -219,181 +194,8 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(parent);
 
-		// 업데이트 채널 (DC-1558)
-		createUpdateChannelControls(parent);
-
-		addSpacing(parent);
-
 		// "외부 Runtime 사용" 토글 UI는 숨김 상태를 유지한다 (DC-622). 기능 자체는 유지하므로
 		// preference key(davis.runtime.external)와 isRuntimeExternal() 호출 경로는 그대로 둔다 (default false).
-	}
-
-	// ===== 업데이트 채널 (DC-1558) =====
-
-	/**
-	 * 업데이트 채널 드롭다운을 만든다.
-	 *
-	 * <p>목록은 이 Admin 서버가 "목표가 지정돼 있다"고 알려준 채널만 담는다. 확정할 수
-	 * 없으면(조회 실패·구버전 서버·목표 0건) {@code release} 하나만 보여준다 — 서버가 갖고
-	 * 있다고 말한 적 없는 채널을 고를 수 있는 것처럼 보이면 안 된다.
-	 *
-	 * <p>컨트롤은 PersonalLlmSection의 provider 드롭다운과 같은
-	 * {@code Label + Combo(SWT.READ_ONLY | SWT.DROP_DOWN)} 조합이다. 값이 단일 preference
-	 * 키가 아니라 서버별 맵이라 FieldEditor로 묶지 않고 performOk에서 직접 저장한다.
-	 */
-	private void createUpdateChannelControls(Composite parent) {
-		Label channelLabel = new Label(parent, SWT.NONE);
-		channelLabel.setText("업데이트 채널:");
-
-		updateChannelCombo = new Combo(parent, SWT.READ_ONLY | SWT.DROP_DOWN);
-		updateChannelCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-		updateChannelCombo.addSelectionListener(new SelectionAdapter() {
-			@Override
-			public void widgetSelected(SelectionEvent e) {
-				updateChannelPicked = true;
-			}
-		});
-
-		// 문구는 Eclipse의 사실에 맞춘다: 이 설정이 지배하는 것은 Runtime 뿐이다.
-		// 플러그인 업데이트는 클라이언트 코드가 아니라 p2가 사용자가 등록한 업데이트
-		// 사이트 주소를 직접 읽어 수행하고, 그 주소가 채널별로 갈려 있다.
-		addDescription(parent,
-				"이 Admin 서버에 올라와 있는 갈래만 보입니다. Runtime 업데이트에 적용됩니다.");
-		addDescription(parent,
-				"플러그인 업데이트 채널은 이 설정이 아니라 Eclipse에 등록한 업데이트 사이트 주소가 정합니다"
-				+ " (도움말 > 새 소프트웨어 설치 > 사용 가능한 소프트웨어 사이트).");
-
-		updateChannelNotice = createDescriptionLabel(parent, "");
-
-		// 최초 표시: 저장된 값이 있으면 그것, 없으면 보수적 기본값. 서버 응답이 오면 갈아끼운다.
-		updateChannelSourceUrl = UpdateChannelStore.normalizeAdminUrl(
-				getPreferenceStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL));
-		applyChannelView(UpdateChannelView.of(null, DavisPreferenceUtil.isRuntimeStableOnly(),
-				UpdateChannelStore.read(DavisPreferenceUtil.getUpdateChannelRaw(), updateChannelSourceUrl)),
-				updateChannelSourceUrl, false);
-
-		// Admin URL 칸에서 포커스를 빼면 그 서버의 목록으로 다시 채운다. 저장하기 전에
-		// 목록이 바뀌어야 사용자가 새 서버의 채널을 고를 수 있다. 타이핑 중에는 부르지 않는다.
-		if (adminUrlEditor != null) {
-			adminUrlEditor.getTextControl(parent).addFocusListener(new FocusAdapter() {
-				@Override
-				public void focusLost(FocusEvent e) {
-					fetchUpdateChannels(adminUrlEditor.getStringValue(), true);
-				}
-			});
-		}
-
-		fetchUpdateChannels(getPreferenceStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL), false);
-	}
-
-	/**
-	 * 채널 목록을 백그라운드에서 조회해 드롭다운에 반영한다.
-	 *
-	 * @param adminUrl        조회할 서버 (저장값이 아니라 지금 입력칸에 있는 값)
-	 * @param onlyWhenChanged 직전 조회와 같은 서버면 건너뛴다
-	 */
-	private void fetchUpdateChannels(String adminUrl, boolean onlyWhenChanged) {
-		final String target = UpdateChannelStore.normalizeAdminUrl(adminUrl);
-		if (target.isEmpty()) {
-			// 서버가 없으면 조회하지 않는다. 직전 목록을 그대로 둔다 (비우거나 깜빡이지 않는다).
-			return;
-		}
-		if (onlyWhenChanged && target.equals(lastChannelFetchUrl)) {
-			return;
-		}
-		lastChannelFetchUrl = target;
-
-		final int seq = channelFetchSeq.incrementAndGet();
-		Job job = new Job("AXGentic 업데이트 채널 조회") {
-			@Override
-			protected IStatus run(IProgressMonitor monitor) {
-				final ChannelCatalog catalog = ChannelCatalogClient.fetch(target);
-				Display.getDefault().asyncExec(() -> {
-					// 늦게 도착한 옛 서버 응답이 새 목록을 덮지 않게 한다
-					if (seq != channelFetchSeq.get()) {
-						return;
-					}
-					if (updateChannelCombo == null || updateChannelCombo.isDisposed()) {
-						return;
-					}
-					boolean keepPick = updateChannelPicked && target.equals(updateChannelSourceUrl);
-					String pick = keepPick ? selectedUpdateChannel() : null;
-					String stored = UpdateChannelStore.read(DavisPreferenceUtil.getUpdateChannelRaw(), target);
-					UpdateChannelView view = UpdateChannelView.of(
-							catalog, DavisPreferenceUtil.isRuntimeStableOnly(),
-							pick != null ? pick : stored);
-					applyChannelView(view, target, keepPick);
-				});
-				return Status.OK_STATUS;
-			}
-		};
-		job.setSystem(true);
-		job.schedule();
-	}
-
-	/** 조회 결과를 드롭다운에 반영한다. */
-	private void applyChannelView(UpdateChannelView view, String sourceUrl, boolean keepPick) {
-		if (updateChannelCombo == null || updateChannelCombo.isDisposed()) {
-			return;
-		}
-		updateChannelOptions = view.options();
-		updateChannelSourceUrl = sourceUrl;
-		updateChannelKnown = view.isKnown();
-		updateChannelPicked = keepPick;
-
-		// 라벨에는 "이 서버에 없음" 꼬리표가 붙을 수 있다. 저장할 값은 라벨을 역매핑하지 않고
-		// updateChannelOptions 의 같은 인덱스에서 가져온다 (selectedUpdateChannel 참조).
-		String[] labels = new String[updateChannelOptions.size()];
-		for (int i = 0; i < updateChannelOptions.size(); i++) {
-			labels[i] = view.label(updateChannelOptions.get(i));
-		}
-		updateChannelCombo.setItems(labels);
-		int index = updateChannelOptions.indexOf(view.selected());
-		updateChannelCombo.select(index >= 0 ? index : 0);
-
-		if (updateChannelNotice != null && !updateChannelNotice.isDisposed()) {
-			updateChannelNotice.setText(view.isResolved() ? ""
-					: "서버에서 채널 목록을 가져오지 못해 release만 표시합니다."
-					+ " 이미 골라 둔 채널이 있으면 그대로 유지됩니다.");
-			updateChannelNotice.requestLayout();
-		}
-	}
-
-	/** 지금 드롭다운에서 선택된 채널의 원시 값. 선택이 없으면 null. */
-	private String selectedUpdateChannel() {
-		if (updateChannelCombo == null || updateChannelCombo.isDisposed()) {
-			return null;
-		}
-		int index = updateChannelCombo.getSelectionIndex();
-		if (index < 0 || index >= updateChannelOptions.size()) {
-			return null;
-		}
-		return updateChannelOptions.get(index);
-	}
-
-	/**
-	 * 고른 채널을 저장한다.
-	 *
-	 * <p><b>추정값으로 저장이 굳지 않게</b> 한다. 사용자가 직접 고르지도 않았고 서버가
-	 * 현재 유효 채널을 알려주지도 않았으며 이미 저장된 값도 없으면, 화면에 보이는 값은
-	 * 우리가 정한 보수적 기본값일 뿐이라 쓰지 않는다. 그래야 다른 항목만 바꿔 저장하는
-	 * 흔한 동작으로 채널이 굳지 않는다.
-	 *
-	 * <p>저장 키는 <b>그 표시값을 만들어 준 서버</b>다. 사용자가 Admin URL을 바꿔도 화면의
-	 * 채널은 목록을 받아 온 서버의 것이므로, 새 URL에 그 값을 매면 옛 서버의 답이 새 서버
-	 * 항목에 굳는다.
-	 */
-	private void saveUpdateChannel() {
-		if (!updateChannelPicked && !updateChannelKnown) {
-			return;
-		}
-		String channel = selectedUpdateChannel();
-		if (channel == null || updateChannelSourceUrl == null || updateChannelSourceUrl.isEmpty()) {
-			return;
-		}
-		String next = UpdateChannelStore.write(
-				DavisPreferenceUtil.getUpdateChannelRaw(), updateChannelSourceUrl, channel);
-		DavisPreferenceUtil.setUpdateChannelRaw(next);
 	}
 
 	@Override
@@ -447,10 +249,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				ChatWebSocketManager.setLicenseKeyReconnectSuppressed(false);
 			}
 		}
-		// DC-1558: 업데이트 채널은 단일 preference 키가 아니라 서버별 맵이라 FieldEditor가
-		// 아니다. 필드 저장 직후, 아직 originalAdminUrl로 이전 값을 판단할 수 있을 때 쓴다.
-		saveUpdateChannel();
-
 		boolean ok = fieldsOk;
 		if (personalLlmSection != null) {
 			ok = personalLlmSection.performOk() && ok;
@@ -588,10 +386,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	}
 
 	private void addDescription(Composite parent, String text) {
-		createDescriptionLabel(parent, text);
-	}
-
-	private Label createDescriptionLabel(Composite parent, String text) {
 		Label desc = new Label(parent, SWT.WRAP);
 		desc.setText(text);
 		desc.setForeground(parent.getDisplay().getSystemColor(SWT.COLOR_DARK_GRAY));
@@ -599,7 +393,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		gd.horizontalSpan = 2;
 		gd.widthHint = 400;
 		desc.setLayoutData(gd);
-		return desc;
 	}
 
 	private void addSectionHeader(Composite parent, String text) {

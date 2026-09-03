@@ -10,7 +10,6 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
 import com.skax.davis.runtime.RuntimeManager;
-import com.skax.davis.runtime.update.UpdateChannels;
 import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
@@ -69,17 +68,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 		// 최근 수정 파일 트래커 시작
 		com.skax.davis.util.RecentFileTracker.getInstance().start();
-
-		// DC-1558: 고른 채널에 목표가 없어 서버가 다른 갈래 빌드를 내려주면 알린다.
-		// 설치는 막지 않는다 (ADR-054 결정 1) — 막으면 그 채널을 고른 사용자는 런타임을
-		// 아예 설치하지 못한다. RuntimeManager는 UI-free 모듈이라 훅으로 받는다.
-		RuntimeManager.setChannelFallbackNotifier((requested, served) ->
-			Display.getDefault().asyncExec(() -> MessageDialog.openWarning(null,
-				"업데이트 채널",
-				UpdateChannels.displayName(requested) + " 빌드가 이 서버에 지정돼 있지 않아 "
-					+ UpdateChannels.displayName(served) + " 빌드를 설치합니다.\n\n"
-					+ "계속 " + UpdateChannels.displayName(requested)
-					+ " 빌드를 받으려면 관리자에게 지정을 요청하세요.")));
 
 		// Runtime 자동 시작 (백그라운드)
 		startRuntimeInBackground();
