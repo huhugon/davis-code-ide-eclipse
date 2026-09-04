@@ -289,8 +289,8 @@ function shouldAgentTaskAutoExpand(container) {
 
 function isHilUiOpen() {
     return !!(document.getElementById('hil-question-widget')
-        || document.getElementById('tool-approval-overlay')
-        || document.getElementById('tool-approval-widget'));
+        || document.getElementById('tool-approval-widget')
+        || document.getElementById('plan-approval-widget'));
 }
 // HIL 진입 직전 mode 보존 — leave 후 시각 일관성 유지를 위해. idle/null이면 'tool-use' 폴백.
 var __davisModeBeforeHil = null;
@@ -601,7 +601,7 @@ function updateRuntimeActionButton(btn, action) {
             btn.onclick = function() { runtimeActionClicked('restart'); };
             break;
         case 'update':
-            btn.textContent = '적용';
+            btn.textContent = '업데이트';
             btn.className = 'update';
             btn.style.display = 'inline-block';
             btn.disabled = false;
@@ -1712,11 +1712,17 @@ function clearChat() {
     if (typeof _userQuestionQueue !== 'undefined') {
         _userQuestionQueue = [];
     }
+    if (typeof _planApprovalQueue !== 'undefined') {
+        _planApprovalQueue = [];
+    }
     if (typeof dismissToolApproval === 'function') {
         dismissToolApproval();
     }
     if (typeof dismissUserQuestion === 'function') {
         dismissUserQuestion();
+    }
+    if (typeof dismissPlanApproval === 'function') {
+        dismissPlanApproval();
     }
 
     // DC-987: 새 채팅 시작 시 이전 세션의 컨텍스트 사용량 게이지를 초기화 (stale 값 방지)
@@ -6235,7 +6241,7 @@ function renderUpdateSection(data) {
             '<div class="version-section-title" style="' + titleStyle + '">업데이트 상태</div>' +
             '<div class="version-row" style="' + rowStyle + '">' +
             '<span class="version-label" style="' + labelStyle + '">상태</span>' +
-            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">서버 지정과 일치</span>' +
+            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">최신 버전입니다</span>' +
             '</div>' +
             '</div>';
         return;
@@ -6250,7 +6256,7 @@ function renderUpdateSection(data) {
     var html = '<div class="update-section" style="background: ' + bgColor + '; border: 1px solid ' + borderColor + '; border-radius: 8px; padding: 12px; margin-top: 12px;">';
     html += '<div class="update-section-header" style="margin-bottom: 8px;">';
     html += '<span class="update-section-icon" style="margin-right: 8px;">' + (isCritical ? SVG.warn : SVG.info) + '</span>';
-    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 버전 변경' : '서버 지정과 다름') + '</span>';
+    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
     html += '</div>';
 
     html += '<div class="update-section-version" style="font-size: 12px; color: #e2e8f0; margin-bottom: 8px;">';
@@ -6392,7 +6398,7 @@ function showUpdateBanner(data) {
 
     var textEl = banner.querySelector('.update-text');
     if (textEl) {
-        textEl.textContent = '서버가 다른 버전을 지정했습니다: ' + (latest.version || '');
+        textEl.textContent = '새 버전 ' + (latest.version || '') + ' 이(가) 있습니다!';
         textEl.style.color = isCritical ? '#f56565' : '#fbbf24';
     }
 
@@ -6993,7 +6999,7 @@ function showDownloadComplete(progress) {
         '<div class="download-complete-container" style="text-align: center; padding: 16px 12px;">' +
         '<div class="download-complete-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #48bb78; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✓</div>' +
         '<div class="download-complete-text" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 8px;">버전 ' + (progress.version || '') + ' 다운로드 완료</div>' +
-        '<div class="download-complete-hint" style="font-size: 12px; color: #718096;">설치 버튼을 클릭하여 지정된 버전을 적용하세요.</div>' +
+        '<div class="download-complete-hint" style="font-size: 12px; color: #718096;">설치 버튼을 클릭하여 업데이트를 적용하세요.</div>' +
         '</div>' +
         '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
         '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">나중에</button>' +
@@ -7231,7 +7237,7 @@ function showInstallComplete(version) {
         '<div class="install-complete-container" style="text-align: center; padding: 24px 16px;">' +
         '<div class="install-complete-icon" style="width: 48px; height: 48px; margin: 0 auto 12px; background: #48bb78; border-radius: 50%; line-height: 48px; font-size: 24px; color: #fff;">✓</div>' +
         '<div class="install-complete-text" style="font-size: 14px; font-weight: 500; color: #e2e8f0; margin-bottom: 8px;">버전 ' + (version || '') + ' 설치 완료</div>' +
-        '<div class="install-complete-hint" style="font-size: 12px; color: #718096;">리로드 후 적용됩니다.</div>' +
+        '<div class="install-complete-hint" style="font-size: 12px; color: #718096;">리로드 후 업데이트가 적용됩니다.</div>' +
         '</div>' +
         '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
         '<button class="version-btn secondary" onclick="closeVersionPopup()" style="' + btnSecondaryStyle + '">나중에</button>' +
@@ -8959,9 +8965,35 @@ function completeDiffPanel(mode) {
 // DC-631: HIL (Human-In-the-Loop) user_question widget
 // =============================================================================
 
-var _hilCountdownTimer = null;
-/** DC-723: 병렬 user_question FIFO 큐 — 위젯은 한 번에 하나만 표시 */
+/** DC-723: 병렬 user_question FIFO 큐 */
 var _userQuestionQueue = [];
+
+/** HIL 카드는 kind 무관 한 번에 하나만 표시한다 (Claude Code 동일). */
+function _isAnyHilCardOpen() {
+    return !!(document.getElementById('hil-question-widget')
+        || document.getElementById('tool-approval-widget')
+        || document.getElementById('plan-approval-widget'));
+}
+
+/** 활성 카드가 없을 때 남은 큐를 kind 순(질문 → 도구 승인 → 계획)으로 하나만 표시. */
+function _drainAnyHilQueue() {
+    if (_isAnyHilCardOpen()) return;
+    _drainUserQuestionQueue();
+    if (_isAnyHilCardOpen()) return;
+    _drainToolApprovalQueue();
+    if (_isAnyHilCardOpen()) return;
+    _drainPlanApprovalQueue();
+}
+
+/** 남은 카드·큐가 없을 때만 HIL 대기 해제. */
+function _maybeHilLeave() {
+    if (_isAnyHilCardOpen()) return;
+    if (_userQuestionQueue.length > 0 || _toolApprovalQueue.length > 0 || _planApprovalQueue.length > 0) return;
+    window.__davisHilActive = false;
+    if (typeof window.davisHilLeave === 'function') {
+        window.davisHilLeave();
+    }
+}
 
 function showUserQuestion(questionId, question, options, chatId, turnReqId) {
     if (window.__davisHistoryLoading) {
@@ -8978,7 +9010,7 @@ function showUserQuestion(questionId, question, options, chatId, turnReqId) {
 }
 
 function _drainUserQuestionQueue() {
-    if (document.getElementById('hil-question-widget')) {
+    if (_isAnyHilCardOpen()) {
         return;
     }
     if (_userQuestionQueue.length === 0) {
@@ -9009,7 +9041,7 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-turn-req-id', turnReqId || '');
 
-    // ── 헤더: 확인 필요 | 30s ────────────────────────────────
+    // ── 헤더: 확인 필요 ──────────────────────────────────────
     var header = document.createElement('div');
     header.className = 'hil-header';
 
@@ -9088,26 +9120,48 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
 }
 
 /**
- * 채팅 중단 시 표시 중·큐 대기 중인 user_question 전부 취소(answer=null) + 위젯 닫기.
- * 중단은 "이 턴을 그만두겠다"는 명시적 행위이므로 대기 중인 질문도 취소 대상이다
- * (VSCode 정본 포팅). Runtime 이 취소를 상황 설명 문장으로 정규화해 턴을 정리한다.
+ * 채팅 중단 시 표시 중·큐 대기 중인 HIL 전부 정리 — 질문은 취소(answer=null),
+ * 승인류는 거부(approved=false)를 보내고 카드를 닫는다. 중단은 "이 턴을 그만두겠다"는
+ * 명시적 행위이므로 대기 중인 카드도 전부 대상이다 (VSCode 정본 포팅). 승인 카드는
+ * 자동 거절 타이머가 없으므로 여기서 정리하지 않으면 영구 잔존한다.
  * Java CancelStreamFunction 이 호출한다.
  */
-window.davisCancelPendingUserQuestionsForStop = function() {
-    // 큐 대기분을 먼저 취소·비운다 — 열린 위젯 취소(submitUserAnswer)가 큐 drain으로
-    // 다음 질문을 띄우지 않게 순서 보장.
+window.davisCancelPendingHilForStop = function() {
+    // 큐 대기분을 먼저 정리·비운다 — 열린 카드 응답이 큐 drain으로 다음 카드를 띄우지
+    // 않게 순서 보장.
     while (_userQuestionQueue.length > 0) {
         var q = _userQuestionQueue.shift();
         if (typeof davisUserAnswer === 'function') {
             davisUserAnswer(q.questionId, null, q.chatId || '', q.turnReqId || '');
         }
     }
+    while (_toolApprovalQueue.length > 0) {
+        var t = _toolApprovalQueue.shift();
+        if (typeof davisToolApprovalResponse === 'function') {
+            davisToolApprovalResponse(t.requestId, 'false', t.chatId || '', t.toolName || '', 'none', t.turnReqId || '');
+        }
+    }
+    while (_planApprovalQueue.length > 0) {
+        var p = _planApprovalQueue.shift();
+        if (typeof dPlanApprovalResponse === 'function') {
+            dPlanApprovalResponse(p.planId, 'false', '', p.chatId || '', p.turnReqId || '');
+        }
+    }
     var widget = document.getElementById('hil-question-widget');
     if (widget) {
-        var qid = widget.getAttribute('data-question-id');
-        submitUserAnswer(qid, null);
+        submitUserAnswer(widget.getAttribute('data-question-id'), null);
+    }
+    var toolWidget = document.getElementById('tool-approval-widget');
+    if (toolWidget) {
+        submitToolApproval(toolWidget.getAttribute('data-request-id'), false);
+    }
+    var planWidget = document.getElementById('plan-approval-widget');
+    if (planWidget) {
+        submitPlanApproval(planWidget.getAttribute('data-plan-id'), false);
     }
 };
+// 구 이름 호환 (Java 구버전 경로)
+window.davisCancelPendingUserQuestionsForStop = window.davisCancelPendingHilForStop;
 
 function _makeHilCancelButton(questionId) {
     var btn = document.createElement('button');
@@ -9118,23 +9172,13 @@ function _makeHilCancelButton(questionId) {
     return btn;
 }
 
-function _stopHilCountdown() {
-    // 과거 자동 취소 카운트다운의 잔여 타이머 정리용 (신규 타이머는 더 이상 없음)
-    if (_hilCountdownTimer !== null) {
-        clearInterval(_hilCountdownTimer);
-        _hilCountdownTimer = null;
-    }
-}
-
 /**
- * Remove the HIL widget and stop countdown.
+ * Remove the HIL question widget.
  */
 function dismissUserQuestion() {
-    _stopHilCountdown();
-    window.__davisHilActive = false;
     var existing = document.getElementById('hil-question-widget');
     if (existing) existing.parentNode.removeChild(existing);
-    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
+    _maybeHilLeave();
 }
 
 /**
@@ -9149,29 +9193,15 @@ function submitUserAnswer(questionId, answer) {
         // null(취소)은 그대로 전달 — || '' 로 뭉개면 취소·빈 제출 구분이 사라진다
         davisUserAnswer(questionId, answer === null ? null : (answer || ''), chatId || '', turnReqId || '');
     }
-    _drainUserQuestionQueue();
+    _drainAnyHilQueue();
 }
 
 // =============================================================================
 // DC-631: Tool Approval Widget (tool_approval_request)
 // =============================================================================
 
-var _toolApprovalCountdownTimer = null;
-/** DC-723: 병렬 tool_approval_request FIFO 큐 — 모달은 한 번에 하나만 표시 */
+/** DC-723: 병렬 tool_approval_request FIFO 큐 */
 var _toolApprovalQueue = [];
-
-function _finishToolApprovalHilIfDone() {
-    if (document.getElementById('tool-approval-overlay')) {
-        return;
-    }
-    if (_toolApprovalQueue.length > 0) {
-        return;
-    }
-    window.__davisHilActive = false;
-    if (typeof window.davisHilLeave === 'function') {
-        window.davisHilLeave();
-    }
-}
 
 /** DC-660: 같은 tool_name 으로 이미 큐에 대기 중이던 항목을 session_allow followUp 으로 일괄 승인.
  *  (신규 도착 요청에 대한 fast-path 아님 — Runtime이 session_allow 룰을 chat_id 단위로 직접
@@ -9217,11 +9247,11 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
 }
 
 function _drainToolApprovalQueue() {
-    if (document.getElementById('tool-approval-overlay')) {
+    if (_isAnyHilCardOpen()) {
         return;
     }
     if (_toolApprovalQueue.length === 0) {
-        _finishToolApprovalHilIfDone();
+        _maybeHilLeave();
         return;
     }
     var next = _toolApprovalQueue.shift();
@@ -9239,14 +9269,10 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         davisToolApprovalDisplayed(requestId, chatId || '', turnReqId || '');
     }
 
-    // 오버레이 backdrop
-    var overlay = document.createElement('div');
-    overlay.id = 'tool-approval-overlay';
-    overlay.className = 'tool-approval-overlay';
-
+    // 인라인 카드 — 질문 카드와 같은 비차단 스타일로 #content 에 표시 (오버레이 없음)
     var widget = document.createElement('div');
     widget.id = 'tool-approval-widget';
-    widget.className = 'tool-approval-widget';
+    widget.className = 'hil-question-widget';
     widget.setAttribute('data-request-id', requestId);
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-tool-name', toolName || '');
@@ -9258,12 +9284,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     var title = document.createElement('span');
     title.className = 'hil-header-title';
     title.textContent = '도구 실행 승인';
-    var countdown = document.createElement('span');
-    countdown.className = 'hil-countdown';
-    countdown.id = 'tool-approval-countdown';
-    countdown.textContent = '30s';
     header.appendChild(title);
-    header.appendChild(countdown);
     widget.appendChild(header);
 
     // 도구명 — ADR-026: 친화 displayName 우선, 없으면 raw toolName
@@ -9365,26 +9386,12 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     footer.appendChild(approveBtn);
     widget.appendChild(footer);
 
-    overlay.appendChild(widget);
-    document.body.appendChild(overlay);
-    _takeHilModalFocus(widget);
-
-    _startToolApprovalCountdown(requestId, 30);
-}
-
-/**
- * HIL 모달이 키보드 포커스를 가져간다 — 오버레이는 클릭만 막으므로 입력창에 포커스가
- * 남아 있으면 타이핑·Enter 큐잉이 계속돼 "결정 전까지 차단" 의도가 깨진다.
- * 승인 버튼이 아니라 위젯 컨테이너(tabindex=-1)에 포커스를 줘, 큐잉하려던 Enter 연타가
- * 곧바로 승인/거부로 이어지는 오입력도 방지한다.
- */
-function _takeHilModalFocus(widget) {
-    var chatInputEl = document.getElementById('chat-input');
-    if (chatInputEl && document.activeElement === chatInputEl) {
-        chatInputEl.blur();
+    var contentEl = document.getElementById('content');
+    if (contentEl) {
+        contentEl.appendChild(widget);
+        contentEl.scrollTop = contentEl.scrollHeight;
     }
-    widget.setAttribute('tabindex', '-1');
-    try { widget.focus(); } catch (e) { /* noop */ }
+    // 비차단 카드 — 입력창 포커스를 훔치지 않는다(대기 중 타이핑·큐잉이 정상 동작).
 }
 
 function _makeApprovalRow(labelText, valueText, bold) {
@@ -9401,28 +9408,10 @@ function _makeApprovalRow(labelText, valueText, bold) {
     return row;
 }
 
-function _startToolApprovalCountdown(requestId, seconds) {
-    var remaining = seconds;
-    _toolApprovalCountdownTimer = setInterval(function() {
-        remaining--;
-        var el = document.getElementById('tool-approval-countdown');
-        if (el) el.textContent = remaining + 's';
-        if (remaining <= 0) {
-            clearInterval(_toolApprovalCountdownTimer);
-            _toolApprovalCountdownTimer = null;
-            submitToolApproval(requestId, false);
-        }
-    }, 1000);
-}
-
 function dismissToolApproval() {
-    if (_toolApprovalCountdownTimer !== null) {
-        clearInterval(_toolApprovalCountdownTimer);
-        _toolApprovalCountdownTimer = null;
-    }
-    var overlay = document.getElementById('tool-approval-overlay');
-    if (overlay) overlay.parentNode.removeChild(overlay);
-    _finishToolApprovalHilIfDone();
+    var widget = document.getElementById('tool-approval-widget');
+    if (widget) widget.parentNode.removeChild(widget);
+    _maybeHilLeave();
 }
 
 function submitToolApproval(requestId, approved) {
@@ -9435,27 +9424,42 @@ function submitToolApproval(requestId, approved) {
     if (followUp === 'session') {
         _drainQueuedSessionAutoApprovals(toolName);
     }
-    if (_toolApprovalCountdownTimer !== null) {
-        clearInterval(_toolApprovalCountdownTimer);
-        _toolApprovalCountdownTimer = null;
-    }
-    var overlay = document.getElementById('tool-approval-overlay');
-    if (overlay) overlay.parentNode.removeChild(overlay);
+    if (widget) widget.parentNode.removeChild(widget);
     if (typeof davisToolApprovalResponse === 'function') {
         davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '');
     }
-    _drainToolApprovalQueue();
+    _drainAnyHilQueue();
 }
 
 // =============================================================================
 // DC-776: Plan Approval Modal (propose_plan HIL interrupt)
 // =============================================================================
 
-var _planApprovalCountdownTimer = null;
+/** 병렬 plan_approval FIFO 큐 — 다른 kind 와 같은 단일 표시 정책. */
+var _planApprovalQueue = [];
 
 function showPlanApproval(planId, summary, chatId, turnReqId) {
     if (window.__davisHistoryLoading) return;
-    _renderPlanApproval(planId, summary, chatId, turnReqId);
+    _planApprovalQueue.push({ planId: planId, summary: summary, chatId: chatId, turnReqId: turnReqId });
+    _drainPlanApprovalQueue();
+}
+
+function _drainPlanApprovalQueue() {
+    if (_isAnyHilCardOpen()) {
+        return;
+    }
+    if (_planApprovalQueue.length === 0) {
+        _maybeHilLeave();
+        return;
+    }
+    var next = _planApprovalQueue.shift();
+    _renderPlanApproval(next.planId, next.summary, next.chatId, next.turnReqId);
+}
+
+function dismissPlanApproval() {
+    var widget = document.getElementById('plan-approval-widget');
+    if (widget) widget.parentNode.removeChild(widget);
+    _maybeHilLeave();
 }
 
 function _renderPlanApproval(planId, summary, chatId, turnReqId) {
@@ -9465,20 +9469,13 @@ function _renderPlanApproval(planId, summary, chatId, turnReqId) {
         dPlanApprovalDisplayed(planId, chatId || '', turnReqId || '');
     }
 
-    var overlay = document.createElement('div');
-    overlay.id = 'plan-approval-overlay';
-    overlay.className = 'tool-approval-overlay';
-
+    // 인라인 카드 — 질문 카드와 같은 비차단 스타일로 #content 에 표시 (오버레이 없음)
     var widget = document.createElement('div');
     widget.id = 'plan-approval-widget';
-    widget.className = 'tool-approval-widget';
+    widget.className = 'hil-question-widget';
     widget.setAttribute('data-plan-id', planId);
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-turn-req-id', turnReqId || '');
-    widget.style.maxWidth = 'min(560px, 94vw)';
-    widget.style.maxHeight = '75vh';
-    widget.style.display = 'flex';
-    widget.style.flexDirection = 'column';
 
     // 헤더
     var header = document.createElement('div');
@@ -9486,18 +9483,11 @@ function _renderPlanApproval(planId, summary, chatId, turnReqId) {
     var title = document.createElement('span');
     title.className = 'hil-header-title';
     title.textContent = '실행 계획 검토';
-    var countdown = document.createElement('span');
-    countdown.className = 'hil-countdown';
-    countdown.id = 'plan-approval-countdown';
-    countdown.textContent = '30s';
     header.appendChild(title);
-    header.appendChild(countdown);
     widget.appendChild(header);
 
-    // 계획 본문 (스크롤 가능)
+    // 계획 본문
     var bodyWrap = document.createElement('div');
-    bodyWrap.style.overflowY = 'auto';
-    bodyWrap.style.flex = '1';
     bodyWrap.style.padding = '12px';
 
     var summaryLabel = document.createElement('div');
@@ -9548,25 +9538,12 @@ function _renderPlanApproval(planId, summary, chatId, turnReqId) {
     footer.appendChild(approveBtn);
     widget.appendChild(footer);
 
-    overlay.appendChild(widget);
-    document.body.appendChild(overlay);
-    _takeHilModalFocus(widget);
-
-    _startPlanApprovalCountdown(planId, 30);
-}
-
-function _startPlanApprovalCountdown(planId, seconds) {
-    var remaining = seconds;
-    _planApprovalCountdownTimer = setInterval(function() {
-        remaining--;
-        var el = document.getElementById('plan-approval-countdown');
-        if (el) el.textContent = remaining + 's';
-        if (remaining <= 0) {
-            clearInterval(_planApprovalCountdownTimer);
-            _planApprovalCountdownTimer = null;
-            submitPlanApproval(planId, false);
-        }
-    }, 1000);
+    var contentEl = document.getElementById('content');
+    if (contentEl) {
+        contentEl.appendChild(widget);
+        contentEl.scrollTop = contentEl.scrollHeight;
+    }
+    // 비차단 카드 — 입력창 포커스를 훔치지 않는다(대기 중 타이핑·큐잉이 정상 동작).
 }
 
 function submitPlanApproval(planId, approved) {
@@ -9576,18 +9553,12 @@ function submitPlanApproval(planId, approved) {
     var commentEl = document.getElementById('plan-approval-comment');
     var comment   = commentEl ? commentEl.value.trim() : '';
 
-    if (_planApprovalCountdownTimer !== null) {
-        clearInterval(_planApprovalCountdownTimer);
-        _planApprovalCountdownTimer = null;
-    }
-    var overlay = document.getElementById('plan-approval-overlay');
-    if (overlay) overlay.parentNode.removeChild(overlay);
-    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
-    window.__davisHilActive = false;
+    if (widget) widget.parentNode.removeChild(widget);
 
     if (typeof dPlanApprovalResponse === 'function') {
         dPlanApprovalResponse(planId, String(approved), comment, chatId || '', turnReqId || '');
     }
+    _drainAnyHilQueue();
 }
 
 // =============================================================================

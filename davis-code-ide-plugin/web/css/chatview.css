@@ -6978,11 +6978,6 @@ body.theme-light .message.assistant.message-codediff .message-content .expand-he
     letter-spacing: 0.3px;
 }
 
-.hil-countdown {
-    font-size: 12px;
-    color: var(--text-muted, #6e7681);
-}
-
 /* 질문 텍스트 */
 .hil-question-text {
     padding: 12px 12px 8px;
@@ -7097,7 +7092,6 @@ body.theme-light .hil-header {
 }
 
 body.theme-light .hil-header-title { color: #57606a; }
-body.theme-light .hil-countdown     { color: #6e7781; }
 body.theme-light .hil-question-text { color: #24292f; }
 
 body.theme-light .hil-option-button {
@@ -7461,17 +7455,7 @@ body.theme-light .feedback-submit-error { color: #555; }
 body.theme-light .feedback-overlay-title { color: #1e1e1e; }
 body.theme-light .feedback-success { color: #1e1e1e; }
 
-/* ===== Tool Approval Modal (DC-631) ===== */
-.tool-approval-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-    padding: 16px;
-}
+/* ===== Tool Approval Card (DC-631) — 인라인 카드(.hil-question-widget 재사용, 오버레이 없음) ===== */
 .tool-approval-widget {
     width: 100%;
     max-width: 480px;
@@ -7508,7 +7492,6 @@ body.theme-light .feedback-success { color: #1e1e1e; }
     overflow-y: auto;
     white-space: pre;
 }
-body.theme-light .tool-approval-overlay { background: rgba(0, 0, 0, 0.35); }
 body.theme-light .tool-approval-widget { border-color: #d0d7de; background: #ffffff; box-shadow: 0 8px 32px rgba(0,0,0,0.15); }
 body.theme-light .tool-approval-row { border-bottom-color: #eaecef; }
 body.theme-light .tool-approval-label { color: #656d76; }

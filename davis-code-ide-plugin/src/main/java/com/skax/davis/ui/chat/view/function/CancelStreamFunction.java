@@ -34,18 +34,18 @@ public class CancelStreamFunction extends BrowserFunction {
 
 	@Override
 	public Object function(Object[] arguments) {
-		// 중단 = 대기 중인 user_question 취소 포함 (VSCode 정본 포팅) — 위젯을 닫고
-		// 취소(answer=null)를 보내면 Runtime 이 취소 설명 문장으로 그래프를 재개·정리한다.
+		// 중단 = 대기 중인 user_question 취소 + 승인류 거부 포함 (VSCode 정본 포팅) — 카드를
+		// 닫고 취소(answer=null)/거부를 보내면 Runtime 이 그래프를 재개·정리한다.
 		// HIL 대기 중(활성 스트림 없음)이면 이 취소 응답이 곧 턴 정리 경로이므로 아래의
 		// 취소 플래그·UI 정리는 건너뛴다 — streamCancelled 를 켜면 취소 재개 스트림의
 		// 렌더까지 드롭된다. 단 interrupted 라벨은 VSCode 정본과 동일하게 중단 시점에
 		// 즉시 표기한다 — 재개 렌더는 라벨 위에 이어지고 라벨은 턴 말미에 남는다.
 		// 이 함수가 stop 버튼·ESC의 실제 진입점.
 		if (chatView.shouldIgnoreStreamCancelForHilWait()) {
-			logger.debug("stream cancel → HIL user_question 취소로 처리 (턴은 취소 재개가 정리)");
+			logger.debug("stream cancel → HIL 질문 취소·승인 거부로 처리 (턴은 재개 스트림이 정리)");
 			Browser hilBrowser = getBrowser();
 			if (hilBrowser != null && !hilBrowser.isDisposed()) {
-				hilBrowser.execute("if (typeof davisCancelPendingUserQuestionsForStop === 'function') { davisCancelPendingUserQuestionsForStop(); }");
+				hilBrowser.execute("if (typeof davisCancelPendingHilForStop === 'function') { davisCancelPendingHilForStop(); }");
 				String hilReqId = chatView.getChatViewFacade().getStateManager().getCurrentReqId();
 				if (hilReqId != null) {
 					hilBrowser.execute("markStreamInterrupted('" + hilReqId + "_ai');");

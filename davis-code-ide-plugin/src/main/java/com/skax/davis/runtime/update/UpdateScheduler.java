@@ -52,9 +52,9 @@ public class UpdateScheduler {
      */
     public interface UpdateListener {
         /**
-         * 설치 버전이 서버 지정 버전과 다를 때 호출
+         * 업데이트가 발견되었을 때 호출
          * @param currentVersion 현재 버전
-         * @param latestVersion 서버 지정 버전
+         * @param latestVersion 최신 버전
          */
         void onUpdateAvailable(VersionInfo currentVersion, VersionInfo latestVersion);
 
@@ -191,21 +191,21 @@ public class UpdateScheduler {
                 return;
             }
 
-            // 서버 지정 버전 조회 (다운로드 정보 포함 — 설치 아티팩트 출처)
+            // 최신 버전 조회
             String platform = versionChecker.getCurrentPlatform();
             latestVersion = versionChecker.getLatestVersion(platform);
             if (latestVersion == null) {
-                logger.debug("Cannot determine designated version, skipping update check");
-                notifyCheckFailed("서버 지정 버전을 확인할 수 없습니다");
+                logger.debug("Cannot determine latest version, skipping update check");
+                notifyCheckFailed("최신 버전을 확인할 수 없습니다");
                 return;
             }
 
-            // 설치 필요 여부는 서버 판정을 따른다 (클라이언트가 버전 크기를 비교하지 않는다)
-            updateAvailable = versionChecker.isUpdateNeeded(
-                    currentVersion.version, platform, latestVersion.version);
+            // 버전 비교
+            int comparison = VersionChecker.compareVersions(latestVersion.version, currentVersion.version);
+            updateAvailable = comparison != 0;
 
             logger.info("Update check complete: current=" + currentVersion.version +
-                       ", designated=" + latestVersion.version +
+                       ", latest=" + latestVersion.version +
                        ", updateAvailable=" + updateAvailable);
 
             // 리스너에게 알림
@@ -222,7 +222,7 @@ public class UpdateScheduler {
     }
 
     /**
-     * 서버 지정과 다름 알림
+     * 업데이트 가능 알림
      */
     private void notifyUpdateAvailable() {
         if (updateListener != null) {

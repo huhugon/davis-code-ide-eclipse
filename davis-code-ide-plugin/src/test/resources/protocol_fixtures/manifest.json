@@ -1,5 +1,5 @@
 {
-  "count": 114,
+  "count": 112,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -78,8 +78,6 @@
     "hil.user_question.s2c.json",
     "loop.loop_cancel.c2s.json",
     "loop.loop_cancel.s2c.json",
-    "loop.loop_create.c2s.json",
-    "loop.loop_create.s2c.json",
     "loop.loop_list.c2s.json",
     "loop.loop_list.s2c.json",
     "loop.loop_status.c2s.json",

@@ -17,6 +17,7 @@
       "nextRunAt": null,
       "pacing": "interval",
       "prompt": "Run the test suite and fix failures until green",
+      "sourceLabel": null,
       "state": "cancelled",
       "tokensUsed": 12345
     },

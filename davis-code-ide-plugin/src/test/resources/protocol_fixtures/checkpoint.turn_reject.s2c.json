@@ -3,11 +3,37 @@
   "chatId": null,
   "data": {
     "activeTurnId": null,
+    "conflicts": [
+      {
+        "currentHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "message": "\ud30c\uc77c\uc774 \ubcc0\uacbd\ub418\uc5b4 \ub418\ub3cc\ub9ac\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4",
+        "path": "/home/fixture/workspace/user-edited.py",
+        "reason": "current_hash != expected_hash"
+      }
+    ],
     "error": null,
+    "fileResults": [
+      {
+        "message": "\uc6d0\ubcf8\uc73c\ub85c \ub418\ub3cc\ub838\uc2b5\ub2c8\ub2e4",
+        "outcome": "restored_original",
+        "path": "/home/fixture/workspace/main.py",
+        "reason": null
+      },
+      {
+        "message": "\ud30c\uc77c\uc774 \ubcc0\uacbd\ub418\uc5b4 \ub418\ub3cc\ub9ac\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4",
+        "outcome": "kept_user_edit",
+        "path": "/home/fixture/workspace/user-edited.py",
+        "reason": "current_hash != expected_hash"
+      }
+    ],
     "filesRestored": [
       "/home/fixture/workspace/main.py"
     ],
     "messageType": "turn_reject_result",
+    "notRestoredPaths": [
+      "/home/fixture/workspace/user-edited.py"
+    ],
     "ok": true,
     "restoreOmissions": [
       "scan_skipped",

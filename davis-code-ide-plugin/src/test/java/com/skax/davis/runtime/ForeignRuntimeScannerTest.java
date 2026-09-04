@@ -1,0 +1,180 @@
+package com.skax.davis.runtime;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.function.LongPredicate;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * {@link ForeignRuntimeScanner} 검증 (DC-1743).
+ *
+ * <p>버그: Runtime 설치 디렉토리(~/.davis-code/runtime)는 모든 IDE가 공유하는데
+ * Eclipse 는 업데이트 시 자기 포트의 런타임만 종료했다. VSCode 가 다른 포트로 띄운
+ * 런타임이 살아남아 davis-runtime.exe 를 잠그고, 설치 단계의 삭제가
+ * AccessDeniedException 으로 거부됐다.</p>
+ *
+ * <p>기대: 설치 전 스캐너가 자기 포트가 아닌 살아있는 인스턴스를 전부 찾아낸다.
+ * controller 로 거르지 않는다 — 다른 Eclipse 인스턴스의 런타임도 똑같이 exe 를 잠근다.
+ * 판정 기준은 heartbeat 신선도가 아니라 PID 생존이다.</p>
+ */
+class ForeignRuntimeScannerTest {
+
+    private static final LongPredicate ALL_ALIVE = pid -> true;
+    private static final LongPredicate NONE_ALIVE = pid -> false;
+
+    private static void writeInstance(Path instancesDir, int port, String json) throws IOException {
+        Path dir = instancesDir.resolve(String.valueOf(port));
+        Files.createDirectories(dir);
+        Files.write(dir.resolve("runtime.json"), json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String runtimeJson(long pid, String controller) {
+        return "{\"pid\": " + pid + ", \"controller\": \"" + controller + "\"}";
+    }
+
+    @Test
+    @DisplayName("instances 디렉토리가 없으면 빈 목록")
+    void missingInstancesDir_returnsEmpty(@TempDir Path tmp) {
+        List<ForeignRuntimeInstance> found =
+            ForeignRuntimeScanner.scan(tmp.resolve("nope"), 8000, ALL_ALIVE);
+
+        assertTrue(found.isEmpty());
+    }
+
+    @Test
+    @DisplayName("자기 포트는 제외 — 자기 런타임은 stop() 이 담당한다")
+    void ownPort_excluded(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8000, runtimeJson(1111L, "eclipse"));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertTrue(found.isEmpty());
+    }
+
+    @Test
+    @DisplayName("다른 포트의 살아있는 VSCode 런타임을 찾아낸다")
+    void foreignVscodeInstance_found(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8001, runtimeJson(2222L, "vscode"));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+        assertEquals(8001, found.get(0).getPort());
+        assertEquals(2222L, found.get(0).getPid());
+        assertEquals("vscode", found.get(0).getController());
+        assertEquals("VS Code", found.get(0).getDisplayName());
+    }
+
+    @Test
+    @DisplayName("controller 로 거르지 않는다 — 다른 Eclipse 인스턴스도 exe 를 잠근다")
+    void foreignEclipseInstance_alsoFound(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8002, runtimeJson(3333L, "eclipse"));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+        assertEquals(8002, found.get(0).getPort());
+    }
+
+    @Test
+    @DisplayName("PID 가 죽었으면 제외 — 잠금이 없다")
+    void deadPid_excluded(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8001, runtimeJson(2222L, "vscode"));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, NONE_ALIVE);
+
+        assertTrue(found.isEmpty());
+    }
+
+    @Test
+    @DisplayName("heartbeat 가 낡아도 PID 가 살아있으면 포함 — 잠금은 그대로다")
+    void stalePidButAlive_included(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8001,
+            "{\"pid\": 2222, \"controller\": \"vscode\", \"heartbeat_at\": \"2020-01-01T00:00:00Z\"}");
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+    }
+
+    @Test
+    @DisplayName("runtime.json 이 없는 디렉토리는 제외")
+    void dirWithoutRuntimeJson_excluded(@TempDir Path tmp) throws IOException {
+        Files.createDirectories(tmp.resolve("8001"));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertTrue(found.isEmpty());
+    }
+
+    @Test
+    @DisplayName("파싱 불가능한 runtime.json 은 건너뛴다")
+    void malformedJson_skipped(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8001, "{ not json");
+        writeInstance(tmp, 8002, runtimeJson(3333L, "vscode"));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+        assertEquals(8002, found.get(0).getPort());
+    }
+
+    @Test
+    @DisplayName("pid 필드가 없으면 제외 — 생존을 확인할 수 없다")
+    void missingPid_excluded(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8001, "{\"controller\": \"vscode\"}");
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertTrue(found.isEmpty());
+    }
+
+    @Test
+    @DisplayName("숫자가 아닌 디렉토리 이름은 포트가 아니므로 건너뛴다")
+    void nonNumericDirName_skipped(@TempDir Path tmp) throws IOException {
+        Path dir = tmp.resolve("backup");
+        Files.createDirectories(dir);
+        Files.write(dir.resolve("runtime.json"),
+            runtimeJson(4444L, "vscode").getBytes(StandardCharsets.UTF_8));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertTrue(found.isEmpty());
+    }
+
+    @Test
+    @DisplayName("controller 가 없으면 소유자를 단정하지 않는다")
+    void unknownController_hasNeutralDisplayName(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8001, "{\"pid\": 2222}");
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+        assertEquals("", found.get(0).getController());
+        assertEquals("알 수 없는 IDE", found.get(0).getDisplayName());
+    }
+
+    @Test
+    @DisplayName("결과는 포트 오름차순 — 다이얼로그 목록이 흔들리지 않는다")
+    void resultsSortedByPort(@TempDir Path tmp) throws IOException {
+        writeInstance(tmp, 8005, runtimeJson(5L, "vscode"));
+        writeInstance(tmp, 8001, runtimeJson(1L, "vscode"));
+        writeInstance(tmp, 8003, runtimeJson(3L, "intellij"));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(3, found.size());
+        assertEquals(8001, found.get(0).getPort());
+        assertEquals(8003, found.get(1).getPort());
+        assertEquals(8005, found.get(2).getPort());
+    }
+}

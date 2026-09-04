@@ -5294,11 +5294,6 @@ kbd {
     letter-spacing: 0.3px;
 }
 
-.hil-countdown {
-    font-size: 12px;
-    color: #6e7781;
-}
-
 .hil-question-text {
     padding: 12px 12px 8px;
     font-size: 13px;
@@ -5691,18 +5686,7 @@ kbd {
     background: rgba(224, 185, 106, 0.25);
 }
 
-/* ===== Tool Approval Modal (DC-631) ===== */
-
-.tool-approval-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-    padding: 16px;
-}
+/* ===== Tool Approval Card (DC-631) — 인라인 카드(.hil-question-widget 재사용, 오버레이 없음) ===== */
 
 .tool-approval-widget {
     width: 100%;

@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import java.lang.reflect.InvocationTargetException;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -20,6 +21,7 @@ import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 
+import com.skax.davis.runtime.ForeignRuntimeInstance;
 import com.skax.davis.runtime.RuntimeDownloader;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
@@ -42,6 +44,17 @@ import com.skax.davis.ui.preference.DavisPreferenceUtil;
 public class UpdateManager {
 
     private static final Logger logger = LoggerFactory.getLogger(UpdateManager.class);
+
+    /**
+     * 다른 IDE의 Runtime 이 graceful shutdown 후 포트를 놓을 때까지 기다리는 시간.
+     *
+     * <p>자기 런타임을 끌 때 {@code RuntimeManager.stopProcess()} 가 graceful 요청 후
+     * {@code destroy()} 로 넘어가기까지 기다리는 10초와 같은 값이다 — 같은 런타임을 상대로
+     * 하는 대기이므로 기준을 맞춘다. 정상 흐름에서는 쓰이지 않는 상한이다: 런타임은
+     * shutdown 요청에 202 를 즉시 반환하고 0.5초 뒤 스스로 SIGTERM 하므로 보통 1초 안팎에
+     * 포트가 풀리고, 폴링이 그 즉시 다음 단계로 넘어간다.</p>
+     */
+    private static final int FOREIGN_SHUTDOWN_TIMEOUT_SECONDS = 10;
 
     private final VersionChecker versionChecker;
     private final RuntimeInstaller installer;
@@ -80,38 +93,36 @@ public class UpdateManager {
             logger.info("User requested update check");
 
             // 1. 먼저 버전 체크 (빠른 작업이므로 동기적으로)
-            //    매니페스트는 다운로드 URL·sha256 때문에 어차피 필요하다 (설치 아티팩트 출처)
             String platform = versionChecker.getCurrentPlatform();
             VersionInfo currentVersion = versionChecker.getCurrentVersion();
             VersionInfo latestVersion = versionChecker.getLatestVersion(platform);
 
             if (latestVersion == null) {
-                MessageDialog.openWarning(shell, "Version Check Failed",
-                    "Failed to check the designated Runtime version.\n\n" +
-                    "Please check your network connection and Admin Backend settings.");
+                MessageDialog.openWarning(shell, "업데이트 확인 실패",
+                    "업데이트를 확인하지 못했습니다.\n\n" +
+                    "네트워크 연결과 Admin Backend 설정을 확인해 주세요.");
                 return;
             }
 
             String currentVersionStr = currentVersion != null ? currentVersion.version : "unknown";
 
-            // 2. 설치 필요 여부는 서버 판정을 따른다 (클라이언트가 버전 크기를 비교하지 않는다)
-            boolean updateNeeded = versionChecker.isUpdateNeeded(
-                currentVersionStr, platform, latestVersion.version);
+            // 2. 업데이트 필요 여부 확인
+            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) != 0;
 
             if (!updateNeeded) {
-                MessageDialog.openInformation(shell, "Runtime Version Matches",
-                    "Runtime matches the version designated by the server.\n\n" +
-                    "Current version: " + currentVersionStr);
+                MessageDialog.openInformation(shell, "업데이트 없음",
+                    "Runtime이 최신 버전입니다.\n\n" +
+                    "현재 버전: " + currentVersionStr);
                 return;
             }
 
             // 3. 사용자 확인
-            boolean confirmed = MessageDialog.openQuestion(shell, "Runtime Version Change",
-                "The server designates a different Runtime version.\n\n" +
-                "Current version: " + currentVersionStr + "\n" +
-                "Designated version: " + latestVersion.version + "\n\n" +
-                "Do you want to apply it now?\n" +
-                "(The current session will be interrupted)");
+            boolean confirmed = MessageDialog.openQuestion(shell, "업데이트 가능",
+                "새 Runtime 버전이 있습니다.\n\n" +
+                "현재 버전: " + currentVersionStr + "\n" +
+                "새 버전: " + latestVersion.version + "\n\n" +
+                "지금 업데이트할까요?\n" +
+                "(진행 중인 세션이 중단됩니다)");
 
             if (!confirmed) {
                 logger.info("User cancelled update");
@@ -132,8 +143,8 @@ public class UpdateManager {
                 });
             } catch (InvocationTargetException e) {
                 logger.error("Update failed", e.getCause());
-                MessageDialog.openError(shell, "Version Change Failed",
-                    "Failed to apply the designated Runtime version:\n" + e.getCause().getMessage());
+                MessageDialog.openError(shell, "업데이트 실패",
+                    "Runtime 업데이트에 실패했습니다:\n" + e.getCause().getMessage());
             } catch (InterruptedException e) {
                 logger.info("Update cancelled by user");
                 Thread.currentThread().interrupt();
@@ -156,60 +167,84 @@ public class UpdateManager {
         Path runtimeHome = runtimeManager.getRuntimeHome();
 
         try {
-            monitor.beginTask("Applying the designated AXGentic Runtime version", 100);
+            monitor.beginTask("AXGentic Runtime 업데이트 중", 100);
 
             // 1. 다운로드
-            monitor.subTask("Downloading Runtime " + updateInfo.version + "...");
+            monitor.subTask("Runtime " + updateInfo.version + " 다운로드 중...");
             Path downloadFile = runtimeHome.resolve("davis-runtime.download.eclipse");
 
             RuntimeDownloader downloader = RuntimeDownloader.getInstance(getAdminApiUrl());
             if (downloader == null) {
-                throw new IOException("RuntimeDownloader not available (standalone mode)");
+                throw new IOException("RuntimeDownloader를 사용할 수 없습니다 (standalone 모드)");
             }
             downloader.download(updateInfo.downloadUrl, downloadFile, updateInfo.fileSize, monitor);
             monitor.worked(50);
 
             // 2. 체크섬 검증
-            monitor.subTask("Verifying download...");
+            monitor.subTask("다운로드 검증 중...");
             boolean valid = downloader.verifyChecksum(downloadFile, updateInfo.sha256);
             if (!valid) {
                 Files.deleteIfExists(downloadFile);
-                throw new IOException("Checksum verification failed");
+                throw new IOException("체크섬 검증에 실패했습니다");
             }
             monitor.worked(10);
 
-            // 3. Runtime 종료
-            monitor.subTask("Stopping Runtime...");
+            // 3. 다른 IDE가 띄운 Runtime 확인 — 설치 디렉토리가 공유라 살아있는 인스턴스가
+            //    하나라도 있으면 그 프로세스가 davis-runtime.exe를 잠가 교체가 거부된다.
+            //    자기 런타임을 끄기 전에 물어본다 — 취소해도 아무것도 망가지지 않는 시점이다.
+            monitor.subTask("실행 중인 다른 Runtime 확인 중...");
+            List<ForeignRuntimeInstance> foreign = runtimeManager.findForeignLiveInstances();
+            if (!foreign.isEmpty() && !confirmForeignShutdown(shell, foreign)) {
+                logger.info("User cancelled update at foreign runtime confirmation");
+                Files.deleteIfExists(downloadFile);
+                return Status.CANCEL_STATUS;
+            }
+
+            // 4. Runtime 종료
+            monitor.subTask("Runtime 종료 중...");
             logger.info("Stopping Runtime for update...");
             runtimeManager.stop();
+
+            // 5. 다른 IDE의 Runtime 종료 (사용자 동의를 받은 경우에만 도달)
+            //    graceful shutdown 만 쓴다 — 남의 IDE 세션을 kill 로 끊지 않는다.
+            for (ForeignRuntimeInstance instance : foreign) {
+                monitor.subTask(instance.getDisplayName() + "의 Runtime 종료 중...");
+                logger.info("Stopping foreign runtime: " + instance);
+                if (!runtimeManager.shutdownForeignInstance(instance, FOREIGN_SHUTDOWN_TIMEOUT_SECONDS)) {
+                    throw new IOException(
+                        instance.getDisplayName() + "의 Runtime(포트 "
+                        + instance.getPort() + ")을 종료하지 못했습니다.\n"
+                        + instance.getDisplayName() + "를 닫고 다시 시도해 주세요.");
+                }
+            }
 
             // 프로세스 완전 종료 대기
             Thread.sleep(2000);
             monitor.worked(10);
 
-            // 4. 설치
-            monitor.subTask("Installing Runtime...");
+            // 6. 설치
+            monitor.subTask("Runtime 설치 중...");
             logger.info("Installing new Runtime version...");
             installer.install(downloadFile, runtimeHome, monitor);
 
-            // 5. 버전 정보 저장
+            // 7. 버전 정보 저장
             Files.writeString(runtimeHome.resolve(".version"), updateInfo.version);
             monitor.worked(10);
 
-            // 6. 다운로드 파일 삭제
+            // 8. 다운로드 파일 삭제
             Files.deleteIfExists(downloadFile);
 
-            // 7. Runtime 시작
-            monitor.subTask("Starting Runtime...");
+            // 9. Runtime 시작
+            monitor.subTask("Runtime 시작 중...");
             logger.info("Starting updated Runtime...");
             runtimeManager.start();
             monitor.worked(20);
 
-            // 8. 완료 알림 및 재연결
+            // 10. 완료 알림 및 재연결
             final String version = updateInfo.version;
             Display.getDefault().asyncExec(() -> {
-                MessageDialog.openInformation(shell, "Version Applied",
-                    "Runtime is now on version " + version + ".");
+                MessageDialog.openInformation(shell, "업데이트 완료",
+                    "Runtime이 버전 " + version + " 으로 업데이트되었습니다.");
 
                 // ChatView 재연결 트리거
                 triggerChatViewReconnect();
@@ -232,12 +267,53 @@ public class UpdateManager {
     }
 
     /**
+     * 다른 IDE의 Runtime 을 종료해도 되는지 사용자에게 묻는다.
+     *
+     * <p>VSCode 처럼 {@code taskkill /IM} 으로 이름 기준 일괄 kill 하지 않는 이유가 여기 있다 —
+     * 그 방식은 다른 IDE에서 작업 중인 세션을 예고 없이 끊는다. 어떤 IDE가 종료되는지 밝히고
+     * 동의를 받은 뒤에만 진행한다.</p>
+     *
+     * <p>종료된 런타임이 자동으로 되살아나지 않는다는 점까지 알린다. Eclipse 는 외부 사망을
+     * {@code manuallyStopped} 로 기록해(`RuntimeManager.isProcessRunning()`) 자동 시작
+     * 경로를 막으므로, 상대 IDE 에서 사용자가 직접 다시 시작해야 한다.</p>
+     *
+     * <p>{@code performUpdate} 는 {@code ProgressMonitorDialog.run(fork=true, ...)} 안에서
+     * 워커 스레드로 돌기 때문에 다이얼로그는 UI 스레드로 넘겨야 한다. 부모 셸도 워크벤치가
+     * 아니라 활성 셸(= 떠 있는 modal 진행 다이얼로그)로 잡는다 — 워크벤치를 부모로 주면
+     * 확인창이 modal 진행 다이얼로그 뒤에 가려 사용자가 응답할 수 없다.</p>
+     *
+     * @return 사용자가 진행에 동의하면 true
+     */
+    private boolean confirmForeignShutdown(Shell shell, List<ForeignRuntimeInstance> foreign) {
+        StringBuilder list = new StringBuilder();
+        for (ForeignRuntimeInstance instance : foreign) {
+            list.append("  - ").append(instance.getDisplayName())
+                .append(" (포트 ").append(instance.getPort()).append(")\n");
+        }
+
+        final String message =
+            "다른 DAVIS Runtime이 실행 중이라 공유 실행 파일이 잠겨 있습니다:\n\n"
+            + list
+            + "\nRuntime을 교체하려면 종료해야 하며, 해당 IDE의 세션이 중단됩니다.\n"
+            + "자동으로 다시 시작되지 않으므로 각 IDE에서 직접 Runtime을 시작해야 합니다.\n\n"
+            + "종료하고 계속할까요?";
+
+        final boolean[] confirmed = new boolean[1];
+        Display.getDefault().syncExec(() -> {
+            Shell parent = Display.getDefault().getActiveShell();
+            confirmed[0] = MessageDialog.openQuestion(
+                parent != null ? parent : shell, "다른 Runtime이 실행 중입니다", message);
+        });
+        return confirmed[0];
+    }
+
+    /**
      * 백그라운드 업데이트 체크 (Eclipse 시작 시)
      *
-     * 사용자 확인 없이 서버 지정 버전과 다른지만 확인하고,
-     * 다르면 StatusLine에 표시
+     * 사용자 확인 없이 업데이트 가능 여부만 확인하고,
+     * 업데이트가 있으면 StatusLine에 표시
      *
-     * @return VersionInfo if the designated version differs, null otherwise
+     * @return VersionInfo if update available, null otherwise
      */
     public VersionInfo checkForUpdateSilently() {
         try {
@@ -250,11 +326,10 @@ public class UpdateManager {
             }
 
             String currentVersionStr = currentVersion != null ? currentVersion.version : "unknown";
-            boolean updateNeeded = versionChecker.isUpdateNeeded(
-                currentVersionStr, platform, latestVersion.version);
+            boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) != 0;
 
             if (updateNeeded) {
-                logger.info("Designated version differs: " + currentVersionStr + " -> " + latestVersion.version);
+                logger.info("Update available: " + currentVersionStr + " -> " + latestVersion.version);
                 return latestVersion;
             }
 

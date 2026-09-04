@@ -1,0 +1,102 @@
+package com.skax.davis.runtime;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.function.LongPredicate;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * 이 세션이 소유하지 않은 살아있는 Runtime 인스턴스를 <code>~/.davis-code/instances</code>
+ * 에서 찾아낸다.
+ *
+ * <p>{@code RuntimeManager.cleanupStaleRuntimes()} 와 달리 <b>controller 로 거르지 않는다</b>.
+ * 그쪽은 "재사용할 eclipse 런타임 찾기"가 목적이라 {@code controller != "eclipse"} 를 건너뛰지만,
+ * 여기서는 공유 exe 를 잠그는 프로세스를 찾는 것이 목적이므로 소유자와 무관하게 전부 본다.
+ * 다른 Eclipse 인스턴스가 띄운 런타임도 똑같이 exe 를 잠그기 때문에 controller 가 아니라
+ * <b>포트</b>로 자기 것을 가려낸다.</p>
+ *
+ * <p>판정 기준은 heartbeat 신선도가 아니라 <b>PID 생존</b>이다 — heartbeat 가 낡았어도
+ * 프로세스가 살아 있으면 파일 잠금은 그대로다.</p>
+ *
+ * <p>Eclipse Platform 에 의존하지 않는 순수 클래스다 (단위 테스트 대상). 프로세스 생존
+ * 확인은 OS 의존이므로 호출자가 주입한다.</p>
+ */
+public final class ForeignRuntimeScanner {
+
+    private ForeignRuntimeScanner() {
+        // 유틸리티 클래스 — 인스턴스화 금지
+    }
+
+    /**
+     * instances 디렉토리를 스캔해 자기 포트가 아닌 살아있는 인스턴스를 반환한다.
+     *
+     * @param instancesDir <code>~/.davis-code/instances</code>. 없으면 빈 목록
+     * @param ownPort 이 세션이 쓰는 포트 (결과에서 제외)
+     * @param pidAlive PID 생존 확인자 (OS 의존이라 주입)
+     * @return 포트 오름차순으로 정렬된 인스턴스 목록. 비어 있을 수 있다
+     */
+    public static List<ForeignRuntimeInstance> scan(Path instancesDir, int ownPort, LongPredicate pidAlive) {
+        if (instancesDir == null || !Files.isDirectory(instancesDir)) {
+            return Collections.emptyList();
+        }
+
+        List<ForeignRuntimeInstance> found = new ArrayList<>();
+        ObjectMapper mapper = new ObjectMapper();
+
+        try (DirectoryStream<Path> dirs = Files.newDirectoryStream(instancesDir)) {
+            for (Path dir : dirs) {
+                if (!Files.isDirectory(dir)) {
+                    continue;
+                }
+                int port = parsePort(dir);
+                if (port < 0 || port == ownPort) {
+                    continue;
+                }
+                Path runtimeJson = dir.resolve("runtime.json");
+                if (!Files.exists(runtimeJson)) {
+                    continue;
+                }
+                try {
+                    String raw = new String(Files.readAllBytes(runtimeJson), StandardCharsets.UTF_8);
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> json = mapper.readValue(raw, Map.class);
+
+                    long pid = json.get("pid") instanceof Number ? ((Number) json.get("pid")).longValue() : -1L;
+                    if (pid <= 0 || !pidAlive.test(pid)) {
+                        continue;
+                    }
+                    String controller = json.get("controller") == null
+                            ? "" : String.valueOf(json.get("controller"));
+                    found.add(new ForeignRuntimeInstance(port, pid, controller));
+                } catch (Exception e) {
+                    // 파싱 실패한 인스턴스는 소유자를 알 수 없다. 존재를 단정할 수 없으므로 건너뛴다 —
+                    // 설치가 실패하면 기존 경로대로 AccessDenied 가 그대로 드러난다.
+                    continue;
+                }
+            }
+        } catch (IOException e) {
+            return Collections.emptyList();
+        }
+
+        found.sort(Comparator.comparingInt(ForeignRuntimeInstance::getPort));
+        return found;
+    }
+
+    /** 인스턴스 디렉토리 이름이 곧 포트다 (RuntimeManager 와 동일 규약). 숫자가 아니면 -1. */
+    private static int parsePort(Path dir) {
+        try {
+            return Integer.parseInt(dir.getFileName().toString());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+}

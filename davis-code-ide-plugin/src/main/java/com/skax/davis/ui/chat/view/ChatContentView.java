@@ -83,9 +83,11 @@ import org.eclipse.ui.texteditor.ITextEditor;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.commands.ActiveProjectInfo;
 import com.skax.davis.commands.ActiveProjectResolver;
+import com.skax.davis.commands.CommandApprovalText;
 import com.skax.davis.commands.CommandValidationDecision;
 import com.skax.davis.commands.CommandValidator;
 import com.skax.davis.commands.EclipseCommandExecutor;
+import com.skax.davis.commands.RunAndSendTracker;
 import com.skax.davis.ui.chat.dnd.DropResult;
 import com.skax.davis.ui.chat.dnd.TransferHandlerFactory;
 import com.skax.davis.ui.chat.facade.ChatBrowserOperations;
@@ -150,12 +152,21 @@ public class ChatContentView implements
 		ChatResourceOperations {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
+	/** 검증 왕복 중 같은 명령을 다시 클릭했을 때. IntelliJ {@code CommandActionCoordinator.DUPLICATE_MESSAGE} 와 동일 문구. */
+	private static final String COMMAND_DUPLICATE_MESSAGE = "이미 검증 중인 명령입니다.";
+
+	/** 검증 결과를 신뢰할 수 없어 실행하지 않을 때. {@code CommandValidator} 의 deny 폴백과 같은 문구. */
+	private static final String COMMAND_VALIDATION_FAILURE_MESSAGE =
+		"명령을 검증할 수 없어 실행하지 않았습니다. Runtime 연결을 확인해주세요.";
+
 	private final CommandValidator commandValidator = new CommandValidator();
 	private final ActiveProjectResolver activeProjectResolver = new ActiveProjectResolver();
 	private final EclipseCommandExecutor commandExecutor = new EclipseCommandExecutor();
-	private final java.util.Set<String> inFlightRunAndSendCommands =
-		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
-	private final Map<String, String> runAndSendKeysByToolCallId = new java.util.concurrent.ConcurrentHashMap<>();
+	/** 경로 B({@code tool_invoke}) 요청 수명 관리 — 중복 억제 + 30초 상한. */
+	private final java.util.concurrent.ScheduledExecutorService runAndSendScheduler =
+		RunAndSendTracker.newDaemonExecutor("davis-run-and-send-timeout");
+	private final RunAndSendTracker runAndSendTracker = new RunAndSendTracker(
+		RunAndSendTracker.daemonScheduler(runAndSendScheduler), this::onRunAndSendTimeout);
 
 	// Parent container reference
 	private ChatView parentView;
@@ -1605,7 +1616,7 @@ public class ChatContentView implements
 							runtimeMgr.restart();
 							break;
 						case "update":
-							monitor.setTaskName("Runtime 버전 적용 중...");
+							monitor.setTaskName("Runtime 업데이트 중...");
 							runtimeMgr.stop();
 							runtimeMgr.downloadOnly(monitor);
 							runtimeMgr.start();
@@ -2878,6 +2889,10 @@ public class ChatContentView implements
 			this.externalModeListener = null;
 		}
 
+		// 경로 B 상한 타이머 스레드 정리 — 예약이 남으면 뷰가 닫힌 뒤 알림이 뜬다
+		this.runAndSendTracker.clear();
+		this.runAndSendScheduler.shutdownNow();
+
 		// Dispose Diff Engine controller
 		if (this.diffController != null) {
 			this.diffController.dispose();
@@ -3877,6 +3892,14 @@ public class ChatContentView implements
 			}
 
 			case ChatResponse.Type.ERROR:
+				// 경로 B 요청에 대한 에러면 추적을 푼다. 이게 없으면 tool_result 만 기다리다가
+				// 30초 상한까지 키가 잠긴 채로 남고, 그 사이 같은 명령을 재실행할 수 없다.
+				RunAndSendTracker.Completion failedRunAndSend = completeRunAndSend(chatResponse.getReplyTo());
+				if (failedRunAndSend != null) {
+					logger.warn("[RunAndSend] tool_invoke 에러 응답 — 추적 해제: command={}, message={}",
+						failedRunAndSend.getCommand(), chatResponse.getMessage());
+				}
+
 				// DC-714: 에러 발생 시 idle 모드로 복귀
 				SwtUtils.invokeOnDisplayThread(() -> {
 					this.browser.execute("window.davisSetMode('idle');");
@@ -3959,6 +3982,17 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.TOOL_CALL:
 				if (shouldDropStreamChunk(chatResponse)) {
+					// 렌더는 건너뛰되 경로 B 추적은 반드시 푼다. 취소(streamCancelled)는 다음
+					// STREAM_START 까지 유지되는데 Run & Send 는 STREAM_START 를 만들지 않는다 —
+					// 여기서 안 풀면 늦게 온 tool_result 가 통째로 버려지고 그 명령은 세션 내내
+					// 재실행이 막힌다(30초 상한도 이미 취소돼 아무도 안 풀어준다).
+					if ("end".equalsIgnoreCase(chatResponse.getStatus())) {
+						RunAndSendTracker.Completion dropped = completeRunAndSend(chatResponse.getToolCallId());
+						if (dropped != null) {
+							logger.debug("[RunAndSend] 취소된 턴의 tool_result 드롭 — 추적만 해제: {}",
+								dropped.getCommand());
+						}
+					}
 					break;
 				}
 				// DC-836: 서브 lane — 타임라인 + TazArea (VS Code 이중 기록)
@@ -4066,10 +4100,9 @@ public class ChatContentView implements
 					// 입력바 위 thinking indicator는 채팅 버블 내 tool display와 중복되므로 생략.
 
 				} else if ("end".equalsIgnoreCase(status)) {
-					// Peek before remove to extract parentReqId + command stored by runAndSend
-					String runAndSendStored = runAndSendKeysByToolCallId.get(toolCallId);
-					boolean wasRunAndSend = runAndSendStored != null;
-					completeRunAndSend(toolCallId);
+					// 추적 중이던 경로 B 요청이면 부속 정보(부모 턴·명령)가 함께 돌아온다.
+					RunAndSendTracker.Completion runAndSendDone = completeRunAndSend(toolCallId);
+					boolean wasRunAndSend = runAndSendDone != null;
 
 					// Update tool with result
 					Object resultContent = chatResponse.getResult() != null ? chatResponse.getResult() :
@@ -4095,12 +4128,11 @@ public class ChatContentView implements
 					}
 
 					if (wasRunAndSend) {
-						// Parse stored "parentReqId|projectName:command"
-						String[] storedParts = runAndSendStored.split("\\|", 2);
-						String parentReqId = storedParts[0].isEmpty() ? targetReplyTo : storedParts[0];
-						String storedKey = storedParts.length > 1 ? storedParts[1] : "";
-						// key format: "projectName:command" — extract command after first ':'
-						String runCmd = storedKey.contains(":") ? storedKey.substring(storedKey.indexOf(':') + 1) : storedKey;
+						String parentReqId = runAndSendDone.getContext();
+						if (parentReqId == null || parentReqId.isEmpty()) {
+							parentReqId = targetReplyTo;
+						}
+						String runCmd = runAndSendDone.getCommand();
 
 						final String finalParentReqId = parentReqId != null ? parentReqId : targetReplyTo;
 						final String finalTcId = toolCallId;
@@ -5058,21 +5090,48 @@ public class ChatContentView implements
 			return;
 		}
 		if (websocketManager == null || !websocketManager.isConnected()) {
-			showCommandError("명령을 검증할 수 없어 실행하지 않았습니다. Runtime 연결을 확인해주세요.");
+			showCommandError(COMMAND_VALIDATION_FAILURE_MESSAGE);
 			return;
 		}
 
 		String executionMode = "tool".equals(mode) ? "tool" : "terminal";
+		// 판정은 이 세션의 정책·워크스페이스 roots 기준으로 계산된다. 아래에서 재확인하려고 잡아둔다.
+		String requestSessionId = websocketManager.getRuntimeSessionId();
 		CommandValidationDecision decision = commandValidator.validate(
 			websocketManager.getRuntimeHttpUrl(),
-			websocketManager.getRuntimeSessionId(),
+			requestSessionId,
 			normalizedCommand,
 			executionMode,
 			projectInfo.getName()
 		);
-		if (decision == null) {
+		// 검증에 최대 3초가 걸리는 동안 뷰가 닫혔으면 여기서 끝낸다. dispose() 가
+		// runAndSendTracker/스케줄러를 정리하는 것과 같은 방침이다 — 닫힌 뷰가 시작한 명령은
+		// 결과를 내지 않는다. 이 가드가 없으면 사라진 뷰를 위해 승인 모달이 뜨거나
+		// tool_invoke 가 나간다. (Job.cancel() 은 블로킹된 HTTP 를 못 끊으므로 여기서 막는다.)
+		if (!isViewAlive()) {
+			logger.debug("[RunCommand] 검증 중 뷰가 닫혀 실행을 중단한다: mode={}", executionMode);
 			return;
 		}
+
+		if (decision == null) {
+			// 같은 명령이 이미 검증 중 — 무표시로 끝내면 사용자는 클릭이 먹었는지 알 수 없다.
+			// 억제 창의 길이는 /validate 응답 시간과 같아서, Runtime 이 느릴수록(=사용자가
+			// 연타할 확률이 높을수록) 이 경로를 탄다. 모달은 연타 시 겹쳐 뜨므로 토스트를 쓴다.
+			showCommandToast(COMMAND_DUPLICATE_MESSAGE);
+			return;
+		}
+
+		// 여기부터는 실제로 왕복해 받은 판정이다. 그 3초 창에 재연결·재인증·워크스페이스 전환이
+		// 끼면 판정을 계산한 세션이 더 이상 없다. 옛 세션의 정책과 roots 로 받은 allow 를 새
+		// 세션에서 실행하면 정책 우회가 된다. VSCode CommandValidator 의
+		// "session changed while validation was in flight" 가드와 동일한 처리.
+		if (!websocketManager.isConnected()
+				|| !java.util.Objects.equals(requestSessionId, websocketManager.getRuntimeSessionId())) {
+			logger.warn("[RunCommand] 검증 중 Runtime 세션이 바뀌어 판정을 폐기한다: mode={}", executionMode);
+			showCommandError(COMMAND_VALIDATION_FAILURE_MESSAGE);
+			return;
+		}
+
 		if (decision.isDeny()) {
 			showCommandError(nonBlank(decision.getMessage(), "이 명령은 보안 정책상 실행할 수 없습니다."));
 			return;
@@ -5094,7 +5153,7 @@ public class ChatContentView implements
 	private void runAndSend(String command, ActiveProjectInfo projectInfo, boolean requiresRuntimeApproval,
 			String sourceMessageId) {
 		String key = projectInfo.getName() + ":" + command;
-		if (!inFlightRunAndSendCommands.add(key)) {
+		if (!runAndSendTracker.tryBegin(key)) {
 			showCommandWarning("이미 실행 중인 명령입니다.");
 			return;
 		}
@@ -5104,45 +5163,66 @@ public class ChatContentView implements
 			args.put("project", projectInfo.getName());
 			String toolCallId = websocketManager.invokeTool(
 				"run_command", args, websocketManager.getChatSessionId(), requiresRuntimeApproval);
-			if (toolCallId != null && !toolCallId.trim().isEmpty()) {
-				// Store "parentReqId|key" so the result handler can attach the bubble to the right message.
-				// Prefer the reqId captured from the clicked code block's own bubble (sourceMessageId) over
-				// the globally "current" turn, which may have moved on by the time TOOL_RESULT arrives.
-				String parentReqId = sourceMessageId != null && !sourceMessageId.trim().isEmpty()
-					? sourceMessageId
-					: this.stateManager.getCurrentReqId();
-				runAndSendKeysByToolCallId.put(toolCallId, (parentReqId != null ? parentReqId : "") + "|" + key);
-			} else {
-				inFlightRunAndSendCommands.remove(key);
+
+			// context = 결과 버블을 붙일 부모 턴. 클릭한 코드 블록 자신의 버블 reqId(sourceMessageId)를
+			// 우선한다 — 전역 "현재" 턴은 TOOL_RESULT 도착 시점엔 이미 넘어가 있을 수 있다.
+			String parentReqId = sourceMessageId != null && !sourceMessageId.trim().isEmpty()
+				? sourceMessageId
+				: this.stateManager.getCurrentReqId();
+
+			// bind 가 false 면 tryBegin 과 전송 사이에 채팅 전환·단절이 끼어 이미 폐기된 요청이다.
+			// 그대로 두면 아무도 취소하지 않는 타이머가 남는다.
+			if (!runAndSendTracker.bind(toolCallId, key, parentReqId != null ? parentReqId : "")) {
+				runAndSendTracker.abandon(key);
 			}
 		} catch (RuntimeException e) {
-			inFlightRunAndSendCommands.remove(key);
+			runAndSendTracker.abandon(key);
 			throw e;
 		}
 	}
 
-	private void completeRunAndSend(String toolCallId) {
-		if (toolCallId == null || toolCallId.trim().isEmpty()) {
-			return;
-		}
-		String stored = runAndSendKeysByToolCallId.remove(toolCallId);
-		if (stored != null) {
-			// Stored format: "parentReqId|projectName:command" (new) or "projectName:command" (legacy)
-			String key = stored.contains("|") ? stored.split("\\|", 2)[1] : stored;
-			inFlightRunAndSendCommands.remove(key);
-		}
+	/**
+	 * 경로 B 요청 종료 — 정상·에러·타임아웃 세 경로가 모두 이 하나를 지난다.
+	 *
+	 * @return 추적 중이던 요청이면 부속 정보(중복 억제 키·부모 턴), 아니면 null
+	 */
+	private RunAndSendTracker.Completion completeRunAndSend(String toolCallId) {
+		return runAndSendTracker.complete(toolCallId);
 	}
 
+	/**
+	 * 30초 상한 초과 — Runtime 이 결과도 에러도 보내지 않은 경우.
+	 *
+	 * <p>스케줄러 스레드에서 호출된다. 키는 tracker 가 이미 풀었으므로 여기서는 알리기만 한다.
+	 * 알리지 않으면 사용자는 명령이 실행 중인지 유실됐는지 알 방법이 없다.
+	 */
+	private void onRunAndSendTimeout(String reqId, RunAndSendTracker.Completion completion) {
+		String command = completion != null ? completion.getCommand() : "";
+		logger.warn("[RunAndSend] tool_invoke 응답 없음 — 30초 상한 초과: reqId={}, command={}", reqId, command);
+		showCommandWarning("명령 실행 결과를 받지 못했습니다(30초 초과).\n\n명령어: " + command
+			+ "\n\nRuntime에서 계속 실행 중일 수 있습니다. 긴 명령은 '>_ Run'(터미널)이 적합합니다.");
+	}
+
+	/**
+	 * 경로 A(터미널)에서 {@code ask} 판정 시 유일한 승인 지점.
+	 *
+	 * <p>사유(`message`)만이 아니라 <b>정책 출처</b>도 함께 보여준다. ADR-012 §결정 0 이 정책을 두
+	 * Layer 로 나눠 놓았고 사용자가 취할 액션이 다르기 때문이다 — {@code rule}/{@code mode}/
+	 * {@code default} 는 admin 에서 조정 가능한 Layer 1, {@code safetyCheck} 는 어떤 룰로도 못 푸는
+	 * Layer 2 다. 출처를 감추면 사용자가 둘을 구분할 수 없다.
+	 */
 	private boolean confirmTerminalExecution(String command, CommandValidationDecision decision) {
 		final boolean[] approved = { false };
+		final String message = CommandApprovalText.plainMessage(command, decision);
 		Display.getDefault().syncExec(() -> {
-			String reason = nonBlank(decision.getMessage(), "잠재적으로 위험한 명령입니다.");
-			String message = "[주의] " + reason
-				+ "\n\n명령어: " + command
-				+ "\n\n터미널에 붙여넣기만 합니다. 실행은 사용자가 Enter를 눌러야 합니다.";
+			// 호출부 가드와 이 디스패치 사이에 뷰가 닫힐 수 있다. 닫혔으면 승인을 묻지 않고
+			// 미승인(false)으로 둔다 — 호출부가 붙여넣기를 건너뛴다.
+			if (!isViewAlive()) {
+				return;
+			}
 			approved[0] = MessageDialog.openQuestion(
 				Display.getDefault().getActiveShell(),
-				"⚠ 명령 확인 필요",
+				CommandApprovalText.TITLE,
 				message
 			);
 		});
@@ -5159,12 +5239,51 @@ public class ChatContentView implements
 
 	private void showCommandDialog(String title, String message, boolean error) {
 		Display.getDefault().asyncExec(() -> {
+			// 명령 다이얼로그의 유일한 출구 — 여기서 막으면 호출부마다 가드를 흩뿌릴 필요가 없다.
+			// 특히 RunCodeCommandFunction 의 catch 경로는 handleCodeCommandAction 의 가드를
+			// 지나지 않으므로, 닫힌 뷰를 위한 에러 모달이 이 지점에서만 걸러진다.
+			if (!isViewAlive()) {
+				return;
+			}
 			if (error) {
 				MessageDialog.openError(Display.getDefault().getActiveShell(), title, message);
 			} else {
 				MessageDialog.openWarning(Display.getDefault().getActiveShell(), title, message);
 			}
 		});
+	}
+
+	/**
+	 * 뷰가 아직 살아 있는지 — 백그라운드 Job 이 결과를 적용해도 되는지 판단하는 기준.
+	 *
+	 * <p>{@code ChatContentView} 에는 별도 dispose 플래그가 없어 브라우저 위젯의 수명을 그대로
+	 * 쓴다. 이 파일의 다른 지점들도 같은 방식으로 판단한다.
+	 */
+	private boolean isViewAlive() {
+		return this.browser != null && !this.browser.isDisposed();
+	}
+
+	/**
+	 * 웹뷰 토스트로 가벼운 안내를 띄운다 — 모달과 달리 흐름을 끊지 않는다.
+	 *
+	 * <p>ADR-012 §결정 2 는 이런 피드백에 "토스트/배너" 를 명시한다. 백그라운드 Job 에서
+	 * 호출되므로 UI 스레드로 올린다. JS 인라인 삽입이라 {@code escapeJavaScript} 필수
+	 * (AGENTS.md 함정 9 — U+2028/U+2029).
+	 */
+	private void showCommandToast(String message) {
+		if (message == null || message.isEmpty()) {
+			return;
+		}
+		SwtUtils.invokeOnDisplayThread(() -> {
+			// SwtUtils 는 control 이 dispose 됐을 때 인자 없는 오버로드로 폴백해 runnable 을
+			// 그대로 실행한다. 디스패치 사이에 뷰가 닫히면 여기까지 오므로 안에서 다시 확인한다.
+			if (!isViewAlive()) {
+				return;
+			}
+			String js = "if (typeof showToast === 'function') { showToast('"
+				+ StringEscapeUtil.escapeJavaScript(message) + "'); }";
+			this.browser.execute(js);
+		}, this.browser);
 	}
 
 	private static String nonBlank(String value, String fallback) {
@@ -5175,8 +5294,7 @@ public class ChatContentView implements
 	 *  TOOL_RESULT가 도착하지 않은 채 단절되면 두 맵이 영구 누수되고
 	 *  재연결 후 동일 명령을 재실행할 수 없게 된다. */
 	private void clearRunAndSendState() {
-		runAndSendKeysByToolCallId.clear();
-		inFlightRunAndSendCommands.clear();
+		runAndSendTracker.clear();
 	}
 
 
@@ -6729,6 +6847,8 @@ public class ChatContentView implements
 				this.browser.execute("dismissUserQuestion();");
 				this.browser.execute(
 					"if (typeof dismissToolApproval === 'function') dismissToolApproval();");
+				this.browser.execute(
+					"if (typeof dismissPlanApproval === 'function') dismissPlanApproval();");
 			}
 		}, this.browser);
 	}

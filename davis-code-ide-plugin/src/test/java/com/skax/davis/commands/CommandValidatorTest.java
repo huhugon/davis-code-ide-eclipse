@@ -57,12 +57,88 @@ class CommandValidatorTest {
         });
     }
 
+    // ── ADR-012 §결정 2 계약 파싱 — fail-open 회귀 방지 ─────────────────────────
+    //
+    // 예전 파서는 `decision` 값만 보고 통과시켜 reason·message 없는 응답도 allow 로 흘렸다.
+    // VSCode `parseDecision()` 은 같은 응답을 malformed 로 보고 deny 한다. 아래 네 케이스가
+    // 그 기준을 고정한다 — 검증 실패는 반드시 안전한 쪽(deny)으로 떨어져야 한다.
+
+    @Test
+    void deniesWhenReasonAndMessageAreMissing() throws Exception {
+        assertDeniedFor("{\"decision\":\"allow\"}");
+    }
+
+    @Test
+    void deniesWhenReasonIsMissing() throws Exception {
+        assertDeniedFor("{\"decision\":\"allow\",\"message\":\"ok\"}");
+    }
+
+    @Test
+    void deniesWhenReasonTypeIsUnknown() throws Exception {
+        assertDeniedFor("{\"decision\":\"allow\",\"reason\":{\"type\":\"bogus\"},\"message\":\"ok\"}");
+    }
+
+    @Test
+    void deniesWhenMessageIsNotAString() throws Exception {
+        assertDeniedFor("{\"decision\":\"allow\",\"reason\":{\"type\":\"default\"},\"message\":42}");
+    }
+
+    @Test
+    void acceptsContractCompliantAllow() throws Exception {
+        withServer((exchange) -> respond(exchange, 200,
+            "{\"decision\":\"allow\",\"reason\":{\"type\":\"default\"},\"message\":\"\"}"), (url) -> {
+            CommandValidationDecision decision = validate(url);
+
+            assertTrue(decision.isAllow());
+            assertEquals(CommandDecisionReason.TYPE_DEFAULT, decision.getReason().getType());
+            assertEquals("", decision.getMessage());
+        });
+    }
+
+    @Test
+    void mapsSafetyCheckReasonAndExposesItAsSource() throws Exception {
+        withServer((exchange) -> respond(exchange, 200,
+            "{\"decision\":\"ask\",\"reason\":{\"type\":\"safetyCheck\",\"safety_check\":\"destructive_command\"},"
+                + "\"message\":\"삭제성 명령입니다.\"}"), (url) -> {
+            CommandValidationDecision decision = validate(url);
+
+            assertTrue(decision.isAsk());
+            // Layer 2 — 어떤 룰로도 못 푸는 안전망. 사용자가 이걸 알아야 admin 문의가 헛돌지 않는다.
+            assertEquals("safetyCheck", decision.getSource());
+            assertEquals("destructive_command", decision.getReason().getSafetyCheck());
+        });
+    }
+
+    @Test
+    void mapsRuleReasonAndUsesRuleSourceAsSource() throws Exception {
+        withServer((exchange) -> respond(exchange, 200,
+            "{\"decision\":\"ask\",\"reason\":{\"type\":\"rule\",\"rule\":{\"source\":\"project\","
+                + "\"rule_id\":\"r-42\",\"rule_content\":\"run_command=ask\"}},\"message\":\"확인이 필요합니다.\"}"),
+            (url) -> {
+                CommandValidationDecision decision = validate(url);
+
+                // VSCode reasonSource 규칙: rule 이면 룰의 source, 그 외에는 type 자체
+                assertEquals("project", decision.getSource());
+                assertEquals("r-42", decision.getRule().getRuleId());
+            });
+    }
+
+    private static void assertDeniedFor(String responseBody) throws Exception {
+        withServer((exchange) -> respond(exchange, 200, responseBody), (url) -> {
+            CommandValidationDecision decision = validate(url);
+
+            assertTrue(decision.isDeny(), "계약 위반 응답은 deny 로 떨어져야 한다: " + responseBody);
+            assertEquals(CommandDecisionReason.TYPE_DEFAULT, decision.getReason().getType());
+        });
+    }
+
     private static CommandValidationDecision validate(String runtimeHttpUrl) {
         return new CommandValidator().validate(
             runtimeHttpUrl,
             "session-1",
             "npm test",
-            "workspace_write",
+            // ADR-012 §결정 2 의 execution_mode 는 "terminal" | "tool" 둘뿐이다
+            "terminal",
             "project"
         );
     }
