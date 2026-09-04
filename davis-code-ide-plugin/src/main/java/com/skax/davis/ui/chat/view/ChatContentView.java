@@ -157,6 +157,14 @@ public class ChatContentView implements
 	private static final String COMMAND_VALIDATION_FAILURE_MESSAGE =
 		"명령을 검증할 수 없어 실행하지 않았습니다. Runtime 연결을 확인해주세요.";
 
+	/** 판정까지는 받았으나 {@code tool_invoke} 가 나가지 못했을 때 — 검증 실패와 원인이 다르다. */
+	private static final String COMMAND_SEND_FAILURE_MESSAGE =
+		"명령을 Runtime에 전달하지 못했습니다. Runtime 연결을 확인해주세요.";
+
+	/** 결과를 기다리던 중 채팅이 바뀌어 경로 B 요청을 버렸을 때. */
+	private static final String RUN_AND_SEND_CHAT_SWITCHED_MESSAGE =
+		"채팅이 전환되어 실행 결과를 표시할 수 없습니다.";
+
 	private final CommandValidator commandValidator = new CommandValidator();
 	private final ActiveProjectResolver activeProjectResolver = new ActiveProjectResolver();
 	private final EclipseCommandExecutor commandExecutor = new EclipseCommandExecutor();
@@ -3473,7 +3481,7 @@ public class ChatContentView implements
 				
 				String sessionReqChatId = chatResponse.getChatId();
 				if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
-					this.chatSessionId = sessionReqChatId;
+					applyChatSessionId(sessionReqChatId);
 					this.websocketManager.setChatSessionId(sessionReqChatId);
 					this.isChatSessionReady = true;
 					// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
@@ -4305,7 +4313,7 @@ public class ChatContentView implements
 			case ChatResponse.Type.TOOL_CALL:
 				if (shouldDropStreamChunk(chatResponse)) {
 					// 렌더는 건너뛰되 경로 B 추적은 반드시 푼다. 취소(streamCancelled)는 다음
-					// STREAM_START 까지 유지되는데 Run & Send 는 STREAM_START 를 만들지 않는다 —
+					// STREAM_START 까지 유지되는데 Run & Send to AI 는 STREAM_START 를 만들지 않는다 —
 					// 여기서 안 풀면 늦게 온 tool_result 가 통째로 버려지고 그 명령은 세션 내내
 					// 재실행이 막힌다(30초 상한도 이미 취소돼 아무도 안 풀어준다).
 					if ("end".equalsIgnoreCase(chatResponse.getStatus())) {
@@ -4475,7 +4483,7 @@ public class ChatContentView implements
 							executeToolEndInBrowser(finalParentReqId, finalTcId, finalResult, finalSuccess);
 						}, this.browser);
 
-						logger.debug("ℹ️ Run&Send tool bubble displayed: toolCallId={}, parentReqId={}", toolCallId, finalParentReqId);
+						logger.debug("ℹ️ Run & Send to AI tool bubble displayed: toolCallId={}, parentReqId={}", toolCallId, finalParentReqId);
 					} else {
 						// Find the display tool ID using tracking key with replyTo context
 						String trackingKey = (replyTo != null ? replyTo + ":" : "") + toolCallId;
@@ -4791,14 +4799,14 @@ public class ChatContentView implements
 				if (chatId == null || chatId.trim().isEmpty()) {
 					logger.error("chat_history_add response did not contain a valid chatId; data={}",
 						chatResponse.getData());
-					this.chatSessionId = "";
+					applyChatSessionId("");
 					this.websocketManager.setChatSessionId("");
 					this.isChatSessionReady = false;
 					setInputEnabled(false);
 					break;
 				}
 				chatId = chatId.trim();
-				this.chatSessionId = chatId;
+				applyChatSessionId(chatId);
 				this.websocketManager.setChatSessionId(chatSessionId);
 				this.isChatSessionReady = true;
 				// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
@@ -4988,7 +4996,7 @@ public class ChatContentView implements
 	private void resetUIStateForReconnection() {
 		logger.debug("Resetting UI state for successful reconnection");
 
-		this.chatSessionId = "";
+		applyChatSessionId("");
 		this.isChatSessionReady = false;
 		this.isChatSessionRequestPending = false;
 		
@@ -5024,7 +5032,7 @@ public class ChatContentView implements
 	 */
 	private void resetChatSessionForLicenseChange() {
 		logger.debug("Resetting chat session for license key change");
-		this.chatSessionId = "";
+		applyChatSessionId("");
 		if (this.websocketManager != null) {
 			this.websocketManager.setChatSessionId("");
 		}
@@ -5087,7 +5095,7 @@ public class ChatContentView implements
 			pendingResendMessage = null;
 			// DC-1206: 연결 끊김 이벤트에서도 세션 요청 상태·타이머를 정리 (리소스 누수 방지)
 			resetChatSessionRequestState();
-			// Run & Send 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
+			// Run & Send to AI 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
 			// key를 유지하면 동일 명령 재실행 불가 및 맵 누수 발생
 			clearRunAndSendState();
 
@@ -5342,7 +5350,10 @@ public class ChatContentView implements
 		}
 
 		if (decision.isDeny()) {
-			showCommandError(nonBlank(decision.getMessage(), "이 명령은 보안 정책상 실행할 수 없습니다."));
+			showCommandError(com.skax.davis.commands.CommandDenyText.format(
+					decision.getMessage(),
+					decision.getReason() == null ? null : decision.getReason().getSafetyCheck(),
+					"이 명령은 보안 정책상 실행할 수 없습니다."));
 			return;
 		}
 
@@ -5372,6 +5383,14 @@ public class ChatContentView implements
 			args.put("project", projectInfo.getName());
 			String toolCallId = websocketManager.invokeTool(
 				"run_command", args, websocketManager.getChatSessionId(), requiresRuntimeApproval);
+
+			// null = 소켓이 닫혀 메시지가 나가지 않았다. 그냥 두면 bind 가 false 를 돌려주고
+			// 조용히 끝나 사용자는 클릭이 먹었는지조차 모른다 — 원인이 단절임을 바로 알린다.
+			if (toolCallId == null) {
+				runAndSendTracker.abandon(key);
+				showCommandError(COMMAND_SEND_FAILURE_MESSAGE);
+				return;
+			}
 
 			// context = 결과 버블을 붙일 부모 턴. 클릭한 코드 블록 자신의 버블 reqId(sourceMessageId)를
 			// 우선한다 — 전역 "현재" 턴은 TOOL_RESULT 도착 시점엔 이미 넘어가 있을 수 있다.
@@ -5499,11 +5518,43 @@ public class ChatContentView implements
 		return value != null && !value.trim().isEmpty() ? value : fallback;
 	}
 
-	/** WebSocket 단절 또는 세션 초기화 시 Run & Send 진행 중 상태를 초기화한다.
+	/** WebSocket 단절 또는 세션 초기화 시 Run & Send to AI 진행 중 상태를 초기화한다.
 	 *  TOOL_RESULT가 도착하지 않은 채 단절되면 두 맵이 영구 누수되고
 	 *  재연결 후 동일 명령을 재실행할 수 없게 된다. */
 	private void clearRunAndSendState() {
 		runAndSendTracker.clear();
+	}
+
+	/**
+	 * 뷰의 채팅 세션 id 를 바꾸고, <b>실제로 다른 세션으로 넘어갈 때만</b> 경로 B 의 진행 중
+	 * 요청을 버린다. {@code this.chatSessionId} 대입은 전부 이 메서드를 지난다.
+	 *
+	 * <p>버려야 하는 이유는 결과를 붙일 자리가 사라지기 때문이다. {@code tool_invoke} 의 결과
+	 * 버블은 도착 시점에 <b>부모 턴 밑으로 소급 생성</b>되는데(경로 B 는 시작 시점에 버블을 만들지
+	 * 않는다), 그 부모 턴은 떠나온 채팅의 것이다. 그대로 두면 늦게 온 {@code tool_result} 가
+	 * 새 채팅 화면에 붙거나 없는 DOM 을 찾아 조용히 사라지고, 30초 상한이 걸린 요청은 사용자가
+	 * 이미 떠난 채팅의 실패 알림을 띄운다.
+	 *
+	 * <p>무엇이 전환인지는 {@link RunAndSendTracker#isDiscardingSwitch} 가 판정한다.
+	 *
+	 * <p>알림은 모달이 아니라 토스트다 — 채팅 전환은 사용자가 방금 한 행동이라 흐름을 끊을 일이
+	 * 아니다(ADR-012 §결정 2).
+	 */
+	private void applyChatSessionId(String nextChatSessionId) {
+		String previous = this.chatSessionId;
+		this.chatSessionId = nextChatSessionId != null ? nextChatSessionId : "";
+		if (!RunAndSendTracker.isDiscardingSwitch(previous, this.chatSessionId)) {
+			return;
+		}
+		// tryBegin 만 하고 아직 bind 전인 요청은 pendingCount 에 안 잡히지만 clear() 가 키를
+		// 풀어 준다(이후 bind 는 false 를 돌려준다). 알림은 실제로 응답을 기다리던 건에만 띄운다.
+		int discarded = runAndSendTracker.pendingCount();
+		runAndSendTracker.clear();
+		if (discarded > 0) {
+			logger.warn("[RunAndSend] 채팅 전환으로 진행 중 요청 {}건 폐기: {} -> {}",
+				discarded, previous, this.chatSessionId);
+			showCommandToast(RUN_AND_SEND_CHAT_SWITCHED_MESSAGE);
+		}
 	}
 
 
@@ -5930,7 +5981,7 @@ public class ChatContentView implements
 	public void startNewChatSession() {
 		logger.debug("Starting new chat session: previous chatId={}", this.chatSessionId);
 
-		this.chatSessionId = "";
+		applyChatSessionId("");
 		this.isChatSessionReady = false;
 		// DC-1322: 새 채팅은 별개 대화 — 이전 세션의 모델 변경 비교 기준을 들고 오지 않는다.
 		this.lastRenderedUserModel = null;
@@ -6692,7 +6743,7 @@ public class ChatContentView implements
 			return;
 		}
 
-		// Run & Send 도 일반 AI 도구 호출과 동일하게 HIL 모달(이번만/세션/항상)을 표시한다.
+		// Run & Send to AI 도 일반 AI 도구 호출과 동일하게 HIL 모달(이번만/세션/항상)을 표시한다.
 		// VSCode: tool mode ask → requiresRuntimeApproval:true → Runtime이 tool_approval_request 전송
 		//         → HIL 모달 표시 (PreValidationApprover 팝업 없음, 단 HIL 모달은 있음)
 		// 과거 자동 승인 블록은 삭제: 사용자가 "이 세션 동안" 선택 시 Runtime이 알아서 억제함
@@ -7749,7 +7800,7 @@ public class ChatContentView implements
 			return;
 		}
 		// 활성 응답이면 chatId 회수 + 입력 활성화
-		this.chatSessionId = chatId.trim();
+		applyChatSessionId(chatId.trim());
 		this.websocketManager.setChatSessionId(this.chatSessionId);
 		this.isChatSessionReady = true;
 		// 세션 요청 상태 일괄 초기화 (pending·재시도·타이머)

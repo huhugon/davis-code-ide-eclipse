@@ -1538,12 +1538,14 @@ function addCodeActionButtons(pre) {
             'Run'
         ));
         buttonsDiv.appendChild(createCodeActionButton(
-            'Run & Send',
+            'Run & Send to AI',
             runDisabled ? disabledTooltip : 'Runtime run_command로 실행하고 결과를 AI에 전달합니다.',
             runDisabled,
             function() { runCodeBlockCommand(pre, 'tool'); },
             'run-send',
-            CODE_ACTION_ICONS.ai
+            CODE_ACTION_ICONS.ai,
+            // text 는 innerHTML 로 들어가므로 & 를 이스케이프한다 (label 은 setAttribute 라 원문 그대로).
+            'Run &amp; Send to AI'
         ));
     }
 
@@ -4488,12 +4490,13 @@ function onResponseComplete(messageId) {
                 var runDisabled = currentPermissionMode === 'plan';
                 var disabledTooltip = 'Plan 모드에서는 명령 실행을 사용할 수 없습니다.';
                 existing.insertBefore(
-                    createCodeActionButton('Run & Send',
+                    createCodeActionButton('Run & Send to AI',
                         runDisabled ? disabledTooltip : 'Runtime run_command로 실행하고 결과를 AI에 전달합니다.',
                         runDisabled,
                         function() { runCodeBlockCommand(pre, 'tool'); },
                         'run-send',
-                        CODE_ACTION_ICONS.ai),
+                        CODE_ACTION_ICONS.ai,
+                        'Run &amp; Send to AI'),
                     existing.firstChild
                 );
                 existing.insertBefore(

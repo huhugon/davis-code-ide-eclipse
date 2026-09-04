@@ -802,19 +802,34 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
-    public void sendWebSocketMessage(WebSocketMessage message) {
+    /** @return 소켓이 열려 있어 실제로 나갔으면 true. */
+    public boolean sendWebSocketMessage(WebSocketMessage message) {
         String rawMessage = MessageFactory.serialize(message);
-        sendMessageDirect(rawMessage);
+        return sendMessageDirect(rawMessage);
     }
 
     public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId) {
         return invokeTool(toolName, toolArgs, chatId, false);
     }
 
+    /**
+     * 경로 B — {@code tool_invoke} 를 내보내고 응답 매칭에 쓸 reqId 를 돌려준다.
+     *
+     * <p><b>전송에 실패하면 {@code null} 이다.</b> 소켓이 닫혀 있으면 메시지는 조용히 버려지는데,
+     * 그때도 reqId 를 돌려주면 호출자가 오지 않을 {@code tool_result} 를 30초 상한까지 기다린 뒤
+     * "결과를 받지 못했습니다" 로 끝난다 — 원인이 단절임을 즉시 알 수 있는데도 30초를 쓴다.
+     * VSCode {@code AiWebsocket.invokeTool} 이 미연결 시 {@code ToolInvokeDisconnectedError} 로
+     * 즉시 거절하는 것과 같은 처리다.
+     *
+     * @return 발급된 reqId, 전송하지 못했으면 {@code null}
+     */
     public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
         String resolvedChatId = (chatId != null && !chatId.trim().isEmpty()) ? chatId : chatSessionId;
         WebSocketMessage message = MessageFactory.createToolInvoke(toolName, toolArgs, resolvedChatId, requiresRuntimeApproval);
-        sendWebSocketMessage(message);
+        if (!sendWebSocketMessage(message)) {
+            logger.warn("tool_invoke 전송 실패 — 소켓이 닫혀 있다: tool={}", toolName);
+            return null;
+        }
         return message.getReqId();
     }
 
@@ -1523,12 +1538,20 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("DC-631 user_answer sent — questionId={} chatId={} jsTurnReqId={} reqId(turn)={}", questionId, resolvedChatId, turnReqId, msg.getReqId());
     }
 
-    private void sendMessageDirect(String rawMessage) {
+    /**
+     * 소켓이 열려 있을 때만 실제로 내보낸다.
+     *
+     * @return 전송했으면 true. false 는 <b>버려졌다</b>는 뜻이다 — 응답을 기다리는 호출자
+     *     ({@link #invokeTool})는 이 값을 확인해야 오지 않을 응답을 상한까지 기다리지 않는다.
+     */
+    private boolean sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
             logger.debug("[rawSendMessage >>>] {}", rawMessage);
             outboundResendCache.remember(rawMessage);
             client.send(rawMessage);
+            return true;
         }
+        return false;
     }
 
     /**************************************************************

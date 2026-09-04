@@ -205,4 +205,47 @@ class RunAndSendTrackerTest {
     void defaultTimeoutMatchesVsCodeReference() {
         assertEquals(30_000L, RunAndSendTracker.DEFAULT_TIMEOUT_MS);
     }
+
+    // ── 채팅 전환 판정 ────────────────────────────────────────────
+    // 결과 버블은 도착 시점에 부모 턴 밑으로 소급 생성되므로, 다른 채팅으로 넘어가면
+    // 붙일 자리가 없다. 호출부(SWT 뷰)는 테스트 대상이 아니라 규칙만 여기서 고정한다.
+
+    @Test
+    void switchToAnotherChatDiscardsPendingRequests() {
+        assertTrue(RunAndSendTracker.isDiscardingSwitch("chat-1", "chat-2"));
+    }
+
+    /** 새 채팅·라이센스 변경은 빈 값으로 떨어진다 — 이것도 떠나는 것이라 버려야 한다. */
+    @Test
+    void switchToEmptyChatIdDiscardsPendingRequests() {
+        assertTrue(RunAndSendTracker.isDiscardingSwitch("chat-1", ""));
+        assertTrue(RunAndSendTracker.isDiscardingSwitch("chat-1", null));
+    }
+
+    /**
+     * 세션을 처음 발급받는 흐름은 전환이 아니다. 여기서 버리면 새 채팅을 여는 정상 경로가
+     * 매번 폐기 알림을 띄운다 — 그때는 애초에 진행 중인 경로 B 요청이 있을 수 없다.
+     */
+    @Test
+    void firstAssignmentIsNotASwitch() {
+        assertFalse(RunAndSendTracker.isDiscardingSwitch("", "chat-1"));
+        assertFalse(RunAndSendTracker.isDiscardingSwitch(null, "chat-1"));
+    }
+
+    /** 같은 id 재대입(chatId 회수 경로)은 전환이 아니다 — 진행 중 요청을 건드리면 안 된다. */
+    @Test
+    void reassigningSameChatIdIsNotASwitch() {
+        assertFalse(RunAndSendTracker.isDiscardingSwitch("chat-1", "chat-1"));
+    }
+
+    /** 전환 시 clear() 는 bind 전(tryBegin 만 한) 요청의 중복 억제 키도 풀어야 한다. */
+    @Test
+    void clearReleasesKeysReservedBeforeBind() {
+        tracker.tryBegin(KEY);
+
+        tracker.clear();
+
+        assertFalse(tracker.bind("req-1", KEY, "turn-1"), "폐기된 요청은 추적을 시작하지 않는다");
+        assertTrue(tracker.tryBegin(KEY), "전환 후에는 같은 명령을 다시 실행할 수 있어야 한다");
+    }
 }
