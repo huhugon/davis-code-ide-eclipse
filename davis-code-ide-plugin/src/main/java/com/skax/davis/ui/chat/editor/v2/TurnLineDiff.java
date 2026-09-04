@@ -10,7 +10,7 @@ import java.util.Set;
  * Diff Engine V2 (DC-603): turn 시작 시점 원본 텍스트와 현재 디스크 (혹은 에디터 widget) 텍스트
  * 사이의 line-level diff를 LCS(Longest Common Subsequence)로 계산한다.
  *
- * <p>V1의 hunk 단위 모델과 달리 V2 inline diff는 시각 표시만 필요하므로 단순한
+ * <p>inline diff는 시각 표시만 필요하므로 단순한
  * "added line set" + "deletion anchor list"만 노출한다. 버튼/번호/네비게이션 등은 없다.</p>
  *
  * <p>큰 파일에서는 O(n*m) 메모리 비용이 부담스러우므로 임계치를 넘으면 빈 결과를

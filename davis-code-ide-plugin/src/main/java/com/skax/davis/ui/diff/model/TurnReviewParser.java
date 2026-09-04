@@ -85,14 +85,6 @@ public final class TurnReviewParser {
                     if (a != null) review.getActions().add(String.valueOf(a));
                 }
             }
-            // turn_decide_result에서는 actions 대신 allowedActions가 올 수 있다 (rpc-contract §3.2 conflict 응답).
-            Object allowedActionsObj = data.get("allowedActions");
-            if (allowedActionsObj instanceof List) {
-                for (Object a : (List<Object>) allowedActionsObj) {
-                    if (a != null) review.getActions().add(String.valueOf(a));
-                }
-            }
-
             // ADR-037: verification 필드 파싱 (하위호환: 필드 없거나 null이면 무시)
             Object verificationObj = data.get("verification");
             if (verificationObj instanceof Map) {

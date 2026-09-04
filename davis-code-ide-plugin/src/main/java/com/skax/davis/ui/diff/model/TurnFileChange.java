@@ -5,11 +5,11 @@ import java.util.List;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 /**
- * Diff Engine V2 (DC-603): 턴 단위 TurnReview에 포함되는 파일 단위 변경 정보.
+ * 턴 단위 TurnReview에 포함되는 파일 단위 변경 정보 (DC-603).
  *
- * <p>V1의 {@link FileDiffInfo}와 달리 hunk 구조를 노출하지 않는다.
- * IDE는 diffText (unified diff text)를 preview로 표시하기만 하고,
- * file/hunk 단위 결정 UI는 제공하지 않는다.</p>
+ * <p>hunk 구조를 결정 단위로 노출하지 않는다 (ADR-038 §1). IDE는 diffText
+ * (unified diff text)를 preview로 표시하기만 하고, file/hunk 단위 결정 UI는
+ * 제공하지 않는다.</p>
  *
  * <p>rpc-contract §3.1 참조.</p>
  */
@@ -24,7 +24,7 @@ public class TurnFileChange {
     @Deprecated
     private String diffText;
     private boolean openable;
-    /** ACCEPT_CONFLICT / RESTORE_CONFLICT 시 사유 (예: "current_hash != expected_current_hash") */
+    /** 파일별 충돌 사유 (예: "current_hash != expected_current_hash"). 진단용 원문. */
     private String conflictReason;
     /** turn 시작 시점 원본 텍스트 (V2 후속). IDE 에디터 inline diff 렌더링에 사용. */
     private String originalContent;

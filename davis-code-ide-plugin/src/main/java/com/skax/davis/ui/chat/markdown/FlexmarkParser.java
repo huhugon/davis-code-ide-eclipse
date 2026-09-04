@@ -28,14 +28,11 @@ public class FlexmarkParser {
     private static final Pattern TOOL_PATTERN = Pattern.compile(
         Pattern.quote(MARKER_PREFIX) + "TOOL:(.*?)" + Pattern.quote(MARKER_SUFFIX)
     );
-    private static final Pattern CODE_DIFF_PATTERN = Pattern.compile(
-        Pattern.quote(MARKER_PREFIX) + "CODE_DIFF:(.*?)" + Pattern.quote(MARKER_SUFFIX)
-    );
     private static final Pattern TEMP_MARKER_PATTERN = Pattern.compile(
-        Pattern.quote(MARKER_PREFIX) + "(AGENT_TASK|TOOL|CODE_DIFF):(.*?)" + Pattern.quote(MARKER_SUFFIX)
+        Pattern.quote(MARKER_PREFIX) + "(AGENT_TASK|TOOL):(.*?)" + Pattern.quote(MARKER_SUFFIX)
     );
     private static final Pattern TEMP_MARKER_RESTORE_PATTERN = Pattern.compile(
-        "&lt;!##TEMP_MARKER##(AGENT_TASK|TOOL|CODE_DIFF)##(.*?)##&gt;"
+        "&lt;!##TEMP_MARKER##(AGENT_TASK|TOOL)##(.*?)##&gt;"
     );
 
     private final Parser parser;
@@ -202,7 +199,6 @@ public class FlexmarkParser {
         // Use cached Pattern instances for performance
         html = AGENT_TASK_PATTERN.matcher(html).replaceAll("<!--AGENT_TASK:$1-->");
         html = TOOL_PATTERN.matcher(html).replaceAll("<!--TOOL:$1-->");
-        html = CODE_DIFF_PATTERN.matcher(html).replaceAll("<!--CODE_DIFF:$1-->");
 
         logger.debug("Markers restored in HTML output");
         return html;

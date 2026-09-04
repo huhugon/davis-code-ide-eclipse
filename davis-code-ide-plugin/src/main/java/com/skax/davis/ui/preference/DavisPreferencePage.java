@@ -163,10 +163,8 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(parent);
 
-		// DC-1388: 코드 변경은 항상 즉시 반영(turn 단위 즉시쓰기, ADR-052)되므로 자동 적용 토글 UI 제거.
-		// DIFF_AUTO_APPLY preference·DavisPreferenceUtil.isDiffAutoApply()는 V1 ChangeSet/hunk
-		// 경로(DiffController.handleLLMResponse/onChangeSetParsed)가 참조 중이라 남아있음 —
-		// 해당 경로 자체의 정리는 DC-1385에서 처리.
+		// DC-1388: 코드 변경은 항상 즉시 반영(turn 단위 즉시쓰기, ADR-052)되므로 자동 적용 토글 UI 없음.
+		// DC-1385: V1 ChangeSet/hunk 경로 제거와 함께 DIFF_AUTO_APPLY preference 도 폐기됨.
 
 		// Stable 버전만 체크박스
 		addField(new BooleanFieldEditor(

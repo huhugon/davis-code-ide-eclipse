@@ -37,10 +37,6 @@ class MessageFactoryStreamChunkTaskIdTest {
 					.addData("toolName", "read_file")
 					.addData("success", true);
 				break;
-			case "code_diff":
-				builder.addData("message", "diff")
-					.addData("filePath", "src/Foo.java");
-				break;
 			default:
 				break;
 		}
@@ -65,8 +61,8 @@ class MessageFactoryStreamChunkTaskIdTest {
 	}
 
 	@Test
-	@DisplayName("tool_call / tool_result / code_diff — taskId 파싱")
-	void toolAndDiffChunks_setTaskId() {
+	@DisplayName("tool_call / tool_result — taskId 파싱")
+	void toolChunks_setTaskId() {
 		ChatResponse toolStart = MessageFactory.toLegacyChatResponse(
 			null, streamChunk("tool_call", "call-tool", null));
 		assertEquals("call-tool", toolStart.getTaskId());
@@ -74,10 +70,6 @@ class MessageFactoryStreamChunkTaskIdTest {
 		ChatResponse toolEnd = MessageFactory.toLegacyChatResponse(
 			null, streamChunk("tool_result", "call-tool", null));
 		assertEquals("call-tool", toolEnd.getTaskId());
-
-		ChatResponse diff = MessageFactory.toLegacyChatResponse(
-			null, streamChunk("code_diff", "call-diff", null));
-		assertEquals("call-diff", diff.getTaskId());
 	}
 
 	@Test

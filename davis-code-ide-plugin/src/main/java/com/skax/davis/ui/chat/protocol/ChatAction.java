@@ -20,9 +20,6 @@ public class ChatAction {
     /** Client requests streaming cancellation */
     public static final String STREAM_CANCEL = "stream_cancel";
 
-    /** Server sends code diff information */
-    public static final String CODE_DIFF = "code_diff";
-
     /** Server sends acknowledgment */
     public static final String ACK = "ack";
 

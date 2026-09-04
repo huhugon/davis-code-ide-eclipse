@@ -1,18 +1,13 @@
 package com.skax.davis.ui.chat.service;
 
-import java.io.ByteArrayInputStream;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.jface.text.DocumentEvent;
 import org.eclipse.jface.text.IDocument;
-import org.eclipse.jface.text.IDocumentListener;
 import org.eclipse.swt.browser.Browser;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.IEditorPart;
@@ -22,29 +17,20 @@ import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.skax.davis.ui.chat.editor.DiffEditorManager;
 import com.skax.davis.ui.chat.protocol.DiffAction;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
-import com.skax.davis.ui.diff.model.ApplyFileContentNotification;
-import com.skax.davis.ui.diff.model.ChangeInfo;
-import com.skax.davis.ui.diff.model.ChangeSetInfo;
 import com.skax.davis.ui.diff.model.CheckpointInfo;
-import com.skax.davis.ui.diff.model.FileDiffInfo;
-import com.skax.davis.ui.diff.model.HunkInfo;
 import com.skax.davis.ui.diff.model.TurnReview;
 import com.skax.davis.ui.diff.model.TurnStatusRenderPolicy;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
-import com.skax.davis.ui.preference.DavisPreferenceUtil;
-import com.skax.davis.util.DiffUtil;
-import com.skax.davis.ui.chat.view.function.FileInfo;
 
 /**
- * Diff Engine의 전체 흐름을 오케스트레이션하는 컨트롤러.
+ * 턴 단위 편집 리뷰 흐름을 오케스트레이션하는 컨트롤러 (ADR-038).
  *
- * LLM 응답(code_diff)을 수신하면 DiffEngineClient를 통해 파싱하고,
- * 자동 적용 모드이면 순차적으로 파일에 반영하며,
- * 수동 모드이면 chatview.js에 Diff 패널을 렌더링한다.
+ * Runtime이 turn_changes로 보낸 구조화 리뷰 페이로드를 받아 Turn Review 패널과
+ * 에디터 inline diff를 렌더링하고, 사용자의 턴 accept/reject·파일 undo·되감기를
+ * Runtime RPC로 전달한다. IDE는 디스크에 직접 write/restore 하지 않는다.
  */
 public class DiffController implements DiffEngineListener {
 
@@ -54,33 +40,14 @@ public class DiffController implements DiffEngineListener {
     private final ChatWebSocketManager wsManager;  // DC-810: 머지 판정 chat RPC 송신 경로
     private final Browser browser;  // chatview.js 호출용
     private final Display display;
-    // IDocumentUndoListener(Undo만 감지)로 변경 여지 있음..20260403
-    private final Map<String, IDocumentListener> documentListeners = new HashMap<>();
-    // AI 응답이 새로 만든 폴더 경로를 컨트롤러 전역으로 누적 추적한다.
-    // 파일이 reject/cancel되어 디스크에서 사라질 때마다 이 셋을 통째로 훑어,
-    // 비어 있는 폴더만 깊은 깊이부터 정리한다 (DC-602).
-    // 사용자가 원래 가지고 있던 폴더는 셋에 들어가지 않으므로 절대 삭제되지 않는다.
-    //
-    // 동시성: cleanup은 백그라운드 Job(scheduleAiCreatedFolderCleanup)에서 실행되고,
-    // add는 EDT의 openFileInEditorOnUiThread에서 실행되므로 두 스레드가 셋을 공유한다.
-    // synchronizedSet으로 add/remove를 원자화하고, iteration 시점에는 명시적 lock으로
-    // ConcurrentModificationException을 방지한다.
-    private final java.util.Set<org.eclipse.core.runtime.IPath> aiCreatedFolders =
-        java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
-    private volatile boolean suppressDocumentListener = false;  // document.set() 중 listener 억제
-    private String activeChangeSetId;
-    private String activeWorkspacePath;
-    private DiffEditorManager editorManager;
-    private ChangeSetInfo mergedChangeSet;  // 여러 ChangeSet 알림을 누적 병합
 
-    // Diff Engine V2 (DC-603): 현재 활성 turn review.
-    // V1 mergedChangeSet과 별도로 관리되며, V2 페이로드가 도착하면 활성화된다.
-    // V2 흐름에서는 IDE가 디스크에 write/restore 하지 않고 reload/refresh만 한다.
+    // 현재 활성 turn review. 턴 페이로드가 도착하면 활성화된다.
+    // IDE는 디스크에 write/restore 하지 않고 reload/refresh만 한다.
     private volatile TurnReview activeTurnReview;
     private String activeTurnId;
     private String activeChatId;
     private String activeWorkspaceId;
-    // V2 후속 (DC-603): 활성 turn에 대응하는 inline diff 시각화 manager. turn finalize 시 detach.
+    // 활성 turn에 대응하는 inline diff 시각화 manager. turn finalize 시 detach.
     private com.skax.davis.ui.chat.editor.v2.TurnInlineDiffManager activeTurnInlineDiff;
     // turnId → TurnReview 캐시. 확정된/과거 턴의 파일을 열 때도 변경 위치 이동 및
     // inline diff 표시를 위해 최근 수신한 turn_changes 를 turnId 별로 보관한다 (access-order LRU).
@@ -90,10 +57,6 @@ public class DiffController implements DiffEngineListener {
     private final TurnReviewCache turnReviewCache = new TurnReviewCache();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private volatile List<CheckpointInfo> lastCheckpoints = java.util.Collections.emptyList();
-
-    // ──────────────────────────────────────────────
-    //  내부 클래스
-    // ──────────────────────────────────────────────
 
     // ──────────────────────────────────────────────
     //  생성자
@@ -122,1508 +85,35 @@ public class DiffController implements DiffEngineListener {
     }
 
     // ──────────────────────────────────────────────
-    //  LLM 응답 처리 진입점
+    //  턴 리뷰 세션 초기화
     // ──────────────────────────────────────────────
 
     /**
-     * code_diff 메시지 수신 시 호출되는 진입점.
-     * Runtime에 파싱을 요청하고 결과에 따라 자동 적용 또는 Diff 패널 표시.
-     *
-     * @param rawDiff LLM이 생성한 diff 원문
-     * @param workspacePath 워크스페이스 루트 경로
-     */
-    public void handleLLMResponse(String rawDiff, String workspacePath) {
-        // DC-863: reviewMode='external' 이면 davis 자체 diff UI(V1 스니펫 hunk accept/reject)
-        // 를 렌더하지 않는다. 외부 플러그인이 자체 diff view + decideProposedDiff(turn 단위)
-        // 로 검토하므로, davis 가 에디터에 스니펫 단위 버튼을 띄우면 안 된다. turn_changes 의
-        // V2 패널/inline 도 reviewMode=external 분기에서 이미 생략되는데(onTurnChanges),
-        // 스트리밍 중 도착하는 code_diff 의 V1 렌더가 누락 게이트되어 새던 갭을 막는다.
-        if (isCurrentRequestExternalReviewMode()) {
-            logger.info("[DC-863] reviewMode=external — skip V1 code_diff editor render (외부 view 위임)");
-            return;
-        }
-        this.activeWorkspacePath = workspacePath;
-        client.parse(rawDiff, workspacePath).thenAccept(changeSet -> {
-            if (changeSet == null) {
-                throw new RuntimeException("Failed to parse ChangeSet");
-            }
-            activeChangeSetId = changeSet.getId();
-            boolean autoApply = DavisPreferenceUtil.isDiffAutoApply();
-
-            // DiffEditorManager 초기화
-            // [DC-929] 스트리밍 단계 V1 렌더는 미리보기 모드(diff 색칠만, navBar·Accept/Reject 버튼 없음).
-            //          turn_changes 도착 시 V2 turn 패널이 검토를 인계(DC-914)하므로 V1 결정 UI 는 불필요.
-            this.editorManager = new DiffEditorManager(changeSet, autoApply, true);
-            this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
-                @Override
-                public void onHunkDecided(String fileId, String hunkId, String action) {
-                    // Runtime에 hunk_decide 전송
-                    client.decideHunk(fileId, hunkId, action);
-                    // 채팅 패널 hunk 상태 갱신
-                    updateChatPanelStatus(fileId, hunkId, action);
-                    // 해당 파일의 pending hunk가 0이면 저장 + 채팅 비활성화 + 전체 완료 체크
-                    if (!hasPendingHunksForFile(fileId)) {
-                        saveEditorOnly(fileId);
-                        // 에디터 hunk 버튼으로 결정 → 채팅 ✓/✗ 양쪽 다 비활성
-                        updateChatPanelFileStatus(fileId, "disabled");
-                        checkAllFilesDecided();
-                    }
-                }
-                @Override
-                public void onFileDecided(String fileId, String action) {
-                    updateChatPanelFileStatus(fileId, action);
-                }
-                @Override
-                public void onAllDecided() {
-                    // checkAllFilesDecided()에서 처리 (DiffEditorManager에서는 더 이상 호출하지 않음)
-                }
-                @Override
-                public void onFileAcceptRequested(String fileId) {
-                    handleFileAccept(fileId, "disabled");
-                }
-                @Override
-                public void onFileRejectRequested(String fileId) {
-                    handleFileReject(fileId, "disabled");
-                }
-            });
-
-            showDiffPanel(changeSet);
-
-            // 모든 파일 에디터 열기 + 부착
-            for (FileDiffInfo f : changeSet.getFiles()) {
-                openFileInEditor(f.getId());
-            }
-
-            // autoApply: STREAM_END에서 일괄 적용하므로 여기서는 스킵
-            // (매 ChangeSet마다 즉시 Accept하면 후속 ChangeSet 도착 시 깜빡임 + 마지막만 남음)
-        }).exceptionally(ex -> {
-            logger.warn("Diff Engine parse failed: {}", ex.getMessage());
-            return null;
-        });
-    }
-
-
-    // ──────────────────────────────────────────────
-    //  Diff 패널 렌더링
-    // ──────────────────────────────────────────────
-
-    /**
-     * chatview.js에 Diff 패널 렌더링을 요청한다.
-     */
-    private void showDiffPanel(ChangeSetInfo changeSet) {
-        Display.getDefault().asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String json = serializeChangeSetToJson(changeSet);
-                    String escaped = json.replace("\\", "\\\\")
-                        .replace("'", "\\'")
-                        .replace("\n", "\\n")
-                        .replace("\r", "\\r");
-                    browser.execute("renderDiffPanel('" + escaped + "')");
-                    registerDocumentListeners(changeSet);
-                } catch (Exception e) {
-                    logger.error("Failed to show diff panel: {}", e.getMessage());
-                }
-            }
-        });
-    }
-
-    // ──────────────────────────────────────────────
-    //  JSON 직렬화
-    // ──────────────────────────────────────────────
-
-    /**
-     * ChangeSetInfo를 JSON 문자열로 변환한다.
-     * Jackson ObjectMapper 사용.
-     */
-    private String serializeChangeSetToJson(ChangeSetInfo cs) {
-        try {
-            ObjectMapper mapper = new ObjectMapper();
-            return mapper.writeValueAsString(cs);
-        } catch (Exception e) {
-            logger.error("Failed to serialize ChangeSet", e);
-            return "{}";
-        }
-    }
-
-    // ──────────────────────────────────────────────
-    //  에디터 열기
-    // ──────────────────────────────────────────────
-
-    private void openInEditor(IFile file) {
-        try {
-            IWorkbenchPage page = PlatformUI.getWorkbench()
-                .getActiveWorkbenchWindow().getActivePage();
-            if (page != null && file != null && file.exists()) {
-                IDE.openEditor(page, file);
-            }
-        } catch (Exception e) {
-            logger.error("Failed to open editor: {}", e.getMessage());
-        }
-    }
-
-    // ──────────────────────────────────────────────
-    //  파일 에디터 열기 + DiffEditorManager 부착
-    // ──────────────────────────────────────────────
-
-    /**
-     * 지정된 파일을 에디터에 열고 DiffEditorManager를 부착한다.
-     *
-     * @param fileId 대상 파일 ID
-     */
-    public void openFileInEditor(String fileId) {
-        logger.debug("[DiffCtrl] openFileInEditor: fileId={}, editorManager={}", fileId, editorManager != null);
-        if (editorManager == null) return;
-        Display display = Display.getDefault();
-        if (display.getThread() == Thread.currentThread()) {
-            // 이미 UI 스레드 → 동기 실행 (호출 직전 상태 그대로 보고 진행: race 방지)
-            openFileInEditorOnUiThread(fileId);
-        } else {
-            display.asyncExec(() -> openFileInEditorOnUiThread(fileId));
-        }
-    }
-
-    /**
-     * UI 스레드에서만 호출되는 실제 오픈/부착 로직.
-     */
-    private void openFileInEditorOnUiThread(String fileId) {
-        if (editorManager == null) return;
-
-        // 이미 부착된 파일이면 에디터 활성화만 (document.set 재실행 방지)
-        if (editorManager.isAttached(fileId)) {
-            try {
-                FileDiffInfo fd = findFileInMergedChangeSet(fileId);
-                if (fd == null) return;
-                FileInfo fi = DiffUtil.getFileInfoFromResourcePath(fd.getPath());
-                if (fi != null && fi.file != null) {
-                    IWorkbenchPage page = PlatformUI.getWorkbench()
-                        .getActiveWorkbenchWindow().getActivePage();
-                    if (page != null) {
-                        IDE.openEditor(page, fi.file);
-                    }
-                }
-            } catch (Exception e) {
-                logger.error("Failed to activate editor: {}", e.getMessage());
-            }
-            return;
-        }
-
-        // mergedChangeSet에서 먼저 찾고, 없으면 client 캐시에서 검색
-        FileDiffInfo fileDiff = null;
-        if (mergedChangeSet != null) {
-            for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-                if (fileId.equals(f.getId())) {
-                    fileDiff = f;
-                    break;
-                }
-            }
-        }
-        if (fileDiff == null) {
-            ChangeSetInfo cs = client.getChangeSet(activeChangeSetId);
-            if (cs == null) return;
-            for (FileDiffInfo f : cs.getFiles()) {
-                if (fileId.equals(f.getId())) {
-                    fileDiff = f;
-                    break;
-                }
-            }
-        }
-        if (fileDiff == null) return;
-
-        final FileDiffInfo finalFileDiff = fileDiff;
-
-        // 파일 삭제 패턴 감지: delete 라인만 있고 insert 라인 없음
-        // → 에디터에 열지 않음 (채팅 패널에만 표시, Accept 시 IFile.delete)
-        if ("delete".equals(finalFileDiff.getOperation())) {
-            logger.debug("Skipping editor open for delete-only file: {}", finalFileDiff.getPath());
-            return;
-        }
-
-        try {
-            String filePath = finalFileDiff.getPath();
-            FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
-
-            // 신규 파일: 워크스페이스에 파일이 없으면 생성
-            if (fileInfo == null || fileInfo.file == null || !fileInfo.file.exists()) {
-                org.eclipse.core.resources.IFile newFile = DiffUtil.getVirtualFileReference(filePath);
-                if (newFile == null) {
-                    logger.warn("Cannot create virtual file reference for: {}", filePath);
-                    return;
-                }
-                if (!newFile.exists()) {
-                    // 부모 폴더 생성 (이번 호출에서 새로 만든 경로만 컨트롤러 전역 셋에 누적 — DC-602)
-                    org.eclipse.core.resources.IContainer parent = newFile.getParent();
-                    List<org.eclipse.core.runtime.IPath> createdFolders = new ArrayList<>();
-                    createParentFolders(parent, createdFolders);
-                    aiCreatedFolders.addAll(createdFolders);
-                    // 빈 파일 생성
-                    newFile.create(new java.io.ByteArrayInputStream(new byte[0]), true, null);
-                    logger.debug("Created new file: {}", filePath);
-                }
-                fileInfo = new FileInfo(newFile, "", null);
-            }
-
-            IWorkbenchPage page = PlatformUI.getWorkbench()
-                .getActiveWorkbenchWindow().getActivePage();
-            if (page != null && fileInfo.file != null) {
-                IEditorPart editorPart = IDE.openEditor(page, fileInfo.file);
-                if (editorPart instanceof ITextEditor) {
-                    // modifiedCode가 있으면 IDocument에 직접 적용 (IFile 리소스 변경 없이)
-                    String modifiedCode = finalFileDiff.getModifiedCode();
-                    if (modifiedCode != null) {
-                        ITextEditor textEditor = (ITextEditor) editorPart;
-                        IDocument document = textEditor.getDocumentProvider()
-                            .getDocument(textEditor.getEditorInput());
-                        if (document != null) {
-                            suppressDocumentListener = true;
-                            try {
-                                document.set(modifiedCode);
-                            } finally {
-                                suppressDocumentListener = false;
-                            }
-                            logger.debug("Applied modifiedCode to IDocument: {}", filePath);
-                        }
-                    }
-                    editorManager.attachToEditor((ITextEditor) editorPart, finalFileDiff);
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to open file in editor: {}", e.getMessage());
-        }
-    }
-
-    /**
-     * IContainer의 부모 폴더를 재귀적으로 생성하고, 이번 호출에서 새로 만든
-     * 폴더 경로만 created 리스트에 누적한다 (얕은 깊이 → 깊은 깊이 순).
-     *
-     * <p>이미 존재하던 폴더는 created에 포함되지 않으므로, 전체취소 시 정리 단계에서
-     * 사용자의 기존 폴더가 잘못 삭제되는 일이 없다 (DC-602).
-     */
-    private void createParentFolders(org.eclipse.core.resources.IContainer container,
-            List<org.eclipse.core.runtime.IPath> created)
-            throws org.eclipse.core.runtime.CoreException {
-        if (container == null || container.exists()) return;
-        if (!(container instanceof org.eclipse.core.resources.IFolder)) return;
-        createParentFolders(container.getParent(), created);
-        ((org.eclipse.core.resources.IFolder) container).create(true, true, null);
-        created.add(container.getFullPath());
-    }
-
-    /**
-     * Runtime이 operation을 보내지 않은 경우, 파일 데이터로 operation을 추론한다.
-     * ChangeSet 최초 수신 시 한번만 호출되며, 결과는 fileDiff.setOperation()으로 저장된다.
-     */
-    private String inferOperation(FileDiffInfo fileDiff) {
-        // 1) originalCode가 null/empty → 신규 파일 (원본이 없으면 create)
-        String original = fileDiff.getOriginalCode();
-        if (original == null || original.isEmpty()) {
-            return "create";
-        }
-
-        // 2) originalCode가 있고, hunk에 delete만 있고 insert 없음 + modifiedCode가 빈 문자열 → 파일 삭제
-        //    modifiedCode에 내용이 있으면 코드 일부 삭제(modify)이지 파일 삭제가 아님
-        if (fileDiff.getHunks() != null && !fileDiff.getHunks().isEmpty()) {
-            boolean hasDelete = false;
-            boolean hasInsert = false;
-            for (HunkInfo hunk : fileDiff.getHunks()) {
-                for (ChangeInfo change : hunk.getChanges()) {
-                    if ("delete".equals(change.getType())) hasDelete = true;
-                    if ("insert".equals(change.getType())) hasInsert = true;
-                }
-            }
-            if (hasDelete && !hasInsert) {
-                String modified = fileDiff.getModifiedCode();
-                if (modified == null || modified.isEmpty()) {
-                    return "delete";
-                }
-            }
-        }
-
-        // 3) 기본: 수정
-        return "modify";
-    }
-
-    /**
-     * delete 파일 Accept 시 또는 create 파일 Reject 시: 에디터 닫기 + 파일 삭제.
-     */
-    private void deleteFileAndCloseEditor(FileDiffInfo fileDiff) {
-        try {
-            String filePath = fileDiff.getPath();
-            FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
-            if (fileInfo != null && fileInfo.file != null && fileInfo.file.exists()) {
-                // 에디터가 열려 있으면 닫기
-                IWorkbenchPage page = PlatformUI.getWorkbench()
-                    .getActiveWorkbenchWindow().getActivePage();
-                if (page != null) {
-                    org.eclipse.ui.IEditorReference[] editorRefs = page.getEditorReferences();
-                    for (org.eclipse.ui.IEditorReference ref : editorRefs) {
-                        IEditorPart editor = ref.getEditor(false);
-                        if (editor != null) {
-                            org.eclipse.ui.IEditorInput input = editor.getEditorInput();
-                            if (input instanceof org.eclipse.ui.IFileEditorInput) {
-                                org.eclipse.core.resources.IFile editorFile =
-                                    ((org.eclipse.ui.IFileEditorInput) input).getFile();
-                                if (fileInfo.file.equals(editorFile)) {
-                                    page.closeEditor(editor, false);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                // 파일 삭제
-                fileInfo.file.delete(true, null);
-                logger.debug("Deleted file: {}", filePath);
-            }
-        } catch (Exception e) {
-            logger.error("Failed to delete file: {}", e.getMessage());
-        } finally {
-            // 파일 삭제 성공 여부와 무관하게, AI가 새로 만든 폴더 중 비어 있는 것을 정리한다 (DC-602).
-            // UI 스레드 블로킹을 피하기 위해 백그라운드 Job으로 스케줄.
-            scheduleAiCreatedFolderCleanup();
-        }
-    }
-
-    /**
-     * {@link #cleanupAiCreatedEmptyFolders()}를 워크스페이스 락을 잡는 백그라운드 Job으로 실행한다.
-     * UI 스레드(EDT)에서 호출되어도 폴더 I/O가 비동기로 빠지므로 IDE 프리즈를 방지한다 (DC-602).
-     */
-    private void scheduleAiCreatedFolderCleanup() {
-        if (aiCreatedFolders.isEmpty()) return;
-        org.eclipse.core.runtime.jobs.Job job = new org.eclipse.core.runtime.jobs.Job("AXGentic: cleanup AI-created empty folders") {
-            @Override
-            protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
-                try {
-                    cleanupAiCreatedEmptyFolders();
-                } catch (Exception e) {
-                    logger.warn("Failed during AI-created folder cleanup: {}", e.getMessage());
-                }
-                return org.eclipse.core.runtime.Status.OK_STATUS;
-            }
-        };
-        // 워크스페이스 변경을 일관되게 직렬화하기 위해 워크스페이스 루트 스케줄링 룰 부여.
-        job.setRule(ResourcesPlugin.getWorkspace().getRoot());
-        job.setSystem(true);  // UI 진행 표시기에 노출하지 않음 (정리 잡)
-        job.setPriority(org.eclipse.core.runtime.jobs.Job.SHORT);
-        job.schedule();
-    }
-
-    /**
-     * AI 응답이 이번 세션에서 새로 만든 폴더 중 디스크에서 비어 있는 것만 깊은 깊이부터
-     * 정리한다. 추적되지 않은 폴더(원래 사용자가 가지고 있던 폴더)는 건드리지 않는다 (DC-602).
-     *
-     * <p>같은 폴더 안에 여러 신규 파일이 있을 때 한 파일이 reject 되어도 폴더가 비지 않으면
-     * 그대로 두고, 이후 나머지 파일들이 모두 reject 되어 폴더가 비는 시점에 정리되도록
-     * 컨트롤러 전역 셋({@code aiCreatedFolders})을 매번 통째로 훑는다.
-     */
-    private void cleanupAiCreatedEmptyFolders() {
-        // 스냅샷 단계: synchronizedSet의 iterator는 외부 락 없이 사용 시 ConcurrentModificationException
-        // 위험이 있으므로, 명시적 lock으로 보호된 영역에서 List 복사본을 만든다.
-        List<org.eclipse.core.runtime.IPath> sorted;
-        synchronized (aiCreatedFolders) {
-            if (aiCreatedFolders.isEmpty()) return;
-            sorted = new ArrayList<>(aiCreatedFolders);
-        }
-        // 깊은 깊이부터 정리해야 자식 폴더가 정리된 뒤 부모 폴더가 비게 되어 연쇄 삭제가 가능하다.
-        sorted.sort((a, b) -> Integer.compare(b.segmentCount(), a.segmentCount()));
-
-        org.eclipse.core.resources.IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
-        for (org.eclipse.core.runtime.IPath path : sorted) {
-            try {
-                org.eclipse.core.resources.IFolder folder = root.getFolder(path);
-                if (!folder.exists()) {
-                    aiCreatedFolders.remove(path);  // synchronizedSet — remove는 원자적
-                    continue;
-                }
-                if (folder.members().length == 0) {
-                    folder.delete(true, null);
-                    aiCreatedFolders.remove(path);
-                    logger.debug("Deleted empty AI-created folder: {}", path);
-                }
-            } catch (Exception e) {
-                logger.warn("Failed to delete empty folder {}: {}", path, e.getMessage());
-            }
-        }
-    }
-
-    // ──────────────────────────────────────────────
-    //  파일 전체 Accept / Reject
-    // ──────────────────────────────────────────────
-
-    /**
-     * 파일 Accept. chatPanelStatus로 채팅 패널 표시를 제어한다.
-     * @param fileId 대상 파일 ID
-     * @param chatPanelStatus "accept" (채팅 ✓ 클릭) 또는 "disabled" (에디터/navBar 결정)
-     *
-     * <p>V1 legacy — DC-603 IDE V2 migration이 완료된 후 제거 예정.
-     * V2 turn review가 활성 상태이면 no-op (Runtime이 디스크를 직접 다루므로).</p>
-     */
-    public void handleFileAccept(String fileId, String chatPanelStatus) {
-        if (isV2Active()) {
-            logger.debug("[DiffCtrl] handleFileAccept ignored: V2 turn active");
-            return;
-        }
-        if (editorManager == null) return;
-
-        // 파일 삭제 패턴 (delete≥1, insert=0) → 파일 삭제 + 에디터 닫기
-        FileDiffInfo fileDiff = findFileInMergedChangeSet(fileId);
-        if (fileDiff != null && "delete".equals(fileDiff.getOperation())) {
-            markAllHunksStatus(fileId, "accepted");
-            deleteFileAndCloseEditor(fileDiff);
-            updateChatPanelFileStatus(fileId, chatPanelStatus);
-            checkAllFilesDecided();
-            return;
-        }
-
-        if (!editorManager.isAttached(fileId)) {
-            markAllHunksStatus(fileId, "accepted");
-            suppressDocumentListener = true;
-            try {
-                saveModifiedCodeToFile(fileId);
-            } finally {
-                suppressDocumentListener = false;
-            }
-        } else {
-            suppressDocumentListener = true;
-            try {
-                editorManager.handleFileAccept(fileId);
-                saveEditorOnly(fileId);
-            } finally {
-                suppressDocumentListener = false;
-            }
-            markAllHunksStatus(fileId, "accepted");
-        }
-        updateChatPanelFileStatus(fileId, chatPanelStatus);
-        checkAllFilesDecided();
-    }
-
-    /** 채팅 ✓ 클릭용 (하위 호환) */
-    public void handleFileAccept(String fileId) {
-        handleFileAccept(fileId, "accept");
-    }
-
-    /**
-     * 파일 Reject. chatPanelStatus로 채팅 패널 표시를 제어한다.
-     * @param fileId 대상 파일 ID
-     * @param chatPanelStatus "reject" (채팅 ✗ 클릭) 또는 "disabled" (에디터/navBar 결정)
-     *
-     * <p>V1 legacy — DC-603 IDE V2 migration이 완료된 후 제거 예정.
-     * V2 turn review가 활성 상태이면 no-op.</p>
-     */
-    public void handleFileReject(String fileId, String chatPanelStatus) {
-        if (isV2Active()) {
-            logger.debug("[DiffCtrl] handleFileReject ignored: V2 turn active");
-            return;
-        }
-        if (editorManager == null) return;
-
-        // 신규 파일(create) Reject → 파일 삭제 + 에디터 닫기
-        FileDiffInfo fileDiff = findFileInMergedChangeSet(fileId);
-        if (fileDiff != null && "create".equals(fileDiff.getOperation())) {
-            markAllPendingHunksStatus(fileId, "rejected");
-            if (editorManager.isAttached(fileId)) {
-                editorManager.detachByFileId(fileId);
-            }
-            deleteFileAndCloseEditor(fileDiff);
-            updateChatPanelFileStatus(fileId, chatPanelStatus);
-            checkAllFilesDecided();
-            return;
-        }
-
-        if (!editorManager.isAttached(fileId)) {
-            // 에디터에 아직 안 열린 파일: modifiedCode 미적용 상태이므로 파일 변경 불필요
-        } else {
-            suppressDocumentListener = true;
-            try {
-                editorManager.rejectPendingHunksAndReattach(fileId);
-                saveEditorOnly(fileId);
-            } finally {
-                suppressDocumentListener = false;
-            }
-        }
-        markAllPendingHunksStatus(fileId, "rejected");
-        updateChatPanelFileStatus(fileId, chatPanelStatus);
-        checkAllFilesDecided();
-    }
-
-    /** 채팅 ✗ 클릭용 (하위 호환) */
-    public void handleFileReject(String fileId) {
-        handleFileReject(fileId, "reject");
-    }
-
-    // ──────────────────────────────────────────────
-    //  파일 저장 + 에디터 시각 정리 헬퍼
-    // ──────────────────────────────────────────────
-
-    /**
-     * 에디터를 통해 파일 저장 (dirty 제거) + Diff 시각화 전체 해제.
-     * Reject 시 사용.
-     */
-    private void saveEditorAndDetach(String fileId) {
-        saveEditorOnly(fileId);
-        if (editorManager != null) {
-            editorManager.detachByFileId(fileId);
-        }
-    }
-
-    /**
-     * 에디터를 통해 파일 저장만 수행 (dirty 제거). Diff 시각화는 유지.
-     * Accept 시 사용 — 배경 음영을 남겨두고 저장만.
-     */
-    private void saveEditorOnly(String fileId) {
-        FileDiffInfo fileDiff = findFileInMergedChangeSet(fileId);
-        if (fileDiff == null) return;
-
-        try {
-            FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(fileDiff.getPath());
-            if (fileInfo != null && fileInfo.editor != null && fileInfo.editor.isDirty()) {
-                fileInfo.editor.doSave(null);
-                logger.debug("[DiffCtrl] Saved editor: {}", fileDiff.getPath());
-            }
-        } catch (Exception e) {
-            logger.error("[DiffCtrl] Failed to save editor {}: {}", fileDiff.getPath(), e.getMessage());
-        }
-    }
-
-    /**
-     * 에디터에 열리지 않은 파일의 modifiedCode를 IFile에 직접 저장한다.
-     * IDocument를 거치지 않으므로 dirty가 발생하지 않는다.
-     */
-    private void saveModifiedCodeToFile(String fileId) {
-        FileDiffInfo fileDiff = findFileInMergedChangeSet(fileId);
-        if (fileDiff == null) return;
-
-        String modifiedCode = fileDiff.getModifiedCode();
-        if (modifiedCode == null) return;
-
-        try {
-            String operation = fileDiff.getOperation();
-            if ("create".equals(operation)) {
-                IFile file = DiffUtil.createFileForDiff(fileDiff.getPath());
-                if (file != null) {
-                    ByteArrayInputStream stream = new ByteArrayInputStream(
-                        modifiedCode.getBytes(StandardCharsets.UTF_8));
-                    if (file.exists()) {
-                        file.setContents(stream, true, true, null);
-                    } else {
-                        file.create(stream, true, null);
-                    }
-                }
-            } else if (!"delete".equals(operation)) {
-                FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(fileDiff.getPath());
-                if (fileInfo != null && fileInfo.file != null) {
-                    ByteArrayInputStream stream = new ByteArrayInputStream(
-                        modifiedCode.getBytes(StandardCharsets.UTF_8));
-                    fileInfo.file.setContents(stream, true, true, null);
-                }
-            }
-            logger.debug("[DiffCtrl] Saved modifiedCode to file: {}", fileDiff.getPath());
-        } catch (Exception e) {
-            logger.error("[DiffCtrl] Failed to save modifiedCode for {}: {}", fileDiff.getPath(), e.getMessage());
-        }
-    }
-
-    /**
-     * mergedChangeSet에서 fileId로 FileDiffInfo를 찾는다.
-     */
-    private FileDiffInfo findFileInMergedChangeSet(String fileId) {
-        if (mergedChangeSet == null) return null;
-        for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-            if (fileId.equals(f.getId())) return f;
-        }
-        return null;
-    }
-
-    /**
-     * 특정 파일의 모든 hunk 상태를 일괄 변경한다.
-     */
-    private boolean hasPendingHunksForFile(String fileId) {
-        if (mergedChangeSet == null) return false;
-        for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-            if (fileId.equals(f.getId())) {
-                for (HunkInfo h : f.getHunks()) {
-                    if ("pending".equals(h.getStatus())) return true;
-                }
-                return false;
-            }
-        }
-        return false;
-    }
-
-    private void markAllHunksStatus(String fileId, String status) {
-        if (mergedChangeSet == null) return;
-        for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-            if (fileId.equals(f.getId())) {
-                for (HunkInfo h : f.getHunks()) {
-                    h.setStatus(status);
-                }
-                break;
-            }
-        }
-    }
-
-    private void markAllPendingHunksStatus(String fileId, String status) {
-        if (mergedChangeSet == null) return;
-        for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-            if (fileId.equals(f.getId())) {
-                for (HunkInfo hunk : f.getHunks()) {
-                    if ("pending".equals(hunk.getStatus())) {
-                        hunk.setStatus(status);
-                    }
-                }
-                break;
-            }
-        }
-    }
-
-    /**
-     * 모든 파일의 모든 hunk가 결정(accepted/rejected)되었는지 확인한다.
-     * mergedChangeSet 전체를 기준으로 체크한다 (editorStates가 아닌).
-     */
-    private void checkAllFilesDecided() {
-        if (mergedChangeSet == null) return;
-        boolean hasRejected = false;
-        for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-            for (HunkInfo h : f.getHunks()) {
-                if ("pending".equals(h.getStatus())) {
-                    return; // 아직 미결정 hunk 있음
-                }
-                if ("rejected".equals(h.getStatus())) {
-                    hasRejected = true;
-                }
-            }
-        }
-
-        // 모든 hunk 결정 완료
-        unregisterDocumentListeners();
-
-        if (hasRejected) {
-            // rejected 파일이 있으면 해당 파일은 이미 detach됨
-            // accepted 파일의 배경 음영은 유지 — 새 질문 시 제거
-        }
-
-        // 채팅 패널 하단 footer만 비활성화 (개별 파일 상태는 이미 설정됨, 덮어쓰지 않음)
-        Display.getDefault().asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                if (browser != null && !browser.isDisposed()) {
-                    browser.execute("disableDiffPanelFooter()");
-                }
-            }
-        });
-    }
-
-    // ──────────────────────────────────────────────
-    //  채팅 패널 상태 갱신
-    // ──────────────────────────────────────────────
-
-    private void updateChatPanelStatus(String fileId, String hunkId, String action) {
-        Display.getDefault().asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                String status = "accept".equals(action) ? "accepted" : "rejected";
-                browser.execute("updateHunkStatus('" + fileId + "','" + hunkId + "','" + status + "')");
-            }
-        });
-    }
-
-    private void updateChatPanelFileStatus(String fileId, String action) {
-        // 파일 전체 Accept/Reject/Disabled 시 채팅 패널 갱신
-        Display.getDefault().asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                String status;
-                if ("accept".equals(action)) {
-                    status = "accepted";
-                } else if ("disabled".equals(action)) {
-                    status = "disabled";
-                } else {
-                    status = "rejected";
-                }
-                browser.execute("updateFileStatus('" + fileId + "','" + status + "')");
-            }
-        });
-    }
-
-    // ──────────────────────────────────────────────
-    //  Diff 세션 초기화 (에디터 시각화 전체 제거)
-    // ──────────────────────────────────────────────
-
-    /**
-     * 현재 diff 세션의 모든 에디터 시각화를 제거하고 상태를 초기화한다.
-     * navBar, spacing, paint, lineBackground, leftMargin 모두 정리.
+     * 현재 턴 리뷰 세션의 에디터 시각화(inline diff)를 제거하고 상태를 초기화한다.
      * 새 채팅, 새 질문, 세션 종료 등에서 호출.
      */
     public void resetDiffSession() {
-        // 에디터 시각화 전체 정리
-        if (editorManager != null) {
-            editorManager.detachAll();
-            editorManager = null;
-        }
-        resetV2TurnReviewSession();
-        unregisterDocumentListeners();
-        activeChangeSetId = null;
-        mergedChangeSet = null;
-        client.clearCache();
+        resetTurnReviewSession();
 
         // 채팅 패널은 건드리지 않음 (이전 답변 기록으로 유지)
         // DOM 정리는 clearChat()이 담당
     }
 
-    // ──────────────────────────────────────────────
-    //  새 질문 전송 시 미결정 diff 자동 Discard
-    // ──────────────────────────────────────────────
-
     /**
-     * 미결정(pending) Hunk를 모두 Reject(원래 코드 복원)하고 diff 세션을 정리한다.
-     * 이미 Accept된 파일은 그대로 유지된다.
-     * 새 질문 전송 전에 호출된다.
+     * 미결정 상태로 남은 턴 리뷰 세션을 정리한다. 새 질문 전송 전에 호출된다.
      *
-     * @return true: 정리할 pending diff가 있었음, false: 없었음
+     * <p>디스크 내용은 건드리지 않는다 — Runtime이 이미 write를 끝낸 상태이며,
+     * 되돌리기는 turn/reject 로만 수행한다.</p>
+     *
+     * @return true: 정리할 활성 턴 리뷰가 있었음, false: 없었음
      */
     public boolean discardPendingDiffs() {
-        if (mergedChangeSet == null && editorManager == null) {
-            boolean hadV2 = activeTurnReview != null || activeTurnInlineDiff != null;
-            if (hadV2) {
-                resetV2TurnReviewSession();
-            }
-            return hadV2;
-        }
-
-        boolean hadPending = false;
-
-        // pending hunk가 있는 파일 → 역순 reject + re-attach
-        if (editorManager != null && mergedChangeSet != null) {
-            suppressDocumentListener = true;
-            try {
-                for (FileDiffInfo fileDiff : mergedChangeSet.getFiles()) {
-                    String fId = fileDiff.getId();
-                    // 신규 파일(create) → 파일 삭제 + 에디터 닫기
-                    if ("create".equals(fileDiff.getOperation()) && hasPendingHunksForFile(fId)) {
-                        hadPending = true;
-                        if (editorManager.isAttached(fId)) {
-                            editorManager.detachByFileId(fId);
-                        }
-                        deleteFileAndCloseEditor(fileDiff);
-                        continue;
-                    }
-                    if (editorManager.isAttached(fId)) {
-                        boolean fileHadPending = editorManager.rejectPendingHunksAndReattach(fId);
-                        if (fileHadPending) {
-                            hadPending = true;
-                            saveEditorOnly(fId);
-                        }
-                    }
-                }
-            } finally {
-                suppressDocumentListener = false;
-            }
-        }
-
-        // 채팅 패널에 rejected 상태 표시 (패널은 유지, 버튼 비활성)
+        boolean hadPending = activeTurnReview != null || activeTurnInlineDiff != null;
         if (hadPending) {
-            Display.getDefault().asyncExec(new Runnable() {
-                @Override
-                public void run() {
-                    if (browser != null && !browser.isDisposed()) {
-                        browser.execute("completeDiffPanel('rejected')");
-                    }
-                }
-            });
+            resetTurnReviewSession();
         }
-
-        // 에디터 시각화 + 상태 전체 초기화
-        resetDiffSession();
-
-        logger.debug("Cleared diff session (hadPending={})", hadPending);
+        logger.debug("Cleared turn review session (hadPending={})", hadPending);
         return hadPending;
-    }
-
-
-
-    // ──────────────────────────────────────────────
-    //  Document 수동 편집 감지 (Diff 무효화)
-    // ──────────────────────────────────────────────
-
-    private void registerDocumentListeners(ChangeSetInfo changeSet) {
-        unregisterDocumentListeners(); // 이전 리스너 정리
-
-        try {
-            for (FileDiffInfo fileDiff : changeSet.getFiles()) {
-                final String filePath = fileDiff.getPath();
-                final String fileId = fileDiff.getId();
-                FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
-                if (fileInfo != null && fileInfo.editor != null) {
-                    IDocument document = fileInfo.editor.getDocumentProvider()
-                        .getDocument(fileInfo.editor.getEditorInput());
-                    if (document != null) {
-                        IDocumentListener listener = new IDocumentListener() {
-                            @Override
-                            public void documentAboutToBeChanged(DocumentEvent event) {
-                            }
-
-                            @Override
-                            public void documentChanged(DocumentEvent event) {
-                                // suppress 체크는 이벤트 발생 시점(동기)에 수행해야 함.
-                                // asyncExec 안에서 체크하면 suppress가 이미 해제된 후 실행되어 오탐함.
-                                if (suppressDocumentListener) return;
-                                // asyncExec: StyledText가 키 이벤트 처리를 완료한 후에 실행.
-                                // 동기 실행 시 spacing provider 제거가 위젯 레이아웃 캐시를 깨뜨림.
-                                org.eclipse.swt.widgets.Display.getDefault().asyncExec(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        onDocumentManuallyEdited(filePath, fileId);
-                                    }
-                                });
-                            }
-                        };
-                        document.addDocumentListener(listener);
-                        documentListeners.put(filePath, listener);
-                    }
-                }
-            }
-        } catch (Exception e) {
-            logger.error("Failed to register document listeners: {}", e.getMessage());
-        }
-    }
-
-    private void unregisterDocumentListeners() {
-        for (Map.Entry<String, IDocumentListener> entry : documentListeners.entrySet()) {
-            try {
-                FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(entry.getKey());
-                if (fileInfo != null && fileInfo.editor != null) {
-                    IDocument document = fileInfo.editor.getDocumentProvider()
-                        .getDocument(fileInfo.editor.getEditorInput());
-                    if (document != null) {
-                        document.removeDocumentListener(entry.getValue());
-                    }
-                }
-            } catch (Exception e) {
-                logger.error("Failed to unregister listener for {}: {}", entry.getKey(), e.getMessage());
-            }
-        }
-        documentListeners.clear();
-    }
-
-    /**
-     * document 수동 편집 감지 시 해당 파일의 diff 시각화만 정리한다.
-     * 다른 파일의 diff는 유지된다.
-     */
-    private void onDocumentManuallyEdited(String filePath, String fileId) {
-        if (suppressDocumentListener) {
-            return;
-        }
-
-        // 이미 결정 완료된 파일이면 채팅 패널 상태를 건드리지 않음
-        if (!hasPendingHunksForFile(fileId)) {
-            return;
-        }
-
-        if (editorManager != null) {
-            editorManager.detachByFileId(fileId);
-        }
-
-        // 해당 파일의 pending hunk 상태를 모두 rejected로 변경
-        if (mergedChangeSet != null) {
-            for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-                if (fileId.equals(f.getId())) {
-                    for (HunkInfo hunk : f.getHunks()) {
-                        if ("pending".equals(hunk.getStatus())) {
-                            hunk.setStatus("rejected");
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-
-        // 채팅 패널 — Ctrl+Z 등 에디터 수동 편집이므로 양쪽 비활성
-        updateChatPanelFileStatus(fileId, "disabled");
-
-        // 전체 파일 결정 완료 여부 확인
-        checkAllFilesDecided();
-    }
-
-    // ──────────────────────────────────────────────
-    //  DiffEngineListener 구현
-    // ──────────────────────────────────────────────
-
-    @Override
-    public void onChangeSetParsed(ChangeSetInfo changeSet) {
-        // DC-863: reviewMode='external' 이면 davis 자체 diff UI(V1 스니펫 hunk accept/reject)
-        // 를 렌더하지 않는다. Runtime 은 edit_file 결과를 code_diff 로 스트리밍하고 IDE diff
-        // engine 이 ChangeSet 으로 파싱해 본 콜백으로 전달하는데, 외부 IDE 가 자체 diff view +
-        // decideProposedDiff(turn 단위)로 검토하는 external 모드에서는 davis 가 에디터에
-        // 스니펫 단위 버튼을 띄우면 안 된다. (turn_changes 의 V2 패널/inline 은 onTurnChanges
-        // 의 reviewMode=external 분기에서 이미 생략 — 본 게이트는 그 누락된 V1 경로를 막는다.)
-        if (isCurrentRequestExternalReviewMode()) {
-            logger.info("[DC-863] reviewMode=external — skip V1 ChangeSet editor render (외부 view 위임)");
-            return;
-        }
-
-        // DC-914: 이미 V2 턴 검토가 활성이면 V1 DiffEditorManager(파일/hunk 단위 navBar·
-        // Accept/Reject)를 새로 만들지 않는다. ADR-0002 턴 단위 모델에서 V1 navBar 의
-        // Accept/Reject 는 isV2Active 가드로 이미 no-op 인 죽은 UI 이며, VS Code 처럼 턴 단위
-        // 검토만 남겨야 한다. (턴 도착 후 늦게 오는 code_diff / detach 후 재생성 방지.)
-        if (isV2Active()) {
-            logger.debug("[DC-914] V2 turn active — skip V1 ChangeSet editor render (턴 단위 검토 위임)");
-            return;
-        }
-
-        // Notification 경로에서는 workspacePath를 Eclipse workspace에서 직접 취득
-        if (this.activeWorkspacePath == null) {
-            try {
-                this.activeWorkspacePath = ResourcesPlugin.getWorkspace()
-                    .getRoot().getLocation().toOSString();
-            } catch (Exception e) {
-                logger.warn("Failed to get workspace path: {}", e.getMessage());
-            }
-        }
-
-        // Runtime이 보낸 hunk를 insert 그룹 갭 기준으로 분할
-        try {
-            splitHunksWithContextGaps(changeSet);
-        } catch (Exception e) {
-            logger.error("[DiffCtrl] splitHunksWithContextGaps failed, using original hunks: {}", e.getMessage());
-        }
-
-        // operation 추론: Runtime의 operation을 신뢰하지 않고 항상 Eclipse에서 추론
-        // (Runtime이 create_file/delete_file에도 "modify"로 보내는 현황)
-        for (FileDiffInfo f : changeSet.getFiles()) {
-            f.setOperation(inferOperation(f));
-        }
-
-        boolean autoApply = DavisPreferenceUtil.isDiffAutoApply();
-        boolean isFirstArrival = (mergedChangeSet == null);
-        logger.debug("[DiffCtrl] onChangeSetParsed: isFirst={}, autoApply={}, files={}", isFirstArrival, autoApply, changeSet.getFiles().size());
-        for (FileDiffInfo f : changeSet.getFiles()) {
-            logger.debug("[DiffCtrl]   file: id={}, path={}, op={}, hunks={}, hasModifiedCode={}", f.getId(), f.getPath(), f.getOperation(), f.getHunks().size(), f.getModifiedCode() != null);
-        }
-
-        if (isFirstArrival) {
-            // ── 첫 번째 ChangeSet 도착: 초기화 ──
-            mergedChangeSet = changeSet;
-            activeChangeSetId = changeSet.getId();
-
-            // [DC-929] 스트리밍 단계 V1 렌더는 미리보기 모드(diff 색칠만, navBar·Accept/Reject 버튼 없음).
-            //          turn_changes 도착 시 V2 turn 패널이 검토를 인계(DC-914)하므로 V1 결정 UI 는 불필요.
-            this.editorManager = new DiffEditorManager(mergedChangeSet, autoApply, true);
-            this.editorManager.setManagerCallback(new DiffEditorManager.EditorManagerCallback() {
-                @Override
-                public void onHunkDecided(String fileId, String hunkId, String action) {
-                    client.decideHunk(fileId, hunkId, action);
-                    updateChatPanelStatus(fileId, hunkId, action);
-                    // 해당 파일의 pending hunk가 0이면 저장 + 채팅 비활성화 + 전체 완료 체크
-                    if (!hasPendingHunksForFile(fileId)) {
-                        saveEditorOnly(fileId);
-                        // 에디터 hunk 버튼으로 결정 → 채팅 ✓/✗ 양쪽 다 비활성
-                        updateChatPanelFileStatus(fileId, "disabled");
-                        checkAllFilesDecided();
-                    }
-                }
-                @Override
-                public void onFileDecided(String fileId, String action) {
-                    updateChatPanelFileStatus(fileId, action);
-                }
-                @Override
-                public void onAllDecided() {
-                    // checkAllFilesDecided()에서 처리
-                }
-                @Override
-                public void onBeforeDocumentChange() {
-                    suppressDocumentListener = true;
-                }
-                @Override
-                public void onAfterDocumentChange() {
-                    suppressDocumentListener = false;
-                }
-                @Override
-                public void onFileAcceptRequested(String fileId) {
-                    handleFileAccept(fileId, "disabled");
-                }
-                @Override
-                public void onFileRejectRequested(String fileId) {
-                    handleFileReject(fileId, "disabled");
-                }
-            });
-
-            showDiffPanel(mergedChangeSet);
-
-            // 모든 파일 에디터 열기 + 부착
-            for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-                openFileInEditor(f.getId());
-            }
-
-            // autoApply: STREAM_END에서 일괄 적용하므로 여기서는 스킵
-        } else {
-            // ── 추가 ChangeSet 도착: 파일 병합 (같은 파일이면 hunk 추가) ──
-            for (FileDiffInfo newFile : changeSet.getFiles()) {
-                FileDiffInfo existingFile = null;
-                for (FileDiffInfo existing : mergedChangeSet.getFiles()) {
-                    if (existing.getPath() != null && existing.getPath().equals(newFile.getPath())) {
-                        existingFile = existing;
-                        break;
-                    }
-                }
-                if (existingFile != null) {
-                    // 같은 파일 → hunk 교체 (누적 아닌 덮어쓰기)
-                    int oldHunkCount = existingFile.getHunks().size();
-
-                    // decided hunk 확인 → 문서 복원 필요 여부
-                    boolean hasDecided = false;
-                    for (HunkInfo h : existingFile.getHunks()) {
-                        if (!"pending".equals(h.getStatus())) {
-                            hasDecided = true;
-                            break;
-                        }
-                    }
-
-                    // decided hunk가 있으면 원본 문서로 복원 (UI 스레드 필수)
-                    // asyncExec 사용: syncExec은 UI 스레드가 바쁠 때 데드락 유발
-                    boolean restored = false;
-                    if (hasDecided && existingFile.getOriginalCode() != null) {
-                        final IDocument doc = (editorManager != null)
-                            ? editorManager.getDocumentForFile(existingFile.getId())
-                            : null;
-                        if (doc != null) {
-                            final String origCode = existingFile.getOriginalCode();
-                            suppressDocumentListener = true;
-                            Display.getDefault().asyncExec(new Runnable() {
-                                @Override
-                                public void run() {
-                                    try {
-                                        doc.set(origCode);
-                                    } finally {
-                                        suppressDocumentListener = false;
-                                    }
-                                }
-                            });
-                            restored = true;
-                        }
-                    }
-
-                    // hunk 교체
-                    mergedChangeSet.setTotalHunks(
-                        mergedChangeSet.getTotalHunks() - oldHunkCount + newFile.getHunks().size());
-                    existingFile.setHunks(newFile.getHunks());
-
-                    // modifiedCode / originalCode 갱신
-                    if (newFile.getModifiedCode() != null) {
-                        existingFile.setModifiedCode(newFile.getModifiedCode());
-                    }
-                    if (newFile.getOriginalCode() != null) {
-                        existingFile.setOriginalCode(newFile.getOriginalCode());
-                    }
-
-                    logger.debug("[DiffCtrl] Replaced hunks for file: {}, old={}, new={}, decided={}, restored={}",
-                        existingFile.getPath(), oldHunkCount, newFile.getHunks().size(), hasDecided, restored);
-                } else {
-                    // 새 파일 추가
-                    mergedChangeSet.getFiles().add(newFile);
-                    mergedChangeSet.setTotalHunks(
-                        mergedChangeSet.getTotalHunks() + (newFile.getHunks() != null ? newFile.getHunks().size() : 0));
-                }
-            }
-
-            // 병합된 ChangeSet을 DiffEngineClient 캐시에도 갱신
-            client.updateChangeSet(mergedChangeSet);
-
-            // 에디터 매니저에 새 파일 정보 갱신
-            if (editorManager != null) {
-                editorManager.updateChangeSet(mergedChangeSet);
-            }
-
-            // Diff 패널 다시 렌더링 (병합된 전체)
-            showDiffPanel(mergedChangeSet);
-
-            // 파일별 처리: 기존 파일은 detach→재부착, 새 파일은 신규 열기
-            final List<String> reattachFileIds = new ArrayList<>();
-            final List<String> newFileIds = new ArrayList<>();
-
-            for (FileDiffInfo newFile : changeSet.getFiles()) {
-                FileDiffInfo mergedFile = findFileByPathInMergedChangeSet(newFile.getPath());
-                if (mergedFile == null) continue;
-                if (editorManager != null && editorManager.isAttached(mergedFile.getId())) {
-                    reattachFileIds.add(mergedFile.getId());
-                } else {
-                    newFileIds.add(mergedFile.getId());
-                }
-            }
-
-            // 기존 파일 detach (UI 스레드)
-            // asyncExec 사용: syncExec은 UI 스레드가 바쁠 때 데드락 유발
-            // 기존 파일: detach 후 같은 UI 사이클 안에서 즉시 재부착
-            // — openFileInEditor가 UI 스레드 감지 시 동기 실행되므로
-            //   detach가 isAttached=false로 반영된 직후 풀 어태치 경로로 진입 (race 제거)
-            if (!reattachFileIds.isEmpty()) {
-                Display.getDefault().asyncExec(new Runnable() {
-                    @Override
-                    public void run() {
-                        for (String fId : reattachFileIds) {
-                            if (editorManager != null) {
-                                editorManager.detachByFileId(fId);
-                                logger.debug("[DiffCtrl] Detached editor for re-attach: {}", fId);
-                            }
-                        }
-                        for (String fId : reattachFileIds) {
-                            openFileInEditor(fId);
-                            logger.debug("[DiffCtrl] Re-attached editor for merged file: {}", fId);
-                        }
-                    }
-                });
-            }
-
-            // 새 파일 열기 (race 없음, 기존 비동기 경로 유지)
-            for (String fId : newFileIds) {
-                openFileInEditor(fId);
-                logger.debug("[DiffCtrl] Opened new file in editor: {}", fId);
-            }
-
-        }
-    }
-
-    // ──────────────────────────────────────────────
-    //  Hunk 분할 (context 갭 기준)
-    // ──────────────────────────────────────────────
-
-    /**
-     * 1 hunk 안에 context 라인으로 구분되는 insert 그룹이 여러 개 있으면
-     * 별도 hunk로 분할한다. totalHunks도 갱신한다.
-     */
-    private void splitHunksWithContextGaps(ChangeSetInfo changeSet) {
-        int totalHunks = 0;
-        for (FileDiffInfo file : changeSet.getFiles()) {
-            List<HunkInfo> newHunks = new ArrayList<>();
-            for (HunkInfo hunk : file.getHunks()) {
-                List<HunkInfo> split = splitSingleHunk(hunk);
-                newHunks.addAll(split);
-            }
-            file.setHunks(newHunks);
-            totalHunks += newHunks.size();
-        }
-        changeSet.setTotalHunks(totalHunks);
-    }
-
-    /**
-     * 단일 hunk를 insert 그룹 갭 기준으로 분할한다.
-     * insert 그룹이 1개이면 원본 그대로 반환.
-     */
-    private List<HunkInfo> splitSingleHunk(HunkInfo hunk) {
-        List<ChangeInfo> changes = hunk.getChanges();
-        if (changes == null || changes.isEmpty()) {
-            List<HunkInfo> result = new ArrayList<>();
-            result.add(hunk);
-            return result;
-        }
-
-        // insert 그룹 경계 찾기
-        List<int[]> insertGroups = new ArrayList<>(); // [startIdx, endIdx] (inclusive)
-        int groupStart = -1;
-        for (int i = 0; i < changes.size(); i++) {
-            boolean isInsert = "insert".equals(changes.get(i).getType());
-            if (isInsert && groupStart == -1) {
-                groupStart = i;
-            } else if (!isInsert && groupStart != -1) {
-                insertGroups.add(new int[]{groupStart, i - 1});
-                groupStart = -1;
-            }
-        }
-        if (groupStart != -1) {
-            insertGroups.add(new int[]{groupStart, changes.size() - 1});
-        }
-
-        // insert 그룹이 1개 이하면 → delete 그룹 갭으로 분할 시도
-        if (insertGroups.size() <= 1) {
-            List<int[]> deleteGroups = new ArrayList<>();
-            int delGroupStart = -1;
-            for (int i = 0; i < changes.size(); i++) {
-                boolean isDelete = "delete".equals(changes.get(i).getType());
-                if (isDelete && delGroupStart == -1) {
-                    delGroupStart = i;
-                } else if (!isDelete && delGroupStart != -1) {
-                    deleteGroups.add(new int[]{delGroupStart, i - 1});
-                    delGroupStart = -1;
-                }
-            }
-            if (delGroupStart != -1) {
-                deleteGroups.add(new int[]{delGroupStart, changes.size() - 1});
-            }
-
-            // delete 그룹이 1개 이하면 분할 불필요
-            if (deleteGroups.size() <= 1) {
-                List<HunkInfo> result = new ArrayList<>();
-                result.add(hunk);
-                return result;
-            }
-
-            // 분할: 각 delete 그룹 + 앞뒤 context를 하나의 sub-hunk로
-            // insert 분할과 달리, 트레일링 context를 현재 sub-hunk에 포함해야
-            // findPostDeleteAnchorLine이 anchor를 찾을 수 있다.
-            List<HunkInfo> subHunks = new ArrayList<>();
-            int prevEnd = 0;
-
-            for (int g = 0; g < deleteGroups.size(); g++) {
-                int contextStart = prevEnd;
-                // 다음 delete 그룹 시작까지를 현재 sub-hunk에 포함 (트레일링 context 확보)
-                int subEnd = (g < deleteGroups.size() - 1) ? deleteGroups.get(g + 1)[0] : changes.size();
-
-                HunkInfo sub = new HunkInfo();
-                sub.setId(hunk.getId() + "_" + g);
-                sub.setStatus(hunk.getStatus());
-
-                List<ChangeInfo> subChanges = new ArrayList<>();
-                for (int i = contextStart; i < subEnd; i++) {
-                    subChanges.add(changes.get(i));
-                }
-                sub.setChanges(subChanges);
-                subHunks.add(sub);
-
-                prevEnd = subEnd;
-            }
-
-            return subHunks;
-        }
-
-        // 분할: 각 insert 그룹 + 앞의 context/delete를 하나의 sub-hunk로
-        List<HunkInfo> subHunks = new ArrayList<>();
-        int prevEnd = 0; // 이전 sub-hunk가 가져간 changes 끝 인덱스 (exclusive)
-
-        for (int g = 0; g < insertGroups.size(); g++) {
-            int[] group = insertGroups.get(g);
-            int insertStart = group[0];
-            int insertEnd = group[1];
-
-            // context/delete 라인 시작: 이전 sub-hunk 끝부터
-            int contextStart = prevEnd;
-            // 다음 그룹이 있으면 이 그룹의 insert 끝까지, 없으면 전체 끝까지
-            int subEnd = (g < insertGroups.size() - 1) ? insertEnd + 1 : changes.size();
-
-            HunkInfo sub = new HunkInfo();
-            sub.setId(hunk.getId() + "_" + g);
-            sub.setStatus(hunk.getStatus());
-            // header는 null (분할된 sub-hunk에는 불필요)
-
-            List<ChangeInfo> subChanges = new ArrayList<>();
-            for (int i = contextStart; i < subEnd; i++) {
-                subChanges.add(changes.get(i));
-            }
-            sub.setChanges(subChanges);
-            subHunks.add(sub);
-
-            prevEnd = subEnd;
-        }
-
-        return subHunks;
-    }
-
-    private FileDiffInfo findFileByPathInMergedChangeSet(String path) {
-        if (mergedChangeSet == null) return null;
-        for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-            if (path != null && path.equals(f.getPath())) return f;
-        }
-        return null;
-    }
-
-    @Override
-    public void onFileContentReceived(ApplyFileContentNotification notification) {
-        Display.getDefault().asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String filePath = notification.getFilePath();
-                    String content = notification.getPatchedContent();
-                    String operation = notification.getOperation();
-
-                    if ("create".equals(operation)) {
-                        IFile file = DiffUtil.createFileForDiff(filePath);
-                        if (file != null && content != null) {
-                            ByteArrayInputStream stream = new ByteArrayInputStream(
-                                content.getBytes(StandardCharsets.UTF_8));
-                            if (file.exists()) {
-                                file.setContents(stream, true, true, null);
-                            } else {
-                                file.create(stream, true, null);
-                            }
-                            openInEditor(file);
-                        }
-                    } else if ("delete".equals(operation)) {
-                        FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
-                        if (fileInfo != null && fileInfo.file != null && fileInfo.file.exists()) {
-                            fileInfo.file.delete(true, null);
-                        }
-                    } else {
-                        // modify / rename
-                        FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
-                        if (fileInfo != null && fileInfo.file != null && content != null) {
-                            ByteArrayInputStream stream = new ByteArrayInputStream(
-                                content.getBytes(StandardCharsets.UTF_8));
-                            fileInfo.file.setContents(stream, true, true, null);
-                            openInEditor(fileInfo.file);
-                        }
-                    }
-                } catch (Exception e) {
-                    logger.error("Failed to apply file content: {}", e.getMessage());
-                }
-            }
-        });
-    }
-
-    @Override
-    public void onConflictDetected(Map<String, Object> data) {
-        logger.warn("Diff conflict detected: {}", data);
-    }
-
-    // ──────────────────────────────────────────────
-    //  Hunk 결정 (BrowserFunction 콜백에서 호출)
-    // ──────────────────────────────────────────────
-
-    /**
-     * 특정 Hunk에 대한 수락/거부 결정을 처리한다.
-     *
-     * @param changeSetId ChangeSet ID
-     * @param fileId 대상 파일 ID
-     * @param hunkId 대상 Hunk ID
-     * @param action "accept" 또는 "reject"
-     *
-     * <p>V1 legacy — DC-603. V2 turn review가 활성 상태이면 no-op (hunk 단위 결정 UI 자체가 제거됨).</p>
-     */
-    public void handleHunkDecide(String changeSetId, String fileId, String hunkId, String action) {
-        if (isV2Active()) {
-            logger.debug("[DiffCtrl] handleHunkDecide ignored: V2 turn active");
-            return;
-        }
-        client.decideHunk(fileId, hunkId, action).thenAccept(result -> {
-            Display.getDefault().asyncExec(new Runnable() {
-                @Override
-                public void run() {
-                    String status = "accept".equals(action) ? "accepted" : "rejected";
-                    browser.execute("updateHunkStatus('" + fileId + "','" + hunkId + "','" + status + "')");
-                }
-            });
-        }).exceptionally(ex -> {
-            logger.error("Hunk decide failed: {}", ex.getMessage());
-            return null;
-        });
-    }
-
-    public ChangeSetInfo getMergedChangeSet() {
-        return mergedChangeSet;
-    }
-
-    /**
-     * autoApply=true일 때 STREAM_END 시점에 호출.
-     * pending hunk가 있으면 전체 적용한다.
-     *
-     * <p>V1 legacy — DC-603. V2 turn review가 활성 상태이면 no-op. V2에서는
-     * Runtime이 PENDING_DECISION 시점에 디스크 write를 끝낸 상태이며,
-     * 사용자가 turn-level Accept/Reject로만 결정한다 (auto-apply 의미 제거됨).</p>
-     */
-    public void applyAllIfAutoApply() {
-        if (isV2Active()) {
-            logger.debug("[DiffCtrl] applyAllIfAutoApply ignored: V2 turn active");
-            return;
-        }
-        if (!DavisPreferenceUtil.isDiffAutoApply()) return;
-        if (mergedChangeSet == null) return;
-        handleApplyAll(mergedChangeSet.getId());
-    }
-
-    /**
-     * ChangeSet의 모든 변경 사항을 워크스페이스에 적용한다.
-     *
-     * @param changeSetId 적용할 ChangeSet ID
-     *
-     * <p>V1 legacy — DC-603. V2 turn review가 활성 상태이면 no-op.</p>
-     */
-    public void handleApplyAll(String changeSetId) {
-        if (isV2Active()) {
-            logger.debug("[DiffCtrl] handleApplyAll ignored: V2 turn active");
-            return;
-        }
-        unregisterDocumentListeners();
-
-        if (mergedChangeSet != null) {
-            suppressDocumentListener = true;
-            try {
-                for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-                    // 이미 결정된 파일은 건너뜀 (pending hunk가 있는 파일만)
-                    if (!hasPendingHunksForFile(f.getId())) continue;
-
-                    if (editorManager != null && editorManager.isAttached(f.getId())) {
-                        editorManager.handleFileAccept(f.getId());
-                        saveEditorOnly(f.getId());
-                    } else {
-                        saveModifiedCodeToFile(f.getId());
-                    }
-                    markAllHunksStatus(f.getId(), "accepted");
-                }
-            } finally {
-                suppressDocumentListener = false;
-            }
-        }
-
-        // pending 0 → navBar는 updateNavigationBarForState에서 자동 제거됨
-
-        // 채팅 패널: 전체 적용 시각 피드백
-        Display.getDefault().asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                browser.execute("completeDiffPanel('accepted')");
-            }
-        });
-    }
-
-    /**
-     * Diff 패널을 취소하고 닫는다.
-     *
-     * @param changeSetId 취소할 ChangeSet ID
-     *
-     * <p>V1 legacy — DC-603. V2 turn review가 활성 상태이면 no-op.</p>
-     */
-    public void handleCancel(String changeSetId) {
-        if (isV2Active()) {
-            logger.debug("[DiffCtrl] handleCancel ignored: V2 turn active");
-            return;
-        }
-        unregisterDocumentListeners();
-
-        if (mergedChangeSet != null) {
-            suppressDocumentListener = true;
-            try {
-                for (FileDiffInfo f : mergedChangeSet.getFiles()) {
-                    // 이미 결정된 파일은 건너뜀 (pending hunk가 있는 파일만)
-                    if (!hasPendingHunksForFile(f.getId())) continue;
-
-                    // 신규 파일(create) → 파일 삭제 + 에디터 닫기
-                    if ("create".equals(f.getOperation())) {
-                        if (editorManager != null && editorManager.isAttached(f.getId())) {
-                            editorManager.detachByFileId(f.getId());
-                        }
-                        deleteFileAndCloseEditor(f);
-                        markAllPendingHunksStatus(f.getId(), "rejected");
-                        continue;
-                    }
-                    if (editorManager != null && editorManager.isAttached(f.getId())) {
-                        editorManager.rejectPendingHunksAndReattach(f.getId());
-                        saveEditorOnly(f.getId());
-                    }
-                    markAllPendingHunksStatus(f.getId(), "rejected");
-                }
-            } finally {
-                suppressDocumentListener = false;
-            }
-        }
-
-        // pending 0 → navBar는 updateNavigationBarForState에서 자동 제거됨
-
-        // 채팅 패널: 전체 취소 시각 피드백 (패널 유지)
-        Display.getDefault().asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                browser.execute("completeDiffPanel('rejected')");
-            }
-        });
     }
 
     // ──────────────────────────────────────────────
@@ -1631,45 +121,23 @@ public class DiffController implements DiffEngineListener {
     // ──────────────────────────────────────────────
 
     public void dispose() {
-        if (editorManager != null) {
-            editorManager.detachAll();
-            editorManager = null;
-        }
-        resetV2TurnReviewSession();
-        unregisterDocumentListeners();
+        resetTurnReviewSession();
         client.dispose();
-        activeChangeSetId = null;
-        mergedChangeSet = null;
-        // DC-602: 추적 중인 폴더 경로를 초기화해 컨트롤러 재사용/장기 세션 시 누적을 방지.
-        aiCreatedFolders.clear();
     }
 
     // ──────────────────────────────────────────────
-    //  Diff Engine V2 (DC-603) — Turn Review Surface
+    //  Turn Review Surface (ADR-038)
     // ──────────────────────────────────────────────
     //
-    // V2에서 Runtime은 디스크에 직접 write/restore를 완료한 상태로 IDE에 알린다.
+    // Runtime은 디스크에 직접 write/restore를 완료한 상태로 IDE에 알린다.
     // IDE는 다음만 담당한다:
     //   1) TurnReviewPanel 렌더링 (preview + footer 턴 단위 버튼)
     //   2) affected file을 IFile.refreshLocal로 reload — 디스크 → editor buffer 동기화
-    //   3) 사용자 선택을 turn/decide로 Runtime에 전달
+    //   3) 사용자 선택을 turn RPC로 Runtime에 전달
     //
-    // V2 경로에서는 document.set / IFile.setContents / IFile.delete / IFile.create 호출 금지.
-    // V1 경로 (V1 페이로드 도착 시)는 그대로 유지된다.
+    // document.set / IFile.setContents / IFile.delete / IFile.create 호출 금지.
 
-    /**
-     * Diff Engine V2 (DC-603): 현재 V2 turn review가 활성 상태인지 검사.
-     *
-     * <p>true 반환 시 V1 경로 메서드 ({@link #handleFileAccept}, {@link #handleFileReject},
-     * {@link #handleApplyAll}, {@link #handleCancel}, {@link #handleHunkDecide},
-     * {@link #applyAllIfAutoApply})는 모두 no-op이 되어야 한다. V2 흐름에서 IDE는
-     * Turn Review Surface 역할만 하며 디스크 write/restore를 직접 수행하지 않는다.</p>
-     */
-    private boolean isV2Active() {
-        return activeTurnReview != null;
-    }
-
-    private void resetV2TurnReviewSession() {
+    private void resetTurnReviewSession() {
         if (activeTurnInlineDiff != null) {
             activeTurnInlineDiff.detachAll();
             activeTurnInlineDiff = null;
@@ -1695,11 +163,11 @@ public class DiffController implements DiffEngineListener {
 
     /**
      * DC-863: 현재 진행 중인 chat 이 외부 IDE bound 이면서 reviewMode='external' 인가.
-     * true 면 davis 는 자체 diff UI(V1 스니펫 / V2 패널·inline)를 렌더하지 않고 외부
-     * 플러그인의 자체 view + decideProposedDiff 에 검토를 위임한다.
+     * true 면 davis 는 자체 턴 리뷰 UI(패널·inline)를 렌더하지 않고 외부 플러그인의
+     * 자체 view + decideProposedDiff 에 검토를 위임한다.
      *
      * <p>currentExternalReqId 는 handleSendMessageFromExternal 에서 chat 발신 직후
-     * 설정되므로 code_diff 스트림 chunk 도착 시점에는 이미 바인딩돼 있다.</p>
+     * 설정되므로 턴 페이로드 도착 시점에는 이미 바인딩돼 있다.</p>
      */
     private boolean isCurrentRequestExternalReviewMode() {
         String ext = this.currentExternalReqId;
@@ -1709,36 +177,12 @@ public class DiffController implements DiffEngineListener {
         return com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance().isReviewModeExternal(ext);
     }
 
-    /**
-     * DC-914: V2 턴 검토가 인계받을 때 스트리밍 중 생성된 V1 DiffEditorManager(파일/hunk
-     * 단위 navBar·Accept/Reject)를 에디터에서 제거한다. ADR-0002 턴 단위 모델에서 V1 navBar
-     * 의 Accept/Reject 는 isV2Active 가드로 이미 no-op 인 죽은 UI 이며, VS Code 처럼 턴 단위
-     * 검토만 남겨 IDE 간 동작을 정합화한다.
-     *
-     * <p>onTurnChanges 는 UI 스레드가 아닐 수 있으므로(renderTurnReviewPanel 도 asyncExec)
-     * 에디터 위젯을 만지는 detach 는 display.asyncExec 로 감싼다. renderTurnReviewPanel 보다
-     * 먼저 enqueue 되어 V2 렌더 전에 V1 이 정리된다.</p>
-     */
-    private void detachV1EditorManagerForTurnTakeover() {
-        display.asyncExec(() -> {
-            if (editorManager != null) {
-                try {
-                    editorManager.detachAll();
-                } catch (Exception e) {
-                    logger.warn("[DC-914] V1 editorManager detach 실패: {}", e.getMessage());
-                }
-                editorManager = null;
-                logger.info("[DC-914] V1 editorManager detached on V2 turn takeover (턴 단위 검토로 통일)");
-            }
-        });
-    }
-
     @Override
     public void onTurnChanges(TurnReview review) {
         if (review == null) return;
 
         // 히스토리 재전달(재시작 후 과거 turn 복원) — 캐시 재구축 + read-only 박스 렌더만 수행.
-        // 활성 turn 전환/외부 브릿지 캐시/V1 정리/에디터 동기화·inline 부착은 모두 생략한다.
+        // 활성 turn 전환/외부 브릿지 캐시/에디터 동기화·inline 부착은 모두 생략한다.
         // actions는 빈 배열, isFinalized=true로 내려오므로 패널 footer는 결과 라벨만 표시되고
         // 결정 버튼은 생기지 않는다. 파일 클릭 시 openTurnReviewFile 이 이 캐시로 read-only
         // inline diff 를 복원한다. (status가 아니라 isReplay 플래그로 분기)
@@ -1812,12 +256,6 @@ public class DiffController implements DiffEngineListener {
                 }
             }
         }
-
-        // DC-914: V2 턴 검토(inline)가 시작되면 스트리밍 중 생성된 V1 DiffEditorManager
-        // (파일/hunk 단위 navBar·Accept/Reject)를 제거해 턴 단위 검토만 남긴다. VS Code 는
-        // 이미 턴 단위만 표시하므로 Eclipse 를 그에 정합화한다. (external 은 위에서 early
-        // return — DC-863 으로 V1 이 애초에 생성되지 않아 무관.)
-        detachV1EditorManagerForTurnTakeover();
 
         renderTurnReviewPanel(review);
         publishRollbackCheckpoints(review != null && "IN_PROGRESS".equals(review.getStatus()));
@@ -1904,7 +342,7 @@ public class DiffController implements DiffEngineListener {
 
         // 종료 상태로 진입했을 때 다시 한번 디스크 → 에디터 동기화.
         // Reject 후 Runtime이 snapshot으로 복원한 상태를 IDE 에디터가 따라가야 한다.
-        if (review.isTerminal() || "RESOLVED_MANUALLY".equals(review.getStatus())) {
+        if (review.isTerminal()) {
             refreshAffectedFiles(activeTurnReview != null ? activeTurnReview : review);
         }
         if (review.isFinalized()) {
@@ -2050,36 +488,16 @@ public class DiffController implements DiffEngineListener {
     }
 
     /**
-     * DC-1542 — 되돌리기가 불가능한 상황(예: 이미 다음 turn으로 넘어가 대상 turn이 더
-     * 이상 활성이 아님)을 무반응 대신 토스트로 안내한다.
-     */
-    private void showToast(String message) {
-        if (browser == null || message == null) return;
-        final String msg = message;
-        display.asyncExec(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    if (browser == null || browser.isDisposed()) return;
-                    String js = "if (typeof showToast === 'function') {"
-                        + " showToast('" + jsEscape(msg) + "'); }";
-                    browser.execute(js);
-                } catch (Exception e) {
-                    logger.warn("[DC-1542] showToast dispatch failed: {}", e.getMessage());
-                }
-            }
-        });
-    }
-
-    /**
-     * 사용자가 V2 turn-level 버튼을 누른 직후 호출.
+     * 사용자가 turn-level 버튼을 누른 직후 호출.
      *
-     * <p>ADR-0002 — turn/decide RPC는 폐기됨. action 별로 신규 RPC에 매핑:</p>
      * <ul>
-     *   <li>{@code accept} → {@code turn/ack} (USER_ACKED 등가)</li>
-     *   <li>{@code reject} / {@code accept_current} / {@code mark_resolved} → {@code chat/rewind}
-     *       (target=현 turn) — disk를 turn 시작 직전으로 복원하고 대화 history를 잘라낸다</li>
+     *   <li>{@code accept} → {@code turn/ack} (USER_ACKED 등가 확정)</li>
+     *   <li>{@code reject} → {@code turn/reject} (Soft Reject — 디스크만 원복, 대화 유지)</li>
      * </ul>
+     *
+     * <p>DC-1694 로 재결정 단계가 폐지됐다. 충돌이 나도 되묻지 않고 확정한 뒤 사유만 알린다
+     * (turn-decision-ide-parity.md §1). 파일을 되돌리는 UI 는 절대 {@code chat/rewind} 를
+     * 쓰지 않는다 — 그것은 대화까지 되감으므로 되감기 아이콘 전용이다 (§3.3).</p>
      */
     public void handleTurnDecide(String turnId, String action) {
         if (turnId == null || action == null) return;
@@ -2087,25 +505,23 @@ public class DiffController implements DiffEngineListener {
         if (review == null || !turnId.equals(review.getTurnId())) {
             logger.warn("[DiffCtrl] handleTurnDecide ignored: turnId mismatch (active={}, requested={})",
                 review != null ? review.getTurnId() : null, turnId);
-            showToast("되돌리기 실패: 이미 다음 턴으로 넘어가 되돌릴 수 없습니다.");
+            showIdeNotification("되돌리기 실패", "이미 다음 턴으로 넘어가 되돌릴 수 없습니다.");
             return;
         }
-        String workspaceId = activeWorkspaceId;
-        if (workspaceId == null) {
-            workspaceId = review.getWorkspaceId();
-        }
+        String workspaceId = activeWorkspaceId != null ? activeWorkspaceId : review.getWorkspaceId();
         String chatId = activeChatId != null ? activeChatId : review.getChatId();
 
-        // ADR-0002 라우팅:
-        //   accept   → turn/ack (USER_ACKED 등가 finalize)
-        //   reject   → turn/reject (Soft Reject: 디스크만 원복, 대화 유지)
-        //   accept_current / mark_resolved → chat/rewind (충돌 시점 직전으로 복원)
+        // 표시 목록은 RPC 를 보내기 전에 캡처한다 — turn/status broadcast 가 응답보다 먼저
+        // 도착해 활성 turn 을 정리하면 응답 시점엔 이미 비어 있다 (parity §4.6).
+        final java.util.Set<String> visibleKeys = captureVisiblePathKeys(review);
+
         if (DiffAction.DECISION_ACCEPT.equals(action)) {
             logger.info("[ADR-0002-IDE] turn/ack send: workspace={} chat={} turn={}",
                 workspaceId, chatId, turnId);
             client.ackTurn(workspaceId, chatId, turnId).thenAccept(result -> {
                 String status = getStringValue(result, "status");
                 logger.info("[ADR-0002-IDE] turn/ack result: turn={} status={}", turnId, status);
+                notifyDecisionOutcome(result, visibleKeys);
                 detachActiveTurnInlineDiff();
             }).exceptionally(ex -> {
                 logger.error("[ADR-0002-IDE] turn/ack failed: {}", ex.getMessage());
@@ -2120,6 +536,7 @@ public class DiffController implements DiffEngineListener {
             logger.info("[ADR-0002-IDE] turn/reject send (soft): workspace={} chat={} turn={}",
                 wsId, cId, turnId);
             client.rejectTurn(wsId, cId, turnId).thenAccept(result -> {
+                // 충돌은 실패가 아니다 — ok=false 는 네트워크·서버 오류 전용 (parity §3.1).
                 Boolean ok = (Boolean) result.get("ok");
                 String error = getStringValue(result, "error");
                 if (Boolean.FALSE.equals(ok)) {
@@ -2128,7 +545,7 @@ public class DiffController implements DiffEngineListener {
                 }
                 logger.info("[ADR-0002-IDE] turn/reject ok: turn={} restoredFiles={} toolMessagesPatched={}",
                     turnId, result.get("filesRestored"), result.get("toolMessagesPatched"));
-                // 디스크가 원복됐으므로 외부 편집된 파일 IFile.refreshLocal 필요.
+                // 실제로 복원한 파일만 디스크와 동기화한다 (parity §3.2).
                 Object filesObj = result.get("filesRestored");
                 if (filesObj instanceof java.util.List) {
                     for (Object f : (java.util.List<?>) filesObj) {
@@ -2137,6 +554,7 @@ public class DiffController implements DiffEngineListener {
                         }
                     }
                 }
+                notifyDecisionOutcome(result, visibleKeys);
                 // 인라인 diff 카드만 떼고 activeTurnReview 는 유지한다.
                 // 전체 거부가 아니라 부분 거부인 경우, 사용자가 남은 파일들을 계속 거부할 수 있어야
                 // 하므로 active 참조를 비우면 안 된다. 전체 거부(turnFinalized=true)일 때만 정리.
@@ -2148,10 +566,224 @@ public class DiffController implements DiffEngineListener {
             return;
         }
 
-        // accept_current / mark_resolved → 기존 chat/rewind 흐름.
-        logger.info("[ADR-0002-IDE] chat/rewind send: workspace={} chat={} target={} (via action={})",
-            workspaceId, chatId, turnId, action);
-        rewindToTurn(workspaceId, chatId, turnId);
+        logger.warn("[DiffCtrl] handleTurnDecide: 지원하지 않는 action={} (turn={})", action, turnId);
+    }
+
+    // ──────────────────────────────────────────────
+    //  결정 결과 알림 (turn-decision-ide-parity.md §4)
+    // ──────────────────────────────────────────────
+
+    /** 알림 한 그룹에 이름으로 나열할 파일 수. 나머지는 "외 N개" 로 접는다. */
+    private static final int MAX_NOTICE_NAMES = 1;
+
+    /** 사용자 편집과 부딪혀 "그대로 처리하지 못한" 결과들. 이 outcome 은 박스에 없어도 알린다. */
+    private static final java.util.Set<String> CONFLICT_OUTCOMES =
+        new java.util.HashSet<>(java.util.Arrays.asList(
+            "accepted_current", "kept_user_edit", "restore_failed"));
+
+    /**
+     * 변경 박스에 실제로 표시된 파일들의 정규화 키를 캡처한다. RPC 를 보내기 전에 호출한다.
+     *
+     * <p>결정 응답의 {@code fileResults} 는 턴이 건드린 모든 파일(스냅샷 기준)이라 박스에
+     * 없던 파일까지 실려 온다 — 임시로 만들었다 지운 스크립트 같은 것. 그대로 세면 사용자가
+     * 만지지도 않은 파일이 "외 N개"에 들어간다 (parity §4.4).</p>
+     */
+    private java.util.Set<String> captureVisiblePathKeys(TurnReview review) {
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        if (review == null || review.getFiles() == null) return keys;
+        for (com.skax.davis.ui.diff.model.TurnFileChange f : review.getFiles()) {
+            if (f.getPath() != null) keys.add(normalizePathKey(f.getPath()));
+        }
+        return keys;
+    }
+
+    /**
+     * 경로 비교용 키. 런타임이 같은 파일을 드라이브 문자 대소문자만 다르게, 또는 구분자를
+     * 섞어 보내는 경우가 관측됐다 — 둘 다 정규화하지 않으면 한 파일이 두 건으로 세어진다
+     * (parity §4.3).
+     */
+    private String normalizePathKey(String path) {
+        if (path == null) return "";
+        return path.replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private String baseName(String path) {
+        if (path == null) return "";
+        String norm = path.replace('\\', '/');
+        int idx = norm.lastIndexOf('/');
+        return idx >= 0 && idx < norm.length() - 1 ? norm.substring(idx + 1) : norm;
+    }
+
+    /** 결정 응답에서 알릴 내용을 만들어 띄운다. 충돌이 없으면 아무것도 하지 않는다. */
+    private void notifyDecisionOutcome(Map<String, Object> result, java.util.Set<String> visibleKeys) {
+        try {
+            String notice = buildDecisionNotice(result, visibleKeys);
+            if (notice != null && !notice.isEmpty()) {
+                showIdeNotification("변경 처리 결과", notice);
+            }
+        } catch (Exception e) {
+            logger.warn("[DecisionNotice] 알림 생성 실패: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * IDE 네이티브 토스트로 알린다 (화면 우하단 팝업, 10초 후 자동 닫힘).
+     *
+     * <p>채팅 웹뷰 안의 토스트가 아니라 워크벤치 알림을 쓰는 이유는, 사용자가 결정 직후
+     * 에디터로 시선을 옮기는 흐름이라 채팅창 안에 띄우면 놓치기 때문이다. VSCode 의
+     * {@code showInformationMessage}, IntelliJ 의 Notification 과 같은 자리다.</p>
+     *
+     * <p>알림 센터 inbox 에는 넣지 않는다 — 서버 푸시 공지와 달리 나중에 다시 볼 성격이
+     * 아니고, 쌓이면 공지함이 결정 로그로 채워진다.</p>
+     */
+    private void showIdeNotification(String title, String message) {
+        if (message == null || message.isEmpty()) return;
+        display.asyncExec(() -> {
+            try {
+                com.skax.davis.ui.notification.NotificationToast.show(
+                    new com.skax.davis.ui.notification.NotificationPayload(
+                        com.skax.davis.ui.notification.NotificationPayload.SOURCE_AGENT,
+                        null,          // proactive 아님 → 자동 닫힘
+                        message,
+                        title,
+                        null,
+                        null));
+            } catch (Exception e) {
+                logger.warn("[DecisionNotice] IDE 알림 표시 실패: {}", e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * {@code fileResults} 를 사용자 문구로 조립한다. 알릴 게 없으면 null.
+     *
+     * <p>규칙 (parity §4):</p>
+     * <ul>
+     *   <li>알릴 사유가 하나도 없으면 알리지 않는다 — 정상 처리까지 알리면 소음이다.
+     *       사유는 {@code conflicts} 또는 {@code fileResults} 의 {@link #CONFLICT_OUTCOMES}.
+     *       {@code restore_failed}(원본 미상)는 {@code conflicts} 에 실리지 않으므로
+     *       {@code conflicts} 만 보면 "되돌리지 못했다"를 통째로 놓친다 (DC-1694 후속)</li>
+     *   <li>표시 항목은 {@code fileResults} 로만 만든다. {@code conflicts} 를 더하면 같은
+     *       파일이 두 번 세어진다 (충돌 파일은 이미 fileResults 에 들어 있다)</li>
+     *   <li>같은 문구끼리 묶고, 충돌 그룹을 앞에 둔다</li>
+     *   <li>파일명은 basename 1개만 나열하고 나머지는 "외 N개"</li>
+     * </ul>
+     */
+    /**
+     * 사용자에게 알릴 사유가 있는지. 정상 처리(accepted_agent/restored_original)만 있으면 false.
+     *
+     * <p>{@code conflicts} 만 보면 안 된다 — Runtime 은 사용자 편집 충돌만 그 배열에 담고,
+     * {@code restore_failed}(원본을 몰라 되돌리지 못함)는 {@code fileResults} 에만 싣는다.
+     * 셸이 만든 미추적 파일을 거부하면 이 경우에 해당하며, 알리지 않으면 사용자에게는
+     * 버튼이 먹통으로 보인다.</p>
+     */
+    private boolean hasNotifiableOutcome(Object conflictsObj, Object fileResultsObj) {
+        if (conflictsObj instanceof java.util.List && !((java.util.List<?>) conflictsObj).isEmpty()) {
+            return true;
+        }
+        if (!(fileResultsObj instanceof java.util.List)) return false;
+        for (Object o : (java.util.List<?>) fileResultsObj) {
+            if (!(o instanceof Map)) continue;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> m = (Map<String, Object>) o;
+            if (CONFLICT_OUTCOMES.contains(getStringValue(m, "outcome"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String buildDecisionNotice(Map<String, Object> result, java.util.Set<String> visibleKeys) {
+        if (result == null) return null;
+        Object conflictsObj = result.get("conflicts");
+        Object fileResultsObj = result.get("fileResults");
+        if (!hasNotifiableOutcome(conflictsObj, fileResultsObj)) {
+            return null;
+        }
+
+        // 경로별 1건으로 병합 — 충돌 항목을 우선 남긴다.
+        java.util.LinkedHashMap<String, String[]> byPath = new java.util.LinkedHashMap<>();
+        if (fileResultsObj instanceof java.util.List && !((java.util.List<?>) fileResultsObj).isEmpty()) {
+            for (Object o : (java.util.List<?>) fileResultsObj) {
+                if (!(o instanceof Map)) continue;
+                @SuppressWarnings("unchecked")
+                Map<String, Object> m = (Map<String, Object>) o;
+                String path = getStringValue(m, "path");
+                if (path == null) continue;
+                boolean isConflict = CONFLICT_OUTCOMES.contains(getStringValue(m, "outcome"));
+                // 박스에 없던 파일은 세지 않는다. 단 충돌은 예외 — 사용자가 직접 고친 내용이
+                // 어떻게 처리됐는지는 박스 표시 여부와 무관하게 알려야 한다 (DC-1191 계열).
+                if (!isConflict && visibleKeys != null && !visibleKeys.isEmpty()
+                        && !visibleKeys.contains(normalizePathKey(path))) {
+                    continue;
+                }
+                String message = getStringValue(m, "message");
+                if (message == null) message = getStringValue(m, "reason");
+                if (message == null) continue;
+                putMerged(byPath, path, message, isConflict);
+            }
+        } else {
+            // 구 런타임 폴백 — fileResults 가 없으면 conflicts 로 문구를 만든다.
+            for (Object o : (java.util.List<?>) conflictsObj) {
+                if (!(o instanceof Map)) continue;
+                @SuppressWarnings("unchecked")
+                Map<String, Object> m = (Map<String, Object>) o;
+                String path = getStringValue(m, "path");
+                if (path == null) continue;
+                String message = getStringValue(m, "message");
+                if (message == null) message = getStringValue(m, "reason");
+                if (message == null) continue;
+                putMerged(byPath, path, message, true);
+            }
+        }
+        if (byPath.isEmpty()) return null;
+
+        // 같은 문구끼리 묶는다. 충돌 그룹이 먼저 나오도록 두 벌로 모은다.
+        java.util.LinkedHashMap<String, List<String>> conflictGroups = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<String, List<String>> normalGroups = new java.util.LinkedHashMap<>();
+        for (String[] entry : byPath.values()) {
+            String path = entry[0];
+            String message = entry[1];
+            boolean isConflict = Boolean.parseBoolean(entry[2]);
+            java.util.LinkedHashMap<String, List<String>> target = isConflict ? conflictGroups : normalGroups;
+            List<String> names = target.get(message);
+            if (names == null) {
+                names = new ArrayList<>();
+                target.put(message, names);
+            }
+            names.add(baseName(path));
+        }
+
+        StringBuilder sb = new StringBuilder();
+        appendGroups(sb, conflictGroups);
+        appendGroups(sb, normalGroups);
+        return sb.length() > 0 ? sb.toString() : null;
+    }
+
+    /** 경로 키로 병합하되, 이미 충돌로 기록된 항목은 정상 항목으로 덮어쓰지 않는다. */
+    private void putMerged(java.util.LinkedHashMap<String, String[]> byPath,
+                           String path, String message, boolean isConflict) {
+        String key = normalizePathKey(path);
+        String[] prev = byPath.get(key);
+        if (prev != null && Boolean.parseBoolean(prev[2]) && !isConflict) return;
+        byPath.put(key, new String[] { path, message, Boolean.toString(isConflict) });
+    }
+
+    private void appendGroups(StringBuilder sb, java.util.LinkedHashMap<String, List<String>> groups) {
+        for (Map.Entry<String, List<String>> e : groups.entrySet()) {
+            if (sb.length() > 0) sb.append(" · ");
+            List<String> names = e.getValue();
+            StringBuilder head = new StringBuilder();
+            int shown = Math.min(MAX_NOTICE_NAMES, names.size());
+            for (int i = 0; i < shown; i++) {
+                if (i > 0) head.append(", ");
+                head.append(names.get(i));
+            }
+            if (names.size() > shown) {
+                head.append(" 외 ").append(names.size() - shown).append("개");
+            }
+            sb.append(head).append(": ").append(e.getKey());
+        }
     }
 
     /**
@@ -2190,7 +822,7 @@ public class DiffController implements DiffEngineListener {
         if (review == null || !turnId.equals(review.getTurnId())) {
             logger.warn("[DC-976-IDE] rejectTurnFile ignored: turnId mismatch (active={}, requested={})",
                 review != null ? review.getTurnId() : null, turnId);
-            showToast("되돌리기 실패: 이미 다음 턴으로 넘어가 되돌릴 수 없습니다.");
+            showIdeNotification("되돌리기 실패", "이미 다음 턴으로 넘어가 되돌릴 수 없습니다.");
             return;
         }
         String workspaceId = activeWorkspaceId;
@@ -2202,9 +834,13 @@ public class DiffController implements DiffEngineListener {
         List<String> filePaths = new ArrayList<>();
         filePaths.add(filePath);
 
+        // 표시 목록은 RPC 전에 캡처한다 (parity §4.6).
+        final java.util.Set<String> visibleKeys = captureVisiblePathKeys(review);
+
         logger.info("[DC-976-IDE] turn/reject send (file-level): workspace={} chat={} turn={} file={}",
             workspaceId, chatId, turnId, filePath);
         client.rejectTurn(workspaceId, chatId, turnId, filePaths).thenAccept(result -> {
+            // 충돌은 실패가 아니다 — ok=false 는 진짜 실패 전용 (parity §3.1).
             Boolean ok = (Boolean) result.get("ok");
             String error = getStringValue(result, "error");
             if (Boolean.FALSE.equals(ok)) {
@@ -2224,6 +860,10 @@ public class DiffController implements DiffEngineListener {
                     }
                 }
             }
+
+            // 파일 단위 되돌리기도 같은 알림 경로를 탄다 (parity §3.4). 여기에 알림이 없으면
+            // 충돌로 복원이 안 됐을 때 "버튼이 먹통"으로만 보인다.
+            notifyDecisionOutcome(result, visibleKeys);
 
             // DC-1603: turnFinalized 값과 무관하게 그 파일의 패널 행은 항상 제거한다.
             // turnFinalized=true(턴의 마지막/유일한 파일을 되돌린 경우)는 이후 turn_status가
@@ -2346,6 +986,99 @@ public class DiffController implements DiffEngineListener {
                 }
             }
         });
+    }
+
+    /**
+     * 편집 도구가 끝나는 즉시 그 파일 하나만 디스크와 동기화한다.
+     *
+     * <p>Runtime 은 도구를 실행할 때마다 디스크를 바로 쓰지만, 턴 단위 {@code turn_changes} 는
+     * 턴이 끝나고 결정 대기에 진입할 때 도착한다. 그 사이를 메우지 않으면 턴 중간의 편집이
+     * 전부 턴 종료 시점에 한꺼번에 나타난다. 변경 검토 UI(패널·inline diff)는 그대로
+     * {@code turn_changes} 가 담당하고, 여기서는 에디터 버퍼만 디스크에 맞춘다.</p>
+     *
+     * <p>버퍼를 갱신하기 전에 그 파일의 inline diff 를 먼저 뗀다. 앞선 turn 의 표시가 남은 채
+     * 내용만 바뀌면 라인 위치가 어긋나 삭제 블록이 엉뚱한 자리에 그려진다. 턴 종료 시
+     * {@code turn_changes} 가 최신 diff 로 다시 부착하므로 표시 손실은 없다.</p>
+     *
+     * @param absPath 편집된 파일의 절대 경로
+     */
+    public void refreshFileFromDisk(String absPath) {
+        if (absPath == null || absPath.isEmpty()) return;
+        display.asyncExec(() -> {
+            detachInlineDiffForFile(absPath);
+            org.eclipse.core.resources.IFile file = resolveWorkspaceFile(absPath);
+            if (file == null) {
+                // 파일을 못 찾으면(삭제 등) 부모 컨테이너 refresh 폴백에 맡긴다.
+                refreshLocalFile(absPath);
+                return;
+            }
+            org.eclipse.swt.custom.StyledText widget = findEditorWidget(file);
+            int topIndex = -1;
+            int caretOffset = -1;
+            if (widget != null && !widget.isDisposed()) {
+                topIndex = widget.getTopIndex();
+                caretOffset = widget.getCaretOffset();
+            }
+            try {
+                file.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ZERO, null);
+            } catch (Exception e) {
+                logger.warn("[ToolEdit] refresh 실패: {}: {}", absPath, e.getMessage());
+                return;
+            }
+            if (widget == null || topIndex < 0) return;
+            // 문서 재로드는 리소스 델타 리스너에서 일어나므로 이번 UI 사이클 뒤에 복원한다.
+            // 재로드가 조금 늦게 끝나는 경우를 대비해 짧은 지연 뒤 한 번 더 맞춘다.
+            final org.eclipse.swt.custom.StyledText w = widget;
+            final int savedTop = topIndex;
+            final int savedCaret = caretOffset;
+            display.asyncExec(() -> restoreViewport(w, savedTop, savedCaret));
+            display.timerExec(80, () -> restoreViewport(w, savedTop, savedCaret));
+        });
+    }
+
+    /**
+     * 열려 있는 텍스트 에디터 중 해당 파일의 편집 위젯을 찾는다. 없으면 null.
+     * UI 스레드에서 호출한다.
+     */
+    private org.eclipse.swt.custom.StyledText findEditorWidget(org.eclipse.core.resources.IFile file) {
+        try {
+            IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+            if (page == null) return null;
+            for (org.eclipse.ui.IEditorReference ref : page.getEditorReferences()) {
+                IEditorPart part = ref.getEditor(false);  // 안 열린 에디터를 깨우지 않는다
+                if (!(part instanceof ITextEditor)) continue;
+                org.eclipse.ui.IEditorInput input = part.getEditorInput();
+                if (!(input instanceof org.eclipse.ui.IFileEditorInput)) continue;
+                if (!file.equals(((org.eclipse.ui.IFileEditorInput) input).getFile())) continue;
+                Object control = part.getAdapter(org.eclipse.swt.widgets.Control.class);
+                if (control instanceof org.eclipse.swt.custom.StyledText) {
+                    return (org.eclipse.swt.custom.StyledText) control;
+                }
+                return null;
+            }
+        } catch (Exception e) {
+            logger.debug("[ToolEdit] 에디터 위젯 조회 실패: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * refresh 로 문서가 다시 읽힌 뒤 스크롤·캐럿을 되돌린다.
+     *
+     * <p>AI 가 파일을 고치는 동안 사용자가 보고 있던 위치가 맨 위로 튀지 않게 한다.
+     * 편집으로 줄 수가 줄었을 수 있으므로 문서 범위 안으로 잘라서 적용한다.</p>
+     */
+    private void restoreViewport(org.eclipse.swt.custom.StyledText widget, int topIndex, int caretOffset) {
+        if (widget == null || widget.isDisposed()) return;
+        try {
+            int maxLine = Math.max(0, widget.getLineCount() - 1);
+            widget.setTopIndex(Math.min(topIndex, maxLine));
+            if (caretOffset >= 0) {
+                widget.setCaretOffset(Math.min(caretOffset, widget.getCharCount()));
+            }
+        } catch (Exception e) {
+            logger.debug("[ToolEdit] 스크롤 복원 실패: {}", e.getMessage());
+        }
     }
 
     /**

@@ -36,7 +36,7 @@ public class TurnReview {
     private List<String> actions = new ArrayList<>();
     /** Accept 후 Shadow Git commit SHA (status=ACCEPTED일 때만) */
     private String commitSha;
-    /** "normal" | "accept_current" | "manual" — rpc-contract §2.4 */
+    /** "normal" | "accept_current" — rpc-contract §2.4 (manual 은 DC-1694 로 폐기) */
     private String resolution;
     /** True이면 결정이 즉시 확정되어 turn 종료 (ACCEPTED/REJECTED 시 즉시 set). */
     private boolean isFinalized;
@@ -157,13 +157,12 @@ public class TurnReview {
     }
 
     /**
-     * 종료 상태인지 (ACCEPTED / REJECTED / RESOLVED_MANUALLY).
+     * 종료 상태인지 (ACCEPTED / USER_ACKED / REJECTED).
      */
     public boolean isTerminal() {
         return "ACCEPTED".equals(status)
             || "USER_ACKED".equals(status)
-            || "REJECTED".equals(status)
-            || "RESOLVED_MANUALLY".equals(status);
+            || "REJECTED".equals(status);
     }
 
     public boolean isPendingDecision() {
@@ -184,15 +183,6 @@ public class TurnReview {
      */
     public boolean isUserAcked() {
         return "USER_ACKED".equals(status);
-    }
-
-    public boolean isConflict() {
-        return "ACCEPT_CONFLICT".equals(status)
-            || "RESTORE_CONFLICT".equals(status);
-    }
-
-    public boolean isManualResolutionPending() {
-        return "MANUAL_RESOLUTION_PENDING".equals(status);
     }
 
     /** Unmodifiable view of {@link #files} for safe iteration. */

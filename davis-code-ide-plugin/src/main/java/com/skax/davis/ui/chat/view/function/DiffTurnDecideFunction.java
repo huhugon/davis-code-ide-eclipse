@@ -9,7 +9,7 @@ import com.skax.davis.ui.chat.view.ChatContentView;
  * Diff Engine V2 (DC-603): JS의 turn-level Accept/Reject 버튼 콜백.
  *
  * <p>JS 호출: {@code davisDiffTurnDecide(turnId, action)}</p>
- * <p>action: {@code "accept"} | {@code "reject"} | {@code "accept_current"} | {@code "mark_resolved"}</p>
+ * <p>action: {@code "accept"} | {@code "reject"} — DC-1694 로 재결정 액션은 폐기됐다.</p>
  */
 public class DiffTurnDecideFunction extends BrowserFunction {
 

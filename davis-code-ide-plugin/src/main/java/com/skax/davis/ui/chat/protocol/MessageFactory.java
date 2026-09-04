@@ -392,15 +392,6 @@ public class MessageFactory {
             applyStreamChunkLaneFields(message, response);
             return response;
 
-        } else if ("code_diff".equals(messageType)) {
-            ChatResponse response = new ChatResponse(ChatResponse.Type.CODE_DIFF, message.getDataString("message"));
-            response.setFilePath(message.getDataString("filePath"));
-            response.setModifiedCode(message.getDataString("modifiedCode"));
-            response.setOriginalCode(message.getDataString("originalCode"));
-            response.setDiff(message.getDataString("diff"));
-            applyStreamChunkLaneFields(message, response);
-            return response;
-
         } else if ("user_question".equals(messageType)) {
             // HIL — Runtime이 stream_chunk + messageType=user_question 으로 전송
             String questionText = message.getDataString("question");
@@ -784,69 +775,6 @@ public class MessageFactory {
         }
     }
 
-
-    /**
-     * Create diff parse request message
-     */
-    public static WebSocketMessage createDiffParse(String rawResponse, String workspacePath) {
-        return WebSocketMessage.builder()
-            .kind(MessageKind.DIFF)
-            .action(DiffAction.DIFF_PARSE)
-            .reqId(PluginUniqueId.createReqId())
-            .addData("rawResponse", rawResponse)
-            .addData("workspacePath", workspacePath)
-            .build();
-    }
-
-    /**
-     * Create hunk decide request message
-     */
-    public static WebSocketMessage createHunkDecide(String fileId, String hunkId, String action) {
-        return WebSocketMessage.builder()
-            .kind(MessageKind.DIFF)
-            .action(DiffAction.HUNK_DECIDE)
-            .reqId(PluginUniqueId.createReqId())
-            .addData("fileId", fileId)
-            .addData("hunkId", hunkId)
-            .addData("action", action)
-            .build();
-    }
-
-    /**
-     * Create changeset apply request message
-     */
-    public static WebSocketMessage createChangesetApply(String changeSetId, String workspacePath) {
-        return WebSocketMessage.builder()
-            .kind(MessageKind.DIFF)
-            .action(DiffAction.CHANGESET_APPLY)
-            .reqId(PluginUniqueId.createReqId())
-            .addData("changeSetId", changeSetId)
-            .addData("workspacePath", workspacePath)
-            .build();
-    }
-
-    /**
-     * Diff Engine V2 (DC-603): 턴 단위 결정 요청 메시지를 만든다.
-     *
-     * <p>action은 rpc-contract §2.2의 enum 중 하나:
-     * {@code accept}, {@code reject}, {@code accept_current}, {@code mark_resolved}.</p>
-     *
-     * <p>workspaceId / chatId / turnId는 모두 필수. 현재 상태에서 허용되지 않는
-     * action을 보내면 Runtime은 {@code invalid_action} 에러를 반환한다 (rpc-contract §5).</p>
-     */
-    public static WebSocketMessage createTurnDecide(String workspaceId, String chatId, String turnId, String action) {
-        WebSocketMessage.Builder builder = WebSocketMessage.builder()
-            .kind(MessageKind.DIFF)
-            .action(DiffAction.TURN_DECIDE)
-            .reqId(PluginUniqueId.createReqId())
-            .addData("workspaceId", workspaceId)
-            .addData("turnId", turnId)
-            .addData("action", action);
-        if (chatId != null) {
-            builder.chatId(chatId).addData("chatId", chatId);
-        }
-        return builder.build();
-    }
 
     /**
      * ADR-0002 — turn/ack 메시지 빌드.
