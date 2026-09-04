@@ -1662,7 +1662,12 @@ public class RuntimeManager {
                     @SuppressWarnings("unchecked")
                     java.util.Map<String, Object> json = new com.fasterxml.jackson.databind.ObjectMapper().readValue(raw, java.util.Map.class);
                     String controller = String.valueOf(json.getOrDefault("controller", ""));
-                    if (!"eclipse".equals(controller)) { continue; }
+                    String version = String.valueOf(json.getOrDefault("version", ""));
+                    if (!SharedRuntimeReusePolicy.isReusableRecord(
+                            controller, version,
+                            Boolean.getBoolean("davis.runtime.shared"), "eclipse", getInstalledVersion())) {
+                        continue;
+                    }
                     int pid = json.containsKey("pid") ? ((Number) json.get("pid")).intValue() : -1;
                     boolean pidAlive = pid > 0 && isProcessRunning((long) pid);
 
