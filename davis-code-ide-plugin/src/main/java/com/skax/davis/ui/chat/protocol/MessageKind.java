@@ -39,11 +39,12 @@ public class MessageKind {
 	public static final String WORKTREE = "worktree";
 
 	/**
-	 * Loop domain - 세션 루프 생성/조회/취소 및 종료 push (ADR-039, runtime DC-1249).
+	 * Loop domain - 세션 루프 목록/상태/취소 및 상태 push (ADR-039).
 	 *
-	 * <p>Runtime 1단계는 프로토콜 정의만 있고 핸들러가 없어 kind=loop 요청에 UNKNOWN_KIND로
-	 * 응답한다. IDE도 아직 루프 UI가 없어 loop 액션을 소비하지 않는다 —
-	 * {@code MessageFactory.toLegacyChatResponse}에서 do-nothing으로 처리한다.
+	 * <p>생성은 이 kind가 아니다 — /loop 슬래시(일반 chat 텍스트)·create_loop 도구가
+	 * 유일한 생성 경로다. {@code ChatWebSocketManager.receiveMessage}가 전용 경로로
+	 * 가로채 {@code LoopStatusBroker}로 라우팅한다 (chat 경로 제외). 종료 알림은
+	 * kind=notification(source='loop') 채널로 도착한다.</p>
 	 */
 	public static final String LOOP = "loop";
 

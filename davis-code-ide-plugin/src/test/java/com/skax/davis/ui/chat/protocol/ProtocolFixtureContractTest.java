@@ -282,6 +282,33 @@ class ProtocolFixtureContractTest {
                 return createToolPermissionRequest("tool_permission_reset", fixtureJson);
             }
 
+            // Loop (세션 루프, ADR-039) — 생성 액션 없음: /loop 슬래시(일반 chat 텍스트)·
+            // create_loop 도구가 유일한 생성 경로 (Runtime 이 파싱·합성).
+            if ("loop/loop_list".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.LOOP)
+                    .action(LoopAction.LOOP_LIST)
+                    .reqId("req-fixture-0001")
+                    .data(new HashMap<>())
+                    .build();
+            }
+            if ("loop/loop_status".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.LOOP)
+                    .action(LoopAction.LOOP_STATUS)
+                    .reqId("req-fixture-0001")
+                    .addData("loopId", fixtureJson.get("data").get("loopId").asText())
+                    .build();
+            }
+            if ("loop/loop_cancel".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.LOOP)
+                    .action(LoopAction.LOOP_CANCEL)
+                    .reqId("req-fixture-0001")
+                    .addData("loopId", fixtureJson.get("data").get("loopId").asText())
+                    .build();
+            }
+
             // System
             if ("system/ping".equals(route)) {
                 return WebSocketMessage.builder()

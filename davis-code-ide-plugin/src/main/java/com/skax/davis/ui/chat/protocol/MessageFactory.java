@@ -99,6 +99,10 @@ public class MessageFactory {
 
         switch (messageType) {
             case "chat/chat_request":
+                // Runtime 발신 합성 요청(세션 루프 재주입 등, isMeta)도 그대로 변환한다 —
+                // 숨김은 ChatContentView 의 CHAT_REQUEST 분기가 담당한다. 여기서 걸러버리면
+                // "보이지 않는 턴 경계"가 사라져 JS 의 같은 턴 버블 재사용(DC-1112)이
+                // 루프 턴들을 한 버블로 병합한다 (StreamLaneUtil.isMetaChatRequest 참조).
                 // 사용자 request 메시지 history 복원용
                 response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
                 response.setChatId(message.getChatId());
@@ -176,17 +180,9 @@ public class MessageFactory {
                 // 프로젝트 델타 ack — 프로토콜 내부 응답이라 채팅에 표시하지 않는다.
                 // 케이스 누락 시 default 분기가 "[action] message"로 채팅 버블에 노출된다.
                 break;
-            case "loop/loop_create":
-            case "loop/loop_list":
-            case "loop/loop_status":
-            case "loop/loop_cancel":
-            case "loop/loop_finished":
-                // ADR-039 세션 루프 (runtime DC-1249) — 프로토콜 정본만 정의된 상태이고
-                // IDE에는 아직 루프 UI가 없다. 케이스 누락 시 kind가 SYSTEM/WORKSPACE가
-                // 아니므로 default 분기가 "Unknown message type: loop/..." 를 ERROR 버블로
-                // 채팅에 노출한다 (loop_finished는 replyTo=null push라 요청 없이도 도달 가능).
-                // 루프 UI 구현 시 이 자리에서 전용 ChatResponse로 변환할 것.
-                break;
+            // kind=loop 는 ChatWebSocketManager.receiveMessage 가 상류에서 가로채
+            // LoopStatusBroker 로 라우팅한다 — 여기 도달하지 않는다 (worktree 와 동일).
+            // (루프 종료 통지는 kind=loop가 아니라 notification 채널로 도착한다.)
             default:
                 // Handle system and workspace messages as info messages
                 if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {

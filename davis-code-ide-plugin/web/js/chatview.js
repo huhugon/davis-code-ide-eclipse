@@ -347,10 +347,21 @@ window.davisHilEnter = function() {
 window.davisHilLeave = function() {
     window.__davisHilActive = false;
     __davisModeBeforeHil = null;
+    // 카드 대기 중 터미널 종료로 보류된 idle 적용 — 활성 스트림이 없을 때만
+    // (카드 응답이 재개 스트림을 만들면 그 스트림의 종료가 idle 을 담당한다).
+    if (window.__davisPendingIdleAfterHil && !window.__davisStreamActive) {
+        window.__davisPendingIdleAfterHil = false;
+        window.davisSetMode('idle');
+        if (typeof window.davisSetHint === 'function') {
+            window.davisSetHint(null);
+        }
+    }
 };
 
 window.davisOnStreamStart = function(messageId) {
     window.__davisStreamActive = true;
+    // 새 스트림이 시작되면 보류 idle 은 무효 — 이 스트림의 종료가 idle 을 담당한다.
+    window.__davisPendingIdleAfterHil = false;
     if (messageId) {
         // DC-1112: Java 는 이 함수를 새로 발급된(별칭이 걸렸을 수 있는) messageId로 직접 호출하므로
         // 여기서도 원본(=최초) 버블 id로 치환해야 스트리밍 대상이 재사용된 버블에서 벗어나지 않는다.
@@ -362,6 +373,19 @@ window.davisOnStreamStart = function(messageId) {
 window.davisOnStreamEnd = function(messageId) {
     window.__davisStreamActive = false;
     finalizeMessageStreamingUi(messageId);
+};
+
+/**
+ * 외부 lane 스트림(인터리브된 세션 루프 턴)의 종료 — current 스트림이 진행 중이면
+ * 전역 상태(__davisStreamActive·idle 모드)는 건드리지 않고 해당 버블만 마감한다.
+ * current 가 없을 때만 일반 종료와 동일하게 idle 까지 적용한다.
+ */
+window.davisOnForeignStreamEnd = function(messageId) {
+    if (window.__davisStreamActive) {
+        onResponseComplete(messageId);
+    } else {
+        window.davisOnStreamEnd(messageId);
+    }
 };
 
 // Performance optimization variables
@@ -736,6 +760,34 @@ var _activeTurnAssistantBubbleId = null;
 /** messageId를 (있다면) 실제로 재사용된 원본 버블의 messageId로 치환한다. 별칭 없으면 그대로 반환. */
 function resolveBubbleMessageId(messageId) {
     return _turnBubbleAlias[messageId] || messageId;
+}
+
+/**
+ * 세션 루프 합성 턴 경계 — 사용자 버블 없이 시작하는 턴(루프 재주입·종료 알림 턴) 앞에서
+ * 같은 턴 버블 재사용(DC-1112) 매핑을 리셋한다. 리셋하지 않으면 "새 user 메시지 없음 =
+ * 같은 턴 진행 중"으로 오판해 루프 턴들이 직전 턴 버블에 병합된다.
+ * (라이브: ChatContentView 의 루프 턴 stream_start, 재생: isMeta chat_request 가 호출)
+ */
+function davisMarkLoopTurnBoundary() {
+    _activeTurnAssistantBubbleId = null;
+}
+
+/**
+ * 인터리브 스트림(외부 lane)의 버블 생성 — current 턴의 재사용 매핑을 보존한 채
+ * 별도 버블을 만든다. appendMessage 를 그대로 쓰면 DC-1112 재사용이 current 버블에
+ * 병합하거나, 매핑이 외부 lane 버블로 넘어가 current 턴의 후속 라운드가 흩어진다.
+ */
+function davisAppendForeignTurnBubble(messageId, streamId) {
+    var savedTurnBubble = _activeTurnAssistantBubbleId;
+    var savedStreaming = _currentStreamingMessageId;
+    _activeTurnAssistantBubbleId = null;
+    appendMessage(messageId, 'assistant', streamId);
+    // current 턴의 재사용 매핑·자동 스크롤 타깃을 복원 — 외부 lane 은 current 의
+    // 스트리밍 추적을 가로채지 않는다.
+    _activeTurnAssistantBubbleId = savedTurnBubble;
+    if (savedStreaming) {
+        _currentStreamingMessageId = savedStreaming;
+    }
 }
 
 function appendMessage(messageId, role, streamId) {
@@ -2800,9 +2852,27 @@ function removeResourceChip(path) {
         return SLASH_CATEGORIES.filter(function(c) { return !q || c.namespace.indexOf(q) === 0; });
     }
 
+    // 1단계(카테고리 레벨)에 직접 노출되는 커맨드(/loop 등) 판정 — 채팅 컨텍스트 조작
+    // (/command 하위)이 아닌 독립 기능의 성격 구분. Java 는 문자열("true")로 보낸다.
+    function isTopLevel(r) {
+        return r.topLevel === true || r.topLevel === 'true';
+    }
+
     function itemsOfType(registry, type) {
-        return registry.filter(function(r) { return r.type === type; }).map(function(r) {
+        // topLevel 커맨드는 카테고리 네임스페이스 소속이 아니다 — 목록·제출 재조립 모두
+        // 제외 (직접 `/loop …` 만 유효, 1단계 노출은 topLevelCommands 가 담당)
+        return registry.filter(function(r) { return r.type === type && !isTopLevel(r); }).map(function(r) {
             return { display: toDisplay(r), description: r.description || '', type: r.type, canonicalName: r.name, namespace: type };
+        });
+    }
+
+    // 1단계(카테고리 레벨)에 직접 노출할 topLevel 커맨드 — query 로 prefix 필터.
+    function topLevelCommands(registry, query) {
+        var q = normalize(query);
+        return (registry || []).filter(isTopLevel).map(function(r) {
+            return { display: toDisplay(r), description: r.description || '', type: r.type, canonicalName: r.name, namespace: r.type };
+        }).filter(function(it) {
+            return !q || normalize(it.display).indexOf(q) === 0;
         });
     }
 
@@ -2955,6 +3025,7 @@ function removeResourceChip(path) {
         parseSlashInput: parseSlashInput,
         filterCategories: filterCategories,
         filterItems: filterItems,
+        topLevelCommands: topLevelCommands,
         mcpToolsForServer: mcpToolsForServer,
         mcpToolStage: mcpToolStage,
         resolveSubmit: resolveSubmit,
@@ -3065,6 +3136,13 @@ function handleSlashInput(text) {
             citems.push({ name: 'model', desc: '다른 모델로 계속 대화하기', type: 'MODEL',
                           _slash: true, _kind: 'model-category', namespace: 'model' });
         }
+        // topLevel 커맨드(/loop 등) — 카테고리와 같은 레벨에 직접 노출.
+        // 채팅 컨텍스트 조작(/command 하위)과 성격이 달라 1단계로 분리한다.
+        var tops = DavisSlash.topLevelCommands(registry, parse.query);
+        tops.forEach(function(t) {
+            citems.push({ name: t.display, desc: t.description, type: t.type.toUpperCase(),
+                          _slash: true, _kind: 'toplevel', namespace: t.namespace, canonicalName: t.canonicalName });
+        });
         if (citems.length === 0) { hideAutocompletePopup(); return; }
         renderSlashPopup('슬래시 명령 — 범주 선택', citems);
         return;
@@ -3321,6 +3399,10 @@ function confirmAutocompleteSelection() {
                     updateChatInputHighlight();
                 }
                 hideAutocompletePopup();
+            } else if (item._kind === 'toplevel') {
+                // topLevel 커맨드(/loop 등) — 카테고리 재진입 없이 '/{name} ' 삽입 후 닫힘.
+                // 제출 시 resolveSubmit 이 카테고리 미매칭으로 passthrough → Runtime 이 파싱.
+                insertSlashText('/' + item.canonicalName + ' ', false);
             } else if (item._kind === 'mcp-tool') {
                 // 도구 고정: '/mcp {server} {tool} ' 삽입 후 닫힘 → 제출 시 resolveMcpSubmit 이 도구로 라우팅.
                 insertSlashText('/mcp ' + item.serverDisplay + ' ' + item.name + ' ', false);
@@ -4998,6 +5080,12 @@ function finalizeMessageStreamingUi(messageId) {
             window.__davisHilActive = false;
             __davisModeBeforeHil = null;
         }
+    } else {
+        // HIL 카드가 열려 있어 idle 을 건너뛴 터미널 종료 — "보류 idle"로 기록한다.
+        // 다른 턴(세션 루프 종료 요약 등)이 카드 대기 중에 끝나는 경우, 카드가 닫힐 때
+        // 재개 스트림이 없으면 davisHilLeave 가 이 보류분을 적용해야 인디케이터가
+        // 꺼진다 (없으면 idle 을 다시 보낼 주체가 없어 스피너가 영구 잔존).
+        window.__davisPendingIdleAfterHil = true;
     }
 }
 
@@ -5234,6 +5322,143 @@ function renderQueuedChips(items) {
     html += '<div class="queued-msg-hint">응답 완료 후 자동 전송</div>';
     area.innerHTML = html;
     area.style.display = 'flex';
+}
+
+// ===== 세션 루프 패널 (ADR-039) =====
+// 현재 대화의 활성 루프 카드(상태·반복 카운트·다음 실행 카운트다운·지시 요약·중지) +
+// 다른 대화 활성 루프 수 한 줄. 데이터는 Java LoopStatusBroker push (davisUpdateLoopPanel).
+var loopPanelState = { chatId: '', loops: [] };
+var loopPanelTimer = null;
+var LOOP_ENDED_STATES = { completed: true, cancelled: true, stopped: true };
+var LOOP_STATE_LABEL = { running: '실행 중', waiting: '대기 중' };
+
+function isLoopActive(loop) {
+    return !LOOP_ENDED_STATES[String(loop && loop.state)];
+}
+
+// ===== 백그라운드 작업 패널 데이터 모델 =====
+// 패널은 타입 구분 작업 리스트(BackgroundTask)를 소비한다 (vscode shared/backgroundTasks.ts 동일 계약).
+// 1단계는 세션 루프만. 2단계에서 background job 이 같은 리스트에 합류한다:
+// kind=job 프로토콜 신설 후 {type:'job', ...} 변형과 카드 분기 추가만 필요.
+// Java 측은 raw LoopInfo 리스트를 push 하고 매핑은 webview 가 담당한다.
+function loopToBackgroundTask(loop) {
+    return {
+        type: 'loop',
+        id: String(loop.loopId),
+        chatId: String(loop.chatId),
+        active: isLoopActive(loop),
+        loop: loop
+    };
+}
+
+/** 다음 실행까지 남은 시간 표기 — Runtime 이 push 한 nextRunAt(ISO) 기준 로컬 계산. */
+function formatLoopRemaining(nextRunAt, nowMs) {
+    if (!nextRunAt) return null;
+    var at = new Date(nextRunAt).getTime();
+    if (isNaN(at)) return null;
+    var diffSec = Math.ceil((at - nowMs) / 1000);
+    if (diffSec <= 0) return '곧 실행';
+    if (diffSec >= 60) return Math.floor(diffSec / 60) + '분 ' + (diffSec % 60) + '초 후';
+    return diffSec + '초 후';
+}
+
+/** Java → JS 진입점 — payload = {chatId, loops:[LoopInfo...]} JSON. */
+function davisUpdateLoopPanel(json) {
+    try {
+        var p = JSON.parse(json) || {};
+        loopPanelState = {
+            chatId: String(p.chatId == null ? '' : p.chatId),
+            loops: Array.isArray(p.loops) ? p.loops : []
+        };
+        renderLoopPanel();
+    } catch (e) {
+        console.error('davisUpdateLoopPanel parse failed', e);
+    }
+}
+
+/** 루프 작업 카드 HTML — task.type === 'loop' 분기 전용. */
+function buildLoopTaskCardHtml(loop, nowMs) {
+    var stateLabel = LOOP_STATE_LABEL[loop.state] || String(loop.state);
+    var remaining = loop.state === 'waiting' ? formatLoopRemaining(loop.nextRunAt, nowMs) : null;
+    var maxIterations = loop.limits && loop.limits.maxIterations;
+    var intervalNote = (loop.pacing === 'interval' && loop.intervalSec) ? loop.intervalSec + '초 간격' : '';
+    // 대기 중엔 간격 대신 남은 시간 카운트다운 — 간격은 hover 로 확인
+    var meta = '반복 ' + (loop.iteration || 0) + (maxIterations ? '/' + maxIterations : '');
+    if (remaining) meta += ' · 다음 실행 ' + remaining;
+    else if (intervalNote) meta += ' · ' + intervalNote;
+    meta += ' ·';
+    // 제목은 사용자 원문(sourceLabel) 우선 — prompt 는 모델이 변환한 실행
+    // 지시문이라 사용자가 요청한 문장과 다를 수 있다. hover 로 실행 프롬프트 확인
+    var title = loop.sourceLabel || loop.prompt || '';
+    return '<div class="loop-panel-card">' +
+        '<span class="loop-panel-state loop-panel-state-' + escapeHtml(String(loop.state)) + '" title="루프 ' + escapeHtml(String(loop.loopId)) + '">' + escapeHtml(stateLabel) + '</span>' +
+        '<span class="loop-panel-meta" title="' + escapeHtml(intervalNote) + '">' + escapeHtml(meta) + '</span>' +
+        '<span class="loop-panel-prompt" title="' + escapeHtml(String(loop.prompt || '')) + '">' + escapeHtml(String(title)) + '</span>' +
+        // 큐 칩(davisRemoveQueuedMessage)과 동일한 inline onclick 패턴 — 카운트다운
+        // 1초 재렌더(innerHTML 교체)로 addEventListener 바인딩이 유실/분리될 수 있어
+        // 렌더 산출물에 핸들러를 내장한다
+        '<button type="button" class="loop-panel-cancel" title="루프 취소" data-loop-id="' + escapeHtml(String(loop.loopId)) + '" onclick="davisLoopCancelClick(this)">중지</button>' +
+        '</div>';
+}
+
+function renderLoopPanel() {
+    var area = document.getElementById('loop-panel');
+    if (!area) return;
+    var chatId = loopPanelState.chatId;
+    var tasks = loopPanelState.loops.map(loopToBackgroundTask);
+    var currentActive = [];
+    var otherActiveCount = 0;
+    for (var i = 0; i < tasks.length; i++) {
+        var t = tasks[i];
+        if (!t.active) continue;
+        if (chatId && t.chatId === chatId) currentActive.push(t);
+        else otherActiveCount++;
+    }
+
+    // 대기 중 루프의 카운트다운 — nextRunAt 이 있는 동안만 1초 틱 (없으면 타이머 미가동)
+    var hasCountdown = currentActive.some(function(t) {
+        return t.type === 'loop' && t.loop.state === 'waiting' && t.loop.nextRunAt;
+    });
+    if (hasCountdown && !loopPanelTimer) {
+        loopPanelTimer = window.setInterval(renderLoopPanel, 1000);
+    } else if (!hasCountdown && loopPanelTimer) {
+        window.clearInterval(loopPanelTimer);
+        loopPanelTimer = null;
+    }
+
+    if (currentActive.length === 0 && otherActiveCount === 0) {
+        area.innerHTML = '';
+        area.style.display = 'none';
+        return;
+    }
+
+    var nowMs = Date.now();
+    var html = '';
+    for (var j = 0; j < currentActive.length; j++) {
+        var task = currentActive[j];
+        switch (task.type) {
+            case 'loop':
+                html += buildLoopTaskCardHtml(task.loop, nowMs);
+                break;
+        }
+    }
+    if (otherActiveCount > 0) {
+        html += '<div class="loop-panel-others">다른 대화에서 작업 ' + otherActiveCount + '개 실행 중</div>';
+    }
+    area.innerHTML = html;
+    area.style.display = 'flex';
+}
+
+/** 루프 카드 [중지] 클릭 진입점 — 브릿지 부재/인자 결손을 삼키지 않고 콘솔로 표면화한다
+ *  (console.* 는 ConsoleLogFunction 브릿지로 Java 로그에 남는다). */
+function davisLoopCancelClick(btn) {
+    var loopId = btn ? btn.getAttribute('data-loop-id') : null;
+    if (loopId && typeof davisLoopCancel === 'function') {
+        console.log('[loop] cancel click → davisLoopCancel: ' + loopId);
+        davisLoopCancel(loopId);
+    } else {
+        console.error('[loop] cancel click failed: fnType=' + (typeof davisLoopCancel) + ' loopId=' + loopId);
+    }
 }
 
 /**
@@ -8743,8 +8968,13 @@ function renderDiffPanel(changeSetJson) {
                 targetMsg.insertBefore(container, thinkingEl);
             } else {
                 targetMsg.appendChild(container);
-                // diff 패널 추가 후 Davising indicator 다시 표시
-                showDavisingIndicator(targetMsg);
+                // diff 패널 추가 후 Davising indicator 다시 표시 — 스트림이 실제 진행 중일 때만.
+                // 스트림 종료 후 도착한 패널(승인 응답 직후 turn_changes 등)이 재부착하면
+                // 제거 주체(davisOnStreamEnd)가 다시 오지 않아 스피너가 영구 잔존한다
+                // (_currentStreamingMessageId 는 종료 시 지워지지 않아 타깃은 늘 잡힌다).
+                if (window.__davisStreamActive) {
+                    showDavisingIndicator(targetMsg);
+                }
             }
         } else {
             // 스트리밍 중이 아니면 #content에 직접 추가 (기존 동작)
@@ -8983,6 +9213,11 @@ function _drainAnyHilQueue() {
     _drainToolApprovalQueue();
     if (_isAnyHilCardOpen()) return;
     _drainPlanApprovalQueue();
+    if (_isAnyHilCardOpen()) return;
+    // 카드·큐 모두 소진 — HIL 대기 해제. 응답 제출(submit*) 경로는 여기로만 오므로
+    // 이 호출이 없으면 __davisHilActive 가 남아, 카드 대기 중 끝난 다른 턴(루프 취소
+    // 요약 등)의 보류 idle(davisHilLeave)이 영영 적용되지 않는다 (스피너 잔존).
+    _maybeHilLeave();
 }
 
 /** 남은 카드·큐가 없을 때만 HIL 대기 해제. */
@@ -9641,7 +9876,11 @@ function renderTurnReview(reviewJson) {
                 targetMsg.insertBefore(container, thinkingEl);
             } else {
                 targetMsg.appendChild(container);
-                showDavisingIndicator(targetMsg);
+                // 스트림 진행 중일 때만 재부착 — 종료 후 도착한 turn_status/turn_changes 의
+                // 패널 렌더가 스피너를 되살리면 제거 주체가 없어 영구 잔존한다 (renderDiffPanel 동일)
+                if (window.__davisStreamActive) {
+                    showDavisingIndicator(targetMsg);
+                }
             }
         } else {
             var chatMessages = document.getElementById('content');

@@ -343,6 +343,16 @@ public class AutocompleteManager {
 		try {
 			List<Map<String, String>> reg = new ArrayList<>();
 			Set<String> seen = new HashSet<>();
+			// builtin: /loop — 1단계(카테고리 레벨) topLevel 커맨드. 채팅 컨텍스트 조작이
+			// 아닌 독립 기능이라 /command 하위가 아니라 카테고리와 나란히 노출한다.
+			// 인터셉트 없음 — 일반 chat 텍스트로 전송되고 Runtime 슬래시 커맨드가 파싱한다.
+			Map<String, String> loopCmd = new LinkedHashMap<>();
+			loopCmd.put("name", "loop");
+			loopCmd.put("description", "세션 루프 시작 — /loop [간격(예: 5m)] [횟수(예: 5회)] 반복할 지시");
+			loopCmd.put("type", "command");
+			loopCmd.put("topLevel", "true");
+			reg.add(loopCmd);
+			seen.add("command loop");
 			for (AutocompleteItem b : builtinRegistryCommands()) {
 				addRegistryItem(reg, seen, b);
 			}

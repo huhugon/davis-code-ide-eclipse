@@ -32,6 +32,7 @@ import com.skax.davis.ui.diff.model.CheckpointInfo;
 import com.skax.davis.ui.diff.model.FileDiffInfo;
 import com.skax.davis.ui.diff.model.HunkInfo;
 import com.skax.davis.ui.diff.model.TurnReview;
+import com.skax.davis.ui.diff.model.TurnStatusRenderPolicy;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
@@ -1888,7 +1889,17 @@ public class DiffController implements DiffEngineListener {
         logger.info("[DC-603-IDE] turn_status received: turn={} status={} finalized={} decisionCount={} actions={} files={}",
             review.getTurnId(), review.getStatus(), review.isFinalized(), review.getDecisionCount(),
             review.getActions(), review.getFiles() != null ? review.getFiles().size() : -1);
-        updateTurnReviewStatusInPanel(activeTurnReview != null ? activeTurnReview : review);
+        // VSCode 패리티: status-only 알림은 일치하는 활성 리뷰의 기존 패널 갱신 전용 —
+        // 활성 리뷰가 없거나 다른 턴이면 패널을 만들지도 덮지도 않는다. 가드가 없으면
+        // 열린 턴 경계(세션 루프 취소 직후 종료 요약 턴 등)의 turn_status 가 JS 의
+        // "패널 없으면 전체 렌더" 폴백을 타고 파일 정보 없는 빈 "변경 사항 진행 중"
+        // 박스를 채팅에 합성한다 (files 는 turn_changes 만 동봉).
+        if (TurnStatusRenderPolicy.isForActiveTurn(activeTurnReview, review)) {
+            updateTurnReviewStatusInPanel(activeTurnReview);
+        } else {
+            logger.info("[DC-603-IDE] turn_status without matching active review — panel render skip: turn={} status={}",
+                review.getTurnId(), review.getStatus());
+        }
         publishRollbackCheckpoints("IN_PROGRESS".equals(review.getStatus()));
 
         // 종료 상태로 진입했을 때 다시 한번 디스크 → 에디터 동기화.

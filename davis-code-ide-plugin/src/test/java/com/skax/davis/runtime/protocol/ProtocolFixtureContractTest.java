@@ -100,6 +100,10 @@ class ProtocolFixtureContractTest {
         "tool_permission/tool_permission_revoke",
         "tool_permission/tool_permission_reset",
         "worktree/worktree_state",
+        // 세션 루프 — receiveMessage가 handleLoopMessage → LoopStatusBroker(루프 패널)로 라우팅
+        "loop/loop_list",
+        "loop/loop_status",
+        "loop/loop_cancel",
         "workspace/working_dir_state", // ADR-036 handleWorkingDirMessage가 상태바로 라우팅
         "system/announcement",         // AnnouncementManager.handlePushAnnouncement로 라우팅
         "chat/apply_proposed_diff",    // handleProposedDiffResponse가 future로 라우팅

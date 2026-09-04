@@ -360,6 +360,26 @@ public class ChatContentView implements
 		return csid;
 	}
 	private String chatSessionId = "";
+
+	// ── 세션 루프 상태 (ADR-039) — LoopStatusBroker push 로 갱신 ──
+	private volatile java.util.List<java.util.Map<String, Object>> sessionLoops = java.util.Collections.emptyList();
+	// 루프가 마지막으로 활성이었던 시각 — 종료 직후 Runtime 이 주입하는 "종료 요약 턴"의
+	// 스트림은 패널이 이미 비활성으로 바뀐 뒤 도착한다. 짧은 유예 동안은 루프 턴과 동일하게
+	// 입력 잠금 없이 렌더한다 (없으면 stray 스트림으로 취급되어 입력이 잠긴다).
+	private volatile long lastLoopActiveAtMs = 0L;
+	private static final long LOOP_END_STREAM_GRACE_MS = 60_000L;
+	private com.skax.davis.loop.LoopStatusBroker.Listener loopListener;
+	private com.skax.davis.loop.LoopStatusBroker.RejectionListener loopRejectionListener;
+
+	// ── 인터리브 스트림(외부 lane) — current 스트림이 열려 있는 동안 도착한 다른
+	// reqId 의 스트림 (세션 루프 합성 턴). current 상태를 건드리지 않고 자기 버블에
+	// 수집·마감한다. 판별은 StreamLaneUtil.isForeignStream* 참조.
+	private final java.util.Map<String, String> foreignStreamReqIds = new java.util.concurrent.ConcurrentHashMap<>(); // streamId → replyTo
+	private final java.util.Map<String, StringBuilder> foreignTextBuffers = new java.util.concurrent.ConcurrentHashMap<>(); // replyTo → 미렌더 텍스트
+	// lane 텍스트의 segment 메타 (마지막 non-null 값) — 렌더 시 segment 래퍼를 만들어야
+	// 타임라인 레일 노드가 생긴다 (bare block 은 레일 CSS 대상이 아님, DC-822/823 구조)
+	private final java.util.Map<String, Integer> foreignSegmentIds = new java.util.concurrent.ConcurrentHashMap<>(); // replyTo → segmentId
+	private final java.util.Map<String, String> foreignSemanticTypes = new java.util.concurrent.ConcurrentHashMap<>(); // replyTo → semanticType
 	private boolean isChatSessionReady = false;
 	private boolean isChatSessionRequestPending = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
@@ -505,6 +525,14 @@ public class ChatContentView implements
 
 		// Initialize Facade components (v2.0.0 refactoring)
 		initializeFacades();
+
+		// 세션 루프 패널 wiring — broker 목록 push → webview 렌더, 패널 액션은
+		// LoopCancelFunction(BrowserFunction) → ChatWebSocketManager 전송.
+		// 생성은 wiring 대상이 아니다: /loop 는 일반 chat 텍스트로 Runtime 이 파싱한다.
+		this.loopListener = this::onSessionLoopsChanged;
+		this.loopRejectionListener = this::showLoopRejectionToast;
+		com.skax.davis.loop.LoopStatusBroker.getInstance().addListener(this.loopListener);
+		com.skax.davis.loop.LoopStatusBroker.getInstance().addRejectionListener(this.loopRejectionListener);
 
 		this.resourceSelectionManager = DavisCodeUI.getPlugin().getResourceSelectionManager();
 
@@ -2141,7 +2169,10 @@ public class ChatContentView implements
 
 		// 응답 진행 중 전송 시도 → 즉시 전송 대신 큐잉 (입력 시점 이미지 스냅샷 포함).
 		// flush 는 정상 turn 완료(STREAM_END terminal) 경로의 maybeFlushQueuedMessage 가 수행.
-		if (this.isProcessingMessage) {
+		// HIL 카드 대기도 포함 — 루프 턴 HIL 은 isProcessingMessage 를 세우지 않으므로(입력
+		// 비잠금) 이게 없으면 카드 대기 중 입력이 즉시 전송돼 턴 뮤텍스에 매달린다.
+		if (this.isProcessingMessage
+				|| (this.websocketManager != null && this.websocketManager.hasActiveInterrupts())) {
 			enqueueQueuedMessage(message.trim());
 			return null;
 		}
@@ -2184,6 +2215,10 @@ public class ChatContentView implements
 			// This ensures user message appears before AI response even if response is very fast
 			// Using a temporary reqId that will be used for the actual websocket message
 			String tempReqId = PluginUniqueId.createReqId();
+			// 루프 턴은 입력 비잠금이라 스트리밍 도중에도 전송이 가능하다. current 를 새 사용자
+			// 요청으로 전환하기 전에, 진행 중이던 스트림을 외부 lane 으로 강등해 잔여 청크·종료가
+			// current(=새 사용자 턴) 상태를 오염시키지 않게 한다.
+			demoteActiveCurrentStreamToForeignLane();
 			this.stateManager.setCurrentReqId(tempReqId);
 			this.lastRenderedAiMessageId = null;
 
@@ -2354,6 +2389,133 @@ public class ChatContentView implements
 	}
 
 	/** 큐 칩 UI 갱신 — JS renderQueuedChips([{id, text}]) 호출. */
+	// ===== 세션 루프 패널 (ADR-039) =====
+
+	/** broker 목록 갱신 콜백 — 활성 시각 갱신 + webview 패널 push. (WebSocket 스레드에서 호출) */
+	private void onSessionLoopsChanged(java.util.List<java.util.Map<String, Object>> loops) {
+		this.sessionLoops = loops != null ? loops : java.util.Collections.emptyList();
+		if (hasActiveLoopForCurrentChat()) {
+			this.lastLoopActiveAtMs = System.currentTimeMillis();
+		}
+		pushLoopStateToBrowser();
+	}
+
+	/** 현재 대화에 활성(running/waiting) 루프가 있는지 — 스트림 게이트 판정용. */
+	private boolean hasActiveLoopForCurrentChat() {
+		String chatId = this.chatSessionId;
+		if (chatId == null || chatId.isEmpty()) {
+			return false;
+		}
+		for (java.util.Map<String, Object> loop : this.sessionLoops) {
+			if (chatId.equals(loop.get("chatId"))
+					&& com.skax.davis.loop.LoopStatusBroker.isActive(loop)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 루프 턴 스트림 허용 판정 — 활성 루프 또는 종료 직후 유예(종료 요약 턴).
+	 * 사용자 미요청 stream_start 를 입력 잠금 없이 정상 버블로 렌더할지 결정한다.
+	 */
+	private boolean isLoopStreamAllowed() {
+		return hasActiveLoopForCurrentChat()
+				|| (System.currentTimeMillis() - lastLoopActiveAtMs < LOOP_END_STREAM_GRACE_MS);
+	}
+
+	/** 세션 루프 목록을 webview 패널로 push — {chatId, loops}. 대화 전환 시에도 호출한다. */
+	private void pushLoopStateToBrowser() {
+		try {
+			java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+			payload.put("chatId", this.chatSessionId != null ? this.chatSessionId : "");
+			payload.put("loops", this.sessionLoops);
+			String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(payload);
+			String escaped = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(json);
+			SwtUtils.invokeOnDisplayThread(() -> {
+				executeJavaScript("if (typeof davisUpdateLoopPanel === 'function') davisUpdateLoopPanel('" + escaped + "');");
+			}, this.browser);
+		} catch (Exception e) {
+			logger.warn("Failed to push loop state to browser: {}", e.getMessage());
+		}
+	}
+
+	/** 루프 패널 [중지] 클릭 (LoopCancelFunction 진입점) — loop_cancel 발신. */
+	public void cancelLoopById(String loopId) {
+		if (loopId == null || loopId.trim().isEmpty() || this.websocketManager == null) {
+			logger.warn("[loop] cancel skipped: loopId={} wsManager={}",
+				loopId, this.websocketManager != null ? "ok" : "null");
+			return;
+		}
+		logger.info("[loop] cancel requested: loopId={} connected={}",
+			loopId.trim(), this.websocketManager.isConnected());
+		this.websocketManager.sendLoopCancel(loopId.trim());
+	}
+
+	/**
+	 * current→외부 lane 강등 — 루프 턴이 current 로 스트리밍 중일 때 사용자가 전송하면
+	 * current 기계(누적 버퍼·확정 커서)는 새 사용자 요청 몫이 된다. 진행 중이던 스트림의
+	 * 미확정 꼬리를 자기 버블에 확정 렌더한 뒤 외부 lane 으로 등록해, 이후 청크는 lane
+	 * 버퍼로·종료는 lane 마감으로 처리되게 한다 (foreign→current 인계의 역방향).
+	 * 이게 없으면 전환 후 꼬리 텍스트가 유실되고 terminal 종료가 current 경로로 빠져
+	 * 새 사용자 턴의 상태(입력 잠금 해제·큐 flush)를 오염시킨다.
+	 */
+	private void demoteActiveCurrentStreamToForeignLane() {
+		String curSid = this.stateManager.getCurrentStreamId();
+		String curReq = this.stateManager.getCurrentReqId();
+		if (curSid == null || curSid.isEmpty() || curReq == null
+				|| !activeStreamIds.contains(curSid)) {
+			return;
+		}
+		// 미확정 꼬리 확정 렌더 — 외부 lane 종료 렌더와 동일하게 updateLastParagraph 로
+		// 마지막(미확정) 블록을 풀 마크다운으로 치환 후 마감한다 (finalizeLastSegment 는
+		// 블록이 없으면 no-op 라 도구 행만 있던 버블에서 텍스트가 유실될 수 있다).
+		String buf = this.stateManager.getCurrentAiMessage().toString();
+		String tail = buf.substring(Math.min(this.lastConfirmedPosition, buf.length()));
+		final String dMsgId = curReq + "_ai";
+		final Integer dSegId = this.currentSegmentId;
+		if (tail.trim().length() > 0) {
+			final String dHtml = FlexmarkParser.getInstance().parseToHtml(tail);
+			SwtUtils.invokeOnDisplayThread(() -> {
+				this.browser.execute("updateLastParagraph('" + dMsgId + "', '"
+					+ StringEscapeUtil.escapeJavaScript(dHtml) + "', "
+					+ (dSegId != null ? dSegId.toString() : "null") + ", null);");
+				this.browser.execute("completeParagraph('" + dMsgId + "');");
+			}, this.browser);
+		} else {
+			SwtUtils.invokeOnDisplayThread(() -> {
+				this.browser.execute("completeParagraph('" + dMsgId + "');");
+			}, this.browser);
+		}
+		// lane 등록 — 이후 이 스트림의 청크·종료는 외부 lane 경로가 처리한다.
+		foreignStreamReqIds.put(curSid, curReq);
+		foreignTextBuffers.computeIfAbsent(curReq, k -> new StringBuilder());
+		if (dSegId != null) {
+			foreignSegmentIds.put(curReq, dSegId);
+		}
+		this.stateManager.clearCurrentStreamId();
+		logger.info("[loop] current→foreign 강등 — 사용자 전송으로 current 전환: replyTo={} sid={}", curReq, curSid);
+	}
+
+	/** kind=loop 거부(ok=false — 미존재·상한 초과 등) — Runtime message 를 토스트로 표면화. */
+	private void showLoopRejectionToast(String message) {
+		Display.getDefault().asyncExec(() -> {
+			try {
+				java.util.Map<String, Object> wire = new java.util.HashMap<>();
+				wire.put("source", "loop");
+				wire.put("status", "normal");
+				wire.put("message", message != null && !message.isEmpty() ? message : "루프 요청이 거부되었습니다.");
+				com.skax.davis.ui.notification.NotificationPayload payload =
+					com.skax.davis.ui.notification.NotificationPayload.fromWire(wire);
+				if (payload != null) {
+					com.skax.davis.ui.notification.NotificationToast.show(payload);
+				}
+			} catch (Exception e) {
+				logger.warn("Failed to show loop rejection toast: {}", e.getMessage());
+			}
+		});
+	}
+
 	private void renderQueuedChipsInBrowser() {
 		StringBuilder jsArray = new StringBuilder("[");
 		for (int i = 0; i < queuedMessages.size(); i++) {
@@ -2390,6 +2552,12 @@ public class ChatContentView implements
 			return;
 		}
 		if (this.isProcessingMessage) {
+			return;
+		}
+		// HIL 카드 응답 대기 중 flush 금지 — 루프 턴 HIL 은 isProcessingMessage 없이 카드만
+		// 뜬다(입력 비잠금). 카드 응답 후 그 턴이 terminal 로 끝나면 STREAM_END 경로가 다시
+		// 호출해 방출한다 (사용자 턴 HIL 과 동작 일치).
+		if (this.websocketManager != null && this.websocketManager.hasActiveInterrupts()) {
 			return;
 		}
 		if (this.streamCancelled) {
@@ -2916,6 +3084,16 @@ public class ChatContentView implements
 			this.websocketManager.removeListener(this);
 		}
 
+		// Unregister session loop broker listeners (broker 는 workbench 전역 singleton)
+		if (this.loopListener != null) {
+			com.skax.davis.loop.LoopStatusBroker.getInstance().removeListener(this.loopListener);
+			this.loopListener = null;
+		}
+		if (this.loopRejectionListener != null) {
+			com.skax.davis.loop.LoopStatusBroker.getInstance().removeRejectionListener(this.loopRejectionListener);
+			this.loopRejectionListener = null;
+		}
+
 		// DC-1322
 		if (this.llmConfigListener != null) {
 			ChatWebSocketManager.removeLlmConfigListener(this.llmConfigListener);
@@ -3146,6 +3324,8 @@ public class ChatContentView implements
 			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
 			// DC-777: 연결 시 현재 worktree 상태 동기화 (상태바)
 			this.websocketManager.sendWorktreeStatus();
+			// 세션 루프 목록 동기화 (비인증 경로 — 인증 경로는 proceedAfterAuth 가 담당)
+			this.websocketManager.sendLoopList();
 		}
 
 		// DC-1322: 연결(재연결 포함)될 때마다 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화.
@@ -3304,13 +3484,26 @@ public class ChatContentView implements
 
 		switch (chatResponse.getType()) {
 			case ChatResponse.Type.CHAT_REQUEST:	// history load 시에만 전달
+				// Runtime 발신 합성 요청(세션 루프 재주입·종료 알림 턴, isMeta) — 사용자 버블은
+				// 렌더하지 않되 "보이지 않는 턴 경계"는 심는다. 완전 무시하면 JS 의 같은 턴
+				// 버블 재사용(DC-1112)이 사용자 버블 부재를 "같은 턴 진행 중"으로 오판해
+				// 루프 턴들을 한 버블로 병합한다. 근거는 구조화 필드(isMeta/is_meta)만 —
+				// 마커 문자열 파싱 아님(오탐 없음). 저장·모델 컨텍스트 불변, 표시 계층 처리.
+				if (StreamLaneUtil.isMetaChatRequest(chatResponse.getData())) {
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("if (typeof davisMarkLoopTurnBoundary === 'function') davisMarkLoopTurnBoundary();");
+					}, this.browser);
+					break;
+				}
 				setInputEnabled(false);
 				
 				String sessionReqChatId = chatResponse.getChatId();
 				if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
 					this.chatSessionId = sessionReqChatId;
 					this.websocketManager.setChatSessionId(sessionReqChatId);
-					this.isChatSessionReady = true;	
+					this.isChatSessionReady = true;
+					// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
+					pushLoopStateToBrowser();
 				}
 				
 				// 취소 타이머 비활성화 (history load)
@@ -3329,7 +3522,56 @@ public class ChatContentView implements
 				}
 				break;
 
-			case ChatResponse.Type.STREAM_START:
+			case ChatResponse.Type.STREAM_START: {
+				// 인터리브 스트림(외부 lane) — current 스트림이 아직 열려 있는데 다른 reqId 의
+				// 스트림이 시작되는 경우 (세션 루프 합성 턴이 사용자 턴 마지막 세그먼트보다
+				// 먼저 도착 등). current 상태(버퍼·확정 커서·segment)를 클로버하면 텍스트가
+				// 남의 버블로 새고 조기 finalize·커서 역전이 생기므로, current 는 유지하고
+				// 이 스트림은 자기 버블(외부 lane)에 분리 수집한다.
+				String foreignReplyTo = chatResponse.getReplyTo();
+				String foreignSid = chatResponse.getStreamId();
+				String curSidAtStart = this.stateManager.getCurrentStreamId();
+				if (StreamLaneUtil.isForeignStreamStart(foreignReplyTo, foreignSid,
+						curSidAtStart,
+						curSidAtStart != null && activeStreamIds.contains(curSidAtStart),
+						this.stateManager.getCurrentReqId())) {
+					foreignStreamReqIds.put(foreignSid, foreignReplyTo);
+					foreignTextBuffers.computeIfAbsent(foreignReplyTo, k -> new StringBuilder());
+					activeStreamIds.add(foreignSid);
+					if (this.isHistoryLoading) {
+						historyReplayOpenStreams.put(foreignSid, foreignReplyTo + "_ai");
+					}
+					final String fMsgId = foreignReplyTo + "_ai";
+					final String fSidJs = StringEscapeUtil.escapeJavaScript(foreignSid);
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("if (typeof davisAppendForeignTurnBubble === 'function') davisAppendForeignTurnBubble('" + fMsgId + "', '" + fSidJs + "');");
+					}, this.browser);
+					logger.info("[loop] foreign stream start — 외부 lane 수집: replyTo={} sid={} (current={})",
+						foreignReplyTo, foreignSid, this.stateManager.getCurrentReqId());
+					break;
+				}
+				// 외부 lane → current 인계(handoff): lane 으로 수집되던 reqId 가 current 경로로
+				// 이어받는 경우(HIL 재개 세그먼트가 current 빈 시점에 도착 등), lane 버퍼에
+				// 남은 카드 이전 텍스트를 먼저 자기 버블에 확정 렌더한다 — 안 하면 그 텍스트가
+				// 고아가 되어 유실된다 (current 종료 flush 는 current 버퍼만 본다).
+				if (foreignReplyTo != null && foreignTextBuffers.containsKey(foreignReplyTo)) {
+					StringBuilder handoff = foreignTextBuffers.remove(foreignReplyTo);
+					final Integer hSeg = foreignSegmentIds.remove(foreignReplyTo);
+					final String hType = foreignSemanticTypes.remove(foreignReplyTo);
+					if (handoff != null && handoff.toString().trim().length() > 0) {
+						final String hMsgId = foreignReplyTo + "_ai";
+						final String hHtml = FlexmarkParser.getInstance().parseToHtml(handoff.toString());
+						SwtUtils.invokeOnDisplayThread(() -> {
+							this.browser.execute("updateLastParagraph('" + hMsgId + "', '"
+								+ StringEscapeUtil.escapeJavaScript(hHtml) + "', "
+								+ (hSeg != null ? hSeg.toString() : "null") + ", "
+								+ (hType != null ? "'" + StringEscapeUtil.escapeJavaScript(hType) + "'" : "null") + ");");
+							this.browser.execute("completeParagraph('" + hMsgId + "');");
+						}, this.browser);
+						logger.info("[loop] foreign→current 인계 — lane 버퍼 확정 렌더: replyTo={}", foreignReplyTo);
+					}
+				}
+			}
 				firstTextChunk = true;    // DC-714: 첫 TEXT 청크 플래그 리셋
 				// 취소 플래그는 새 스트림 시작에서 리셋한다 — HIL 답변으로 재개된 스트림이
 				// 이전 중단의 플래그에 막혀 통째로 드롭되지 않게 한다 (VSCode/IntelliJ 패리티).
@@ -3355,15 +3597,31 @@ public class ChatContentView implements
 				// 라이브 턴의 스트림 시작은 큐잉 입력 상태 유지(입력창 enabled + 전송 버튼만 비활성).
 				// 히스토리 replay·비진행 stray 스트림은 종전대로 입력을 잠근다 — replay 중
 				// setProcessingInputState 를 타면 재생 도중 입력이 열려버린다.
+				// 세션 루프 턴(종료 직후 유예 포함 — 종료 요약 턴)은 예외 — 런타임이 주입한
+				// 합성 턴의 스트림이라 사용자 요청이 아니다. 입력 잠금·전송 버튼 비활성 없이
+				// 정상 버블로만 렌더한다 (잠그면 루프가 도는 내내 입력이 잠긴다).
+				boolean isLoopTurn = !this.isHistoryLoading && !this.isProcessingMessage && isLoopStreamAllowed();
 				if (!this.isHistoryLoading && this.isProcessingMessage) {
 					setProcessingInputState();
-				} else {
+				} else if (!isLoopTurn) {
 					setInputEnabled(false);
 				}
+				if (isLoopTurn && !isTurnStreamResume) {
+					// 루프 합성 턴은 사용자 버블 없이 시작한다 — JS 의 같은 턴 버블 재사용
+					// (DC-1112)이 "새 user 메시지 없음 = 같은 턴"으로 오판해 루프 턴들을 한
+					// 버블로 병합하지 않도록, 보이지 않는 턴 경계를 먼저 심는다.
+					// (재생은 isMeta chat_request 가 CHAT_REQUEST 분기에서 같은 경계를 심는다)
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("if (typeof davisMarkLoopTurnBoundary === 'function') davisMarkLoopTurnBoundary();");
+					}, this.browser);
+				}
 
-				// 응답 중 새 채팅(+) 버튼 비활성화
+				// 응답 중 새 채팅(+) 버튼 비활성화 (루프 턴은 헤더 잠금 없음 — 입력 비잠금과 동일 원칙)
+				final boolean isLoopTurnForHeader = isLoopTurn;
 				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("setNewChatEnabled(false);");
+					if (!isLoopTurnForHeader) {
+						this.browser.execute("setNewChatEnabled(false);");
+					}
 					// DC-714: Runtime 신호 호출 — 요청 시작
 					this.browser.execute("window.davisSetMode('requesting');");
 				}, this.browser);
@@ -3411,6 +3669,11 @@ public class ChatContentView implements
 				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
 					break;
 				}
+				// 인터리브 스트림(외부 lane)의 추론은 버린다 — pendingThinking 은 current
+				// 스트림 전용 버퍼라 섞이면 남의 버블에 붙는다 (추론은 표시 보조 정보).
+				if (StreamLaneUtil.isForeignChunk(chatResponse.getReplyTo(), this.stateManager.getCurrentReqId())) {
+					break;
+				}
 				String thinkingContent = chatResponse.getMessage();
 				if (thinkingContent != null && !thinkingContent.isEmpty()) {
 					this.pendingThinking.append(thinkingContent);
@@ -3435,6 +3698,23 @@ public class ChatContentView implements
 				// DC-836: 서브 lane — 메인 AI 버퍼 제외 (taskId·streamRole=sub)
 				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
 					handleSubTaskChatMessage(chatResponse);
+					break;
+				}
+				// 인터리브 스트림(외부 lane)의 TEXT — current 버퍼에 섞지 않고 자기 lane
+				// 버퍼에 수집한다 (그 스트림의 stream_end 가 자기 버블로 일괄 렌더).
+				// 사용자 전송이 current 를 전환한 뒤 남은 이전 스트림 꼬리도 lazy 로 흡수.
+				if (StreamLaneUtil.isForeignChunk(chatResponse.getReplyTo(), this.stateManager.getCurrentReqId())
+						&& chatResponse.getMessage() != null) {
+					foreignTextBuffers
+						.computeIfAbsent(chatResponse.getReplyTo(), k -> new StringBuilder())
+						.append(chatResponse.getMessage());
+					// segment 메타 보존 — 렌더 시 래퍼 생성(타임라인 레일 노드) 근거
+					if (chatResponse.getSegmentId() != null) {
+						foreignSegmentIds.put(chatResponse.getReplyTo(), chatResponse.getSegmentId());
+					}
+					if (chatResponse.getSemanticType() != null) {
+						foreignSemanticTypes.put(chatResponse.getReplyTo(), chatResponse.getSemanticType());
+					}
 					break;
 				}
 				// DC-714: 첫 TEXT 청크 시 응답 모드 전환
@@ -3538,6 +3818,18 @@ public class ChatContentView implements
 			case ChatResponse.Type.TYPE_REVISION: {
 				// DC-822: 기존 text segment 래퍼의 semanticType 사후 정정 — 클래스만 swap(내용/DOM 유지).
 				// async 렌더는 FIFO 라 직전 텍스트 렌더 이후에 실행되어 대상 래퍼가 이미 존재한다.
+				// 인터리브 스트림(외부 lane)의 정정 — DOM 은 아직 없으니(stream_end 일괄 렌더)
+				// lane 메타에 반영한다. 버리면 tool_summary→reply 정정이 유실되어 렌더된
+				// 세그먼트에 reply 도트(●)가 안 생긴다 (레일 마커는 semanticType CSS).
+				if (StreamLaneUtil.isForeignChunk(chatResponse.getReplyTo(), this.stateManager.getCurrentReqId())) {
+					if (chatResponse.getSemanticType() != null) {
+						foreignSemanticTypes.put(chatResponse.getReplyTo(), chatResponse.getSemanticType());
+						if (chatResponse.getSegmentId() != null) {
+							foreignSegmentIds.put(chatResponse.getReplyTo(), chatResponse.getSegmentId());
+						}
+					}
+					break;
+				}
 				final String revReqId = this.stateManager.getCurrentReqId();
 				if (revReqId != null && chatResponse.getSegmentId() != null && chatResponse.getSemanticType() != null) {
 					final String revSeg = chatResponse.getSegmentId().toString();
@@ -3555,7 +3847,10 @@ public class ChatContentView implements
 				if (shouldDropStreamChunk(chatResponse)) {
 					break;
 				}
-				final String tsReqId = this.stateManager.getCurrentReqId();
+				// 턴 경계는 자신의 replyTo 를 따른다 — 인터리브 스트림(외부 lane)의 턴 경계가
+				// current 버블의 step 수·fold 를 오염시키지 않게 (current 폴백은 구 Runtime 호환).
+				final String tsReqId = chatResponse.getReplyTo() != null
+					? chatResponse.getReplyTo() : this.stateManager.getCurrentReqId();
 				if (tsReqId != null && chatResponse.getTurnId() != null) {
 					final String tsTurnId = StringEscapeUtil.escapeJavaScript(chatResponse.getTurnId());
 					final long tsStartedAt = chatResponse.getStartedAt() != null
@@ -3573,7 +3868,9 @@ public class ChatContentView implements
 				if (shouldDropStreamChunk(chatResponse)) {
 					break;
 				}
-				final String teReqId = this.stateManager.getCurrentReqId();
+				// 턴 경계는 자신의 replyTo 를 따른다 (TURN_START 와 동일 원칙)
+				final String teReqId = chatResponse.getReplyTo() != null
+					? chatResponse.getReplyTo() : this.stateManager.getCurrentReqId();
 				if (teReqId != null && chatResponse.getTurnId() != null) {
 					final String teTurnId = StringEscapeUtil.escapeJavaScript(chatResponse.getTurnId());
 					final String teDuration = chatResponse.getDurationMs() != null
@@ -3587,6 +3884,67 @@ public class ChatContentView implements
 			}
 
 			case ChatResponse.Type.STREAM_END: {
+				// 인터리브 스트림(외부 lane) 종료 — current 상태(버퍼 flush/clear·입력 해제·
+				// finalizeTurn)를 건드리면 남의 스트림을 조기 마감하고 확정 커서가 역전된다.
+				// 자기 lane 버퍼만 자기 버블로 렌더하고 자기 턴만 확정한다.
+				{
+					String endSid0 = chatResponse.getStreamId();
+					String endRto0 = chatResponse.getReplyTo();
+					if (StreamLaneUtil.isForeignStreamEnd(
+							endSid0 != null && foreignStreamReqIds.containsKey(endSid0),
+							endRto0, endSid0,
+							this.stateManager.getCurrentStreamId(),
+							this.stateManager.getCurrentReqId())) {
+						String fReq = endSid0 != null ? foreignStreamReqIds.remove(endSid0) : null;
+						if (fReq == null) {
+							fReq = endRto0;
+						}
+						if (endSid0 != null && !endSid0.isEmpty()) {
+							activeStreamIds.remove(endSid0);
+							historyReplayOpenStreams.remove(endSid0);
+						}
+						boolean fTerminal = true;
+						if (chatResponse.getData() != null) {
+							Object t = chatResponse.getData().get("terminal");
+							if (t instanceof Boolean) {
+								fTerminal = (Boolean) t;
+							}
+						}
+						StringBuilder fBuf = fReq != null && fTerminal ? foreignTextBuffers.remove(fReq) : null;
+						if (fReq != null) {
+							final String fMsgId = fReq + "_ai";
+							// 공백뿐인 버퍼(재개 세그먼트의 개행 마커 등)는 빈 블록을 만들지 않는다
+							final String fHtml = fBuf != null && fBuf.toString().trim().length() > 0
+								? FlexmarkParser.getInstance().parseToHtml(fBuf.toString()) : null;
+							final Integer fSegId = fTerminal ? foreignSegmentIds.remove(fReq) : foreignSegmentIds.get(fReq);
+							final String fSemType = fTerminal ? foreignSemanticTypes.remove(fReq) : foreignSemanticTypes.get(fReq);
+							final boolean fTerm = fTerminal;
+							SwtUtils.invokeOnDisplayThread(() -> {
+								if (fHtml != null) {
+									// finalizeLastSegment 는 기존 블록 갱신 전용(없으면 no-op)이라
+									// 도구 행만 있던 lane 버블에서는 텍스트가 통째로 유실된다 —
+									// 블록을 생성하는 updateLastParagraph 로 렌더 후 마감한다.
+									// segmentId 를 전달해 segment 래퍼를 만들어야 타임라인 레일
+									// 노드가 생긴다 (bare block 은 레일 CSS 대상이 아님).
+									this.browser.execute("updateLastParagraph('" + fMsgId + "', '"
+										+ StringEscapeUtil.escapeJavaScript(fHtml) + "', "
+										+ (fSegId != null ? fSegId.toString() : "null") + ", "
+										+ (fSemType != null ? "'" + StringEscapeUtil.escapeJavaScript(fSemType) + "'" : "null") + ");");
+									this.browser.execute("completeParagraph('" + fMsgId + "');");
+								}
+								if (fTerm) {
+									// 전역 idle 은 current 스트림이 없을 때만 — 사용자 스트림 진행 중에
+									// lane 종료가 스피너/모드를 끄면 안 된다 (davisOnForeignStreamEnd 가 판정)
+									this.browser.execute("if (typeof window.davisOnForeignStreamEnd === 'function') window.davisOnForeignStreamEnd('" + fMsgId + "');");
+									this.browser.execute("finalizeTurn('" + fMsgId + "');");
+								}
+							}, this.browser);
+						}
+						logger.info("[loop] foreign stream end — 외부 lane 마감: replyTo={} sid={} terminal={}",
+							fReq, endSid0, fTerminal);
+						break;
+					}
+				}
 				// DC-865: terminal 플래그를 먼저 판정한다. terminal=false 는 run_command/HIL 승인 등으로
 				// generator 가 끝난 "세그먼트 종료"이지 턴 종료가 아니다(곧 같은 reply_to 로 다음
 				// STREAM_START 가 와서 스트림 재개). 이 경우 아래 턴 종료 정리(취소버튼·입력잠금 해제·
@@ -4594,6 +4952,8 @@ public class ChatContentView implements
 				this.chatSessionId = chatId;
 				this.websocketManager.setChatSessionId(chatSessionId);
 				this.isChatSessionReady = true;
+				// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
+				pushLoopStateToBrowser();
 
 				// RUNNING(health=healthy) 상태일 때만 입력 활성화
 				if (runtimeStatusPoller != null && runtimeStatusPoller.currentStatus == RuntimeStatus.RUNNING) {
@@ -6735,6 +7095,10 @@ public class ChatContentView implements
 		logger.debug("Sent workspace sync after auth, reqId: {}", workspaceSyncReqId);
 		// DC-777: 인증 후 현재 worktree 상태 동기화 (상태바)
 		this.websocketManager.sendWorktreeStatus();
+		// 세션 루프 목록 동기화 — 재연결 후 활성 루프 패널 복원. 반드시 인증 완료 후여야
+		// 한다: 연결 직후(인증 전) kind=loop 발신은 Runtime 인증 게이트의 AUTH_REQUIRED
+		// 응답을 유발해 재인증 카운터가 누적되고 인증 실패 오탐 토스트가 뜬다.
+		this.websocketManager.sendLoopList();
 		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
 		requestLlmConfigStatusForModelSwitcher();
 

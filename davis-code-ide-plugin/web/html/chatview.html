@@ -50,6 +50,10 @@
 	     절대 위치라 textarea 만 밀리고 오버레이가 칩 위에 겹쳐 그려진다. -->
 	<div id="queued-msg-area" style="display: none;"></div>
 
+	<!-- 세션 루프 패널 — 작업이 도는 내내 떠 있는 지속 상태 패널이라 메시지 스크롤 flow
+	     밖, 입력창 바로 위에 고정한다. 데이터는 Java LoopStatusBroker → davisUpdateLoopPanel push. -->
+	<div id="loop-panel" style="display: none;"></div>
+
 	<!-- 통합 입력 컨테이너 (Claude Code 스타일) -->
 	<div id="input-container">
 		<!-- 자동완성 팝업 (@ 파일검색, / 커맨드) — input-container 기준 배치 -->

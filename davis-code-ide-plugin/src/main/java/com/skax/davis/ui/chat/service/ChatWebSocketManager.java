@@ -34,8 +34,10 @@ import org.java_websocket.handshake.ServerHandshake;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.loop.LoopStatusBroker;
 import com.skax.davis.ui.chat.protocol.ChatAction;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
+import com.skax.davis.ui.chat.protocol.LoopAction;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
 import com.skax.davis.ui.chat.protocol.NotificationAction;
@@ -1338,6 +1340,75 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * Send loop_list request (IDE → Runtime: 세션 루프 목록 — 활성+종료). 본문 없음.
+     * 인증 완료(proceedAfterAuth) 후에만 호출된다 — 인증 전 kind=loop 발신은 Runtime
+     * 인증 게이트의 AUTH_REQUIRED 응답을 유발해 재인증 카운터를 오염시킨다.
+     */
+    public void sendLoopList() {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_LIST)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("loop_list sent");
+        } catch (Exception e) {
+            logger.error("Failed to send loop_list: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send loop_status request (IDE → Runtime: 단건 상태 조회).
+     */
+    public void sendLoopStatus(String loopId) {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_STATUS)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("loopId", loopId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("loop_status sent: loopId={}", loopId);
+        } catch (Exception e) {
+            logger.error("Failed to send loop_status: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send loop_cancel request (IDE → Runtime: 사용자 취소 — 실행 중 반복도 중단).
+     */
+    public void sendLoopCancel(String loopId) {
+        if (!isConnected()) {
+            logger.warn("Not connected, cannot send loop_cancel");
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_CANCEL)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("loopId", loopId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.info("loop_cancel sent: loopId={} reqId={}", loopId, msg.getReqId());
+        } catch (Exception e) {
+            logger.error("Failed to send loop_cancel: {}", e.getMessage());
+        }
+    }
+
+    /**
      * Sends tool_approval_response to Runtime (graph resume).
      */
     public void cancelToolApprovalTimeout(String requestId) {
@@ -1612,6 +1683,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
+            // 세션 루프 응답/상태 push — 루프 broker로 라우팅 (chat 경로 제외).
+            // 선분기 없이 두면 MessageFactory default 분기가 "Unknown message type"을
+            // 채팅 ERROR 버블로 노출한다.
+            if (MessageKind.LOOP.equals(wsMessage.getKind())) {
+                handleLoopMessage(wsMessage);
+                return;
+            }
+
             // ADR-036: 현재 세션 작업 경로 push — 작업경로 상태바 broker로 라우팅.
             // workspace kind의 다른 액션(sync/state)은 기존 경로 유지.
             if (MessageKind.WORKSPACE.equals(wsMessage.getKind())
@@ -1629,6 +1708,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     NotificationCenter.getInstance().handlePush(wsMessage.getData(), wsMessage.getChatId());
                 } else {
                     logger.debug("미지 notification action 무시: {}", wsMessage.getAction());
+                }
+                // 루프 종료 알림 — 레지스트리에서 endReason 확정치를 재조회해 패널을 갱신한다
+                // (토스트 표시는 위 NotificationCenter 몫, 여기서는 상태 동기화 트리거만).
+                try {
+                    java.util.Map<String, Object> notiData = wsMessage.getData();
+                    if (notiData != null && "loop".equals(notiData.get("source"))) {
+                        sendLoopList();
+                    }
+                } catch (Exception e) {
+                    logger.debug("루프 종료 알림 후 목록 재조회 실패: {}", e.getMessage());
                 }
                 return; // Don't process as chat message
             }
@@ -2670,6 +2759,54 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     private static String asString(Object o) {
         return o != null ? o.toString() : null;
+    }
+
+    // ── Session Loop: list / status / cancel ──
+    // 생성은 kind=loop 액션이 아니다 — /loop 슬래시(일반 chat 텍스트)·create_loop 도구가
+    // 유일한 생성 경로 (Runtime 이 파싱·합성).
+
+    /**
+     * loop 메시지 처리 — 루프 broker로 라우팅.
+     * loop_list → 목록 전체 교체, loop_status/loop_cancel(및 unsolicited push) → 단건 upsert.
+     * 거부(ok=false — 미존재·상한 초과 등)는 Runtime message를 그대로 표면화한다.
+     */
+    @SuppressWarnings("unchecked")
+    private void handleLoopMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+
+            if (LoopAction.LOOP_LIST.equals(action)) {
+                java.util.List<java.util.Map<String, Object>> loops = new java.util.ArrayList<>();
+                Object raw = data.get("loops");
+                if (raw instanceof java.util.List) {
+                    for (Object item : (java.util.List<Object>) raw) {
+                        if (item instanceof java.util.Map) {
+                            loops.add((java.util.Map<String, Object>) item);
+                        }
+                    }
+                }
+                LoopStatusBroker.getInstance().replaceAll(loops);
+            } else if (LoopAction.LOOP_STATUS.equals(action) || LoopAction.LOOP_CANCEL.equals(action)) {
+                if (!Boolean.TRUE.equals(data.get("ok"))) {
+                    String message = asString(data.get("message"));
+                    LoopStatusBroker.getInstance().notifyRejected(
+                        message != null && !message.isEmpty() ? message : "루프 요청이 거부되었습니다.");
+                    return;
+                }
+                Object loop = data.get("loop");
+                if (loop instanceof java.util.Map) {
+                    // 생성 확인은 채팅 버블(모델 요약)이 담당 — 토스트 없이 패널만 갱신한다.
+                    // 생성 직후·반복 경계의 상태는 Runtime 이 loop_status 로 unsolicited push 한다.
+                    LoopStatusBroker.getInstance().upsert((java.util.Map<String, Object>) loop);
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to handle loop message: {}", e.getMessage());
+        }
     }
 
     private void handleLlmConfigMessage(WebSocketMessage wsMessage) {
