@@ -11,7 +11,7 @@
 
 DC-702 는 Phase 3 착수 전 TM Terminal 의존을 검증하는 티켓이나, Phase 3 본 작업이 DC-1070(#253)에 이미 들어가 있어 **출하된 구현의 전제 검증**이 됐다. 검증 과정에서 Eclipse 코드 블록 실행(ADR-012 경로 A/B)의 결함 다섯을 찾아 함께 고쳤다.
 
-본 문서는 **세 작업 단위**를 함께 다룬다. 셋 다 같은 기능(코드 블록 `>_ Run` / `✨ Run & Send`)의 서로 다른 결함이고 한 PR 로 나간다.
+본 문서는 **세 작업 단위**를 함께 다룬다. 셋 다 같은 기능(코드 블록 `>_ Run` / `✨ Run & Send to AI`)의 서로 다른 결함이고 한 PR 로 나간다.
 
 | 단위 | 내용 | 원본 |
 |---|---|---|
@@ -94,7 +94,7 @@ DC-702 는 Phase 3 착수 전 TM Terminal 의존을 검증하는 티켓이나, P
 
 | ID | 시나리오 | 입력 / 절차 | 기대 결과 | 유형 | 우선순위 |
 |---|---|---|---|---|---|
-| TC-21 | 중복 클릭 억제 | 같은 코드블록의 `✨ Run & Send` 를 연속 2회 클릭 | 두 번째에 `"이미 실행 중인 명령입니다."` 경고, 재전송 없음 | 정상 | High |
+| TC-21 | 중복 클릭 억제 | 같은 코드블록의 `✨ Run & Send to AI` 를 연속 2회 클릭 | 두 번째에 `"이미 실행 중인 명령입니다."` 경고, 재전송 없음 | 정상 | High |
 | TC-22 | 정상 완료 후 재실행 가능 | `✨` → 결과 수신 → 같은 명령 `✨` 재클릭 | 정상 재실행. 타임아웃 리스너 미발화 | 정상 | High |
 | TC-23 | **취소 후 재실행** (Eclipse 고유) | 1. 스트리밍 중 `✨` 클릭<br>2. 즉시 중단(ESC/정지)<br>3. 같은 명령 `✨` 재클릭 | **재실행됨.** 수정 전에는 `shouldDropStreamChunk()` 가 `tool_result` 를 `completeRunAndSend()` 이전에 잘라내 **세션 내내 잠김** | 회귀 | High |
 | TC-24 | 에러 응답 시 해제 | Runtime 이 `tool/error` 반환 | 추적 해제 + 로그 기록. 같은 명령 재실행 가능 | 예외 | High |
@@ -123,7 +123,7 @@ DC-702 는 Phase 3 착수 전 TM Terminal 의존을 검증하는 티켓이나, P
 
 **`reason` 이 필요한 이유는 모달 표시만이 아니다** — ADR-012 §결정 0 이 정책을 두 Layer 로 나눠 놓았고 **사용자가 취할 액션이 다르다**. `rule`/`mode`/`default` 는 Layer 1(운영 정책, admin 에서 조정 가능), `safetyCheck` 는 Layer 2(코드 박제, 어떤 룰로도 못 풂). 출처를 감추면 사용자가 둘을 구분할 수 없어 admin 문의가 헛돈다.
 
-**취소 드롭 경로는 Eclipse 고유다** — `shouldDropStreamChunk()` 가 `TOOL_CALL` 을 `completeRunAndSend()` **호출 이전에** 잘라낸다. `streamCancelled` 는 다음 `STREAM_START` 에서만 리셋되는데 `Run & Send` 는 `STREAM_START` 를 만들지 않으므로, 취소 후에는 도착한 `tool_result` 가 통째로 버려지고 30초 상한도 이미 취소돼 **아무도 키를 풀어주지 않는다**. IntelliJ DC-701 에는 없던 경로다 — TC-23.
+**취소 드롭 경로는 Eclipse 고유다** — `shouldDropStreamChunk()` 가 `TOOL_CALL` 을 `completeRunAndSend()` **호출 이전에** 잘라낸다. `streamCancelled` 는 다음 `STREAM_START` 에서만 리셋되는데 `Run & Send to AI` 는 `STREAM_START` 를 만들지 않으므로, 취소 후에는 도착한 `tool_result` 가 통째로 버려지고 30초 상한도 이미 취소돼 **아무도 키를 풀어주지 않는다**. IntelliJ DC-701 에는 없던 경로다 — TC-23.
 
 **빌드 시 `-implicit:none`** — 클래스패스 jar 안에 `.java` 가 들어 있는 번들(예: `org.osgi.service.prefs`)이 있어, 이 플래그 없이 `javac` 하면 **남의 클래스가 산출물에 섞인다**. 실측에서 `org/osgi/service/prefs/` 2개가 딸려 들어왔다.
 

@@ -54,16 +54,22 @@ public class MessageFactory {
     public static WebSocketMessage createToolInvoke(
             String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
         Map<String, Object> data = new HashMap<>();
-        Map<String, Object> args = toolArgs != null ? toolArgs : new HashMap<>();
+        // 호출자 맵을 그대로 넣지 않고 복사한다 — 아래에서 넣는 플래그가 호출자 쪽으로 새어
+        // 나가면 안 되고, 직렬화 시점까지 호출자가 맵을 계속 들고 있어도 페이로드가 흔들리지 않는다.
+        Map<String, Object> args = toolArgs != null ? new HashMap<>(toolArgs) : new HashMap<>();
+        // requiresRuntimeApproval = (판정이 'ask') — 경로 B 는 IDE 가 사전 모달을 생략하고
+        // (ADR-012 §3) Runtime 의 HIL 게이트에 승인을 위임한다는 신호다.
+        //
+        // 자리는 tool_args 안이다. VSCode VsCodeCommandExecutor.runAndFeed 가 이 위치로 보내고,
+        // Runtime ToolInvokeData 는 data 레벨의 미지 필드를 pydantic 기본값(extra=ignore)으로
+        // 조용히 버린다 — data 레벨에 두면 Runtime 이 이 게이트를 구현하는 날 Eclipse 만
+        // 신호가 닿지 않는데 아무 오류도 나지 않는다. 값이 false 여도 넣는 것 역시 VSCode 와
+        // 같다: 키의 부재와 false 를 Runtime 이 구분할 필요가 없게 한다.
+        args.put("requires_runtime_approval", requiresRuntimeApproval);
         data.put("tool_name", toolName);
         data.put("tool_args", args);
         if (chatId != null && !chatId.trim().isEmpty()) {
             data.put("chat_id", chatId);
-        }
-        // VSCode: requiresRuntimeApproval = (validation decision === 'ask')
-        // Tells Runtime whether to enforce HIL approval gate for this invocation.
-        if (requiresRuntimeApproval) {
-            data.put("requires_runtime_approval", true);
         }
 
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
@@ -158,7 +164,7 @@ public class MessageFactory {
                 response = new ChatResponse(ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE, null);
                 break;
             case "tool/tool_result":
-                // Run & Send 결과 — Runtime이 TOOL_INVOKE에 대한 응답으로 전송
+                // Run & Send to AI 결과 — Runtime이 TOOL_INVOKE에 대한 응답으로 전송
                 // replyTo = 원 TOOL_INVOKE의 reqId (= IDE의 toolCallId)
                 response = convertToolResult(message);
                 break;
@@ -512,8 +518,8 @@ public class MessageFactory {
     }
 
     /**
-     * tool/tool_result — IDE가 보낸 TOOL_INVOKE(Run & Send)에 대한 Runtime의 응답.
-     * ToolResultData 필드: tool_name, result, denied, deny_reason
+     * tool/tool_result — IDE가 보낸 TOOL_INVOKE(Run & Send to AI)에 대한 Runtime의 응답.
+     * ToolResultData 필드: tool_name, result, denied, deny_reason, deny_safety_check
      * toolCallId는 원 TOOL_INVOKE의 reqId가 replyTo로 echoed back됨.
      */
     private static ChatResponse convertToolResult(WebSocketMessage message) {
@@ -526,7 +532,11 @@ public class MessageFactory {
         boolean isDenied = denied instanceof Boolean && (Boolean) denied;
         response.setSuccess(!isDenied);
         if (isDenied) {
-            response.setError(message.getDataString("deny_reason"));
+            // 사람에게 보이는 문구에만 차단 유형 라벨을 붙인다 — Runtime 원문은 LLM 이
+            // 읽는 지시문과 같은 문자열이라 손대지 않는다.
+            String denyReason = message.getDataString("deny_reason");
+            response.setError(com.skax.davis.commands.CommandDenyText.format(
+                    denyReason, message.getDataString("deny_safety_check"), denyReason));
         }
         return response;
     }
