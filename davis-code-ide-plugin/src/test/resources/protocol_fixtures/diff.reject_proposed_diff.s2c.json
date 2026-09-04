@@ -2,12 +2,43 @@
   "action": "reject_proposed_diff",
   "chatId": "chat-fixture-0001",
   "data": {
-    "message": "Diff rejected",
-    "messageType": "text",
-    "segmentId": null,
-    "semanticType": null,
-    "streamRole": null,
-    "taskId": null
+    "conflicts": [
+      {
+        "currentHash": null,
+        "expectedHash": null,
+        "message": "\ud30c\uc77c\uc774 \ubcc0\uacbd\ub418\uc5b4 \ub418\ub3cc\ub9ac\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4",
+        "path": "/home/fixture/workspace/user-edited.py",
+        "reason": "current_hash != expected_hash"
+      }
+    ],
+    "error": null,
+    "fileResults": [
+      {
+        "message": "\uc6d0\ubcf8\uc73c\ub85c \ub418\ub3cc\ub838\uc2b5\ub2c8\ub2e4",
+        "outcome": "restored_original",
+        "path": "/home/fixture/workspace/main.py",
+        "reason": null
+      },
+      {
+        "message": "\ud30c\uc77c\uc774 \ubcc0\uacbd\ub418\uc5b4 \ub418\ub3cc\ub9ac\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4",
+        "outcome": "kept_user_edit",
+        "path": "/home/fixture/workspace/user-edited.py",
+        "reason": "current_hash != expected_hash"
+      }
+    ],
+    "filesRestored": [
+      "/home/fixture/workspace/main.py"
+    ],
+    "messageType": "reject_proposed_diff_result",
+    "notRestoredPaths": [
+      "/home/fixture/workspace/user-edited.py"
+    ],
+    "rejectedDiff": {
+      "diffId": null,
+      "path": null,
+      "turnId": "turn-fixture-001"
+    },
+    "status": "ok"
   },
   "kind": "chat",
   "replyTo": "req-fixture-0001",

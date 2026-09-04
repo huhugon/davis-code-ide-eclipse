@@ -2,12 +2,31 @@
   "action": "apply_proposed_diff",
   "chatId": "chat-fixture-0001",
   "data": {
-    "message": "Diff applied successfully",
-    "messageType": "text",
-    "segmentId": null,
-    "semanticType": null,
-    "streamRole": null,
-    "taskId": null
+    "appliedDiff": {
+      "diffId": "diff-chunk-001",
+      "path": "/home/fixture/workspace/user-edited.py",
+      "turnId": "turn-fixture-001"
+    },
+    "conflicts": [
+      {
+        "currentHash": null,
+        "expectedHash": null,
+        "message": "\ud30c\uc77c\uc774 \ubcc0\uacbd\ub418\uc5b4 \ud604\uc7ac \uc0c1\ud0dc\ub85c \ud655\uc815\ud588\uc2b5\ub2c8\ub2e4",
+        "path": "/home/fixture/workspace/user-edited.py",
+        "reason": "current_hash != expected_hash"
+      }
+    ],
+    "error": null,
+    "fileResults": [
+      {
+        "message": "\ud30c\uc77c\uc774 \ubcc0\uacbd\ub418\uc5b4 \ud604\uc7ac \uc0c1\ud0dc\ub85c \ud655\uc815\ud588\uc2b5\ub2c8\ub2e4",
+        "outcome": "accepted_current",
+        "path": "/home/fixture/workspace/user-edited.py",
+        "reason": "current_hash != expected_hash"
+      }
+    ],
+    "messageType": "apply_proposed_diff_result",
+    "status": "ok"
   },
   "kind": "chat",
   "replyTo": "req-fixture-0001",
