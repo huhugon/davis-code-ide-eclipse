@@ -7040,6 +7040,44 @@ body.theme-light .message.assistant.message-codediff .message-content .expand-he
     background: var(--surface-hover, #1e2430);
 }
 
+/* 옵션 목록 하단 상시 노출 "기타" 자유 입력 박스 — 옵션 버튼과 같은 박스 스타일 */
+.hil-custom-box {
+    padding: 9px 12px 12px;
+    border: 1px solid var(--border-default, #3d444d);
+    border-radius: 6px;
+    background: var(--surface-primary, #21262d);
+    display: -ms-flexbox;
+    display: flex;
+    -ms-flex-direction: column;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hil-custom-label {
+    font-size: 13px;
+    color: var(--text-primary, #e6edf3);
+}
+
+.hil-custom-input {
+    display: block;
+    width: 100%;
+    -webkit-box-sizing: border-box;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    min-height: 48px;
+    font-size: 13px;
+    border: 1px solid var(--border-default, #3d444d);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-primary, #e6edf3);
+    resize: vertical;
+}
+
+.hil-custom-input:focus {
+    border-color: var(--accent-emphasis, #1f6feb);
+    outline: none;
+}
+
 /* 푸터: 취소 / 제출 */
 .hil-footer {
     display: -ms-flexbox;
@@ -7109,6 +7147,24 @@ body.theme-light .hil-textarea {
     border-top-color: #d0d7de;
     background: #ffffff;
     color: #24292f;
+}
+
+body.theme-light .hil-custom-box {
+    border-color: #d0d7de;
+    background: #ffffff;
+}
+
+body.theme-light .hil-custom-label {
+    color: #24292f;
+}
+
+body.theme-light .hil-custom-input {
+    border-color: #d0d7de;
+    color: #24292f;
+}
+
+body.theme-light .hil-custom-input:focus {
+    border-color: #0969da;
 }
 
 body.theme-light .hil-footer {

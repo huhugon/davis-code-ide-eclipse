@@ -5352,6 +5352,41 @@ kbd {
     background: #f6f8fa;
 }
 
+/* 옵션 목록 하단 상시 노출 "기타" 자유 입력 박스 — 옵션 버튼과 같은 박스 스타일 */
+.hil-custom-box {
+    padding: 9px 12px 12px;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hil-custom-label {
+    font-size: 13px;
+    color: #24292f;
+}
+
+.hil-custom-input {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    min-height: 48px;
+    font-size: 13px;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    background: transparent;
+    color: #24292f;
+    resize: vertical;
+}
+
+.hil-custom-input:focus {
+    border-color: #0969da;
+    outline: none;
+}
+
 .hil-footer {
     display: flex;
     justify-content: flex-end;

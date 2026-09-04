@@ -9310,11 +9310,39 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
                 optList.appendChild(btn);
             })(options[i]);
         }
+
+        // 상시 노출되는 "기타" 자유 입력 박스 — 모델이 끄거나 생략할 수 없다
+        // (Claude Code·OpenCode 동일 정책, 3사 공통).
+        var customBox = document.createElement('div');
+        customBox.className = 'hil-custom-box';
+        var customLabel = document.createElement('div');
+        customLabel.className = 'hil-custom-label';
+        customLabel.textContent = '기타';
+        customBox.appendChild(customLabel);
+        var customInput = document.createElement('textarea');
+        customInput.className = 'hil-custom-input';
+        customInput.rows = 2;
+        customInput.placeholder = '여기에 답변을 입력하세요';
+        customBox.appendChild(customInput);
+        optList.appendChild(customBox);
         widget.appendChild(optList);
 
         var footer = document.createElement('div');
         footer.className = 'hil-footer';
         footer.appendChild(_makeHilCancelButton(questionId));
+
+        var customSubmitBtn = document.createElement('button');
+        customSubmitBtn.className = 'hil-submit-button';
+        customSubmitBtn.textContent = '제출';
+        customSubmitBtn.onclick = function() {
+            var val = customInput.value;
+            // 빈 제출은 무시 — 답 없이 넘기려면 명시적 취소 버튼 사용 (3사 공통 규약).
+            if (!val || !val.trim()) {
+                return;
+            }
+            submitUserAnswer(questionId, val);
+        };
+        footer.appendChild(customSubmitBtn);
         widget.appendChild(footer);
     } else {
         // 자유 입력: textarea
