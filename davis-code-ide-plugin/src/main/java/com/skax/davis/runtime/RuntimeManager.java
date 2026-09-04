@@ -11,6 +11,7 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
@@ -1712,6 +1713,66 @@ public class RuntimeManager {
     }
 
     /**
+     * 이 세션이 소유하지 않은(포트가 다른) 살아있는 Runtime 인스턴스 목록.
+     *
+     * <p>Runtime 설치 디렉토리는 모든 IDE가 공유하므로, 다른 IDE가 띄운 런타임이 살아 있으면
+     * 그 프로세스가 <code>davis-runtime.exe</code>를 잠가 설치(교체)가 거부된다. 업데이트 전에
+     * 이 목록으로 사용자에게 알리고 동의를 받는다.</p>
+     *
+     * <p>{@link #cleanupStaleRuntimes()} 와 달리 controller 로 거르지 않는다 — 다른 Eclipse
+     * 인스턴스가 띄운 런타임도 똑같이 exe 를 잠그기 때문이다.</p>
+     */
+    public List<ForeignRuntimeInstance> findForeignLiveInstances() {
+        Path instancesDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances");
+        List<ForeignRuntimeInstance> found =
+                ForeignRuntimeScanner.scan(instancesDir, runtimePort, this::isProcessRunning);
+        if (!found.isEmpty()) {
+            logger.info("Found " + found.size() + " foreign runtime instance(s): " + found);
+        }
+        return found;
+    }
+
+    /**
+     * 다른 IDE가 띄운 Runtime 에 graceful shutdown 을 요청하고 종료를 기다린다.
+     *
+     * <p>강제 종료로 승격하지 않는다. 남의 IDE 세션을 kill 로 끊지 않는다는 것이 이 경로의
+     * 전제이며, 실패는 호출자가 사용자에게 안내한다.</p>
+     *
+     * <p>종료한 런타임을 대신 재시작해 주지 않고, 상대 IDE 가 자동으로 되살리지도 못한다 —
+     * Eclipse 는 외부 사망을 {@link #isProcessRunning()} 에서 {@code manuallyStopped=true}
+     * 로 기록하고 자동 시작 경로가 그 플래그에서 막힌다. 그래서 사용자가 상대 IDE 에서 직접
+     * 다시 시작해야 하며, 확인 다이얼로그가 그 점을 미리 알린다.</p>
+     *
+     * @param instance 종료 대상
+     * @param timeoutSeconds 포트 해제를 기다릴 최대 시간
+     * @return 시간 안에 포트가 해제되면 true
+     */
+    public boolean shutdownForeignInstance(ForeignRuntimeInstance instance, int timeoutSeconds) {
+        int port = instance.getPort();
+        String contextId = buildContextId("FOREIGN-STOP", stopSequence.incrementAndGet());
+        logLifecycle(contextId, "Requesting graceful shutdown of " + instance);
+
+        requestGracefulShutdown(contextId, port);
+
+        long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (!isPortInUse(port)) {
+                logLifecycle(contextId, "Foreign runtime on port " + port + " stopped");
+                return true;
+            }
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        logLifecycle(contextId, "Foreign runtime on port " + port
+            + " still alive after " + timeoutSeconds + "s");
+        return false;
+    }
+
+    /**
      * 특정 포트를 사용 중인 프로세스의 PID 조회
      * @param port 포트 번호
      * @return PID 문자열, 찾지 못하면 null
@@ -2218,8 +2279,18 @@ public class RuntimeManager {
     }
 
     private boolean requestGracefulShutdown(String contextId) {
+        return requestGracefulShutdown(contextId, runtimePort);
+    }
+
+    /**
+     * 지정한 포트의 Runtime 에 graceful shutdown 을 요청한다.
+     *
+     * <p>자기 포트가 아닌 인스턴스(다른 IDE 가 띄운 런타임)에도 쓰이므로 포트를 인자로 받는다.
+     * 강제 종료는 하지 않는다 — 남의 IDE 세션을 kill 로 끊지 않기 위함이다.</p>
+     */
+    private boolean requestGracefulShutdown(String contextId, int port) {
         try {
-            URL url = new URL("http://127.0.0.1:" + runtimePort + "/api/shutdown");
+            URL url = new URL("http://127.0.0.1:" + port + "/api/shutdown");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(1500);
@@ -2227,10 +2298,12 @@ public class RuntimeManager {
             conn.setDoOutput(true);
             conn.connect();
             int responseCode = conn.getResponseCode();
-            logLifecycle(contextId, "Graceful shutdown request responded with HTTP " + responseCode);
+            logLifecycle(contextId, "Graceful shutdown request to port " + port
+                + " responded with HTTP " + responseCode);
             return responseCode >= 200 && responseCode < 300;
         } catch (IOException e) {
-            logLifecycle(contextId, "Graceful shutdown request failed: " + e.getMessage());
+            logLifecycle(contextId, "Graceful shutdown request to port " + port
+                + " failed: " + e.getMessage());
             return false;
         }
     }
