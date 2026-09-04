@@ -20,9 +20,6 @@ public class BrowserFunctionRegistry {
 	public static void register(Browser browser, ChatContentView view) {
 		// Code operation functions
 		new CopyCodeFunction(browser, "davisCopyCode");
-		new InsertCodeFunction(browser, "davisInsertCode", view);
-		new DiffCodeFunction(browser, "davisDiffCode", view);
-		new DiffCodeAutoSaveFunction(browser, "davisDiffCodeAutoSave", view);
 		new RunCodeCommandFunction(browser, "davisRunCodeCommand", view);
 
 		// Chat control functions
@@ -101,14 +98,7 @@ public class BrowserFunctionRegistry {
 		new GetUpdateInfoFunction(browser, "davisGetUpdateInfo");
 		new StartUpdateFunction(browser, "davisStartUpdate", view);
 
-		// Diff Engine V1 functions (deprecated, V1 페이로드 호환용) — DC-603
-		new DiffAcceptHunkFunction(browser, "davisDiffAcceptHunk", view);
-		new DiffRejectHunkFunction(browser, "davisDiffRejectHunk", view);
-		new DiffApplyAllFunction(browser, "davisDiffApplyAll", view);
-		new DiffCancelFunction(browser, "davisDiffCancel", view);
-		new DiffOpenFileFunction(browser, "davisDiffOpenFile", view);
-
-		// Diff Engine V2 functions (DC-603 turn-level Accept/Reject)
+		// Turn Review functions (turn-level Accept/Reject)
 		new DiffTurnDecideFunction(browser, "davisDiffTurnDecide", view);
 		new DiffRewindToTurnFunction(browser, "davisDiffRewindToTurn", view);
 		new TurnReviewOpenFileFunction(browser, "davisTurnReviewOpenFile", view);

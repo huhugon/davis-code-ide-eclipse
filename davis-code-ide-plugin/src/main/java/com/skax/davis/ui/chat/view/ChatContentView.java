@@ -107,7 +107,6 @@ import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.service.DiffController;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
-import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
@@ -127,7 +126,6 @@ import com.skax.davis.ui.wizard.CustomNewFileWizard;
 import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.util.CodeFileUtil;
 import com.skax.davis.util.DevelopmentMode;
-import com.skax.davis.util.DiffUtil;
 import com.skax.davis.util.JsonUtil;
 import com.skax.davis.util.PluginUniqueId;
 import com.skax.davis.util.ResourceUtil;
@@ -178,8 +176,6 @@ public class ChatContentView implements
 
 	// Parent container reference
 	private ChatView parentView;
-
-	private static final boolean AUTO_DIFF_AI_ASSISTED_CODE = false;
 
 	// Edit mode: "ask" (default), "auto", "plan"
 	private volatile String editMode = "ask";
@@ -285,6 +281,17 @@ public class ChatContentView implements
 	// Tool message tracking
 	private java.util.Map<String, String> toolMessageIds = new java.util.HashMap<>();
 
+	/** 파일을 디스크에 쓰는 도구 — 결과 도착 시 해당 파일을 즉시 에디터에 반영한다. */
+	private static final java.util.Set<String> FILE_WRITING_TOOLS =
+		java.util.Set.of("edit_file", "create_file", "delete_file");
+
+	/**
+	 * 편집 도구의 {@code toolCallId} → 대상 파일 경로. tool_call(start) 에서 채우고
+	 * tool_result(end) 에서 꺼내 쓴다. 도구 결과는 WS 수신 스레드에서 오므로 동시성 맵.
+	 */
+	private final java.util.Map<String, String> editedFileByToolCallId =
+		new java.util.concurrent.ConcurrentHashMap<>();
+
 	// Autocomplete manager for @ mentions and / commands
 	private com.skax.davis.ui.chat.autocomplete.AutocompleteManager autocompleteManager = null;
 
@@ -300,7 +307,6 @@ public class ChatContentView implements
 	private volatile String currentMode = "quick";
 
 	// Code diff tracking
-	private java.util.Map<String, String> codeDiffMessageIds = new java.util.HashMap<>();
 
 	// DC-836: 서브 atask stream chunk — taskId demux → TAZ #task-content-{taskId}
 	private final java.util.Set<String> activeSubTaskIds =
@@ -2760,41 +2766,9 @@ public class ChatContentView implements
 		return this.diffController;
 	}
 
-	public void onDiffHunkDecide(String changeSetId, String fileId, String hunkId, String action) {
-		if (diffController != null) {
-			if ("ALL".equals(hunkId)) {
-				if ("accept".equals(action)) {
-					diffController.handleFileAccept(fileId);
-				} else {
-					diffController.handleFileReject(fileId);
-				}
-			} else {
-				diffController.handleHunkDecide(changeSetId, fileId, hunkId, action);
-			}
-		}
-	}
-
-	public void onDiffOpenFile(String changeSetId, String fileId) {
-		if (diffController != null) {
-			diffController.openFileInEditor(fileId);
-		}
-	}
-
-	public void onDiffApplyAll(String changeSetId) {
-		if (diffController != null) {
-			diffController.handleApplyAll(changeSetId);
-		}
-	}
-
-	public void onDiffCancel(String changeSetId) {
-		if (diffController != null) {
-			diffController.handleCancel(changeSetId);
-		}
-	}
-
 	/**
-	 * Diff Engine V2 (DC-603): JS turn-level Accept/Reject 버튼 콜백.
-	 * action: accept / reject / accept_current / mark_resolved
+	 * JS turn-level 결정 버튼 콜백. action: accept / reject
+	 * (DC-1694 로 재결정 액션 accept_current / mark_resolved 는 폐기)
 	 */
 	public void onDiffTurnDecide(String turnId, String action) {
 		if (diffController != null) {
@@ -4232,16 +4206,6 @@ public class ChatContentView implements
 				// Reset update time tracking
 				lastUpdateTime = 0;
 
-				// autoApply: 스트리밍 완료 후 pending diff 일괄 적용 (UI 스레드 필수)
-				if (diffController != null) {
-					Display.getDefault().asyncExec(new Runnable() {
-						@Override
-						public void run() {
-							diffController.applyAllIfAutoApply();
-						}
-					});
-				}
-
 				// External plugin response (spec §3.2, §6.1) — bridge에 매핑이 없으면 silent skip.
 				// stateManager.clearCurrentStreamId() 가 위에서 호출됐어도 currentReqId 는 다음
 				// 요청 전까지 유지된다.
@@ -4361,6 +4325,8 @@ public class ChatContentView implements
 					}
 					break;
 				}
+				// 서브 lane 분기보다 앞 — 서브에이전트가 수정한 파일도 같은 규칙으로 반영한다.
+				trackAndRefreshEditedFile(chatResponse);
 				// DC-836: 서브 lane — 타임라인 + TazArea (VS Code 이중 기록)
 				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
 					handleSubTaskToolCall(chatResponse);
@@ -4743,123 +4709,6 @@ public class ChatContentView implements
 					logger.debug("✅ Executing agent task end script: {}", taskEndScript);
 					this.browser.execute(taskEndScript);
 				}, this.browser);
-				break;
-
-			case ChatResponse.Type.CODE_DIFF:
-				// DC-836: 서브 code_diff — 메인 경로 스킵 (Diff Engine 은 메인 턴 기준)
-				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
-					logger.debug("DC-836: sub CODE_DIFF taskId={} skipped", chatResponse.getTaskId());
-					break;
-				}
-
-				// Diff Engine 우선 시도
-				if (diffController != null) {
-					try {
-						String workspacePath = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getLocation().toOSString();
-						String rawDiff = chatResponse.getDiff() != null
-							? chatResponse.getDiff() : chatResponse.getModifiedCode();
-						if (rawDiff != null && workspacePath != null) {
-							diffController.handleLLMResponse(rawDiff, workspacePath);
-							break; // Diff Engine이 처리 완료
-						}
-					} catch (Exception e) {
-						logger.warn("Diff Engine fallback to legacy CODE_DIFF handler: {}", e.getMessage());
-					}
-				}
-
-				// 기존 code_diff 처리 (폴백)
-				// Get code diff data (new field names)
-				String filePath = chatResponse.getFilePath();
-				String modifiedCode = chatResponse.getModifiedCode();
-				String originalCode = chatResponse.getOriginalCode();
-				String diff = chatResponse.getDiff();
-				String codeDiffReplyTo = chatResponse.getReplyTo();
-				String codeDiffTargetReplyTo = codeDiffReplyTo != null ? codeDiffReplyTo : this.stateManager.getCurrentStreamId();
-
-				logger.debug("🔍 Processing CODE_DIFF: filePath={}, modifiedCodeLength={}, replyTo={}",
-					filePath, modifiedCode != null ? modifiedCode.length() : 0, codeDiffReplyTo);
-
-				// Plan mode: skip code edits entirely
-				if ("plan".equals(this.editMode)) {
-					logger.debug("Plan mode: skipping CODE_DIFF display for {}", filePath);
-					Display.getDefault().asyncExec(() -> {
-						if (browser != null && !browser.isDisposed()) {
-							browser.execute("showModeSwitchPrompt()");
-						}
-					});
-					break;
-				}
-
-				// Auto mode: automatically apply edits without user confirmation
-				boolean shouldAutoApply = "auto".equals(this.editMode) || (AUTO_DIFF_AI_ASSISTED_CODE && filePath != null && modifiedCode != null);
-				if (shouldAutoApply && filePath != null && modifiedCode != null) {
-					FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(filePath);
-					// Runtime이 이미 파일에 modifiedCode를 write했으므로,
-					// 디스크 읽기 대신 originalCode를 원본으로 사용
-					if (originalCode != null && fileInfo != null) {
-						fileInfo = new FileInfo(fileInfo.file, originalCode, fileInfo.editor);
-					}
-					DiffUtil.codeDiffExecute("editor", false, modifiedCode, fileInfo, true, filePath);
-				}
-
-				// Generate unique code diff ID
-				String codeDiffId = UUID.randomUUID().toString();
-
-				// Add inline code diff in the target message
-				final String finalTargetReplyTO = codeDiffTargetReplyTo;
-				final String finalCodeDiffId = codeDiffId;
-				final String finalFilePath = filePath;
-				final String finalModifiedCode = modifiedCode;
-
-				if (USE_INCREMENTAL_RENDERING) {
-					// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
-					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
-
-					SwtUtils.invokeOnDisplayThread(() -> {
-						// Complete current paragraph before adding code diff
-						this.browser.execute("completeParagraph('" + finalTargetReplyTO + "_ai');");
-
-						String script = String.format(
-							"appendCodeDiffIncremental('%s', '%s', '%s', '%s', %s);",
-							finalTargetReplyTO + "_ai",
-							StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
-							StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
-							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : ""),
-							ResourceUtil.checkIsResourcePathExists(finalFilePath != null ? finalFilePath : "")
-						);
-						logger.debug("🔍 Executing code diff incremental script: {}", script);
-						this.browser.execute(script);
-					}, this.browser);
-				} else {
-					// Legacy 모드: 마커 삽입
-					// Insert placeholder marker in current message for code diff position
-					// This will be converted to HTML comment after markdown parsing
-					// Add newlines to ensure marker is on its own line for proper markdown parsing
-					String marker = "\n\nXMARKERXCODE_DIFF:" + codeDiffId + "XENDX\n\n";
-					if (this.stateManager.getCurrentAiMessage() != null) {
-						this.stateManager.getCurrentAiMessage().append(marker);
-						logger.debug("📌 Inserted code diff placeholder: {}", marker);
-					}
-
-					SwtUtils.invokeOnDisplayThread(() -> {
-						String codeDiffScript = String.format(
-							"addInlineCodeDiff('%s', '%s', '%s', '%s', %s);",
-							finalTargetReplyTO + "_ai",
-							StringEscapeUtil.escapeJavaScript(finalCodeDiffId),
-							StringEscapeUtil.escapeJavaScript(finalModifiedCode != null ? finalModifiedCode : ""),
-							StringEscapeUtil.escapeJavaScript(finalFilePath != null ? finalFilePath : ""),
-							ResourceUtil.checkIsResourcePathExists(finalFilePath != null ? finalFilePath : "")
-						);
-						logger.debug("🔍 Executing code diff script: {}", codeDiffScript);
-						this.browser.execute(codeDiffScript);
-					}, this.browser);
-				}
-
-				// Store the code diff ID for later reference
-				String trackingKey = (codeDiffReplyTo != null ? codeDiffReplyTo + ":" : "") + codeDiffId;
-				codeDiffMessageIds.put(trackingKey, finalCodeDiffId + ":" + finalTargetReplyTO);
-				logger.debug("💾 Stored code diff tracking: {} -> {}", trackingKey, codeDiffMessageIds.get(trackingKey));
-
 				break;
 
 			case ChatResponse.Type.WORKSPACE_STATE:
@@ -7674,9 +7523,81 @@ public class ChatContentView implements
 		return streamId != null && !streamId.isEmpty() && cancelledStreamIds.contains(streamId);
 	}
 
+	/**
+	 * 편집 도구가 끝나는 즉시 그 파일 하나만 디스크와 동기화한다.
+	 *
+	 * <p>Runtime 은 도구를 실행할 때마다 디스크를 바로 쓰지만, 턴 단위 {@code turn_changes} 는
+	 * 턴이 끝나고 결정 대기에 진입할 때 도착한다. 그 사이를 메우지 않으면 턴 중간의 편집이
+	 * 전부 턴 종료 시점에 한꺼번에 나타난다.</p>
+	 *
+	 * <p>{@code tool_call} 에서 대상 경로를 기억해 두고 {@code tool_result} 에서 그 파일만
+	 * refresh 한다. 변경 검토 UI(패널·inline diff)는 그대로 {@code turn_changes} 가 담당한다.</p>
+	 */
+	private void trackAndRefreshEditedFile(ChatResponse chatResponse) {
+		try {
+			String toolCallId = chatResponse.getToolCallId();
+			if (toolCallId == null || toolCallId.isEmpty()) {
+				return;
+			}
+			String status = chatResponse.getStatus();
+
+			if ("start".equalsIgnoreCase(status)) {
+				String toolName = chatResponse.getToolName();
+				if (toolName == null || !FILE_WRITING_TOOLS.contains(toolName)) {
+					return;
+				}
+				String path = extractFilePathFromToolArgs(chatResponse.getQuery());
+				if (path != null) {
+					editedFileByToolCallId.put(toolCallId, path);
+				}
+				return;
+			}
+
+			if (!"end".equalsIgnoreCase(status)) {
+				return;
+			}
+			String path = editedFileByToolCallId.remove(toolCallId);
+			if (path == null) {
+				return;
+			}
+			// 차단·실패한 도구는 디스크를 바꾸지 않았다 — refresh 불필요.
+			if (Boolean.FALSE.equals(chatResponse.getSuccess())) {
+				return;
+			}
+			if (diffController != null) {
+				diffController.refreshFileFromDisk(path);
+			}
+		} catch (Exception e) {
+			// 화면 갱신 보조 경로 — 실패해도 도구 버블 렌더를 막지 않는다.
+			logger.debug("[ToolEdit] 편집 파일 refresh 실패: {}", e.getMessage());
+		}
+	}
+
+	/** 편집 도구 인자 JSON 에서 {@code file_path} 를 꺼낸다. 없거나 파싱 실패면 null. */
+	private String extractFilePathFromToolArgs(String toolArgsJson) {
+		if (toolArgsJson == null || toolArgsJson.trim().isEmpty()) {
+			return null;
+		}
+		try {
+			com.fasterxml.jackson.databind.JsonNode node =
+				new com.fasterxml.jackson.databind.ObjectMapper().readTree(toolArgsJson);
+			com.fasterxml.jackson.databind.JsonNode filePath = node.get("file_path");
+			if (filePath == null || !filePath.isTextual()) {
+				return null;
+			}
+			String value = filePath.asText();
+			return value.trim().isEmpty() ? null : value;
+		} catch (Exception e) {
+			logger.debug("[ToolEdit] toolArgs 파싱 실패: {}", e.getMessage());
+			return null;
+		}
+	}
+
 	private void clearSubTaskStreamState() {
 		activeSubTaskIds.clear();
 		subTaskTextBuffers.clear();
+		// 결과 없이 끊긴 편집 도구(취소·연결 끊김)의 잔여 항목 정리.
+		editedFileByToolCallId.clear();
 		subTaskTextSegmentStart.clear();
 		subTaskRenderedLength.clear();
 	}

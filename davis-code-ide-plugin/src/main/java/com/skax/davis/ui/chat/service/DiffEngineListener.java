@@ -1,20 +1,10 @@
 package com.skax.davis.ui.chat.service;
 
-import java.util.Map;
-
-import com.skax.davis.ui.diff.model.ApplyFileContentNotification;
-import com.skax.davis.ui.diff.model.ChangeSetInfo;
 import com.skax.davis.ui.diff.model.ChatRewoundNotification;
 import com.skax.davis.ui.diff.model.TurnReview;
 
 public interface DiffEngineListener {
-    // V1 (deprecated, Runtime이 V2 전환 완료될 때까지 병행 유지) — DC-603
-    void onChangeSetParsed(ChangeSetInfo changeSet);
-    void onFileContentReceived(ApplyFileContentNotification notification);
-    void onConflictDetected(Map<String, Object> data);
-
-    // V2 (DC-603) — 기본 구현은 no-op. V2 페이로드가 도착하지 않으면 호출되지 않으므로
-    // 기존 구현체는 변경 없이 그대로 동작한다.
+    // 기본 구현은 no-op. 해당 페이로드가 도착하지 않으면 호출되지 않는다.
 
     /**
      * Runtime이 turn/changes 메시지로 TurnReview를 보냈을 때 호출.

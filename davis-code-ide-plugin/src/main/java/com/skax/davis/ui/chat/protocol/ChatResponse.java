@@ -57,16 +57,6 @@ public class ChatResponse {
     private String additionalErrorMessage;
 
 
-    // code_diff-related fields
-    @JsonProperty("filePath")
-    private String filePath;
-    @JsonProperty("modifiedCode")
-    private String modifiedCode;
-    @JsonProperty("originalCode")
-    private String originalCode;
-    @JsonProperty("diff")
-    private String diff;
-
     // agent_task-related fields (formerly loading)
     @JsonProperty("taskId")
     private String taskId;
@@ -220,39 +210,6 @@ public class ChatResponse {
 		this.additionalErrorMessage = additionalErrorMessage;
 	}
 	
-	// code_diff getters/setters
-	public String getFilePath() {
-		return filePath;
-	}
-
-	public void setFilePath(String filePath) {
-		this.filePath = filePath;
-	}
-
-	public String getModifiedCode() {
-		return modifiedCode;
-	}
-
-	public void setModifiedCode(String modifiedCode) {
-		this.modifiedCode = modifiedCode;
-	}
-
-	public String getOriginalCode() {
-		return originalCode;
-	}
-
-	public void setOriginalCode(String originalCode) {
-		this.originalCode = originalCode;
-	}
-
-	public String getDiff() {
-		return diff;
-	}
-
-	public void setDiff(String diff) {
-		this.diff = diff;
-	}
-
 	// agent_task getters/setters
 	public String getTaskId() {
 		return taskId;
@@ -450,7 +407,6 @@ public class ChatResponse {
         public static final String TOOL_CALL = "tool_call";
         public static final String ERROR = "error";
 
-        public static final String CODE_DIFF = "code_diff";
         public static final String AGENT_TASK_START = "agent_task_start";
         public static final String AGENT_TASK_END = "agent_task_end";
 

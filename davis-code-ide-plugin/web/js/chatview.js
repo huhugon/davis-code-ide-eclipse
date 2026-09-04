@@ -881,7 +881,7 @@ function resumeAssistantMessage(messageDiv, messageId, streamId) {
         messageDiv.setAttribute('data-stream-id', streamId);
     }
     var hasBody = messageDiv.querySelector(
-        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .message-content, .taz-area'
+        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .message-content, .taz-area'
     ) || findTazAreaForMessage(messageDiv);
     if (hasBody) {
         messageDiv.classList.remove('ai-message-empty');
@@ -1021,7 +1021,7 @@ function updateMessageContentLegacy(messageId, htmlContent) {
         // HIL resume: STREAM_START 직후 빈 htmlContent로 기존 턴 본문을 지우지 않음
         var isEmptyHtml = !htmlContent || htmlContent.replace(/<[^>]+>/g, '').trim().length === 0;
         if (isEmptyHtml && (messageElement.querySelector(
-            '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .taz-area'
+            '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .taz-area'
         ) || findTazAreaForMessage(messageElement))) {
             return;
         }
@@ -1066,18 +1066,6 @@ function updateMessageContentLegacy(messageId, htmlContent) {
             }
         });
 
-        // Extract code diff containers with their marker positions
-        var codeDiffContainers = {};
-        var existingCodeDiffs = Array.prototype.slice.call(messageElement.querySelectorAll('.code-diff-container'));
-
-        existingCodeDiffs.forEach(function(container) {
-            var codeDiffId = container.getAttribute('data-code-diff-id');
-            if (codeDiffId) {
-                mapSet(codeDiffContainers, codeDiffId, container);
-                container.parentNode.removeChild(container);
-            }
-        });
-
         // Extract agent task containers with their marker positions
         var agentTaskContainers = {};
         var existingAgentTasks = Array.prototype.slice.call(messageElement.querySelectorAll('.agent-task-container'));
@@ -1099,9 +1087,6 @@ function updateMessageContentLegacy(messageId, htmlContent) {
 
         // Replace tool markers with actual tool containers
         replaceToolMarkers(messageElement, toolContainers);
-
-        // Replace code diff markers with actual code diff containers
-        replaceCodeDiffMarkers(messageElement, codeDiffContainers);
 
         // Replace agent task markers with actual agent task containers
         replaceAgentTaskMarkers(messageElement, agentTaskContainers);
@@ -1125,7 +1110,7 @@ function updateMessageContentLegacy(messageId, htmlContent) {
             messageElement.appendChild(davisingEl);
         }
 
-        console.debug('✅ [Legacy] Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
+        console.debug('✅ [Legacy] Message content updated with', mapSize(toolContainers), 'tool containers and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
 
         // Process code blocks immediately (no debounce)
         renderCodeForElement(messageElement);
@@ -1189,18 +1174,6 @@ function updateToolResultIncremental(messageId, toolCallId, result, success) {
     updateInlineToolResult(messageId, toolCallId, result, success);
 }
 
-/**
- * Append Code Diff container directly (Incremental mode)
- */
-function appendCodeDiffIncremental(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
-    console.debug('🔧 [Incremental] Append Code Diff:', codeDiffId, 'isDiffable:', isDiffable);
-
-    // Complete current paragraph before adding container
-    completeParagraphSilent(messageId);
-
-    // Use existing addInlineCodeDiff logic
-    addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable);
-}
 
 /**
  * Complete current paragraph silently (without logging, for internal use)
@@ -1251,38 +1224,6 @@ function replaceToolMarkers(messageElement, toolContainers) {
 	debouncedScroll();
 }
 
-// Replace code diff markers (<!--CODE_DIFF:codeDiffId-->) with actual code diff containers
-function replaceCodeDiffMarkers(messageElement, codeDiffContainers) {
-    var walker = document.createTreeWalker(
-        messageElement,
-        NodeFilter.SHOW_COMMENT,
-        null,
-        false
-    );
-
-    var markersToReplace = [];
-    var node;
-
-    while (node = walker.nextNode()) {
-        var content = node.textContent.trim();
-        // IE11 compatible: use indexOf instead of startsWith
-        if (content.indexOf('CODE_DIFF:') === 0) {
-            var codeDiffId = content.substring(10); // Remove 'CODE_DIFF:' prefix
-            var container = mapGet(codeDiffContainers, codeDiffId);
-
-            if (container) {
-                markersToReplace.push({ marker: node, container: container });
-            }
-        }
-    }
-
-    // Replace markers with containers
-    markersToReplace.forEach(function(item) {
-        item.marker.parentNode.replaceChild(item.container, item.marker);
-    });
-	
-	debouncedScroll();
-}
 
 /**
  * Render code blocks for a specific element (incremental, immediate processing)
@@ -1322,8 +1263,8 @@ function renderCodeForElement(element) {
     // 2. Add action buttons to pre elements
     var preElements = element.querySelectorAll('pre');
     Array.prototype.forEach.call(preElements, function(pre) {
-        // Skip if pre already has buttons or is inside code-diff
-        if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+        // Skip if pre already has buttons
+        if (pre.querySelector('.codeBlockButtons')) {
             return;
         }
         addCodeActionButtons(pre);
@@ -1379,11 +1320,10 @@ function renderCodeIncremental() {
         }
 
         // Add code action buttons only to new pre elements in this message
-        // Exclude code-diff-code (inline code diff 내부 pre)
         var preElements = lastProcessedMessageElement.querySelectorAll('pre');
         Array.prototype.forEach.call(preElements, function(pre) {
-            // Skip if pre already has buttons or is inside code-diff
-            if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+            // Skip if pre already has buttons
+            if (pre.querySelector('.codeBlockButtons')) {
                 return;
             }
             addCodeActionButtons(pre);
@@ -1701,14 +1641,13 @@ function clearChat() {
     setExportButtonEnabled(false);
 
     // Reset all message-related global state. Prior versions only cleared
-    // the DOM and _codeDiffsByMessage, so every history switch left stale
-    // entries in messageStore / messageUpdateTimers / pendingMessageUpdates
-    // / _toolRegistry. Over repeated switches these grew without bound,
-    // loaded down WebKit, and eventually provoked SWT's windowSendEvent
-    // busy loop — surfacing as a progressive-slowdown-then-hang.
-    _codeDiffsByMessage = {};
+    // the DOM, so every history switch left stale entries in messageStore /
+    // messageUpdateTimers / pendingMessageUpdates / _toolRegistry. Over
+    // repeated switches these grew without bound, loaded down WebKit, and
+    // eventually provoked SWT's windowSendEvent busy loop — surfacing as a
+    // progressive-slowdown-then-hang.
     if (typeof messageStore !== 'undefined') {
-        messageStore = { notify: {}, tool: {}, codeDiff: {} };
+        messageStore = { notify: {}, tool: {} };
     }
     if (typeof pendingMessageUpdates !== 'undefined') {
         pendingMessageUpdates = {};
@@ -1803,7 +1742,7 @@ function clearChat() {
 /** Clear transcript, message stores, subtitle; show welcome — used when license key changes (VS Code parity). */
 function resetChatForLicenseChange() {
     clearChat();
-    messageStore = { notify: {}, tool: {}, codeDiff: {} };
+    messageStore = { notify: {}, tool: {} };
     var subtitleElement = document.getElementById('subtitle');
     if (subtitleElement) {
         subtitleElement.textContent = '새 채팅';
@@ -1817,8 +1756,7 @@ function resetChatForLicenseChange() {
 // ES5 compatible Map replacement using plain objects
 var messageStore = {
     notify: {},
-    tool: {},
-    codeDiff: {}
+    tool: {}
 };
 
 // Helper functions for Map-like operations
@@ -2038,151 +1976,12 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 
 // Append code diff bubble
 /* [DEPRECATED - Inline code diff로 대체됨]
- * 독립 버블 방식의 code diff 함수들
- * 하위호환을 위해 유지하지만 사용 권장하지 않음
- * 대신 addInlineCodeDiff() 사용
- */
-function appendCodeDiffBubble(newContent, resourcePath) {
-    console.warn('[DEPRECATED] appendCodeDiffBubble is deprecated. Use addInlineCodeDiff instead.');
-    try {
-        var messageId = generateMessageId('code-diff');
-
-        // Create code diff data
-        var codeDiffData = {
-            id: messageId,
-            type: 'code_diff',
-            title: 'AI 생성 소스 비교',
-            newContent: newContent,
-            resourcePath: resourcePath,
-            timestamp: new Date().toISOString()
-        };
-
-        // Store in message store
-        if (!messageStore.codeDiff) {
-            messageStore.codeDiff = {};
-        }
-        mapSet(messageStore.codeDiff, messageId, codeDiffData);
-
-        // Render the code diff bubble
-        renderCodeDiffBubble(codeDiffData);
-        smoothScrollToBottom();
-    } catch (e) {
-        console.error('Error creating code diff bubble:', e);
-    }
-}
 
 /*
-// Render code diff bubble [DEPRECATED]
-function renderCodeDiffBubble(data) {
-    var content = document.getElementById('content');
-
-    var messageDiv = document.createElement('div');
-    messageDiv.id = 'message-' + data.id;
-    messageDiv.className = 'chat-bubble code-diff';
-
-    var html = '<div class="code-diff-header">' +
-            '<div class="code-diff-left">' +
-                '<div class="code-diff-icon">' + SVG.save + '</div>' +
-                '<div class="code-diff-title">' + data.title + '</div>' +
-            '</div>' +
-            '<div class="code-diff-header-actions">' +
-                '<button class="diff-button" onclick="openCodeDiff(\'' + data.id + '\')">Diff-Pop</button>' +
-                '<button class="diff-ext-button" onclick="openCodeDiffExt(\'' + data.id + '\')">Diff-Edit</button>' +
-            '</div>' +
-        '</div>' +
-        '<div class="code-diff-content">' +
-            '<div class="code-diff-item">' +
-                '<div class="item-label">Resource:</div>' +
-                '<div class="item-value">' + escapeHtml(data.resourcePath) + '</div>' +
-            '</div>' +
-            '<!-- Accordion for AI Code Content -->' +
-            '<div class="code-diff-accordion">' +
-                '<div class="accordion-header" onclick="toggleCodeDiffAccordion(\'' + data.id + '\')">' +
-                    '<span class="accordion-icon" id="accordion-icon-' + data.id + '">▶</span>' +
-                    '<span class="accordion-title">AI Generated Code</span>' +
-                '</div>' +
-                '<div class="accordion-content" id="accordion-content-' + data.id + '" style="display: none;">' +
-                    '<pre class="code-content">' + escapeHtml(data.newContent) + '</pre>' +
-                '</div>' +
-            '</div>' +
-        '</div>';
-
-    messageDiv.innerHTML = html;
-    content.appendChild(messageDiv);
-}
-*/
-
-// Toggle code diff accordion [DEPRECATED]
-function toggleCodeDiffAccordion(messageId) {
-    var accordionContent = document.getElementById('accordion-content-' + messageId);
-    var accordionIcon = document.getElementById('accordion-icon-' + messageId);
-
-    if (accordionContent && accordionIcon) {
-        var isHidden = accordionContent.style.display === 'none';
-
-        if (isHidden) {
-            accordionContent.style.display = 'block';
-            accordionIcon.textContent = '▼';
-        } else {
-            accordionContent.style.display = 'none';
-            accordionIcon.textContent = '▶';
-        }
-    }
-}
 
 // Handle code diff actions [DEPRECATED]
 /*
-function openCodeDiff(messageId) {
-    console.info('Opening code diff for message:', messageId);
 
-    if (!messageStore.codeDiff) {
-        console.error('Code diff message store not found');
-        return;
-    }
-
-    var codeDiffData = mapGet(messageStore.codeDiff, messageId);
-    if (!codeDiffData) {
-        console.error('Code diff data not found for ID:', messageId);
-        return;
-    }
-
-    // Call davisDiffCode with three parameters: editType, aiCode, resourcePath
-    if (typeof davisDiffCode === 'function') {
-        try {
-			davisDiffCode("dialog", codeDiffData.newContent, codeDiffData.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCode for diff:', e);
-        }
-    } else {
-        console.error('davisDiffCode function not available');
-    }
-}
-
-function openCodeDiffExt(messageId) {
-    console.info('Opening code diff-ext for message:', messageId);
-
-    if (!messageStore.codeDiff) {
-        console.error('Code diff message store not found');
-        return;
-    }
-
-    var codeDiffData = mapGet(messageStore.codeDiff, messageId);
-    if (!codeDiffData) {
-        console.error('Code diff data not found for ID:', messageId);
-        return;
-    }
-
-    // Call davisDiffCode with three parameters: editType, aiCode, resourcePath
-    if (typeof davisDiffCode === 'function') {
-        try {
-            davisDiffCode("editor", codeDiffData.newContent, codeDiffData.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCode for diff-ext:', e);
-        }
-    } else {
-        console.error('davisDiffCode function not available');
-    }
-}
 */
 
 // Get human-readable label for tool status
@@ -3456,7 +3255,7 @@ function removeEmptyAssistantMessage(messageElement) {
     });
 
     var hasContent = messageElement.querySelector(
-        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .thinking-block, .turn-review-panel, .cc-interrupted-label'
+        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .thinking-block, .turn-review-panel, .cc-interrupted-label'
     );
     var tazArea = findTazAreaForMessage(messageElement);
     if (hasContent || (tazArea && tazArea.querySelector('.taz-item'))) {
@@ -4500,477 +4299,20 @@ function detectLanguageFromPath(path) {
     return languageMap[extension] || null;
 }
 
-// Inline code diff functions
-
-// Track code diffs per messageId for multi-file grouping
-var _codeDiffsByMessage = {};
-
-function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
-    console.debug('🔍 addInlineCodeDiff called:', {
-        messageId: messageId,
-        codeDiffId: codeDiffId,
-        resourcePath: resourcePath,
-        contentLength: newContent ? newContent.length : 0,
-        isDiffable: isDiffable
-    });
-
-    // Try with 'message-' prefix first, then without
-    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
-    if (!messageElement) {
-        messageElement = document.getElementById(messageId);
-    }
-
-    if (!messageElement) {
-        console.error('❌ Message element not found for code diff:', messageId);
-        console.debug('Tried IDs:', ['message-' + messageId, messageId]);
-        return;
-    }
-
-    console.debug('✅ Message element found for code diff:', messageElement);
-
-    // Create code diff container
-    var container = document.createElement('div');
-    container.className = 'code-diff-container';
-    container.setAttribute('data-code-diff-id', codeDiffId);
-
-    // Detect language from resourcePath extension
-    var language = detectLanguageFromPath(resourcePath);
-    var languageClass = language ? ' language-' + language : '';
-
-    // Determine file name from resource path
-    var fileName = resourcePath ? resourcePath.split('/').pop() || resourcePath.split('\\').pop() || resourcePath : 'file';
-
-    // Create inline code diff structure
-    // Hide diff actions if resource is not diffable or is a non-code block
-    var diffActionsStyle = (isDiffable === false || isDiffable === 'false' || isNonCodeBlock)
-        ? ' style="display:none;"'
-        : '';
-
-    var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
-        '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
-            '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▼</span>' +
-            '<span class="code-diff-icon">' + SVG.save + '</span>' +
-            '<span class="code-diff-title">AI Generated Code</span>' +
-            '<div class="code-diff-actions"' + diffActionsStyle + '>' +
-                '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff-Pop</button>' +
-				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffExt(\'' + codeDiffId + '\')">Diff-Edit</button>' +
-				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffAutoSave(\'' + codeDiffId + '\')">Save-For-New</button>' +
-            '</div>' +
-        '</div>' +
-        '<div class="code-diff-content" id="code-diff-content-' + codeDiffId + '">' +
-            '<div class="code-diff-resource"><span style="color: #6e7681;">' + SVG.file + '</span> <span>' + escapeHtml(resourcePath) + '</span></div>' +
-            '<div class="codeBlock">' +
-                '<div class="codeBlockButtons">' +
-                    '<button onclick="event.stopPropagation(); davisCopyCodeById(\'' + codeDiffId + '\')">Copy</button>' +
-                    '<button onclick="event.stopPropagation(); davisInsertCodeById(\'' + codeDiffId + '\')">Insert</button>' +
-                '</div>' +
-                '<pre class="code-diff-code"><code class="code-diff-highlight' + languageClass + '">' + escapeHtml(newContent) + '</code></pre>' +
-            '</div>' +
-        '</div>' +
-    '</div>';
-
-    container.innerHTML = html;
-
-    // Store data for later use
-    mapSet(messageStore.codeDiff, codeDiffId, {
-        id: codeDiffId,
-        newContent: newContent,
-        resourcePath: resourcePath,
-        messageId: messageId
-    });
-
-    // Track diffs per message for multi-file grouping
-    if (!_codeDiffsByMessage[messageId]) {
-        _codeDiffsByMessage[messageId] = [];
-    }
-    // Avoid duplicates
-    var alreadyTracked = false;
-    for (var ti = 0; ti < _codeDiffsByMessage[messageId].length; ti++) {
-        if (_codeDiffsByMessage[messageId][ti].codeDiffId === codeDiffId) {
-            alreadyTracked = true;
-            break;
-        }
-    }
-    if (!alreadyTracked) {
-        _codeDiffsByMessage[messageId].push({
-            codeDiffId: codeDiffId,
-            resourcePath: resourcePath,
-            fileName: fileName,
-            isDiffable: isDiffable
-        });
-    }
-
-    // Find marker and replace, or append
-    var marker = findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container);
-    if (!marker) {
-        console.debug('📍 No CODE_DIFF marker found, appending at end of message');
-        messageElement.appendChild(container);
-    } else {
-        console.debug('📍 Code diff positioned at marker location');
-    }
-
-    // Apply syntax highlighting to code-diff-highlight elements
-    applyCodeDiffHighlighting(codeDiffId);
-
-    // Update multi-file summary panel if 2+ files in this message
-    updateMultiFileDiffPanel(messageId, messageElement);
-
-    console.debug('✅ Code diff element added successfully');
-}
-
-// ========== Multi-File Diff Panel ==========
-
-/**
- * Get change type badge for a file (M=modify, A=add, D=delete)
- * For now we mark all as M (modify) since the Eclipse side doesn't
- * distinguish create/delete at the chatview level.
- */
-function getFileChangeType(resourcePath) {
-    // Default to M (modify) - could be enhanced if operation info is available
-    return 'M';
-}
-
-/**
- * Count approximate line changes from code content
- */
-function countCodeLines(newContent) {
-    if (!newContent) return 0;
-    return newContent.split('\n').length;
-}
-
-/**
- * Build or update the multi-file diff summary panel above individual diffs.
- * Only appears when 2+ code diffs exist in the same message.
- */
-function updateMultiFileDiffPanel(messageId, messageElement) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs || diffs.length < 2) {
-        // Remove panel if it exists (e.g. after undo back to 1 file)
-        var existingPanel = messageElement.querySelector('.multi-file-diff-panel');
-        if (existingPanel) {
-            existingPanel.parentNode.removeChild(existingPanel);
-        }
-        return;
-    }
-
-    var panelId = 'multi-file-panel-' + messageId;
-    var panel = document.getElementById(panelId);
-
-    // Build file list HTML
-    var fileListHtml = '';
-    for (var i = 0; i < diffs.length; i++) {
-        var diff = diffs[i];
-        var changeType = getFileChangeType(diff.resourcePath);
-        var badgeClass = 'mfd-badge-modify';
-        if (changeType === 'A') badgeClass = 'mfd-badge-add';
-        else if (changeType === 'D') badgeClass = 'mfd-badge-delete';
-
-        var codeDiffData = mapGet(messageStore.codeDiff, diff.codeDiffId);
-        var lineCount = codeDiffData ? countCodeLines(codeDiffData.newContent) : 0;
-        var isDiffable = (diff.isDiffable !== false && diff.isDiffable !== 'false');
-
-        fileListHtml += '<div class="mfd-file-item" data-codediff-id="' + diff.codeDiffId + '">' +
-            '<label class="mfd-file-checkbox-label">' +
-                '<input type="checkbox" class="mfd-file-checkbox" data-codediff-id="' + diff.codeDiffId + '" checked />' +
-            '</label>' +
-            '<span class="mfd-badge ' + badgeClass + '">' + changeType + '</span>' +
-            '<span class="mfd-file-name" onclick="scrollToCodeDiff(\'' + diff.codeDiffId + '\')" title="' + escapeHtml(diff.resourcePath) + '">' +
-                escapeHtml(diff.fileName) +
-            '</span>' +
-            '<span class="mfd-line-count">+' + lineCount + '</span>' +
-            (isDiffable ? '<div class="mfd-file-actions">' +
-                '<button class="mfd-action-btn" onclick="openInlineCodeDiff(\'' + diff.codeDiffId + '\')" title="Diff-Pop">Diff</button>' +
-                '<button class="mfd-action-btn" onclick="openInlineCodeDiffExt(\'' + diff.codeDiffId + '\')" title="Diff-Edit">Edit</button>' +
-            '</div>' : '') +
-        '</div>';
-    }
-
-    var panelHtml = '<div class="mfd-header">' +
-            '<span class="mfd-icon">' + SVG.code + '</span>' +
-            '<span class="mfd-title">' + diffs.length + ' Files Changed</span>' +
-            '<div class="mfd-header-actions">' +
-                '<button class="mfd-apply-btn" onclick="expandAllDiffs(\'' + messageId + '\')" title="Expand all diffs">\u25BC All</button>' +
-                '<button class="mfd-apply-btn" onclick="collapseAllDiffs(\'' + messageId + '\')" title="Collapse all diffs">\u25B6 All</button>' +
-                '<button class="mfd-apply-btn mfd-apply-selected" onclick="multiFileDiffApplySelected(\'' + messageId + '\')">Apply Selected</button>' +
-                '<button class="mfd-apply-btn mfd-apply-all" onclick="multiFileDiffApplyAll(\'' + messageId + '\')">Apply All</button>' +
-            '</div>' +
-        '</div>' +
-        '<div class="mfd-file-list">' + fileListHtml + '</div>';
-
-    if (panel) {
-        // Update existing panel
-        panel.innerHTML = panelHtml;
-    } else {
-        // Create new panel and insert before the first code-diff-container
-        panel = document.createElement('div');
-        panel.className = 'multi-file-diff-panel';
-        panel.id = panelId;
-        panel.innerHTML = panelHtml;
-
-        // Insert before the first code-diff-container in this message
-        var firstDiffContainer = messageElement.querySelector('.code-diff-container');
-        if (firstDiffContainer) {
-            firstDiffContainer.parentNode.insertBefore(panel, firstDiffContainer);
-        } else {
-            messageElement.appendChild(panel);
-        }
-    }
-}
-
-/**
- * Scroll to and highlight a specific code diff.
- * Uses both mfd-highlight-flash and code-diff-flash-highlight for
- * a yellow-themed flash animation that matches the VS Code style.
- */
-function scrollToCodeDiff(codeDiffId) {
-    var diffEl = document.getElementById('inline-code-diff-' + codeDiffId);
-    if (!diffEl) return;
-
-    // Expand if collapsed
-    var content = document.getElementById('code-diff-content-' + codeDiffId);
-    var icon = document.getElementById('code-diff-icon-' + codeDiffId);
-    if (content && content.classList.contains('collapsed')) {
-        content.classList.remove('collapsed');
-        if (icon) icon.textContent = '\u25BC'; // down arrow
-    }
-
-    // Scroll into view
-    diffEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-    // Flash highlight - use both classes for compatibility
-    diffEl.classList.add('mfd-highlight-flash');
-    diffEl.classList.add('code-diff-flash-highlight');
-    setTimeout(function() {
-        diffEl.classList.remove('mfd-highlight-flash');
-        diffEl.classList.remove('code-diff-flash-highlight');
-    }, 1500);
-}
-
-/**
- * Apply selected (checked) files via Diff-Edit
- */
-function multiFileDiffApplySelected(messageId) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs) return;
-
-    var panelId = 'multi-file-panel-' + messageId;
-    var panel = document.getElementById(panelId);
-    if (!panel) return;
-
-    var checkboxes = panel.querySelectorAll('.mfd-file-checkbox');
-    var appliedCount = 0;
-
-    for (var i = 0; i < checkboxes.length; i++) {
-        if (checkboxes[i].checked) {
-            var cid = checkboxes[i].getAttribute('data-codediff-id');
-            var data = mapGet(messageStore.codeDiff, cid);
-            if (data && typeof davisDiffCode === 'function') {
-                try {
-                    davisDiffCode("editor", data.newContent, data.resourcePath);
-                    appliedCount++;
-                } catch (e) {
-                    console.error('Error applying diff for:', cid, e);
-                }
-            }
-        }
-    }
-
-    console.info('Multi-file diff: applied ' + appliedCount + ' files');
-}
-
-/**
- * Apply all files via Diff-Edit
- */
-function multiFileDiffApplyAll(messageId) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs) return;
-
-    for (var i = 0; i < diffs.length; i++) {
-        var data = mapGet(messageStore.codeDiff, diffs[i].codeDiffId);
-        if (data && typeof davisDiffCode === 'function') {
-            try {
-                davisDiffCode("editor", data.newContent, data.resourcePath);
-            } catch (e) {
-                console.error('Error applying diff for:', diffs[i].codeDiffId, e);
-            }
-        }
-    }
-
-    console.info('Multi-file diff: applied all ' + diffs.length + ' files');
-}
-
-// Apply syntax highlighting to code diff content
-function applyCodeDiffHighlighting(codeDiffId) {
-    var codeElement = document.querySelector('#inline-code-diff-' + codeDiffId + ' .code-diff-highlight');
-    if (codeElement && typeof hljs !== 'undefined') {
-        try {
-            hljs.highlightBlock(codeElement);
-            console.debug('✅ Syntax highlighting applied to code diff:', codeDiffId);
-        } catch (e) {
-            console.warn('Failed to apply syntax highlighting to code diff:', e.message);
-        }
-    }
-}
-
-// Find and replace code diff marker with container
-function findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container) {
-    var walker = document.createTreeWalker(
-        messageElement,
-        NodeFilter.SHOW_COMMENT,
-        null,
-        false
-    );
-
-    var node;
-    while (node = walker.nextNode()) {
-        var content = node.textContent.trim();
-        if (content === 'CODE_DIFF:' + codeDiffId) {
-            node.parentNode.replaceChild(container, node);
-            return true;
-        }
-    }
-    return false;
-}
-
-// Toggle code diff accordion with smooth CSS transition
-function toggleCodeDiff(codeDiffId) {
-    var content = document.getElementById('code-diff-content-' + codeDiffId);
-    var icon = document.getElementById('code-diff-icon-' + codeDiffId);
-
-    if (!content || !icon) {
-        console.error('Code diff content or icon not found for:', codeDiffId);
-        return;
-    }
-
-    var isCollapsed = content.classList.contains('collapsed');
-
-    if (isCollapsed) {
-        // Expand with transition
-        content.classList.remove('collapsed');
-        icon.textContent = '\u25BC'; // down arrow
-        icon.classList.remove('collapsed');
-        console.debug('Code diff expanded:', codeDiffId);
-    } else {
-        // Collapse with transition
-        content.classList.add('collapsed');
-        icon.textContent = '\u25B6'; // right arrow
-        icon.classList.add('collapsed');
-        console.debug('Code diff collapsed:', codeDiffId);
-    }
-    refreshAssistantRailAfterTransition(
-        content,
-        content.closest('[data-role="assistant"]')
-    );
-}
 
 
-/**
- * Collapse all code diff sections in a message.
- * Useful for multi-file diff panel "collapse all" action.
- */
-function collapseAllDiffs(messageId) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs) return;
-
-    for (var i = 0; i < diffs.length; i++) {
-        var content = document.getElementById('code-diff-content-' + diffs[i].codeDiffId);
-        var icon = document.getElementById('code-diff-icon-' + diffs[i].codeDiffId);
-        if (content && !content.classList.contains('collapsed')) {
-            content.classList.add('collapsed');
-            if (icon) {
-                icon.textContent = '\u25B6';
-                icon.classList.add('collapsed');
-            }
-        }
-    }
-    console.debug('All diffs collapsed for message:', messageId);
-}
-
-/**
- * Expand all code diff sections in a message.
- */
-function expandAllDiffs(messageId) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs) return;
-
-    for (var i = 0; i < diffs.length; i++) {
-        var content = document.getElementById('code-diff-content-' + diffs[i].codeDiffId);
-        var icon = document.getElementById('code-diff-icon-' + diffs[i].codeDiffId);
-        if (content && content.classList.contains('collapsed')) {
-            content.classList.remove('collapsed');
-            if (icon) {
-                icon.textContent = '\u25BC';
-                icon.classList.remove('collapsed');
-            }
-        }
-    }
-    console.debug('All diffs expanded for message:', messageId);
-}
 
 
-// Open code diff in dialog
-function openInlineCodeDiff(codeDiffId) {
-    console.info('Opening code diff (dialog) for:', codeDiffId);
 
-    var data = mapGet(messageStore.codeDiff, codeDiffId);
-    if (!data) {
-        console.error('Code diff data not found for ID:', codeDiffId);
-        return;
-    }
 
-    if (typeof davisDiffCode === 'function') {
-        try {
-            //davisDiffCode("multi-dialog", data.newContent, data.resourcePath);
-			davisDiffCode("dialog", data.newContent, data.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCode for dialog:', e);
-        }
-    } else {
-        console.error('davisDiffCode function not available');
-    }
-}
 
-// Open code diff in external editor
-function openInlineCodeDiffExt(codeDiffId) {
-    console.info('Opening code diff (editor) for:', codeDiffId);
 
-    var data = mapGet(messageStore.codeDiff, codeDiffId);
-    if (!data) {
-        console.error('Code diff data not found for ID:', codeDiffId);
-        return;
-    }
 
-    if (typeof davisDiffCode === 'function') {
-        try {
-            davisDiffCode("editor", data.newContent, data.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCode for editor:', e);
-        }
-    } else {
-        console.error('davisDiffCode function not available');
-    }
-}
 
-// auto save
-function openInlineCodeDiffAutoSave(codeDiffId) {
-    console.info('Opening code diff (davisDiffCodeAutoSave) for:', codeDiffId);
 
-    var data = mapGet(messageStore.codeDiff, codeDiffId);
-    if (!data) {
-        console.error('Code diff data not found for ID:', codeDiffId);
-        return;
-    }
 
-    if (typeof davisDiffCodeAutoSave === 'function') {
-        try {
-            davisDiffCodeAutoSave("dialog", data.newContent, data.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCodeAutoSave for editor:', e);
-        }
-    } else {
-        console.error('davisDiffCodeAutoSave function not available');
-    }
-}
+
+
 
 // ========== Tool Activity (Claude Code Plugin exact style) ==========
 // All tools shown stacked with IN/OUT blocks. No hiding behind counters.
@@ -5634,26 +4976,7 @@ function extractLanguageFromCodeBlock(pre) {
     return null;
 }
 
-// Copy code by code diff ID
-function davisCopyCodeById(codeDiffId) {
-    var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
-    if (codeDiffData && codeDiffData.newContent) {
-        davisCopyCode(codeDiffData.newContent);
-        showToast('복사됨!');
-    } else {
-        console.error('Code diff data not found for ID:', codeDiffId);
-    }
-}
 
-// Insert code by code diff ID
-function davisInsertCodeById(codeDiffId) {
-    var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
-    if (codeDiffData && codeDiffData.newContent) {
-        davisInsertCode(codeDiffData.newContent);
-    } else {
-        console.error('Code diff data not found for ID:', codeDiffId);
-    }
-}
 
 // Get file extension from language
 function getFileExtension(language) {
@@ -8929,270 +8252,13 @@ function updateExternalModeTexts() {
     }
 }
 
-// ========== Diff Engine Panel ==========
-
-/**
- * Render Diff Engine Panel into the chat area.
- * Called from Java: browser.execute("renderDiffPanel('...')")
- */
-function renderDiffPanel(changeSetJson) {
-    try {
-        var changeSet = JSON.parse(changeSetJson);
-        var panelHtml = buildDiffPanelHtml(changeSet);
-        var newChangeSetId = changeSet.id || '';
-
-        var existing = document.getElementById('diff-engine-panel');
-        if (existing) {
-            var existingChangeSetId = existing.getAttribute('data-changeset-id') || '';
-            if (existingChangeSetId === newChangeSetId) {
-                existing.parentNode.removeChild(existing);
-            } else {
-                completeDiffPanel('disabled');
-                existing.removeAttribute('id');
-            }
-        }
-
-        var container = document.createElement('div');
-        container.id = 'diff-engine-panel';
-        container.className = 'diff-engine-panel';
-        container.setAttribute('data-changeset-id', newChangeSetId);
-        container.innerHTML = panelHtml;
-
-        // 현재 스트리밍 중인 AI 메시지 내부에 추가 (Davising indicator 바로 앞)
-        var targetMsg = null;
-        if (_currentStreamingMessageId) {
-            targetMsg = document.getElementById('message-' + _currentStreamingMessageId) || document.getElementById(_currentStreamingMessageId);
-        }
-
-        if (targetMsg) {
-            var thinkingEl = targetMsg.querySelector('.taz-thinking');
-            if (thinkingEl) {
-                // Davising indicator 앞에 삽입 → indicator가 항상 맨 아래 유지
-                targetMsg.insertBefore(container, thinkingEl);
-            } else {
-                targetMsg.appendChild(container);
-                // diff 패널 추가 후 Davising indicator 다시 표시 — 스트림이 실제 진행 중일 때만.
-                // 스트림 종료 후 도착한 패널(승인 응답 직후 turn_changes 등)이 재부착하면
-                // 제거 주체(davisOnStreamEnd)가 다시 오지 않아 스피너가 영구 잔존한다
-                // (_currentStreamingMessageId 는 종료 시 지워지지 않아 타깃은 늘 잡힌다).
-                if (window.__davisStreamActive) {
-                    showDavisingIndicator(targetMsg);
-                }
-            }
-        } else {
-            // 스트리밍 중이 아니면 #content에 직접 추가 (기존 동작)
-            var chatMessages = document.getElementById('content');
-            if (!chatMessages) {
-                console.error('content element not found');
-                return;
-            }
-            chatMessages.appendChild(container);
-        }
-
-        debouncedScroll();
-    } catch (e) {
-        console.error('renderDiffPanel error:', e);
-    }
-}
-
-/**
- * Build the full Diff Panel HTML from a changeSet object.
- */
-function buildDiffPanelHtml(changeSet) {
-    var files = changeSet.files || [];
-    var totalHunks = changeSet.totalHunks || 0;
-
-    var html = '<div class="diff-panel-header">';
-    html += '<span class="diff-panel-title">변경 사항</span>';
-    html += '<span class="diff-panel-info">' + files.length + '개 파일, ' + totalHunks + '개 변경</span>';
-    html += '</div>';
-
-    for (var i = 0; i < files.length; i++) {
-        var file = files[i];
-        html += buildFileSection(file, changeSet.id);
-    }
-
-    html += '<div class="diff-panel-footer">';
-    html += '<button class="diff-btn diff-btn-apply" title="모든 파일의 변경사항을 적용합니다" onclick="davisDiffApplyAll(\'' + changeSet.id + '\')">전체적용</button>';
-    html += '<button class="diff-btn diff-btn-cancel" title="모든 파일의 변경사항을 취소합니다" onclick="davisDiffCancel(\'' + changeSet.id + '\')">전체취소</button>';
-    html += '</div>';
-
-    return html;
-}
-
-/**
- * Build a file accordion section within the Diff Panel.
- */
-function buildFileSection(fileDiff, changeSetId) {
-    var fileId = fileDiff.id;
-    var path = fileDiff.path || '';
-    var operation = fileDiff.operation || 'modify';
-    var hunks = fileDiff.hunks || [];
-
-    var iconText = 'M';
-    var iconClass = 'diff-file-icon diff-file-icon-modify';
-    if (operation === 'create') { iconText = 'C'; iconClass = 'diff-file-icon diff-file-icon-create'; }
-    else if (operation === 'delete') { iconText = 'D'; iconClass = 'diff-file-icon diff-file-icon-delete'; }
-
-    var insertCount = 0;
-    var deleteCount = 0;
-    for (var j = 0; j < hunks.length; j++) {
-        var changes = hunks[j].changes || [];
-        for (var k = 0; k < changes.length; k++) {
-            if (changes[k].type === 'insert') insertCount++;
-            else if (changes[k].type === 'delete') deleteCount++;
-        }
-    }
-    var statsText = '+' + insertCount + ' -' + deleteCount;
-    if (operation === 'create') statsText = '+' + insertCount;
-    if (operation === 'delete') statsText = '-' + deleteCount;
-
-    var html = '<div class="diff-file-section" id="diff-file-' + fileId + '">';
-    html += '<div class="diff-file-header">';
-    html += '<span class="diff-file-actions">';
-    html += '<button class="diff-btn diff-btn-file-accept" title="이 파일 변경 적용" onclick="event.stopPropagation(); davisDiffAcceptHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10003;</button>';
-    html += '<button class="diff-btn diff-btn-file-reject" title="이 파일 변경 취소" onclick="event.stopPropagation(); davisDiffRejectHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10007;</button>';
-    html += '</span>';
-    var opLabel = operation === 'create' ? '새 파일' : operation === 'delete' ? '삭제' : '수정';
-    html += '<span class="' + iconClass + '" title="' + opLabel + '">' + iconText + '</span> ';
-    html += '<span class="diff-file-path diff-file-clickable" title="파일 열기: ' + escapeHtml(path) + '" onclick="event.stopPropagation(); davisDiffOpenFile(\'' + changeSetId + '\',\'' + fileId + '\')">' + escapeHtml(path) + '</span> ';
-    html += '<span class="diff-file-stats" title="추가: ' + insertCount + '줄, 삭제: ' + deleteCount + '줄">' + statsText + '</span>';
-    html += '</div>';
-    html += '</div>';
-    return html;
-}
-
-/**
- * Update a hunk's status (called from Java).
- *
- * DC-609 이후 채팅창에는 hunk DOM이 더 이상 렌더되지 않아 사실상 no-op이지만,
- * Java 측 DiffController가 호출 경로를 유지하고 있어 함수 시그니처는 보존한다.
- */
-function updateHunkStatus(fileId, hunkId, status) {
-    var hunkEl = document.getElementById('diff-hunk-' + hunkId);
-    if (!hunkEl) return;
-
-    hunkEl.className = 'diff-hunk';
-    if (status === 'accepted') hunkEl.className += ' diff-hunk-accepted';
-    else if (status === 'rejected') hunkEl.className += ' diff-hunk-rejected';
-
-    var actionsEl = document.getElementById('diff-hunk-actions-' + hunkId);
-    if (actionsEl) {
-        if (status === 'accepted') {
-            actionsEl.innerHTML = '<span class="diff-status-accepted">&#10003; Accepted</span>';
-        } else if (status === 'rejected') {
-            actionsEl.innerHTML = '<span class="diff-status-rejected">&#10007; Rejected</span>';
-        }
-    }
-
-    updateFileHunkCount(fileId);
-}
-
-/**
- * Update the hunk count label in the file header.
- */
-function updateFileHunkCount(fileId) {
-    var fileSection = document.getElementById('diff-file-' + fileId);
-    if (!fileSection) return;
-
-    var hunks = fileSection.querySelectorAll('.diff-hunk');
-    var accepted = fileSection.querySelectorAll('.diff-hunk-accepted').length;
-    var rejected = fileSection.querySelectorAll('.diff-hunk-rejected').length;
-    var total = hunks.length;
-
-    var countEl = document.getElementById('diff-file-hunk-count-' + fileId);
-    if (countEl) {
-        if (accepted + rejected === total) {
-            countEl.textContent = '[' + accepted + '/' + total + ' accepted]';
-        } else {
-            countEl.textContent = '[' + (accepted + rejected) + '/' + total + ' decided]';
-        }
-    }
-}
 
 
-/**
- * Mark all hunks in a file as accepted/rejected (called from Java).
- */
-function updateFileStatus(fileId, status) {
-    var fileSection = document.getElementById('diff-file-' + fileId);
-    if (!fileSection) return;
 
-    var hunks = fileSection.querySelectorAll('.diff-hunk');
-    for (var i = 0; i < hunks.length; i++) {
-        var hunk = hunks[i];
-        if (hunk.classList.contains('diff-hunk-accepted') || hunk.classList.contains('diff-hunk-rejected')) continue;
-        hunk.className = 'diff-hunk diff-hunk-' + status;
-    }
 
-    var fileActions = fileSection.querySelector('.diff-file-actions');
-    if (fileActions) {
-        if (status === 'accepted') {
-            fileActions.innerHTML = '<span class="diff-file-status-accept">&#10003;</span> <span class="diff-file-status-inactive">&#10007;</span>';
-        } else if (status === 'rejected') {
-            fileActions.innerHTML = '<span class="diff-file-status-inactive">&#10003;</span> <span class="diff-file-status-reject">&#10007;</span>';
-        } else if (status === 'disabled') {
-            fileActions.innerHTML = '<span class="diff-file-status-inactive">&#10003;</span> <span class="diff-file-status-inactive">&#10007;</span>';
-        }
-    }
 
-    updateFileHunkCount(fileId);
-}
 
-/**
- * Complete the entire Diff Panel with visual feedback (called from Java).
- */
-function completeDiffPanel(mode) {
-    var panel = document.getElementById('diff-engine-panel');
-    if (!panel) return;
 
-    var status;
-    if (mode === 'accepted') {
-        status = 'accepted';
-    } else if (mode === 'disabled') {
-        status = 'disabled';
-    } else {
-        status = 'rejected';
-    }
-
-    var hunks = panel.querySelectorAll('.diff-hunk');
-    for (var i = 0; i < hunks.length; i++) {
-        if (!hunks[i].classList.contains('diff-hunk-accepted') && !hunks[i].classList.contains('diff-hunk-rejected')) {
-            hunks[i].className = 'diff-hunk diff-hunk-' + status;
-        }
-    }
-
-    var fileActions = panel.querySelectorAll('.diff-file-actions');
-    for (var i = 0; i < fileActions.length; i++) {
-        if (status === 'accepted') {
-            fileActions[i].innerHTML = '<span class="diff-file-status-inactive">&#10007;</span> <span class="diff-file-status-accept">&#10003;</span>';
-        } else if (status === 'disabled') {
-            fileActions[i].innerHTML = '<span class="diff-file-status-inactive">&#10007;</span> <span class="diff-file-status-inactive">&#10003;</span>';
-        } else {
-            fileActions[i].innerHTML = '<span class="diff-file-status-reject">&#10007;</span> <span class="diff-file-status-inactive">&#10003;</span>';
-        }
-    }
-
-    var fileSections = panel.querySelectorAll('.diff-file-section');
-    for (var i = 0; i < fileSections.length; i++) {
-        var fId = fileSections[i].id.replace('diff-file-', '');
-        updateFileHunkCount(fId);
-    }
-
-    var footer = panel.querySelector('.diff-panel-footer');
-    if (footer) {
-        if (status === 'accepted') {
-            footer.innerHTML = '<span class="diff-file-status-accept">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
-        } else {
-            footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
-        }
-    }
-
-    // Undo toast for accepted changes
-    if (status === 'accepted') {
-        showToast('Ctrl+Z로 되돌릴 수 있습니다', 3000);
-    }
-}
 
 // =============================================================================
 // DC-631: HIL (Human-In-the-Loop) user_question widget
@@ -9827,26 +8893,12 @@ function submitPlanApproval(planId, approved) {
     _drainAnyHilQueue();
 }
 
-// =============================================================================
 
-/**
- * Disable the diff panel footer only (without touching file status).
- */
-function disableDiffPanelFooter() {
-    var panel = document.getElementById('diff-engine-panel');
-    if (!panel) return;
-    var footer = panel.querySelector('.diff-panel-footer');
-    if (footer) {
-        footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
-    }
-}
-
-// ========== Diff Engine V2 (DC-603) — Turn Review Panel ==========
+// ========== Turn Review Panel (ADR-038) ==========
 //
-// V2 페이로드 (turn_changes / turn_status) 도착 시 사용하는 패널.
-// V1 renderDiffPanel(ChangeSet)과 공존한다 — turnId 기반으로 별도 DOM을 사용한다.
+// turn_changes / turn_status 페이로드 도착 시 사용하는 패널. turnId 기반 DOM.
 //
-// V2 IDE는 Turn Review Surface 역할만 한다:
+// IDE는 Turn Review Surface 역할만 한다:
 // - 파일/hunk 단위 결정 UI 없음 (footer turn-level 버튼만)
 // - IDE가 디스크 write 하지 않음 (Runtime이 직접 write 완료 상태)
 // - 변경 파일 목록 + diff text preview + 턴 단위 Accept/Reject 만 제공
@@ -10034,20 +9086,18 @@ function buildTurnReviewHtml(review) {
     html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
     html += '</div>';
 
-    // ACCEPT_CONFLICT / RESTORE_CONFLICT 사유 안내
-    if (review.status === 'ACCEPT_CONFLICT' || review.status === 'RESTORE_CONFLICT') {
-        html += '<div class="turn-review-conflict-banner">';
-        html += review.status === 'ACCEPT_CONFLICT'
-            ? '디스크 상태가 변경되어 적용을 마무리하지 못했습니다. 현재 디스크 내용을 새 기준으로 확정하려면 [현재 상태 적용]을, 변경을 포기하려면 [거부]를 선택하세요.'
-            : '복원 중 디스크 상태가 달라졌습니다. 현재 상태를 직접 정리한 뒤 [정리 완료] 또는 [현재 상태 적용]을 선택하세요.';
-        html += '</div>';
-    }
-    if (review.status === 'MANUAL_RESOLUTION_PENDING') {
-        html += '<div class="turn-review-conflict-banner">사용자가 수동으로 정리 중입니다. 정리가 끝나면 [정리 완료]를 눌러주세요.</div>';
-    }
-
     for (var i = 0; i < files.length; i++) {
         html += buildTurnReviewFileSection(files[i], review.turnId);
+    }
+
+    // 부분 반영 안내 — hunk 부분승인이 폐지되면서(ADR-038 §1) "일부만 적용"의 대체 방법은
+    // 결정 전에 파일을 직접 고치는 것이다. 결정 버튼이 실제로 뜰 때만 노출한다.
+    var hintActions = review.actions || [];
+    if (!review.isFinalized && hintActions.length > 0) {
+        html += '<div class="turn-review-partial-hint">'
+              + '<span class="turn-review-partial-hint-icon">&#9432;</span>'
+              + '<span>일부만 반영하려면 적용 전에 파일을 직접 고치고 저장하세요.</span>'
+              + '</div>';
     }
 
     html += '<div class="diff-panel-footer">';
@@ -10080,56 +9130,26 @@ function buildTurnReviewFooterInner(review) {
         // ADR-025: accept → "유지"로 라벨 변경. 기본값/기본 선택지.
         var acceptClass = 'diff-btn diff-btn-apply' + (acceptIsCurrent ? ' is-current' : '');
         var acceptDisabled = acceptIsCurrent ? ' disabled' : '';
-        var acceptTitle = acceptIsCurrent ? '현재 선택: 유지됨 (기본값)' : '변경을 그대로 유지합니다 (기본값)';
+        var acceptTitle = acceptIsCurrent ? '현재 선택: 적용됨' : '변경을 그대로 적용합니다';
         html += '<button class="' + acceptClass + '" title="' + acceptTitle + '"'
               + acceptDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'accept\')">유지(기본)'
+              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'accept\')">적용'
               + (acceptIsCurrent ? ' ✓' : '') + '</button>';
-    }
-    if (actions.indexOf('accept_current') >= 0) {
-        html += '<button class="diff-btn diff-btn-apply" title="현재 디스크 상태를 새 기준으로 확정합니다" onclick="davisDiffTurnRewindConfirm(\'' + turnId + '\',\'accept_current\')">현재 상태 적용</button>';
-    }
-    if (actions.indexOf('mark_resolved') >= 0) {
-        html += '<button class="diff-btn diff-btn-apply" title="수동 정리 완료를 기록합니다" onclick="davisDiffTurnRewindConfirm(\'' + turnId + '\',\'mark_resolved\')">정리 완료</button>';
     }
     if (actions.indexOf('reject') >= 0 || rejectIsCurrent) {
         // ADR-025: reject → "되돌리기"로 라벨 변경. 파일 단위 또는 전체 undo (soft reject).
         var rejectClass = 'diff-btn diff-btn-cancel' + (rejectIsCurrent ? ' is-current' : '');
         var rejectDisabled = rejectIsCurrent ? ' disabled' : '';
-        var rejectTitle = rejectIsCurrent ? '현재 선택: 되돌려짐' : '모든 변경을 되돌립니다 (디스크만, 대화는 유지)';
+        var rejectTitle = rejectIsCurrent ? '현재 선택: 거부됨' : '모든 변경을 되돌립니다 (디스크만, 대화는 유지)';
         // Soft reject (turn/reject) — 대화/LangGraph state 유지하고 디스크만 원복하므로
         // 별도 confirm dialog 없이 즉시 호출한다. 사용자가 후속 메시지로 피드백 가능.
         // 파일 단위 undo는 buildTurnReviewFileSection의 버튼으로 제공.
         html += '<button class="' + rejectClass + '" title="' + rejectTitle + '"'
               + rejectDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'reject\')">되돌리기'
+              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'reject\')">거부'
               + (rejectIsCurrent ? ' ✓' : '') + '</button>';
     }
     return html;
-}
-
-/**
- * ADR-0002 — accept_current / mark_resolved는 chat/rewind를 트리거 (대화도 제거).
- * reject는 turn/reject (Soft Reject) — 디스크만 원복, 대화는 유지.
- * 확정 전 사용자 확인 다이얼로그를 표시한다. 확인되면 기존 davisDiffTurnDecide를 호출하여
- * Java 측 라우팅에 위임 (DiffController.handleTurnDecide).
- */
-function davisDiffTurnRewindConfirm(turnId, action) {
-    var messages = {
-        'reject': '이 턴의 변경을 거부합니다.\n디스크는 직전 상태로 복원되며, 대화 내용은 그대로 유지됩니다.\n후속 메시지로 어떤 부분이 맘에 안 들었는지 피드백을 줄 수 있습니다.\n계속하시겠습니까?',
-        'accept_current': '현재 디스크 상태를 그대로 두고 이 턴의 결정을 취소합니다.\n어시스턴트의 원래 변경 시점은 대화에서 제거됩니다.\n계속하시겠습니까?',
-        'mark_resolved': '수동 정리가 끝난 것으로 표시하고 어시스턴트의 변경 시점을 대화에서 제거합니다.\n계속하시겠습니까?'
-    };
-    var msg = messages[action] || '이 작업을 진행하시겠습니까?';
-    try {
-        if (window.confirm(msg)) {
-            davisDiffTurnDecide(turnId, action);
-        }
-    } catch (e) {
-        // confirm 실패 시 보수적으로 그냥 진행.
-        console.error('davisDiffTurnRewindConfirm error:', e);
-        davisDiffTurnDecide(turnId, action);
-    }
 }
 
 /**
@@ -10328,6 +9348,32 @@ function turnReviewStatusClass(review) {
     return cls;
 }
 
+/**
+ * 긴 경로를 앞에서 줄인다. 파일명은 반드시 남기고 그 앞 디렉터리를 들어가는 만큼만 붙인다.
+ * 뒤를 자르면(text-overflow) 정작 알아야 할 파일명이 사라지므로 앞을 줄인다.
+ * 전체 경로는 호출부에서 title 로 유지한다.
+ */
+function truncatePathForDisplay(path, maxLen) {
+    maxLen = maxLen || 60;
+    if (!path) return '';
+    var norm = path.replace(/\\/g, '/');
+    if (norm.length <= maxLen) return norm;
+
+    var segs = norm.split('/');
+    var name = segs[segs.length - 1];
+    // 파일명 자체가 한도를 넘으면 파일명 뒷부분만 남긴다.
+    if (name.length + 2 >= maxLen) {
+        return '…' + name.slice(name.length - (maxLen - 1));
+    }
+    var out = name;
+    for (var i = segs.length - 2; i >= 0; i--) {
+        var next = segs[i] + '/' + out;
+        if (next.length + 2 > maxLen) break;
+        out = next;
+    }
+    return '…/' + out;
+}
+
 function buildTurnReviewFileSection(file, turnId) {
     var path = file.path || '';
     var operation = file.operation || 'modify';
@@ -10354,7 +9400,7 @@ function buildTurnReviewFileSection(file, turnId) {
           + ' title="파일 열기 (에디터에서 inline diff 확인): ' + escapeHtml(path) + '"'
           + ' data-turn-id="' + escapeHtml(turnId || '') + '"'
           + ' data-path="' + escapeHtml(path) + '">'
-          + escapeHtml(path) + '</span> ';
+          + escapeHtml(truncatePathForDisplay(path)) + '</span> ';
     html += '<span class="diff-file-stats" title="추가: ' + additions + '줄, 삭제: ' + deletions + '줄">' + statsText + '</span>';
     // DC-1542: 파일 단위 undo 버튼 — Windows 절대경로(백슬래시 포함)를 onclick 인라인 JS
     // 문자열 리터럴에 직접 넣으면 인식 못 하는 이스케이프(\U, \A 등)로 백슬래시가 사라져
@@ -10410,10 +9456,6 @@ function turnReviewStatusLabel(status, isFinalized) {
         case 'ACCEPTED': base = '적용됨'; break;
         case 'REJECTING': base = '거부 중...'; break;
         case 'REJECTED': base = '거부됨'; break;
-        case 'ACCEPT_CONFLICT': base = '적용 충돌'; break;
-        case 'RESTORE_CONFLICT': base = '복원 충돌'; break;
-        case 'MANUAL_RESOLUTION_PENDING': base = '수동 해결 대기'; break;
-        case 'RESOLVED_MANUALLY': base = '수동 해결됨'; break;
         case 'FAILED': base = '실패'; break;
         default: base = status || ''; break;
     }

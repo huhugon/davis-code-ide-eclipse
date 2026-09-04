@@ -34,7 +34,7 @@ import com.skax.davis.ui.logger.LoggerFactory;
  * Diff Engine V2 (DC-603): 활성 TurnReview의 변경 파일들에 대해 IDE 에디터에
  * inline diff 시각 표시를 부착/해제하는 관리자.
  *
- * <p>V1의 {@link DiffPaintListener}를 재활용해 정확한 +/- 라인 표시를 얻는다 — 추가 라인은
+ * <p>{@link DiffPaintListener}로 정확한 +/- 라인 표시를 얻는다 — 추가 라인은
  * 초록 배경 + "+" 기호, 삭제 라인은 빨강 가상 라인. 단 hunk-level Accept/Reject 버튼과
  * navigation bar는 부착하지 않는다 (V2는 turn-level 결정 모델).</p>
  *
@@ -151,7 +151,7 @@ public class TurnInlineDiffManager {
                 + " widget.firstLine='" + firstLine + "'");
         } catch (Exception ignored) {}
 
-        // V1 doAttach 패턴: leftMargin 확보 + spacingProvider + paintListener.
+        // 부착 순서: leftMargin 확보 + spacingProvider + paintListener.
         state.originalLeftMargin = widget.getLeftMargin();
         widget.setLeftMargin(15);
         state.originalTopMargin = widget.getTopMargin();
@@ -160,10 +160,10 @@ public class TurnInlineDiffManager {
         state.paintListener = new DiffPaintListener(widget);
         widget.addPaintListener(state.paintListener);
 
-        // V1 setupHunkVisuals와 동일한 로직을 인라인으로 — 단 button entry는 추가하지 않는다.
+        // hunk 시각 표시 부착 (표시 전용 — 결정 버튼 없음).
         setupHunkVisuals(state, hunks, widget);
 
-        // 초록 배경 — V1과 동일하게 LineBackgroundListener로 syntax highlight 위에 칠한다.
+        // 초록 배경 — LineBackgroundListener로 syntax highlight 위에 칠한다.
         if (!state.insertLines.isEmpty()) {
             boolean isDark = isDarkTheme(widget);
             state.insertBg = isDark
@@ -196,7 +196,7 @@ public class TurnInlineDiffManager {
     }
 
     /**
-     * V1 setupHunkVisuals를 V2용으로 축약 — button line은 부착하지 않는다.
+     * hunk 시각 표시 부착 — 표시 전용이므로 button line은 없다 (ADR-038 §1).
      *
      * Runtime이 보내는 line 번호는 document(model) line 기준. 에디터에 fold가 있으면
      * widget line과 model line이 다르므로 ITextViewerExtension5로 변환한 후 paint에 전달한다.
@@ -356,7 +356,7 @@ public class TurnInlineDiffManager {
                 try { state.widget.setTopMargin(state.originalTopMargin); } catch (Exception ignored) {}
                 try { state.widget.redraw(); } catch (Exception ignored) {}
             }
-            // V1 DiffPaintListener는 자체 dispose()로 cursor/color 등을 정리한다.
+            // DiffPaintListener는 자체 dispose()로 color 등을 정리한다.
             if (state.paintListener != null) {
                 try { state.paintListener.dispose(); } catch (Exception ignored) {}
                 state.paintListener = null;

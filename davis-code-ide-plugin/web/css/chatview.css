@@ -2378,7 +2378,6 @@ table tbody tr:hover {
     margin-left: auto;
 }
 
-
 .ann-modal-footer {
     display: flex;
     justify-content: flex-end;
@@ -2955,420 +2954,6 @@ table tbody tr:hover {
     word-break: break-all;
 }
 
-/* Multi-File Diff Panel Styles */
-.multi-file-diff-panel {
-    background-color: #161b22;
-    border: 1px solid #30363d;
-    border-left: 4px solid #58a6ff;
-    border-radius: 6px;
-    margin: 8px 0;
-    overflow: hidden;
-}
-
-.mfd-header {
-    background-color: rgba(88, 166, 255, 0.1);
-    padding: 8px 12px;
-    border-bottom: 1px solid #30363d;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.mfd-icon {
-    color: #58a6ff;
-    display: flex;
-    align-items: center;
-}
-
-.mfd-title {
-    font-weight: 600;
-    font-size: 12px;
-    color: #58a6ff;
-    flex: 1;
-}
-
-.mfd-header-actions {
-    display: flex;
-    gap: 6px;
-    margin-left: auto;
-}
-
-.mfd-apply-btn {
-    background-color: #21262d;
-    color: #f0f0f0;
-    border: 1px solid #30363d;
-    border-radius: 4px;
-    padding: 3px 10px;
-    font-size: 11px;
-    cursor: pointer;
-    font-weight: 500;
-    transition: all 0.2s ease;
-}
-
-.mfd-apply-btn:hover {
-    background-color: #30363d;
-    border-color: #58a6ff;
-}
-
-.mfd-apply-btn.mfd-apply-all {
-    background-color: rgba(88, 166, 255, 0.15);
-    color: #58a6ff;
-    border-color: #58a6ff;
-}
-
-.mfd-apply-btn.mfd-apply-all:hover {
-    background-color: #58a6ff;
-    color: #1e1e1e;
-}
-
-.mfd-file-list {
-    padding: 4px 0;
-    max-height: 240px;
-    overflow-y: auto;
-}
-
-.mfd-file-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 12px;
-    transition: background-color 0.15s ease;
-    font-size: 12px;
-}
-
-.mfd-file-item:hover {
-    background-color: rgba(255, 255, 255, 0.04);
-}
-
-.mfd-file-checkbox-label {
-    display: flex;
-    align-items: center;
-    cursor: pointer;
-}
-
-.mfd-file-checkbox {
-    width: 14px;
-    height: 14px;
-    cursor: pointer;
-    accent-color: #58a6ff;
-}
-
-.mfd-badge {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 1px 5px;
-    border-radius: 3px;
-    font-family: 'Consolas', 'Monaco', monospace;
-    min-width: 18px;
-    text-align: center;
-}
-
-.mfd-badge-modify {
-    background-color: rgba(251, 191, 36, 0.2);
-    color: #fbbf24;
-}
-
-.mfd-badge-add {
-    background-color: rgba(63, 185, 80, 0.2);
-    color: #3fb950;
-}
-
-.mfd-badge-delete {
-    background-color: rgba(248, 81, 73, 0.2);
-    color: #f85149;
-}
-
-.mfd-file-name {
-    flex: 1;
-    color: #f0f0f0;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    font-size: 12px;
-    cursor: pointer;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.mfd-file-name:hover {
-    color: #58a6ff;
-    text-decoration: underline;
-}
-
-.mfd-line-count {
-    font-size: 11px;
-    color: #3fb950;
-    font-family: 'Consolas', 'Monaco', monospace;
-    min-width: 36px;
-    text-align: right;
-}
-
-.mfd-file-actions {
-    display: flex;
-    gap: 4px;
-    opacity: 0;
-    transition: opacity 0.15s ease;
-}
-
-.mfd-file-item:hover .mfd-file-actions {
-    opacity: 1;
-}
-
-.mfd-action-btn {
-    background-color: #21262d;
-    color: #8b949e;
-    border: 1px solid #30363d;
-    border-radius: 3px;
-    padding: 1px 6px;
-    font-size: 10px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-}
-
-.mfd-action-btn:hover {
-    background-color: #30363d;
-    color: #f0f0f0;
-    border-color: #58a6ff;
-}
-
-/* Flash highlight animation for scrolling to a diff */
-.mfd-highlight-flash {
-    animation: mfdHighlight 1.5s ease;
-}
-
-@keyframes mfdHighlight {
-    0% { box-shadow: 0 0 0 2px #58a6ff; }
-    100% { box-shadow: 0 0 0 0px transparent; }
-}
-
-/* Inline Code Diff Styles (msg 버블 내부) */
-.code-diff-container {
-    margin: 6px 0;
-}
-
-.inline-code-diff {
-    background-color: #161b22;
-    border: 1px solid #30363d;
-    border-left: 4px solid #fbbf24;
-    border-radius: 6px;
-    margin: 6px 0;
-    overflow: hidden;
-}
-
-/* Code Diff Bubble Styles (deprecated - 하위호환용) */
-.chat-bubble.code-diff {
-    background-color: #0d1117;
-    border: 1px solid #21262d;
-    border-left: 4px solid #58a6ff;
-    margin-bottom: 12px;
-    border-radius: 8px;
-    padding: 0;
-    overflow: hidden;
-}
-
-.code-diff-header {
-    background-color: rgba(88, 166, 255, 0.1);
-    padding: 6px 12px;
-    border-bottom: 1px solid #30363d;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    cursor: pointer;
-    transition: background-color 0.2s ease;
-}
-
-.code-diff-header:hover {
-    background-color: rgba(88, 166, 255, 0.15);
-}
-
-.code-diff-header .accordion-icon {
-    font-size: 12px;
-    color: #8b949e;
-    transition: transform 0.2s ease;
-    min-width: 12px;
-}
-
-.code-diff-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex: 1;
-}
-
-.code-diff-icon {
-    font-size: 16px;
-    min-width: 20px;
-}
-
-.code-diff-title {
-    font-weight: 600;
-    color: #fbbf24;
-    flex: 1;
-}
-
-.code-diff-actions {
-    display: flex;
-    gap: 8px;
-    margin-left: auto;
-}
-
-.code-diff-actions .diff-action-btn {
-    background-color: #21262d;
-    color: #fbbf24;
-    border: 1px solid #fbbf24;
-    border-radius: 4px;
-    padding: 4px 12px;
-    font-size: 11px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    font-weight: 500;
-}
-
-.code-diff-actions .diff-action-btn:hover {
-    background-color: #fbbf24;
-    color: #1e1e1e;
-    border-color: #fbbf24;
-}
-
-.code-diff-header-actions {
-    display: flex;
-    gap: 8px;
-}
-
-.code-diff-header-actions .diff-button,
-.code-diff-header-actions .diff-ext-button {
-    padding: 6px 12px;
-    font-size: 11px;
-}
-
-.code-diff-timestamp {
-    font-size: 11px;
-    color: #8b949e;
-}
-
-.code-diff-content {
-    padding: 12px 16px;
-    transition: max-height 0.3s ease, opacity 0.2s ease;
-    overflow: hidden;
-}
-
-.code-diff-content.collapsed {
-    max-height: 0;
-    padding: 0 16px;
-    opacity: 0;
-}
-
-.code-diff-resource {
-    font-size: 11px;
-    color: #fbbf24;
-    margin-bottom: 8px;
-    padding: 4px 8px;
-    background-color: transparent;
-    border-radius: 0;
-    border-left: none;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    word-break: break-all;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.code-diff-code {
-    margin: 0;
-    padding: 12px;
-    background-color: #0d1117;
-    color: #f0f0f0;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    font-size: 12px;
-    line-height: 1.5;
-    white-space: pre;
-    word-wrap: normal;
-    border: 1px solid #21262d;
-    border-radius: 4px;
-    max-height: 400px;
-    overflow-x: auto;
-    overflow-y: auto;
-}
-
-.code-diff-code code {
-    display: inline;
-    padding: 0;
-    background: transparent;
-    white-space: pre;
-    word-wrap: normal;
-}
-
-.code-diff-highlight {
-    background: transparent !important;
-}
-
-.code-diff-item {
-    display: flex;
-    align-items: flex-start;
-    margin-bottom: 16px;
-    gap: 12px;
-}
-
-.code-diff-item .item-label {
-    font-weight: 600;
-    color: #8b949e;
-    min-width: 80px;
-    font-size: 12px;
-}
-
-.code-diff-item .item-value {
-    flex: 1;
-    color: #f0f0f0;
-    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
-    font-size: 12px;
-    background-color: #161b22;
-    padding: 8px 12px;
-    border-radius: 6px;
-    border: 1px solid #21262d;
-    word-break: break-all;
-}
-
-/* Code Diff Accordion Styles */
-.code-diff-accordion {
-    margin: 16px 0 0 0;
-    border: 1px solid #21262d;
-    border-radius: 6px;
-    overflow: hidden;
-}
-
-.accordion-header {
-    background-color: #161b22;
-    padding: 12px 16px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    transition: background-color 0.2s ease;
-    border-bottom: 1px solid #21262d;
-}
-
-.accordion-header:hover {
-    background-color: #21262d;
-}
-
-.accordion-icon {
-    font-size: 12px;
-    color: #8b949e;
-    min-width: 12px;
-    transition: transform 0.2s ease;
-}
-
-.accordion-title {
-    font-weight: 500;
-    color: #f0f0f0;
-    font-size: 13px;
-}
-
-.accordion-content {
-    background-color: #0d1117;
-    max-height: 400px;
-    overflow-y: auto;
-}
-
 .code-content {
     margin: 0;
     padding: 16px;
@@ -3381,44 +2966,6 @@ table tbody tr:hover {
     word-wrap: break-word;
     border: none;
     overflow-x: auto;
-}
-
-
-.diff-button, .diff-ext-button {
-    background-color: #21262d;
-    color: #f0f0f0;
-    border: 1px solid #30363d;
-    border-radius: 6px;
-    padding: 8px 16px;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.diff-button:hover, .diff-ext-button:hover {
-    background-color: #30363d;
-    border-color: #58a6ff;
-}
-
-.diff-button:active, .diff-ext-button:active {
-    background-color: #0969da;
-    border-color: #0969da;
-}
-
-.diff-ext-button {
-    background-color: #21262d;
-    border-color: #30363d;
-}
-
-.diff-ext-button:hover {
-    background-color: #30363d;
-    border-color: #58a6ff;
-}
-
-.diff-ext-button:active {
-    background-color: #0969da;
-    border-color: #0969da;
 }
 
 /* Inline Tool Styles for New WebSocket Protocol */
@@ -5768,6 +5315,10 @@ kbd {
     color: #e6edf3;
     font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
     font-size: 12px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 
 .diff-file-clickable {
@@ -5796,134 +5347,8 @@ kbd {
 .diff-file-stats {
     color: #8b949e;
     font-size: 11px;
-    margin-left: auto;
+    margin-left: 6px;
     font-family: 'Consolas', monospace;
-}
-
-.diff-file-dot {
-    color: #d29922;
-    font-size: 10px;
-    margin: 0 4px;
-}
-
-.diff-file-actions {
-    /* DC-611: 파일별 적용/취소 버튼 컨테이너 임시 숨김. 적용/취소 자체는 에디터 측에서 처리. */
-    display: none !important;
-    float: right;
-    margin-right: 8px;
-}
-
-.diff-btn-file-reject {
-    color: #f85149;
-    background: none;
-    border: none;
-    cursor: pointer;
-    font-size: 14px;
-    padding: 2px 6px;
-}
-
-.diff-btn-file-accept {
-    color: #3fb950;
-    background: none;
-    border: none;
-    cursor: pointer;
-    font-size: 14px;
-    padding: 2px 6px;
-}
-
-.diff-btn-file-reject:hover {
-    background: #3c2020;
-    border-radius: 3px;
-}
-
-.diff-btn-file-accept:hover {
-    background: #1a3a1a;
-    border-radius: 3px;
-}
-
-.diff-file-hunk-count {
-    color: #888;
-    font-size: 11px;
-    margin-left: 8px;
-}
-
-.diff-hunk {
-    margin: 4px 8px;
-    border: 1px solid #333;
-    border-radius: 4px;
-    overflow: hidden;
-}
-
-.diff-hunk-code {
-    font-family: monospace;
-    font-size: 12px;
-    line-height: 1.5;
-}
-
-.diff-hunk-accepted {
-    border-color: rgba(46, 160, 67, 0.44);
-    background: rgba(46, 160, 67, 0.05);
-}
-.diff-hunk-accepted .diff-line-insert,
-.diff-hunk-accepted .diff-line-delete {
-    background: none;
-}
-.diff-hunk-accepted .diff-line-prefix {
-    visibility: hidden;
-}
-
-.diff-hunk-rejected {
-    border-color: rgba(248, 81, 73, 0.44);
-    opacity: 0.5;
-}
-.diff-hunk-rejected .diff-line-insert,
-.diff-hunk-rejected .diff-line-delete {
-    background: none;
-}
-.diff-hunk-rejected .diff-line-prefix {
-    visibility: hidden;
-}
-
-.diff-hunk-header {
-    display: none;
-}
-.diff-hunk-separator {
-    height: 1px;
-    background: #373e47;
-    margin: 2px 0;
-}
-
-.diff-line {
-    padding: 0 8px;
-    white-space: pre-wrap;
-    word-break: break-all;
-}
-
-.diff-line-context {
-    color: #adbac7;
-}
-
-.diff-line-insert {
-    background: #283828;
-    color: #adbac7;
-}
-
-.diff-line-delete {
-    background: #3c2828;
-    color: #adbac7;
-}
-
-.diff-line-prefix {
-    display: inline-block;
-    width: 16px;
-    color: #768390;
-    user-select: none;
-}
-
-.diff-hunk-actions {
-    padding: 4px 8px;
-    text-align: right;
-    background: #1a1a1a;
 }
 
 .diff-btn {
@@ -5940,16 +5365,6 @@ kbd {
 
 .diff-btn:hover {
     background: rgba(255,255,255,0.06);
-}
-
-.diff-btn-accept {
-    color: #3fb950;
-    border-color: rgba(63, 185, 80, 0.3);
-}
-
-.diff-btn-reject {
-    color: #f85149;
-    border-color: rgba(248, 81, 73, 0.3);
 }
 
 .diff-btn-apply {
@@ -5969,35 +5384,6 @@ kbd {
 
 .diff-btn-cancel:hover {
     background: rgba(248, 81, 73, 0.12);
-}
-
-.diff-status-accepted {
-    color: #3fb950;
-    font-size: 12px;
-}
-
-.diff-status-rejected {
-    color: #f85149;
-    font-size: 12px;
-    text-decoration: line-through;
-}
-
-.diff-file-status-accept {
-    color: #3fb950;
-    cursor: default;
-    font-size: 12px;
-    font-weight: 600;
-}
-.diff-file-status-reject {
-    color: #f85149;
-    cursor: default;
-    font-size: 12px;
-    font-weight: 600;
-}
-.diff-file-status-inactive {
-    color: #555;
-    cursor: default;
-    font-size: 12px;
 }
 
 .diff-panel-footer {
@@ -6050,13 +5436,6 @@ kbd {
 .turn-review-status-user_acked       { background: rgba(63, 185, 80, 0.18);  color: #3fb950; }
 .turn-review-status-rejected,
 .turn-review-status-failed          { background: rgba(248, 81, 73, 0.18);  color: #f85149; }
-.turn-review-status-accept_conflict,
-.turn-review-status-restore_conflict,
-.turn-review-status-manual_resolution_pending {
-    background: rgba(248, 81, 73, 0.18); color: #f0883e;
-}
-.turn-review-status-resolved_manually { background: rgba(110, 118, 129, 0.3); color: #c9d1d9; }
-
 /* provisional 표기 (ACCEPTED/REJECTED + isFinalized=false): 흐린 배경 + 점선 테두리로 "미확정" 시각화 */
 .turn-review-status.is-provisional {
     border: 1px dashed currentColor;
@@ -6109,14 +5488,27 @@ kbd {
     pointer-events: none;
 }
 
-.turn-review-conflict-banner {
-    margin: 8px 12px;
-    padding: 8px 10px;
-    background: rgba(248, 81, 73, 0.10);
-    border-left: 3px solid #f85149;
-    color: #f0883e;
-    font-size: 12px;
-    border-radius: 3px;
+/* 부분 반영 안내 (ADR-038 §1) — 버튼 줄과 같은 배경·여백으로 하나의 결정 영역처럼 읽히게 한다.
+   경계선은 이 줄에만 두고, 바로 뒤 footer 의 위쪽 선은 지운다. */
+.turn-review-partial-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 8px 14px 0 14px;
+    background: rgba(255,255,255,0.02);
+    border-top: 1px solid rgba(255,255,255,0.06);
+    color: #8b949e;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.turn-review-partial-hint-icon {
+    flex-shrink: 0;
+    opacity: 0.8;
+}
+
+.turn-review-partial-hint + .diff-panel-footer {
+    border-top: none;
 }
 
 .turn-review-conflict-reason {
@@ -6426,23 +5818,6 @@ body.theme-light #runtime-action-btn.update:hover { background-color: #bf8700; }
 body.theme-light #runtime-action-btn.settings { background-color: #6e7781; color: #fff; }
 body.theme-light #runtime-action-btn.settings:hover { background-color: #57606a; }
 
-
-/* ============================================================
-   Code Diff Visualization - VS Code Style Enhancements
-   ============================================================ */
-
-/* --- message-codediff message type (yellow theme) --- */
-.message.assistant.message-codediff {
-    width: 100%;
-    max-width: 100%;
-    padding: 0;
-    margin: 0;
-}
-
-.message.assistant.message-codediff .message-content {
-    border-radius: 0;
-}
-
 /* --- Common expandable container styles (expand-header pattern) --- */
 .message.assistant .message-content .expand-header {
     display: flex;
@@ -6495,97 +5870,6 @@ body.theme-light #runtime-action-btn.settings:hover { background-color: #57606a;
     border-radius: 0;
 }
 
-.message.assistant.message-codediff .message-content .expand-header {
-    background-color: transparent;
-}
-
-.message.assistant.message-codediff .message-content .expand-header-right button {
-    padding: 4px 12px;
-    border-radius: 4px;
-    font-size: 12px;
-    font-weight: 500;
-    border: 1px solid;
-    background: transparent;
-    cursor: default;
-}
-
-.message.assistant.message-codediff .message-content .expand-header-right .status-success {
-    border-color: #22c55e;
-    background-color: rgba(34, 197, 94, 0.2);
-    color: #22c55e;
-}
-
-.message.assistant.message-codediff .message-content .expand-header-right .status-inprogress {
-    border-color: #fbbf24;
-    background-color: rgba(251, 191, 36, 0.2);
-    color: #fbbf24;
-}
-
-.message.assistant.message-codediff .message-content .expand-header-right .status-error {
-    border-color: #ef4444;
-    background-color: rgba(239, 68, 68, 0.2);
-    color: #ef4444;
-}
-
-.message.assistant.message-codediff .message-content .agent-name,
-.message.assistant.message-codediff .message-content .agent-message {
-    color: #fbbf24;
-    word-break: break-word;
-    overflow-wrap: break-word;
-}
-
-.message.assistant.message-codediff .message-content .expand-body {
-    background-color: transparent;
-}
-
-.message.assistant.message-codediff .message-content .expand-body .code-block-container,
-.message.assistant.message-codediff .message-content .expand-body .hljs.code-block-container {
-    background: #1e1e1e !important;
-    border: 1px solid #30363d !important;
-    border-radius: 6px !important;
-    margin: 12px 0 !important;
-}
-
-.message.assistant.message-codediff .message-content .expand-body .code-block-header {
-    background: #1e1e1e !important;
-    border-bottom: 1px solid #30363d !important;
-}
-
-.message.assistant.message-codediff .message-content .expand-body .code-block-content {
-    background: #1e1e1e !important;
-}
-
-.message.assistant.message-codediff .message-content .expand-body pre {
-    background-color: transparent !important;
-}
-
-.message.assistant.message-codediff .message-content .expand-body .hljs {
-    background-color: transparent !important;
-}
-
-.message.assistant.message-codediff .message-content .agent-start-description pre {
-    padding: 0;
-    margin: 0;
-    border: none;
-}
-
-.message.assistant.message-codediff .message-content .agent-start-description .code-block-container {
-    padding: 0 !important;
-    margin: 12px 0 !important;
-    border: 1px solid #30363d !important;
-}
-
-.message.assistant.message-codediff .message-content .agent-start-description pre code {
-    margin: 0 !important;
-    border: none !important;
-}
-
-.message.assistant.message-codediff .message-content .agent-start-description .code-block-content code {
-    margin: 0 !important;
-    border: none !important;
-    padding: 0 !important;
-}
-
 /* --- Flash highlight animation for scroll-to-diff --- */
 @-webkit-keyframes flashHighlight {
     0% { background-color: rgba(251, 191, 36, 0.3); box-shadow: 0 0 0 2px #fbbf24; }
@@ -6599,262 +5883,9 @@ body.theme-light #runtime-action-btn.settings:hover { background-color: #57606a;
     100% { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
 }
 
-.code-diff-flash-highlight {
-    -webkit-animation: flashHighlight 1.5s ease;
-    animation: flashHighlight 1.5s ease;
-}
-
-.mfd-highlight-flash {
-    -webkit-animation: flashHighlight 1.5s ease !important;
-    animation: flashHighlight 1.5s ease !important;
-}
-
-.code-diff-accordion .accordion-header {
-    -webkit-transition: background-color 0.2s ease;
-    transition: background-color 0.2s ease;
-}
-
-.code-diff-accordion .accordion-icon {
-    -webkit-transition: -webkit-transform 0.2s ease;
-    transition: transform 0.2s ease;
-}
-
-.code-diff-accordion .accordion-icon.rotated {
-    -webkit-transform: rotate(90deg);
-    -ms-transform: rotate(90deg);
-    transform: rotate(90deg);
-}
-
-.code-diff-actions .diff-action-btn:active {
-    -webkit-transform: scale(0.96);
-    -ms-transform: scale(0.96);
-    transform: scale(0.96);
-}
-
-.code-diff-actions .diff-action-btn:focus {
-    outline: 1px solid #fbbf24;
-    outline-offset: 1px;
-}
-
-.diff-ext-button:focus {
-    outline: 1px solid #58a6ff;
-    outline-offset: 1px;
-}
-
-.code-diff-content {
-    -webkit-transition: max-height 0.3s ease, opacity 0.2s ease, padding 0.3s ease;
-    transition: max-height 0.3s ease, opacity 0.2s ease, padding 0.3s ease;
-}
-
-.code-diff-content.collapsed {
-    max-height: 0 !important;
-    padding: 0 16px !important;
-    opacity: 0 !important;
-    overflow: hidden;
-}
-
-.multi-file-diff-panel {
-    -webkit-transition: all 0.2s ease;
-    transition: all 0.2s ease;
-}
-
-.mfd-file-item {
-    -webkit-transition: background-color 0.15s ease;
-    transition: background-color 0.15s ease;
-}
-
-.mfd-file-actions {
-    -webkit-transition: opacity 0.15s ease;
-    transition: opacity 0.15s ease;
-}
-
-.mfd-action-btn {
-    -webkit-transition: all 0.15s ease;
-    transition: all 0.15s ease;
-}
-
-.code-diff-header .accordion-icon.collapsed {
-    -webkit-transform: rotate(-90deg);
-    -ms-transform: rotate(-90deg);
-    transform: rotate(-90deg);
-}
-
-/* --- Light theme overrides for Code Diff --- */
-body.theme-light .inline-code-diff {
-    background-color: #ffffff;
-    border-color: #d0d7de;
-    border-left-color: #d4a017;
-}
-
-body.theme-light .code-diff-header {
-    background-color: rgba(212, 160, 23, 0.08);
-    border-bottom-color: #d0d7de;
-}
-
-body.theme-light .code-diff-header:hover {
-    background-color: rgba(212, 160, 23, 0.12);
-}
-
-body.theme-light .code-diff-header .accordion-icon {
-    color: #57606a;
-}
-
-body.theme-light .code-diff-title {
-    color: #9a6700;
-}
-
-body.theme-light .code-diff-resource {
-    color: #9a6700;
-}
-
-body.theme-light .code-diff-code {
+body.theme-light body.theme-light body.theme-light body.theme-light .code-content {
     background-color: #f6f8fa;
     color: #24292f;
-    border-color: #d0d7de;
-}
-
-body.theme-light .code-diff-code code {
-    color: #24292f;
-}
-
-body.theme-light .code-diff-actions .diff-action-btn {
-    background-color: #f6f8fa;
-    color: #9a6700;
-    border-color: #d4a017;
-}
-
-body.theme-light .code-diff-actions .diff-action-btn:hover {
-    background-color: #d4a017;
-    color: #ffffff;
-    border-color: #d4a017;
-}
-
-body.theme-light .code-diff-item .item-value {
-    background-color: #f6f8fa;
-    color: #24292f;
-    border-color: #d0d7de;
-}
-
-body.theme-light .code-diff-item .item-label {
-    color: #57606a;
-}
-
-body.theme-light .code-diff-accordion {
-    border-color: #d0d7de;
-}
-
-body.theme-light .accordion-header {
-    background-color: #f6f8fa;
-    border-bottom-color: #d0d7de;
-}
-
-body.theme-light .accordion-header:hover {
-    background-color: #eaeef2;
-}
-
-body.theme-light .accordion-icon {
-    color: #57606a;
-}
-
-body.theme-light .accordion-title {
-    color: #24292f;
-}
-
-body.theme-light .accordion-content {
-    background-color: #ffffff;
-}
-
-body.theme-light .code-content {
-    background-color: #f6f8fa;
-    color: #24292f;
-}
-
-body.theme-light .multi-file-diff-panel {
-    background-color: #ffffff;
-    border-color: #d0d7de;
-    border-left-color: #0969da;
-}
-
-body.theme-light .mfd-header {
-    background-color: rgba(9, 105, 218, 0.06);
-    border-bottom-color: #d0d7de;
-}
-
-body.theme-light .mfd-icon {
-    color: #0969da;
-}
-
-body.theme-light .mfd-title {
-    color: #0969da;
-}
-
-body.theme-light .mfd-apply-btn {
-    background-color: #f6f8fa;
-    color: #24292f;
-    border-color: #d0d7de;
-}
-
-body.theme-light .mfd-apply-btn:hover {
-    background-color: #eaeef2;
-    border-color: #0969da;
-}
-
-body.theme-light .mfd-apply-btn.mfd-apply-all {
-    background-color: rgba(9, 105, 218, 0.1);
-    color: #0969da;
-    border-color: #0969da;
-}
-
-body.theme-light .mfd-apply-btn.mfd-apply-all:hover {
-    background-color: #0969da;
-    color: #ffffff;
-}
-
-body.theme-light .mfd-file-item:hover {
-    background-color: rgba(0, 0, 0, 0.03);
-}
-
-body.theme-light .mfd-file-checkbox {
-    accent-color: #0969da;
-}
-
-body.theme-light .mfd-badge-modify {
-    background-color: rgba(154, 103, 0, 0.15);
-    color: #9a6700;
-}
-
-body.theme-light .mfd-badge-add {
-    background-color: rgba(26, 127, 55, 0.15);
-    color: #1a7f37;
-}
-
-body.theme-light .mfd-badge-delete {
-    background-color: rgba(207, 34, 46, 0.15);
-    color: #cf222e;
-}
-
-body.theme-light .mfd-file-name {
-    color: #24292f;
-}
-
-body.theme-light .mfd-file-name:hover {
-    color: #0969da;
-}
-
-body.theme-light .mfd-line-count {
-    color: #1a7f37;
-}
-
-body.theme-light .mfd-action-btn {
-    background-color: #f6f8fa;
-    color: #57606a;
-    border-color: #d0d7de;
-}
-
-body.theme-light .mfd-action-btn:hover {
-    background-color: #eaeef2;
-    color: #24292f;
-    border-color: #0969da;
 }
 
 @-webkit-keyframes flashHighlightLight {
@@ -6869,80 +5900,8 @@ body.theme-light .mfd-action-btn:hover {
     100% { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
 }
 
-body.theme-light .code-diff-flash-highlight {
-    -webkit-animation: flashHighlightLight 1.5s ease;
-    animation: flashHighlightLight 1.5s ease;
-}
-
-body.theme-light .mfd-highlight-flash {
-    -webkit-animation: flashHighlightLight 1.5s ease !important;
-    animation: flashHighlightLight 1.5s ease !important;
-}
-
-body.theme-light .diff-button,
-body.theme-light .diff-ext-button {
-    background-color: #f6f8fa;
-    color: #24292f;
-    border-color: #d0d7de;
-}
-
-body.theme-light .diff-button:hover,
-body.theme-light .diff-ext-button:hover {
-    background-color: #eaeef2;
-    border-color: #0969da;
-}
-
-body.theme-light .diff-button:active,
-body.theme-light .diff-ext-button:active {
-    background-color: #0969da;
-    color: #ffffff;
-    border-color: #0969da;
-}
-
 body.theme-light .message.assistant .message-content .expand-icon {
     color: #0969da !important;
-}
-
-body.theme-light .message.assistant.message-codediff .message-content .agent-name,
-body.theme-light .message.assistant.message-codediff .message-content .agent-message {
-    color: #9a6700;
-}
-
-body.theme-light .message.assistant.message-codediff .message-content .expand-body {
-    background-color: transparent !important;
-}
-
-body.theme-light .message.assistant.message-codediff .message-content .expand-body .code-block-container,
-body.theme-light .message.assistant.message-codediff .message-content .expand-body .hljs.code-block-container {
-    background: #f6f8fa !important;
-    border-color: #d0d7de !important;
-}
-
-body.theme-light .message.assistant.message-codediff .message-content .expand-body pre {
-    background-color: transparent !important;
-}
-
-body.theme-light .message.assistant.message-codediff .message-content .expand-body .hljs {
-    background-color: transparent !important;
-    color: #24292f !important;
-}
-
-body.theme-light .message.assistant.message-codediff .message-content .expand-header-right .status-success {
-    border-color: #1a7f37;
-    background-color: rgba(26, 127, 55, 0.15);
-    color: #1a7f37;
-}
-
-body.theme-light .message.assistant.message-codediff .message-content .expand-header-right .status-inprogress {
-    border-color: #9a6700;
-    background-color: rgba(154, 103, 0, 0.15);
-    color: #9a6700;
-}
-
-body.theme-light .message.assistant.message-codediff .message-content .expand-header-right .status-error {
-    border-color: #cf222e;
-    background-color: rgba(207, 34, 46, 0.15);
-    color: #cf222e;
 }
 
 /* ============================================================ */
@@ -7567,13 +6526,15 @@ body.theme-light .tool-approval-followup-group { border-bottom-color: #eaecef; }
 body.theme-light .tool-approval-followup-label { color: #57606a; }
 
 /* DC-976: Turn Review 파일 단위 undo 버튼 */
+/* 파일 행의 되돌리기 버튼은 항상 행 오른쪽 끝에 정렬한다 (margin-left:auto 로 남은 폭 흡수).
+   경로가 길어 여유 폭이 없으면 auto 가 0 이 되어 flex gap 만 유지된다. */
 .turn-review-file-undo {
     padding: 2px 8px;
     border: 1px solid rgba(248, 81, 73, 0.3);
     border-radius: 4px;
     cursor: pointer;
     font-size: 11px;
-    margin-left: 8px;
+    margin-left: auto;
     color: #f85149;
     background: transparent;
     white-space: nowrap;

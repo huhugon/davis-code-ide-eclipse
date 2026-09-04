@@ -13,10 +13,10 @@ import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
  * Diff Engine V2 (DC-603): Runtime이 difflib.unified_diff로 생성한 unified diff 텍스트를
- * V1 hunk 데이터 모델({@link HunkInfo} + {@link ChangeInfo})로 변환한다.
+ * 표시 전용 hunk 모델({@link HunkInfo} + {@link ChangeInfo})로 변환한다.
  *
- * <p>V1의 hunk 단위 시각화 코드({@link com.skax.davis.ui.chat.editor.DiffPaintListener})를
- * 그대로 재활용해 정확한 +/- 라인 표시를 얻기 위함이다.</p>
+ * <p>{@link com.skax.davis.ui.chat.editor.DiffPaintListener}가 이 모델로 정확한
+ * +/- 라인 표시를 그린다 — 결정 단위가 아니라 렌더링 데이터다 (ADR-038 §1).</p>
  *
  * <p>지원 형식: ``@@ -origStart[,origCount] +newStart[,newCount] @@``.</p>
  */

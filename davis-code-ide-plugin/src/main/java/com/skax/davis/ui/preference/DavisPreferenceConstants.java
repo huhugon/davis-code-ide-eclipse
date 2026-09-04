@@ -25,7 +25,6 @@ public class DavisPreferenceConstants {
 	public static final String AUTO_CONTEXT_ENABLED = "davis.auto.context.enabled";
 
 	// Diff Engine 설정
-	public static final String DIFF_AUTO_APPLY = "davis.diff.auto.apply";
 
 	// External Runtime 설정
 	public static final String RUNTIME_EXTERNAL = "davis.runtime.external";
