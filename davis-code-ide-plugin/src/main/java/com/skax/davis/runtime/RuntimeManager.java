@@ -182,6 +182,38 @@ public class RuntimeManager {
         return getAdminApiUrl() == null;
     }
 
+    /** runtime.json 기록의 launch 객체를 문자열 Map으로 읽는다. 없으면 null. */
+    private java.util.Map<String, String> readLaunch(java.util.Map<String, Object> json) {
+        Object launch = json.get("launch");
+        if (!(launch instanceof java.util.Map)) {
+            return null;
+        }
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, Object> raw = (java.util.Map<String, Object>) launch;
+        java.util.Map<String, String> result = new java.util.HashMap<>();
+        for (String key : new String[] {
+                "admin_api_url", "davis_runtime_profile", "total_tool_call_limit",
+                "agent_max_model_calls", "chat_recursion_limit"}) {
+            if (raw.containsKey(key)) {
+                result.put(key, String.valueOf(raw.get(key)));
+            }
+        }
+        return result;
+    }
+
+    /** 이 플러그인이 런타임에 주는 기동 설정. null 값은 비교에서 걸러진다. */
+    private java.util.Map<String, String> expectedLaunch() {
+        java.util.Map<String, String> m = new java.util.HashMap<>();
+        // Standalone(Admin URL 미설정)은 명시적 빈 값으로 취급 — null 은 비교에서 빠져
+        // 다른 백엔드로 기동한 런타임이 재사용 대상이 된다.
+        m.put("admin_api_url", getAdminApiUrl() == null ? "" : getAdminApiUrl());
+        m.put("davis_runtime_profile", System.getenv("DAVIS_RUNTIME_PROFILE"));
+        m.put("total_tool_call_limit", System.getenv("TOTAL_TOOL_CALL_LIMIT"));
+        m.put("agent_max_model_calls", System.getenv("AGENT_MAX_MODEL_CALLS"));
+        m.put("chat_recursion_limit", System.getenv("CHAT_RECURSION_LIMIT"));
+        return m;
+    }
+
     /**
      * Get base URL without /api path (e.g., http://localhost:8001)
      * Used for URL path manipulation
@@ -1663,6 +1695,9 @@ public class RuntimeManager {
                     java.util.Map<String, Object> json = new com.fasterxml.jackson.databind.ObjectMapper().readValue(raw, java.util.Map.class);
                     String controller = String.valueOf(json.getOrDefault("controller", ""));
                     String version = String.valueOf(json.getOrDefault("version", ""));
+                    if (!SharedRuntimeReusePolicy.launchMatches(readLaunch(json), expectedLaunch())) {
+                        continue;
+                    }
                     if (!SharedRuntimeReusePolicy.isReusableRecord(
                             controller, version,
                             Boolean.getBoolean("davis.runtime.shared"), "eclipse", getInstalledVersion())) {

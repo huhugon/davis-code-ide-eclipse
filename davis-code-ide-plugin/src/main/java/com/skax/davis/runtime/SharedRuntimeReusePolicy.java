@@ -1,5 +1,7 @@
 package com.skax.davis.runtime;
 
+import java.util.Map;
+
 /**
  * 공유 런타임 재사용 판정 순수 정책.
  *
@@ -40,6 +42,24 @@ public final class SharedRuntimeReusePolicy {
 			return false;
 		}
 		return recordVersion.equals(installedVersion);
+	}
+
+	/** 기대값 중 지정된 것만 기록과 비교한다. 기록에 launch 가 없으면 재사용하지 않는다. */
+	public static boolean launchMatches(Map<String, String> recordLaunch,
+			Map<String, String> expected) {
+		if (recordLaunch == null) {
+			return false;
+		}
+		for (Map.Entry<String, String> entry : expected.entrySet()) {
+			if (entry.getValue() == null) {
+				continue;
+			}
+			String actual = recordLaunch.get(entry.getKey());
+			if (!entry.getValue().equals(actual == null ? "" : actual)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static boolean isBlank(String s) {
