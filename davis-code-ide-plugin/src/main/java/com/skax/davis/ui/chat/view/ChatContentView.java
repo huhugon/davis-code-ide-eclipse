@@ -2467,6 +2467,55 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * DC-1804 — 도구/서브에이전트 블록을 본문에 끼워 넣기 직전, 스로틀로 아직 렌더되지 않은
+	 * 텍스트 꼬리를 현재 버블에 확정한다.
+	 *
+	 * <p>스트리밍 텍스트는 100ms(긴 단락 200ms) 스로틀로 간헐 렌더되므로 버퍼에는 항상 미렌더
+	 * 꼬리가 남는다. 이 상태에서 렌더 없이 lastConfirmedPosition 만 버퍼 끝으로 전진시키면 그
+	 * 꼬리는 "이미 확정된 구간"이 되어 영원히 화면에 나타나지 않는다 — 문장 끝 몇 글자가
+	 * 잘려 보이는 원인.
+	 *
+	 * <p>꼬리가 없으면 아무것도 하지 않는다. updateLastParagraph 는 블록·세그먼트 래퍼가 없으면
+	 * 새로 만들기 때문에, 빈 렌더를 흘리면 텍스트 없이 이어지는 도구 호출 사이에 빈 텍스트 블록과
+	 * 래퍼가 생겨 도구 그룹과 레일 마커가 어긋난다.
+	 *
+	 * <p>finalizeLastSegment 가 아니라 updateLastParagraph + completeParagraph 를 쓰는 이유는
+	 * lane 강등 경로와 같다 — finalizeLastSegment 는 대상 블록이 없으면 no-op 라, 첫 렌더 전에
+	 * 도구가 도착한 짧은 텍스트가 통째로 사라진다.
+	 *
+	 * @param targetReplyTo 도구 블록이 붙을 버블. 현재 스트림 버블이 아닐 때는 건드리지 않는다.
+	 */
+	private void confirmPendingStreamTail(String targetReplyTo) {
+		if (!USE_INCREMENTAL_RENDERING) {
+			return;
+		}
+		String curReq = this.stateManager.getCurrentReqId();
+		if (curReq == null || targetReplyTo == null || !curReq.equals(targetReplyTo)) {
+			return;
+		}
+		StringBuilder buffer = this.stateManager.getCurrentAiMessage();
+		if (buffer == null) {
+			return;
+		}
+		String buf = buffer.toString();
+		int tailStart = Math.min(this.lastConfirmedPosition, buf.length());
+		String tail = buf.substring(tailStart);
+		if (tail.isEmpty()) {
+			return;
+		}
+		final String msgId = curReq + "_ai";
+		final Integer segId = this.currentSegmentId;
+		final String tailHtml = FlexmarkParser.getInstance().parseToHtml(tail);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("updateLastParagraph('" + msgId + "', '"
+				+ StringEscapeUtil.escapeJavaScript(tailHtml) + "', "
+				+ (segId != null ? segId.toString() : "null") + ", null);");
+			this.browser.execute("completeParagraph('" + msgId + "');");
+		}, this.browser);
+		this.lastConfirmedPosition = buf.length();
+	}
+
+	/**
 	 * current→외부 lane 강등 — 루프 턴이 current 로 스트리밍 중일 때 사용자가 전송하면
 	 * current 기계(누적 버퍼·확정 커서)는 새 사용자 요청 몫이 된다. 진행 중이던 스트림의
 	 * 미확정 꼬리를 자기 버블에 확정 렌더한 뒤 외부 lane 으로 등록해, 이후 청크는 lane
@@ -4385,6 +4434,8 @@ public class ChatContentView implements
 
 					if (USE_INCREMENTAL_RENDERING) {
 						// Incremental 모드: 현재 위치 확정 후 컨테이너 즉시 생성
+						// DC-1804: 커서를 전진시키기 전에 미렌더 꼬리를 먼저 확정해야 한다.
+						confirmPendingStreamTail(finalTargetReplyTo);
 						this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
 
 						SwtUtils.invokeOnDisplayThread(() -> {
@@ -4592,6 +4643,8 @@ public class ChatContentView implements
 
 				// DC-836: 본문 스트림 순서에 인라인 접힘 블록 (taz-area 하단 집계와 분리)
 				if (USE_INCREMENTAL_RENDERING) {
+					// DC-1804: 커서를 전진시키기 전에 미렌더 꼬리를 먼저 확정해야 한다.
+					confirmPendingStreamTail(finalTaskTargetReplyTo);
 					this.lastConfirmedPosition = this.stateManager.getCurrentAiMessage().length();
 					SwtUtils.invokeOnDisplayThread(() -> {
 						String script = String.format(
