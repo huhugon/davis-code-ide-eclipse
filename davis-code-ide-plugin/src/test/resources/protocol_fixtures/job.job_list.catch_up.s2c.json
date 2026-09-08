@@ -1,0 +1,39 @@
+{
+  "action": "job_list",
+  "chatId": null,
+  "data": {
+    "jobs": [
+      {
+        "changedFiles": [
+          "/workspace/project/build/libs/app.jar",
+          "/workspace/project/build.gradle"
+        ],
+        "changedFilesSummary": {
+          "created": 1,
+          "deleted": 0,
+          "modified": 1,
+          "truncated": false
+        },
+        "chatId": "chat-fixture-0001",
+        "command": "./gradlew build",
+        "cwd": "/workspace/project",
+        "endedAt": "2026-01-01T00:03:00Z",
+        "exitCode": 0,
+        "jobId": "job-0123456789ab",
+        "outputBytes": 20480,
+        "outputPath": "/home/user/.davis-code/runtime/workspaces/ws-fixture/jobs/job-0123456789ab.out",
+        "outputTail": "BUILD SUCCESSFUL in 2m 58s\n",
+        "outputTruncated": false,
+        "reason": null,
+        "startedAt": "2026-01-01T00:00:00Z",
+        "state": "completed",
+        "timeoutSec": 1800,
+        "title": "./gradlew build"
+      }
+    ]
+  },
+  "kind": "job",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

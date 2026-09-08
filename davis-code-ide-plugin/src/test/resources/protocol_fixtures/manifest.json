@@ -1,5 +1,5 @@
 {
-  "count": 101,
+  "count": 110,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -65,6 +65,15 @@
     "hil.tool_approval_response.c2s.json",
     "hil.user_answer.c2s.json",
     "hil.user_question.s2c.json",
+    "job.job_cancel.c2s.json",
+    "job.job_cancel.s2c.json",
+    "job.job_list.c2s.json",
+    "job.job_list.catch_up.s2c.json",
+    "job.job_list.s2c.json",
+    "job.job_status.c2s.json",
+    "job.job_status.running.s2c.json",
+    "job.job_status.s2c.json",
+    "job.job_status.terminal.s2c.json",
     "loop.loop_cancel.c2s.json",
     "loop.loop_cancel.s2c.json",
     "loop.loop_list.c2s.json",

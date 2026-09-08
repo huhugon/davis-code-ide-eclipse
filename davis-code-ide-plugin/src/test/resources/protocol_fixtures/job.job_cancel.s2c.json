@@ -1,0 +1,31 @@
+{
+  "action": "job_cancel",
+  "chatId": null,
+  "data": {
+    "job": {
+      "changedFiles": null,
+      "changedFilesSummary": null,
+      "chatId": "chat-fixture-0001",
+      "command": "./gradlew build",
+      "cwd": "/workspace/project",
+      "endedAt": "2026-01-01T00:01:00Z",
+      "exitCode": null,
+      "jobId": "job-0123456789ab",
+      "outputBytes": 4096,
+      "outputPath": "/home/user/.davis-code/runtime/workspaces/ws-fixture/jobs/job-0123456789ab.out",
+      "outputTail": "> Task :compileJava\n",
+      "outputTruncated": false,
+      "reason": "user_cancel",
+      "startedAt": "2026-01-01T00:00:00Z",
+      "state": "cancelled",
+      "timeoutSec": 1800,
+      "title": "./gradlew build"
+    },
+    "message": "\uc7a1\uc744 \ucde8\uc18c\ud588\uc2b5\ub2c8\ub2e4.",
+    "ok": true
+  },
+  "kind": "job",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

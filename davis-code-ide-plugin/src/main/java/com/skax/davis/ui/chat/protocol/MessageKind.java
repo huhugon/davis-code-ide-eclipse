@@ -59,6 +59,16 @@ public class MessageKind {
 	 */
 	public static final String NOTIFICATION = "notification";
 
+	/**
+	 * Job domain - 백그라운드 셸 잡 패널 동기화·취소 (메타 ADR-051 2단계).
+	 *
+	 * <p>s2c {@code job_status} push(시작·진행·종결 스냅샷)와 재접속 {@code job_list} 스냅샷은
+	 * Runtime 이 게이팅 없이 발신한다. 잡 패널 구현 전까지는
+	 * {@code MessageFactory.toLegacyChatResponse} 의 do-nothing 케이스가 버린다. 종결의 사용자
+	 * 알림은 이 kind 가 아니라 {@link #NOTIFICATION}(source=job) 으로 온다.</p>
+	 */
+	public static final String JOB = "job";
+
     private MessageKind() {
         // Utility class - prevent instantiation
     }
