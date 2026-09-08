@@ -5,6 +5,8 @@ public class DavisPreferenceConstants {
 
 	public static final String DAVIS_LICENSE_KEY = "davis.license.key";
 	public static final String DAVIS_API_KEY = "davis.api.key";
+	/** 위젯 식별자 전용 — 값은 IPreferenceStore에 저장되지 않는다({@link WorkspaceScopeFieldEditor} 참고). */
+	public static final String DAVIS_LICENSE_KEY_WORKSPACE_SCOPE = "davis.license.key.workspace.scope";
 	
 	public static final String DEBUG_LOG_ENABLED = "davis.debug.log.enabled";
 

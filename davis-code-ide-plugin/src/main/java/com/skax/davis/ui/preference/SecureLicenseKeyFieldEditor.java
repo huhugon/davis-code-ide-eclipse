@@ -14,6 +14,15 @@ import org.eclipse.swt.widgets.Composite;
  * 시그널을 IPreferenceStore에 발사한다. 보안 저장소는 변경 이벤트를 발생시키지 않으므로,
  * 기존 {@code ChatWebSocketManager}의 "키 변경 → 세션 리셋 + 재연결" 동작을
  * 무수정으로 유지하기 위한 parity 장치다 (값 자체는 영구 저장되지 않음).
+ *
+ * <p><b>스코프 인식 저장(DC-1628)</b>: {@code doStore()}는 항상 전역 노드가 아니라
+ * {@link DavisSecureStorageUtil#isWorkspaceScoped()}가 가리키는 현재 스코프에 저장한다.
+ * {@code DavisPreferencePage}에서 {@code WorkspaceScopeFieldEditor}가 이 필드보다 먼저
+ * {@code doStore()}되므로(순서 제약, 클래스 문서 참고), 이 시점의 {@code isWorkspaceScoped()}는
+ * 이번 Apply에서 사용자가 고른 최종 스코프를 정확히 반영한다. 이걸 빼먹으면 체크박스를 켜고
+ * 새 키를 입력해도 실제 값은 전역 노드에 저장돼, 워크스페이스 스코프가 사실상 동작하지 않는다
+ * (실기기 검증 중 발견 — 두 창 모두 체크박스를 켰는데도 전역 파일을 공유해 Secure Storage
+ * 충돌 다이얼로그가 뜨는 원인이었다).
  */
 public class SecureLicenseKeyFieldEditor extends StringFieldEditor {
 
@@ -46,7 +55,7 @@ public class SecureLicenseKeyFieldEditor extends StringFieldEditor {
 		if (newValue.equals(oldValue)) {
 			return; // 변경 없음
 		}
-		DavisSecureStorageUtil.setLicenseKey(newValue);
+		DavisSecureStorageUtil.setLicenseKey(newValue, DavisSecureStorageUtil.isWorkspaceScoped());
 		// 시그널 발사 → ChatWebSocketManager 재연결 parity (값은 영구 저장 안 됨)
 		getPreferenceStore().firePropertyChangeEvent(
 				DavisPreferenceConstants.DAVIS_LICENSE_KEY, oldValue, newValue);
