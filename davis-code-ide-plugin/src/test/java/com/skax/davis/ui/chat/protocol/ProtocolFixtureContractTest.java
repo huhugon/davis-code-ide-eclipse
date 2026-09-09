@@ -309,6 +309,33 @@ class ProtocolFixtureContractTest {
                     .build();
             }
 
+            // Job (백그라운드 셸 잡, ADR-051 결정 7) — 생성 액션 없음: run_command(background=true)
+            // 도구 호출이 유일한 생성 경로. ChatWebSocketManager.sendJob* 와 같은 형태.
+            if ("job/job_list".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.JOB)
+                    .action(JobAction.JOB_LIST)
+                    .reqId("req-fixture-0001")
+                    .data(new HashMap<>())
+                    .build();
+            }
+            if ("job/job_status".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.JOB)
+                    .action(JobAction.JOB_STATUS)
+                    .reqId("req-fixture-0001")
+                    .addData("jobId", fixtureJson.get("data").get("jobId").asText())
+                    .build();
+            }
+            if ("job/job_cancel".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.JOB)
+                    .action(JobAction.JOB_CANCEL)
+                    .reqId("req-fixture-0001")
+                    .addData("jobId", fixtureJson.get("data").get("jobId").asText())
+                    .build();
+            }
+
             // Tool (ADR-012 경로 B — IDE 가 직접 호출하는 도구 실행 채널)
             if ("tool/tool_invoke".equals(route)) {
                 return createToolInvoke(fixtureJson);

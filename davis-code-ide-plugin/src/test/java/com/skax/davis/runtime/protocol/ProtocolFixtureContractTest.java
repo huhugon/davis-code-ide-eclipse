@@ -104,6 +104,10 @@ class ProtocolFixtureContractTest {
         "loop/loop_list",
         "loop/loop_status",
         "loop/loop_cancel",
+        // 백그라운드 잡 — receiveMessage가 handleJobMessage → JobEventBroker(잡 패널, webview 리듀서)로 라우팅
+        "job/job_list",
+        "job/job_status",
+        "job/job_cancel",
         "workspace/working_dir_state", // ADR-036 handleWorkingDirMessage가 상태바로 라우팅
         "system/announcement",         // AnnouncementManager.handlePushAnnouncement로 라우팅
         "chat/apply_proposed_diff",    // handleProposedDiffResponse가 future로 라우팅

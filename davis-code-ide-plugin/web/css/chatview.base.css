@@ -641,9 +641,16 @@ hr {
     font-size: 11px;
     background: rgba(128, 128, 128, 0.25);
 }
-.loop-panel-state-running {
+.loop-panel-state-running,
+.job-card-state-running {
     background: #58a6ff;
     color: #ffffff;
+}
+/* 잡 종결 배지 — 활성 카드만 패널에 남지만, 미지 상태(active)가 종결 라벨과 섞이지 않게 색만 구분 */
+.job-card-state-failed,
+.job-card-state-timed_out {
+    background: rgba(248, 81, 73, 0.25);
+    color: #f85149;
 }
 .loop-panel-meta {
     flex: none;

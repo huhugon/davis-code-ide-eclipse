@@ -186,18 +186,11 @@ public class MessageFactory {
                 // 프로젝트 델타 ack — 프로토콜 내부 응답이라 채팅에 표시하지 않는다.
                 // 케이스 누락 시 default 분기가 "[action] message"로 채팅 버블에 노출된다.
                 break;
-            case "job/job_list":
-            case "job/job_status":
-            case "job/job_cancel":
-                // 백그라운드 잡 패널 동기화 (kind=job, 메타 ADR-051 2단계) — Runtime 이 게이팅 없이
-                // push 하는 상태 스트림(job_status)·재접속 스냅샷(job_list)이다. IDE 에 아직 잡 패널이
-                // 없어 여기서 버린다. 케이스 누락 시 default 분기가 "Unknown message type: job/..."
-                // 를 ERROR 버블로 채팅에 노출한다. 잡 패널 구현 시 receiveMessage 상류에서 가로채
-                // 전용 브로커로 라우팅하고 이 케이스는 제거할 것 (loop 와 동일 경로).
-                break;
             // kind=loop 는 ChatWebSocketManager.receiveMessage 가 상류에서 가로채
             // LoopStatusBroker 로 라우팅한다 — 여기 도달하지 않는다 (worktree 와 동일).
             // (루프 종료 통지는 kind=loop가 아니라 notification 채널로 도착한다.)
+            // kind=job 도 같은 상류 경로로 JobEventBroker 에 라우팅된다 — 잡 패널 동기화
+            // (job_status push·재접속 job_list 스냅샷)는 채팅 표면을 타지 않는다.
             default:
                 // Handle system and workspace messages as info messages
                 if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {

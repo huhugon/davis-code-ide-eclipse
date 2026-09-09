@@ -384,6 +384,9 @@ public class ChatContentView implements
 	private static final long LOOP_END_STREAM_GRACE_MS = 60_000L;
 	private com.skax.davis.loop.LoopStatusBroker.Listener loopListener;
 	private com.skax.davis.loop.LoopStatusBroker.RejectionListener loopRejectionListener;
+	// ── 백그라운드 잡 (ADR-051 결정 7) — JobEventBroker envelope 를 webview 리듀서로 전달 ──
+	private com.skax.davis.job.JobEventBroker.Listener jobListener;
+	private com.skax.davis.job.JobEventBroker.RejectionListener jobRejectionListener;
 
 	// ── 인터리브 스트림(외부 lane) — current 스트림이 열려 있는 동안 도착한 다른
 	// reqId 의 스트림 (세션 루프 합성 턴). current 상태를 건드리지 않고 자기 버블에
@@ -547,6 +550,14 @@ public class ChatContentView implements
 		this.loopRejectionListener = this::showLoopRejectionToast;
 		com.skax.davis.loop.LoopStatusBroker.getInstance().addListener(this.loopListener);
 		com.skax.davis.loop.LoopStatusBroker.getInstance().addRejectionListener(this.loopRejectionListener);
+
+		// 백그라운드 잡 패널 wiring — broker envelope → webview 리듀서(AxgenticJobs), 패널 액션은
+		// JobCancelFunction(BrowserFunction) → ChatWebSocketManager 전송.
+		// 생성은 wiring 대상이 아니다: run_command(background=true) 도구 호출이 유일한 생성 경로.
+		this.jobListener = this::onJobEnvelope;
+		this.jobRejectionListener = this::showJobRejectionToast;
+		com.skax.davis.job.JobEventBroker.getInstance().addListener(this.jobListener);
+		com.skax.davis.job.JobEventBroker.getInstance().addRejectionListener(this.jobRejectionListener);
 
 		this.resourceSelectionManager = DavisCodeUI.getPlugin().getResourceSelectionManager();
 
@@ -2446,12 +2457,69 @@ public class ChatContentView implements
 			payload.put("loops", this.sessionLoops);
 			String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(payload);
 			String escaped = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(json);
+			String chatIdForJobs = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(
+				this.chatSessionId != null ? this.chatSessionId : "");
 			SwtUtils.invokeOnDisplayThread(() -> {
 				executeJavaScript("if (typeof davisUpdateLoopPanel === 'function') davisUpdateLoopPanel('" + escaped + "');");
+				// 잡 패널은 같은 영역을 쓰므로 현재 대화 기준도 함께 맞춘다 (대화 전환마다 호출됨)
+				executeJavaScript("if (typeof davisSetJobPanelChat === 'function') davisSetJobPanelChat('" + chatIdForJobs + "');");
 			}, this.browser);
 		} catch (Exception e) {
 			logger.warn("Failed to push loop state to browser: {}", e.getMessage());
 		}
+	}
+
+	// ===== 백그라운드 잡 패널 (ADR-051 결정 7) =====
+
+	/**
+	 * broker envelope 콜백 — kind=job 원문을 webview 로 push. 목록 계산은 webview 의
+	 * 공통 모듈(AxgenticJobs.applyJobEnvelope)이 한다. WS 스레드에서 오므로 Display 스레드로 디스패치.
+	 * 이스케이프는 StringEscapeUtil.escapeJavaScript(U+2028/2029 포함) — browser.execute 문자열 리터럴 안전.
+	 */
+	private void onJobEnvelope(java.util.Map<String, Object> envelope) {
+		if (envelope == null) {
+			return;
+		}
+		try {
+			String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(envelope);
+			String escaped = com.skax.davis.util.StringEscapeUtil.escapeJavaScript(json);
+			SwtUtils.invokeOnDisplayThread(() -> {
+				executeJavaScript("if (typeof davisHandleJobMessage === 'function') davisHandleJobMessage('" + escaped + "');");
+			}, this.browser);
+		} catch (Exception e) {
+			logger.warn("Failed to push job message to browser: {}", e.getMessage());
+		}
+	}
+
+	/** 잡 패널 [중지] 클릭 (JobCancelFunction 진입점) — job_cancel 발신. */
+	public void cancelJobById(String jobId) {
+		if (jobId == null || jobId.trim().isEmpty() || this.websocketManager == null) {
+			logger.warn("[job] cancel skipped: jobId={} wsManager={}",
+				jobId, this.websocketManager != null ? "ok" : "null");
+			return;
+		}
+		logger.info("[job] cancel requested: jobId={} connected={}",
+			jobId.trim(), this.websocketManager.isConnected());
+		this.websocketManager.sendJobCancel(jobId.trim());
+	}
+
+	/** kind=job 거부(ok=false — 미존재·스코프 밖·kill 실패) — Runtime message 를 토스트로 표면화. */
+	private void showJobRejectionToast(String message) {
+		Display.getDefault().asyncExec(() -> {
+			try {
+				java.util.Map<String, Object> wire = new java.util.HashMap<>();
+				wire.put("source", "job");
+				wire.put("status", "normal");
+				wire.put("message", message != null && !message.isEmpty() ? message : "잡 요청이 거부되었습니다.");
+				com.skax.davis.ui.notification.NotificationPayload payload =
+					com.skax.davis.ui.notification.NotificationPayload.fromWire(wire);
+				if (payload != null) {
+					com.skax.davis.ui.notification.NotificationToast.show(payload);
+				}
+			} catch (Exception e) {
+				logger.warn("Failed to show job rejection toast: {}", e.getMessage());
+			}
+		});
 	}
 
 	/** 루프 패널 [중지] 클릭 (LoopCancelFunction 진입점) — loop_cancel 발신. */
@@ -3124,6 +3192,14 @@ public class ChatContentView implements
 			com.skax.davis.loop.LoopStatusBroker.getInstance().removeRejectionListener(this.loopRejectionListener);
 			this.loopRejectionListener = null;
 		}
+		if (this.jobListener != null) {
+			com.skax.davis.job.JobEventBroker.getInstance().removeListener(this.jobListener);
+			this.jobListener = null;
+		}
+		if (this.jobRejectionListener != null) {
+			com.skax.davis.job.JobEventBroker.getInstance().removeRejectionListener(this.jobRejectionListener);
+			this.jobRejectionListener = null;
+		}
 
 		// DC-1322
 		if (this.llmConfigListener != null) {
@@ -3357,6 +3433,8 @@ public class ChatContentView implements
 			this.websocketManager.sendWorktreeStatus();
 			// 세션 루프 목록 동기화 (비인증 경로 — 인증 경로는 proceedAfterAuth 가 담당)
 			this.websocketManager.sendLoopList();
+			// 백그라운드 잡 목록 동기화 — 같은 경로 (뷰 재오픈 복원도 이 요청이 담당)
+			this.websocketManager.sendJobList();
 		}
 
 		// DC-1322: 연결(재연결 포함)될 때마다 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화.
@@ -7052,6 +7130,10 @@ public class ChatContentView implements
 		// 한다: 연결 직후(인증 전) kind=loop 발신은 Runtime 인증 게이트의 AUTH_REQUIRED
 		// 응답을 유발해 재인증 카운터가 누적되고 인증 실패 오탐 토스트가 뜬다.
 		this.websocketManager.sendLoopList();
+		// 백그라운드 잡 목록 동기화 — 같은 인증 게이트. Runtime 의 재접속 catch-up
+		// (workspace ready 직후 replyTo 없는 job_list push)과 별개로 IDE 측에서도 1회 요청한다.
+		// 뷰 재오픈(새 ChatContentView 가 기존 연결에 붙는 경우)의 패널 복원도 이 요청이 담당한다.
+		this.websocketManager.sendJobList();
 		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
 		requestLlmConfigStatusForModelSwitcher();
 

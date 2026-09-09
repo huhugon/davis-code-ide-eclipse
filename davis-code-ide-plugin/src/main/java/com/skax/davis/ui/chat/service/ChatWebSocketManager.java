@@ -34,7 +34,9 @@ import org.java_websocket.handshake.ServerHandshake;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.job.JobEventBroker;
 import com.skax.davis.loop.LoopStatusBroker;
+import com.skax.davis.ui.chat.protocol.JobAction;
 import com.skax.davis.ui.chat.protocol.ChatAction;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.LoopAction;
@@ -1423,6 +1425,110 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    // ── Background Job: list / status / cancel ──
+    // 생성은 kind=job 액션이 아니다 — run_command(background=true) 도구 호출이 유일한 생성 경로.
+
+    /**
+     * job 메시지 처리 — 잡 broker 로 envelope 원문 전달.
+     * 목록 계산(job_status upsert·종결 sticky·job_list 교체)은 webview 의 공통 모듈
+     * axgentic-jobs 리듀서가 한다 — 여기서는 거부(ok=false) 표면화와 전달만.
+     */
+    private void handleJobMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+
+            if ((JobAction.JOB_STATUS.equals(action) || JobAction.JOB_CANCEL.equals(action))
+                    && Boolean.FALSE.equals(data.get("ok"))) {
+                // 미존재·스코프 밖·kill 실패 등 거부 사유는 Runtime message 를 그대로 표면화.
+                // 거부 응답의 job 은 null 이라 webview 리듀서는 무변경 — 전달은 해도 무해하다.
+                String message = asString(data.get("message"));
+                JobEventBroker.getInstance().notifyRejected(
+                    message != null && !message.isEmpty() ? message : "잡 요청이 거부되었습니다.");
+            }
+
+            java.util.Map<String, Object> envelope = new java.util.HashMap<>();
+            envelope.put("kind", wsMessage.getKind());
+            envelope.put("action", action);
+            envelope.put("replyTo", wsMessage.getReplyTo());
+            envelope.put("data", data);
+            JobEventBroker.getInstance().publish(envelope);
+        } catch (Exception e) {
+            logger.warn("Failed to handle job message: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_list request (IDE → Runtime: 세션 워크스페이스 잡 목록). 본문 없음.
+     * loop_list 와 같은 인증 게이트 — 인증 전 발신은 AUTH_REQUIRED 오탐을 만든다.
+     */
+    public void sendJobList() {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_LIST)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("job_list sent");
+        } catch (Exception e) {
+            logger.error("Failed to send job_list: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_status request (IDE → Runtime: 단건 상태 조회).
+     */
+    public void sendJobStatus(String jobId) {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_STATUS)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("jobId", jobId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("job_status sent: jobId={}", jobId);
+        } catch (Exception e) {
+            logger.error("Failed to send job_status: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_cancel request (IDE → Runtime: 사용자 취소 — running 잡 kill).
+     */
+    public void sendJobCancel(String jobId) {
+        if (!isConnected()) {
+            logger.warn("Not connected, cannot send job_cancel");
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_CANCEL)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("jobId", jobId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.info("job_cancel sent: jobId={} reqId={}", jobId, msg.getReqId());
+        } catch (Exception e) {
+            logger.error("Failed to send job_cancel: {}", e.getMessage());
+        }
+    }
+
     /**
      * Sends tool_approval_response to Runtime (graph resume).
      */
@@ -1714,6 +1820,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
+            // 백그라운드 잡 응답/상태 push/재접속 catch-up — 잡 broker 로 라우팅 (chat 경로 제외).
+            // loop 와 같은 이유로 선분기 필수 — 없으면 "Unknown message type" ERROR 버블.
+            if (MessageKind.JOB.equals(wsMessage.getKind())) {
+                handleJobMessage(wsMessage);
+                return;
+            }
+
             // ADR-036: 현재 세션 작업 경로 push — 작업경로 상태바 broker로 라우팅.
             // workspace kind의 다른 액션(sync/state)은 기존 경로 유지.
             if (MessageKind.WORKSPACE.equals(wsMessage.getKind())
@@ -1739,8 +1852,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     if (notiData != null && "loop".equals(notiData.get("source"))) {
                         sendLoopList();
                     }
+                    // 잡 종결 알림 — 종결 push 는 유실 허용이라 목록 재조회로 확정치를 맞춘다
+                    if (notiData != null && "job".equals(notiData.get("source"))) {
+                        sendJobList();
+                    }
                 } catch (Exception e) {
-                    logger.debug("루프 종료 알림 후 목록 재조회 실패: {}", e.getMessage());
+                    logger.debug("루프/잡 종료 알림 후 목록 재조회 실패: {}", e.getMessage());
                 }
                 return; // Don't process as chat message
             }

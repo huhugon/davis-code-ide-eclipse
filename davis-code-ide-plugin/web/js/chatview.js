@@ -4683,9 +4683,9 @@ function isLoopActive(loop) {
 
 // ===== 백그라운드 작업 패널 데이터 모델 =====
 // 패널은 타입 구분 작업 리스트(BackgroundTask)를 소비한다 (vscode shared/backgroundTasks.ts 동일 계약).
-// 1단계는 세션 루프만. 2단계에서 background job 이 같은 리스트에 합류한다:
-// kind=job 프로토콜 신설 후 {type:'job', ...} 변형과 카드 분기 추가만 필요.
-// Java 측은 raw LoopInfo 리스트를 push 하고 매핑은 webview 가 담당한다.
+// 세션 루프({type:'loop'})와 백그라운드 잡({type:'job'}, 공통 모듈 AxgenticJobs.jobToBackgroundTask)이
+// 같은 리스트에 놓인다. Java 측은 raw LoopInfo 리스트 / kind=job envelope 원문을 push 하고
+// 매핑·리듀스는 webview 가 담당한다.
 function loopToBackgroundTask(loop) {
     return {
         type: 'loop',
@@ -4705,6 +4705,34 @@ function formatLoopRemaining(nextRunAt, nowMs) {
     if (diffSec <= 0) return '곧 실행';
     if (diffSec >= 60) return Math.floor(diffSec / 60) + '분 ' + (diffSec % 60) + '초 후';
     return diffSec + '초 후';
+}
+
+// ===== 백그라운드 잡 store — 공통 모듈 리듀서(AxgenticJobs.applyJobEnvelope)가 정본 =====
+// job_status 스냅샷 upsert(종결 sticky)·job_list 통째 교체·재접속 catch-up 을 한 곳에서 처리한다.
+// IIFE 는 ChatViewHtmlLoader 가 chatview.js 앞에 인라인한다. 미로드(로더 결함)면 잡 패널만
+// 비활성 — 루프 패널은 영향 없음.
+var jobPanelStore = (window.AxgenticJobs && window.AxgenticJobs.EMPTY_JOB_STORE) || { jobs: [] };
+
+/** Java → JS 진입점 — kind=job envelope {kind, action, replyTo, data} JSON 원문. */
+function davisHandleJobMessage(json) {
+    if (!window.AxgenticJobs) return;
+    try {
+        var env = JSON.parse(json);
+        var next = window.AxgenticJobs.applyJobEnvelope(jobPanelStore, env);
+        if (next === jobPanelStore) return; // 무관 envelope·거부 응답 — 리렌더 불필요
+        jobPanelStore = next;
+        renderLoopPanel();
+    } catch (e) {
+        console.error('davisHandleJobMessage failed', e);
+    }
+}
+
+/** Java → JS — 대화 전환 시 잡 카드 필터 기준(chatId)만 갱신. 목록은 유지한다. */
+function davisSetJobPanelChat(chatId) {
+    var next = String(chatId == null ? '' : chatId);
+    if (next === loopPanelState.chatId) return;
+    loopPanelState.chatId = next;
+    renderLoopPanel();
 }
 
 /** Java → JS 진입점 — payload = {chatId, loops:[LoopInfo...]} JSON. */
@@ -4746,11 +4774,32 @@ function buildLoopTaskCardHtml(loop, nowMs) {
         '</div>';
 }
 
+/** 잡 작업 카드 HTML — task.type === 'job' 분기 전용. 표시값은 공통 뷰모델만 쓴다. */
+function buildJobTaskCardHtml(job, nowMs) {
+    var m = window.AxgenticJobs.buildJobCardModel(job, nowMs);
+    // 경과 · 출력 크기 (· 종결 결과). 끝의 · 는 제목과의 구분점 — loop 카드와 동일 표기
+    var meta = [m.elapsedText, m.outputText, m.resultText].filter(Boolean).join(' · ');
+    if (meta) meta += ' ·';
+    return '<div class="loop-panel-card loop-panel-card-job">' +
+        '<span class="loop-panel-state ' + escapeHtml(m.stateClass) + '" title="잡 ' + escapeHtml(m.jobId) + '">' + escapeHtml(m.stateLabel) + '</span>' +
+        '<span class="loop-panel-meta" title="' + escapeHtml(m.cwd) + '">' + escapeHtml(meta) + '</span>' +
+        // 제목은 명령 첫 줄(60자 상한) — 전문은 hover 로 확인
+        '<span class="loop-panel-prompt" title="' + escapeHtml(m.command) + '">' + escapeHtml(m.title) + '</span>' +
+        // 루프 카드와 같은 inline onclick 패턴 — 1초 재렌더(innerHTML 교체)로 리스너가 유실되므로
+        (m.canCancel
+            ? '<button type="button" class="loop-panel-cancel" title="잡 중지" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobCancelClick(this)">중지</button>'
+            : '') +
+        '</div>';
+}
+
 function renderLoopPanel() {
     var area = document.getElementById('loop-panel');
     if (!area) return;
     var chatId = loopPanelState.chatId;
     var tasks = loopPanelState.loops.map(loopToBackgroundTask);
+    if (window.AxgenticJobs) {
+        tasks = tasks.concat(jobPanelStore.jobs.map(window.AxgenticJobs.jobToBackgroundTask));
+    }
     var currentActive = [];
     var otherActiveCount = 0;
     for (var i = 0; i < tasks.length; i++) {
@@ -4760,9 +4809,11 @@ function renderLoopPanel() {
         else otherActiveCount++;
     }
 
-    // 대기 중 루프의 카운트다운 — nextRunAt 이 있는 동안만 1초 틱 (없으면 타이머 미가동)
+    // 1초 틱 — 대기 중 루프의 카운트다운(nextRunAt 있음) 또는 실행 중 잡의 경과 시간이
+    // 있는 동안만 가동 (없으면 타이머 미가동)
     var hasCountdown = currentActive.some(function(t) {
-        return t.type === 'loop' && t.loop.state === 'waiting' && t.loop.nextRunAt;
+        if (t.type === 'loop') return t.loop.state === 'waiting' && !!t.loop.nextRunAt;
+        return t.type === 'job' && t.active;
     });
     if (hasCountdown && !loopPanelTimer) {
         loopPanelTimer = window.setInterval(renderLoopPanel, 1000);
@@ -4785,6 +4836,9 @@ function renderLoopPanel() {
             case 'loop':
                 html += buildLoopTaskCardHtml(task.loop, nowMs);
                 break;
+            case 'job':
+                html += buildJobTaskCardHtml(task.job, nowMs);
+                break;
         }
     }
     if (otherActiveCount > 0) {
@@ -4803,6 +4857,18 @@ function davisLoopCancelClick(btn) {
         davisLoopCancel(loopId);
     } else {
         console.error('[loop] cancel click failed: fnType=' + (typeof davisLoopCancel) + ' loopId=' + loopId);
+    }
+}
+
+/** 잡 카드 [중지] 클릭 진입점 — 브릿지(davisJobCancel BrowserFunction) 부재/인자 결손을 삼키지 않고
+ *  콘솔로 표면화한다 (BrowserFunction 초기화 race 진단용). */
+function davisJobCancelClick(btn) {
+    var jobId = btn ? btn.getAttribute('data-job-id') : null;
+    if (jobId && typeof davisJobCancel === 'function') {
+        console.log('[job] cancel click → davisJobCancel: ' + jobId);
+        davisJobCancel(jobId);
+    } else {
+        console.error('[job] cancel click failed: fnType=' + (typeof davisJobCancel) + ' jobId=' + jobId);
     }
 }
 
