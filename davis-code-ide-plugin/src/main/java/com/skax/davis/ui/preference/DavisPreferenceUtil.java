@@ -157,14 +157,6 @@ public class DavisPreferenceUtil {
 	}
 
 	/**
-	 * Check if auto-apply mode is enabled for Diff Engine
-	 * @return true if changes should be auto-applied, false for Compare view (default: false)
-	 */
-	public static boolean isDiffAutoApply() {
-		return getStore().getBoolean(DavisPreferenceConstants.DIFF_AUTO_APPLY);
-	}
-
-	/**
 	 * Check if external Runtime mode is enabled.
 	 * Priority: eclipse.ini(-Ddavis.runtime.external) > env(DAVIS_RUNTIME_EXTERNAL) > preference store > default(false)
 	 *

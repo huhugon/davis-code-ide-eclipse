@@ -4,6 +4,7 @@
   "data": {
     "denied": true,
     "deny_reason": "User rejected the tool invocation",
+    "deny_safety_check": null,
     "result": "",
     "tool_name": "run_command"
   },

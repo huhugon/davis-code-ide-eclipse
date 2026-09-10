@@ -24,6 +24,7 @@ import com.skax.davis.ui.chat.view.ChatView;
 public class DavisPreferencePage extends FieldEditorPreferencePage implements IWorkbenchPreferencePage {
 
 	private StringFieldEditor licenseKeyEditor;
+	private WorkspaceScopeFieldEditor workspaceScopeEditor;
 	private StringFieldEditor adminUrlEditor;
 	private StringFieldEditor portEditor;
 	private IPropertyChangeListener portChangeListener;
@@ -77,6 +78,18 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	@Override
 	protected void createFieldEditors() {
 		Composite parent = getFieldEditorParent();
+
+		// 워크스페이스 스코프 체크박스 (DC-1628) — licenseKeyEditor보다 반드시 먼저 addField 한다.
+		// WorkspaceScopeFieldEditor 클래스 주석의 "필드 등록 순서 제약" 참고.
+		workspaceScopeEditor = new WorkspaceScopeFieldEditor(
+				DavisPreferenceConstants.DAVIS_LICENSE_KEY_WORKSPACE_SCOPE,
+				"이 워크스페이스에만 적용",
+				parent);
+		workspaceScopeEditor.setEnabled(DavisSecureStorageUtil.hasWorkspace(), parent);
+		addField(workspaceScopeEditor);
+		addDescription(parent, "체크하면 이 워크스페이스를 열 때만 이 라이선스 키를 사용합니다. 다른 워크스페이스에는 영향을 주지 않습니다.");
+
+		addSpacing(parent);
 
 		// License 키 필드 (DC-450: OS 보안 저장소 백킹 — 평문 .prefs에 저장되지 않음)
 		licenseKeyEditor = new SecureLicenseKeyFieldEditor("License Key:", parent);
@@ -163,10 +176,8 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(parent);
 
-		// DC-1388: 코드 변경은 항상 즉시 반영(turn 단위 즉시쓰기, ADR-052)되므로 자동 적용 토글 UI 제거.
-		// DIFF_AUTO_APPLY preference·DavisPreferenceUtil.isDiffAutoApply()는 V1 ChangeSet/hunk
-		// 경로(DiffController.handleLLMResponse/onChangeSetParsed)가 참조 중이라 남아있음 —
-		// 해당 경로 자체의 정리는 DC-1385에서 처리.
+		// DC-1388: 코드 변경은 항상 즉시 반영(turn 단위 즉시쓰기, ADR-052)되므로 자동 적용 토글 UI 없음.
+		// DC-1385: V1 ChangeSet/hunk 경로 제거와 함께 DIFF_AUTO_APPLY preference 도 폐기됨.
 
 		// Stable 버전만 체크박스
 		addField(new BooleanFieldEditor(

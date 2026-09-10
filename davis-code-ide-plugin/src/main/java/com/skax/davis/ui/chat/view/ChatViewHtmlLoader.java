@@ -182,11 +182,14 @@ public class ChatViewHtmlLoader {
 		// (chatview.html의 외부 <script src="js/davis-progress.iife.js">는 bundleresource:// 상대 경로
 		// 미작동으로 무시되므로 inline 주입이 필요.)
 		String davisProgressIife = loadResourceFile("web/js/davis-progress.iife.js");
+		// axgentic-jobs 공통 로직 IIFE(전역 AxgenticJobs) — 백그라운드 잡 패널의 리듀서·뷰모델.
+		// chatview.js 의 davisHandleJobMessage/renderLoopPanel 이 쓰므로 customJs 앞에 주입.
+		String axgenticJobsIife = loadResourceFile("web/js/axgentic-jobs.iife.js");
 		String customJs = loadResourceFile("web/js/chatview.js");
 		// DC-822 턴 인터리빙 렌더링(텍스트 segment + 도구 그룹) 함수 묶음(chatview.js 에서 분리).
 		// 한 <script> 로 이어붙여 같은 전역 스코프에서 동작하므로 chatview.js 와 함수/전역 var 를 공유한다.
 		String renderJs = loadResourceFile("web/js/chatview.render.js");
-		return highlightJs + "\n" + morphdomJs + "\n" + davisProgressIife + "\n" + customJs + "\n" + renderJs;
+		return highlightJs + "\n" + morphdomJs + "\n" + davisProgressIife + "\n" + axgenticJobsIife + "\n" + customJs + "\n" + renderJs;
 	}
 
 	/**

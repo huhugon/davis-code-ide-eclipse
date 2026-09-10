@@ -54,16 +54,22 @@ public class MessageFactory {
     public static WebSocketMessage createToolInvoke(
             String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
         Map<String, Object> data = new HashMap<>();
-        Map<String, Object> args = toolArgs != null ? toolArgs : new HashMap<>();
+        // 호출자 맵을 그대로 넣지 않고 복사한다 — 아래에서 넣는 플래그가 호출자 쪽으로 새어
+        // 나가면 안 되고, 직렬화 시점까지 호출자가 맵을 계속 들고 있어도 페이로드가 흔들리지 않는다.
+        Map<String, Object> args = toolArgs != null ? new HashMap<>(toolArgs) : new HashMap<>();
+        // requiresRuntimeApproval = (판정이 'ask') — 경로 B 는 IDE 가 사전 모달을 생략하고
+        // (ADR-012 §3) Runtime 의 HIL 게이트에 승인을 위임한다는 신호다.
+        //
+        // 자리는 tool_args 안이다. VSCode VsCodeCommandExecutor.runAndFeed 가 이 위치로 보내고,
+        // Runtime ToolInvokeData 는 data 레벨의 미지 필드를 pydantic 기본값(extra=ignore)으로
+        // 조용히 버린다 — data 레벨에 두면 Runtime 이 이 게이트를 구현하는 날 Eclipse 만
+        // 신호가 닿지 않는데 아무 오류도 나지 않는다. 값이 false 여도 넣는 것 역시 VSCode 와
+        // 같다: 키의 부재와 false 를 Runtime 이 구분할 필요가 없게 한다.
+        args.put("requires_runtime_approval", requiresRuntimeApproval);
         data.put("tool_name", toolName);
         data.put("tool_args", args);
         if (chatId != null && !chatId.trim().isEmpty()) {
             data.put("chat_id", chatId);
-        }
-        // VSCode: requiresRuntimeApproval = (validation decision === 'ask')
-        // Tells Runtime whether to enforce HIL approval gate for this invocation.
-        if (requiresRuntimeApproval) {
-            data.put("requires_runtime_approval", true);
         }
 
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
@@ -99,6 +105,10 @@ public class MessageFactory {
 
         switch (messageType) {
             case "chat/chat_request":
+                // Runtime 발신 합성 요청(세션 루프 재주입 등, isMeta)도 그대로 변환한다 —
+                // 숨김은 ChatContentView 의 CHAT_REQUEST 분기가 담당한다. 여기서 걸러버리면
+                // "보이지 않는 턴 경계"가 사라져 JS 의 같은 턴 버블 재사용(DC-1112)이
+                // 루프 턴들을 한 버블로 병합한다 (StreamLaneUtil.isMetaChatRequest 참조).
                 // 사용자 request 메시지 history 복원용
                 response = new ChatResponse(ChatResponse.Type.CHAT_REQUEST, message.getDataString("query"));
                 response.setChatId(message.getChatId());
@@ -154,7 +164,7 @@ public class MessageFactory {
                 response = new ChatResponse(ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE, null);
                 break;
             case "tool/tool_result":
-                // Run & Send 결과 — Runtime이 TOOL_INVOKE에 대한 응답으로 전송
+                // Run & Send to AI 결과 — Runtime이 TOOL_INVOKE에 대한 응답으로 전송
                 // replyTo = 원 TOOL_INVOKE의 reqId (= IDE의 toolCallId)
                 response = convertToolResult(message);
                 break;
@@ -176,17 +186,11 @@ public class MessageFactory {
                 // 프로젝트 델타 ack — 프로토콜 내부 응답이라 채팅에 표시하지 않는다.
                 // 케이스 누락 시 default 분기가 "[action] message"로 채팅 버블에 노출된다.
                 break;
-            case "loop/loop_create":
-            case "loop/loop_list":
-            case "loop/loop_status":
-            case "loop/loop_cancel":
-            case "loop/loop_finished":
-                // ADR-039 세션 루프 (runtime DC-1249) — 프로토콜 정본만 정의된 상태이고
-                // IDE에는 아직 루프 UI가 없다. 케이스 누락 시 kind가 SYSTEM/WORKSPACE가
-                // 아니므로 default 분기가 "Unknown message type: loop/..." 를 ERROR 버블로
-                // 채팅에 노출한다 (loop_finished는 replyTo=null push라 요청 없이도 도달 가능).
-                // 루프 UI 구현 시 이 자리에서 전용 ChatResponse로 변환할 것.
-                break;
+            // kind=loop 는 ChatWebSocketManager.receiveMessage 가 상류에서 가로채
+            // LoopStatusBroker 로 라우팅한다 — 여기 도달하지 않는다 (worktree 와 동일).
+            // (루프 종료 통지는 kind=loop가 아니라 notification 채널로 도착한다.)
+            // kind=job 도 같은 상류 경로로 JobEventBroker 에 라우팅된다 — 잡 패널 동기화
+            // (job_status push·재접속 job_list 스냅샷)는 채팅 표면을 타지 않는다.
             default:
                 // Handle system and workspace messages as info messages
                 if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {
@@ -396,15 +400,6 @@ public class MessageFactory {
             applyStreamChunkLaneFields(message, response);
             return response;
 
-        } else if ("code_diff".equals(messageType)) {
-            ChatResponse response = new ChatResponse(ChatResponse.Type.CODE_DIFF, message.getDataString("message"));
-            response.setFilePath(message.getDataString("filePath"));
-            response.setModifiedCode(message.getDataString("modifiedCode"));
-            response.setOriginalCode(message.getDataString("originalCode"));
-            response.setDiff(message.getDataString("diff"));
-            applyStreamChunkLaneFields(message, response);
-            return response;
-
         } else if ("user_question".equals(messageType)) {
             // HIL — Runtime이 stream_chunk + messageType=user_question 으로 전송
             String questionText = message.getDataString("question");
@@ -516,8 +511,8 @@ public class MessageFactory {
     }
 
     /**
-     * tool/tool_result — IDE가 보낸 TOOL_INVOKE(Run & Send)에 대한 Runtime의 응답.
-     * ToolResultData 필드: tool_name, result, denied, deny_reason
+     * tool/tool_result — IDE가 보낸 TOOL_INVOKE(Run & Send to AI)에 대한 Runtime의 응답.
+     * ToolResultData 필드: tool_name, result, denied, deny_reason, deny_safety_check
      * toolCallId는 원 TOOL_INVOKE의 reqId가 replyTo로 echoed back됨.
      */
     private static ChatResponse convertToolResult(WebSocketMessage message) {
@@ -530,7 +525,11 @@ public class MessageFactory {
         boolean isDenied = denied instanceof Boolean && (Boolean) denied;
         response.setSuccess(!isDenied);
         if (isDenied) {
-            response.setError(message.getDataString("deny_reason"));
+            // 사람에게 보이는 문구에만 차단 유형 라벨을 붙인다 — Runtime 원문은 LLM 이
+            // 읽는 지시문과 같은 문자열이라 손대지 않는다.
+            String denyReason = message.getDataString("deny_reason");
+            response.setError(com.skax.davis.commands.CommandDenyText.format(
+                    denyReason, message.getDataString("deny_safety_check"), denyReason));
         }
         return response;
     }
@@ -788,69 +787,6 @@ public class MessageFactory {
         }
     }
 
-
-    /**
-     * Create diff parse request message
-     */
-    public static WebSocketMessage createDiffParse(String rawResponse, String workspacePath) {
-        return WebSocketMessage.builder()
-            .kind(MessageKind.DIFF)
-            .action(DiffAction.DIFF_PARSE)
-            .reqId(PluginUniqueId.createReqId())
-            .addData("rawResponse", rawResponse)
-            .addData("workspacePath", workspacePath)
-            .build();
-    }
-
-    /**
-     * Create hunk decide request message
-     */
-    public static WebSocketMessage createHunkDecide(String fileId, String hunkId, String action) {
-        return WebSocketMessage.builder()
-            .kind(MessageKind.DIFF)
-            .action(DiffAction.HUNK_DECIDE)
-            .reqId(PluginUniqueId.createReqId())
-            .addData("fileId", fileId)
-            .addData("hunkId", hunkId)
-            .addData("action", action)
-            .build();
-    }
-
-    /**
-     * Create changeset apply request message
-     */
-    public static WebSocketMessage createChangesetApply(String changeSetId, String workspacePath) {
-        return WebSocketMessage.builder()
-            .kind(MessageKind.DIFF)
-            .action(DiffAction.CHANGESET_APPLY)
-            .reqId(PluginUniqueId.createReqId())
-            .addData("changeSetId", changeSetId)
-            .addData("workspacePath", workspacePath)
-            .build();
-    }
-
-    /**
-     * Diff Engine V2 (DC-603): 턴 단위 결정 요청 메시지를 만든다.
-     *
-     * <p>action은 rpc-contract §2.2의 enum 중 하나:
-     * {@code accept}, {@code reject}, {@code accept_current}, {@code mark_resolved}.</p>
-     *
-     * <p>workspaceId / chatId / turnId는 모두 필수. 현재 상태에서 허용되지 않는
-     * action을 보내면 Runtime은 {@code invalid_action} 에러를 반환한다 (rpc-contract §5).</p>
-     */
-    public static WebSocketMessage createTurnDecide(String workspaceId, String chatId, String turnId, String action) {
-        WebSocketMessage.Builder builder = WebSocketMessage.builder()
-            .kind(MessageKind.DIFF)
-            .action(DiffAction.TURN_DECIDE)
-            .reqId(PluginUniqueId.createReqId())
-            .addData("workspaceId", workspaceId)
-            .addData("turnId", turnId)
-            .addData("action", action);
-        if (chatId != null) {
-            builder.chatId(chatId).addData("chatId", chatId);
-        }
-        return builder.build();
-    }
 
     /**
      * ADR-0002 — turn/ack 메시지 빌드.

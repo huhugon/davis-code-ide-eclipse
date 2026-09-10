@@ -10,7 +10,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 경로 B(`✨ Run &amp; Send`)로 보낸 {@code tool_invoke} 요청의 수명을 관리한다 — ADR-012 §결정 3.
+ * 경로 B(`✨ Run &amp; Send to AI`)로 보낸 {@code tool_invoke} 요청의 수명을 관리한다 — ADR-012 §결정 3.
  *
  * <p>추적하는 상태는 셋이다.
  * <ul>
@@ -186,6 +186,28 @@ public final class RunAndSendTracker {
             }
             inFlightKeys.clear();
         }
+    }
+
+    /**
+     * 채팅 세션 id 변경이 <b>추적을 버려야 하는 전환</b>인지 판정한다.
+     *
+     * <p>경로 B 의 결과 버블은 도착 시점에 부모 턴 밑으로 소급 생성되므로, 다른 채팅으로
+     * 넘어가면 붙일 자리가 사라진다. 반대로 <b>빈 값에서 처음 발급받는 경우는 전환이 아니다</b> —
+     * 세션이 없던 동안에는 경로 B 요청도 있을 수 없고, 여기서 버리면 새 채팅을 여는 정상 흐름이
+     * 매번 폐기 알림을 띄운다.
+     *
+     * <p>규칙 자체는 순수 함수라 여기 두고 단위 테스트로 고정한다 — 호출부인 SWT 뷰는
+     * {@code Browser} 수명에 묶여 자동화 테스트 대상이 아니다.
+     *
+     * <p>VSCode {@code AiWebsocket.setChatSessionId} 의
+     * {@code if (this.chatSessionId && this.chatSessionId !== sessionId)} 와 같은 기준이다.
+     */
+    public static boolean isDiscardingSwitch(String previousChatId, String nextChatId) {
+        if (previousChatId == null || previousChatId.isEmpty()) {
+            return false;
+        }
+        String next = nextChatId != null ? nextChatId : "";
+        return !previousChatId.equals(next);
     }
 
     /** 테스트·진단용 — 현재 응답 대기 중인 요청 수. */

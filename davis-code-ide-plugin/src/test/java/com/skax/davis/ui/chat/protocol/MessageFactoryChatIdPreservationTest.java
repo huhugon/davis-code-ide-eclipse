@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 /**
  * DC-1206: envelope 최상위 chatId를 ChatResponse에 보존하는 테스트.
  * 활성 스트림 응답(stream_start, stream_chunk, tool_call, agent_task,
- * code_diff, user_question, tool_approval_request, plan_approval 등)에서
+ * user_question, tool_approval_request, plan_approval 등)에서
  * envelope의 chatId를 ChatResponse에 담아야 한다.
  */
 class MessageFactoryChatIdPreservationTest {
@@ -151,32 +151,6 @@ class MessageFactoryChatIdPreservationTest {
 
         assertNotNull(response);
         assertEquals(ChatResponse.Type.USER_QUESTION, response.getType());
-        assertEquals(testChatId, response.getChatId());
-    }
-
-    @Test
-    @DisplayName("stream_chunk code_diff response preserves envelope chatId")
-    void streamChunkCodeDiff_preservesChatId() {
-        String testChatId = "chat-session-stu901";
-        Map<String, Object> data = new HashMap<>();
-        data.put("messageType", "code_diff");
-        data.put("message", "Code changes");
-        data.put("filePath", "/src/main.java");
-        data.put("originalCode", "int a = 1;");
-        data.put("modifiedCode", "int a = 2;");
-
-        WebSocketMessage message = WebSocketMessage.builder()
-            .kind(MessageKind.CHAT)
-            .action(ChatAction.STREAM_CHUNK)
-            .chatId(testChatId)
-            .reqId("req-007")
-            .data(data)
-            .build();
-
-        ChatResponse response = MessageFactory.toLegacyChatResponse(null, message);
-
-        assertNotNull(response);
-        assertEquals(ChatResponse.Type.CODE_DIFF, response.getType());
         assertEquals(testChatId, response.getChatId());
     }
 

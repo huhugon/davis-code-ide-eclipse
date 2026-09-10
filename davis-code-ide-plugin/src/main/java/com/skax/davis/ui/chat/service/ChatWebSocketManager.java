@@ -34,8 +34,12 @@ import org.java_websocket.handshake.ServerHandshake;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.job.JobEventBroker;
+import com.skax.davis.loop.LoopStatusBroker;
+import com.skax.davis.ui.chat.protocol.JobAction;
 import com.skax.davis.ui.chat.protocol.ChatAction;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
+import com.skax.davis.ui.chat.protocol.LoopAction;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
 import com.skax.davis.ui.chat.protocol.NotificationAction;
@@ -800,19 +804,34 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
-    public void sendWebSocketMessage(WebSocketMessage message) {
+    /** @return 소켓이 열려 있어 실제로 나갔으면 true. */
+    public boolean sendWebSocketMessage(WebSocketMessage message) {
         String rawMessage = MessageFactory.serialize(message);
-        sendMessageDirect(rawMessage);
+        return sendMessageDirect(rawMessage);
     }
 
     public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId) {
         return invokeTool(toolName, toolArgs, chatId, false);
     }
 
+    /**
+     * 경로 B — {@code tool_invoke} 를 내보내고 응답 매칭에 쓸 reqId 를 돌려준다.
+     *
+     * <p><b>전송에 실패하면 {@code null} 이다.</b> 소켓이 닫혀 있으면 메시지는 조용히 버려지는데,
+     * 그때도 reqId 를 돌려주면 호출자가 오지 않을 {@code tool_result} 를 30초 상한까지 기다린 뒤
+     * "결과를 받지 못했습니다" 로 끝난다 — 원인이 단절임을 즉시 알 수 있는데도 30초를 쓴다.
+     * VSCode {@code AiWebsocket.invokeTool} 이 미연결 시 {@code ToolInvokeDisconnectedError} 로
+     * 즉시 거절하는 것과 같은 처리다.
+     *
+     * @return 발급된 reqId, 전송하지 못했으면 {@code null}
+     */
     public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
         String resolvedChatId = (chatId != null && !chatId.trim().isEmpty()) ? chatId : chatSessionId;
         WebSocketMessage message = MessageFactory.createToolInvoke(toolName, toolArgs, resolvedChatId, requiresRuntimeApproval);
-        sendWebSocketMessage(message);
+        if (!sendWebSocketMessage(message)) {
+            logger.warn("tool_invoke 전송 실패 — 소켓이 닫혀 있다: tool={}", toolName);
+            return null;
+        }
         return message.getReqId();
     }
 
@@ -1338,6 +1357,179 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * Send loop_list request (IDE → Runtime: 세션 루프 목록 — 활성+종료). 본문 없음.
+     * 인증 완료(proceedAfterAuth) 후에만 호출된다 — 인증 전 kind=loop 발신은 Runtime
+     * 인증 게이트의 AUTH_REQUIRED 응답을 유발해 재인증 카운터를 오염시킨다.
+     */
+    public void sendLoopList() {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_LIST)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("loop_list sent");
+        } catch (Exception e) {
+            logger.error("Failed to send loop_list: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send loop_status request (IDE → Runtime: 단건 상태 조회).
+     */
+    public void sendLoopStatus(String loopId) {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_STATUS)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("loopId", loopId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("loop_status sent: loopId={}", loopId);
+        } catch (Exception e) {
+            logger.error("Failed to send loop_status: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send loop_cancel request (IDE → Runtime: 사용자 취소 — 실행 중 반복도 중단).
+     */
+    public void sendLoopCancel(String loopId) {
+        if (!isConnected()) {
+            logger.warn("Not connected, cannot send loop_cancel");
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_CANCEL)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("loopId", loopId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.info("loop_cancel sent: loopId={} reqId={}", loopId, msg.getReqId());
+        } catch (Exception e) {
+            logger.error("Failed to send loop_cancel: {}", e.getMessage());
+        }
+    }
+
+    // ── Background Job: list / status / cancel ──
+    // 생성은 kind=job 액션이 아니다 — run_command(background=true) 도구 호출이 유일한 생성 경로.
+
+    /**
+     * job 메시지 처리 — 잡 broker 로 envelope 원문 전달.
+     * 목록 계산(job_status upsert·종결 sticky·job_list 교체)은 webview 의 공통 모듈
+     * axgentic-jobs 리듀서가 한다 — 여기서는 거부(ok=false) 표면화와 전달만.
+     */
+    private void handleJobMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+
+            if ((JobAction.JOB_STATUS.equals(action) || JobAction.JOB_CANCEL.equals(action))
+                    && Boolean.FALSE.equals(data.get("ok"))) {
+                // 미존재·스코프 밖·kill 실패 등 거부 사유는 Runtime message 를 그대로 표면화.
+                // 거부 응답의 job 은 null 이라 webview 리듀서는 무변경 — 전달은 해도 무해하다.
+                String message = asString(data.get("message"));
+                JobEventBroker.getInstance().notifyRejected(
+                    message != null && !message.isEmpty() ? message : "잡 요청이 거부되었습니다.");
+            }
+
+            java.util.Map<String, Object> envelope = new java.util.HashMap<>();
+            envelope.put("kind", wsMessage.getKind());
+            envelope.put("action", action);
+            envelope.put("replyTo", wsMessage.getReplyTo());
+            envelope.put("data", data);
+            JobEventBroker.getInstance().publish(envelope);
+        } catch (Exception e) {
+            logger.warn("Failed to handle job message: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_list request (IDE → Runtime: 세션 워크스페이스 잡 목록). 본문 없음.
+     * loop_list 와 같은 인증 게이트 — 인증 전 발신은 AUTH_REQUIRED 오탐을 만든다.
+     */
+    public void sendJobList() {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_LIST)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("job_list sent");
+        } catch (Exception e) {
+            logger.error("Failed to send job_list: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_status request (IDE → Runtime: 단건 상태 조회).
+     */
+    public void sendJobStatus(String jobId) {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_STATUS)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("jobId", jobId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("job_status sent: jobId={}", jobId);
+        } catch (Exception e) {
+            logger.error("Failed to send job_status: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_cancel request (IDE → Runtime: 사용자 취소 — running 잡 kill).
+     */
+    public void sendJobCancel(String jobId) {
+        if (!isConnected()) {
+            logger.warn("Not connected, cannot send job_cancel");
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_CANCEL)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("jobId", jobId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.info("job_cancel sent: jobId={} reqId={}", jobId, msg.getReqId());
+        } catch (Exception e) {
+            logger.error("Failed to send job_cancel: {}", e.getMessage());
+        }
+    }
+
+    /**
      * Sends tool_approval_response to Runtime (graph resume).
      */
     public void cancelToolApprovalTimeout(String requestId) {
@@ -1452,12 +1644,20 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("DC-631 user_answer sent — questionId={} chatId={} jsTurnReqId={} reqId(turn)={}", questionId, resolvedChatId, turnReqId, msg.getReqId());
     }
 
-    private void sendMessageDirect(String rawMessage) {
+    /**
+     * 소켓이 열려 있을 때만 실제로 내보낸다.
+     *
+     * @return 전송했으면 true. false 는 <b>버려졌다</b>는 뜻이다 — 응답을 기다리는 호출자
+     *     ({@link #invokeTool})는 이 값을 확인해야 오지 않을 응답을 상한까지 기다리지 않는다.
+     */
+    private boolean sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
             logger.debug("[rawSendMessage >>>] {}", rawMessage);
             outboundResendCache.remember(rawMessage);
             client.send(rawMessage);
+            return true;
         }
+        return false;
     }
 
     /**************************************************************
@@ -1612,6 +1812,21 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
+            // 세션 루프 응답/상태 push — 루프 broker로 라우팅 (chat 경로 제외).
+            // 선분기 없이 두면 MessageFactory default 분기가 "Unknown message type"을
+            // 채팅 ERROR 버블로 노출한다.
+            if (MessageKind.LOOP.equals(wsMessage.getKind())) {
+                handleLoopMessage(wsMessage);
+                return;
+            }
+
+            // 백그라운드 잡 응답/상태 push/재접속 catch-up — 잡 broker 로 라우팅 (chat 경로 제외).
+            // loop 와 같은 이유로 선분기 필수 — 없으면 "Unknown message type" ERROR 버블.
+            if (MessageKind.JOB.equals(wsMessage.getKind())) {
+                handleJobMessage(wsMessage);
+                return;
+            }
+
             // ADR-036: 현재 세션 작업 경로 push — 작업경로 상태바 broker로 라우팅.
             // workspace kind의 다른 액션(sync/state)은 기존 경로 유지.
             if (MessageKind.WORKSPACE.equals(wsMessage.getKind())
@@ -1629,6 +1844,20 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     NotificationCenter.getInstance().handlePush(wsMessage.getData(), wsMessage.getChatId());
                 } else {
                     logger.debug("미지 notification action 무시: {}", wsMessage.getAction());
+                }
+                // 루프 종료 알림 — 레지스트리에서 endReason 확정치를 재조회해 패널을 갱신한다
+                // (토스트 표시는 위 NotificationCenter 몫, 여기서는 상태 동기화 트리거만).
+                try {
+                    java.util.Map<String, Object> notiData = wsMessage.getData();
+                    if (notiData != null && "loop".equals(notiData.get("source"))) {
+                        sendLoopList();
+                    }
+                    // 잡 종결 알림 — 종결 push 는 유실 허용이라 목록 재조회로 확정치를 맞춘다
+                    if (notiData != null && "job".equals(notiData.get("source"))) {
+                        sendJobList();
+                    }
+                } catch (Exception e) {
+                    logger.debug("루프/잡 종료 알림 후 목록 재조회 실패: {}", e.getMessage());
                 }
                 return; // Don't process as chat message
             }
@@ -2670,6 +2899,54 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     private static String asString(Object o) {
         return o != null ? o.toString() : null;
+    }
+
+    // ── Session Loop: list / status / cancel ──
+    // 생성은 kind=loop 액션이 아니다 — /loop 슬래시(일반 chat 텍스트)·create_loop 도구가
+    // 유일한 생성 경로 (Runtime 이 파싱·합성).
+
+    /**
+     * loop 메시지 처리 — 루프 broker로 라우팅.
+     * loop_list → 목록 전체 교체, loop_status/loop_cancel(및 unsolicited push) → 단건 upsert.
+     * 거부(ok=false — 미존재·상한 초과 등)는 Runtime message를 그대로 표면화한다.
+     */
+    @SuppressWarnings("unchecked")
+    private void handleLoopMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+
+            if (LoopAction.LOOP_LIST.equals(action)) {
+                java.util.List<java.util.Map<String, Object>> loops = new java.util.ArrayList<>();
+                Object raw = data.get("loops");
+                if (raw instanceof java.util.List) {
+                    for (Object item : (java.util.List<Object>) raw) {
+                        if (item instanceof java.util.Map) {
+                            loops.add((java.util.Map<String, Object>) item);
+                        }
+                    }
+                }
+                LoopStatusBroker.getInstance().replaceAll(loops);
+            } else if (LoopAction.LOOP_STATUS.equals(action) || LoopAction.LOOP_CANCEL.equals(action)) {
+                if (!Boolean.TRUE.equals(data.get("ok"))) {
+                    String message = asString(data.get("message"));
+                    LoopStatusBroker.getInstance().notifyRejected(
+                        message != null && !message.isEmpty() ? message : "루프 요청이 거부되었습니다.");
+                    return;
+                }
+                Object loop = data.get("loop");
+                if (loop instanceof java.util.Map) {
+                    // 생성 확인은 채팅 버블(모델 요약)이 담당 — 토스트 없이 패널만 갱신한다.
+                    // 생성 직후·반복 경계의 상태는 Runtime 이 loop_status 로 unsolicited push 한다.
+                    LoopStatusBroker.getInstance().upsert((java.util.Map<String, Object>) loop);
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to handle loop message: {}", e.getMessage());
+        }
     }
 
     private void handleLlmConfigMessage(WebSocketMessage wsMessage) {

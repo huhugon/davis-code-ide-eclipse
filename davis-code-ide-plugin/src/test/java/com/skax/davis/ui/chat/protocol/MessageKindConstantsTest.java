@@ -83,6 +83,20 @@ class MessageKindConstantsTest {
 	}
 
 	@Test
+	@DisplayName("LOOP kind 상수 정의 (ADR-039 세션 루프)")
+	void loop_constantDefined() {
+		assertNotNull(MessageKind.LOOP);
+		assertEquals("loop", MessageKind.LOOP);
+	}
+
+	@Test
+	@DisplayName("JOB kind 상수 정의 (ADR-051 백그라운드 잡)")
+	void job_constantDefined() {
+		assertNotNull(MessageKind.JOB);
+		assertEquals("job", MessageKind.JOB);
+	}
+
+	@Test
 	@DisplayName("모든 kind 상수 서로 다른 값")
 	void allConstants_unique() {
 		// Arrange
@@ -96,7 +110,9 @@ class MessageKindConstantsTest {
 			MessageKind.DIFF,
 			MessageKind.TOOL_APPROVAL_REQUEST,
 			MessageKind.TOOL_APPROVAL_RESPONSE,
-			MessageKind.WORKTREE
+			MessageKind.WORKTREE,
+			MessageKind.LOOP,
+			MessageKind.JOB
 		};
 
 		// Act & Assert: 모든 상수가 고유한지 확인
@@ -128,6 +144,8 @@ class MessageKindConstantsTest {
 		assertKindFormat(MessageKind.TOOL_APPROVAL_REQUEST);
 		assertKindFormat(MessageKind.TOOL_APPROVAL_RESPONSE);
 		assertKindFormat(MessageKind.WORKTREE);
+		assertKindFormat(MessageKind.LOOP);
+		assertKindFormat(MessageKind.JOB);
 	}
 
 	private void assertKindFormat(String kind) {

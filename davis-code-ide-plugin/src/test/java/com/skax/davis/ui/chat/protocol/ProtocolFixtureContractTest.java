@@ -282,6 +282,65 @@ class ProtocolFixtureContractTest {
                 return createToolPermissionRequest("tool_permission_reset", fixtureJson);
             }
 
+            // Loop (세션 루프, ADR-039) — 생성 액션 없음: /loop 슬래시(일반 chat 텍스트)·
+            // create_loop 도구가 유일한 생성 경로 (Runtime 이 파싱·합성).
+            if ("loop/loop_list".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.LOOP)
+                    .action(LoopAction.LOOP_LIST)
+                    .reqId("req-fixture-0001")
+                    .data(new HashMap<>())
+                    .build();
+            }
+            if ("loop/loop_status".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.LOOP)
+                    .action(LoopAction.LOOP_STATUS)
+                    .reqId("req-fixture-0001")
+                    .addData("loopId", fixtureJson.get("data").get("loopId").asText())
+                    .build();
+            }
+            if ("loop/loop_cancel".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.LOOP)
+                    .action(LoopAction.LOOP_CANCEL)
+                    .reqId("req-fixture-0001")
+                    .addData("loopId", fixtureJson.get("data").get("loopId").asText())
+                    .build();
+            }
+
+            // Job (백그라운드 셸 잡, ADR-051 결정 7) — 생성 액션 없음: run_command(background=true)
+            // 도구 호출이 유일한 생성 경로. ChatWebSocketManager.sendJob* 와 같은 형태.
+            if ("job/job_list".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.JOB)
+                    .action(JobAction.JOB_LIST)
+                    .reqId("req-fixture-0001")
+                    .data(new HashMap<>())
+                    .build();
+            }
+            if ("job/job_status".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.JOB)
+                    .action(JobAction.JOB_STATUS)
+                    .reqId("req-fixture-0001")
+                    .addData("jobId", fixtureJson.get("data").get("jobId").asText())
+                    .build();
+            }
+            if ("job/job_cancel".equals(route)) {
+                return WebSocketMessage.builder()
+                    .kind(MessageKind.JOB)
+                    .action(JobAction.JOB_CANCEL)
+                    .reqId("req-fixture-0001")
+                    .addData("jobId", fixtureJson.get("data").get("jobId").asText())
+                    .build();
+            }
+
+            // Tool (ADR-012 경로 B — IDE 가 직접 호출하는 도구 실행 채널)
+            if ("tool/tool_invoke".equals(route)) {
+                return createToolInvoke(fixtureJson);
+            }
+
             // System
             if ("system/ping".equals(route)) {
                 return WebSocketMessage.builder()
@@ -539,6 +598,26 @@ class ProtocolFixtureContractTest {
      * @param expected fixture JSON (source of truth)
      * @param actual created+serialized message JSON
      */
+    /**
+     * {@code tool/tool_invoke} — 픽스처의 tool_name/tool_args 를 그대로 넣어 봉투를 만든다.
+     *
+     * <p>{@code requires_runtime_approval} 은 골든 픽스처에 없다(Runtime 이 아직 읽지 않는
+     * 선행 필드). 이 테스트는 봉투 레벨 키만 대조하므로 그 차이로 깨지지 않는다 — 필드의
+     * 자리는 {@code MessageFactoryToolInvokeTest} 가 따로 고정한다.
+     */
+    private WebSocketMessage createToolInvoke(JsonNode fixtureJson) {
+        JsonNode data = fixtureJson.get("data");
+        Map<String, Object> toolArgs = new HashMap<>();
+        JsonNode args = data.get("tool_args");
+        if (args != null && args.isObject()) {
+            args.fields().forEachRemaining(entry -> toolArgs.put(entry.getKey(), entry.getValue().asText()));
+        }
+        String chatId = data.has("chat_id") && !data.get("chat_id").isNull()
+            ? data.get("chat_id").asText()
+            : null;
+        return MessageFactory.createToolInvoke(data.get("tool_name").asText(), toolArgs, chatId);
+    }
+
     private void assertStructureMatches(String fixtureName, String kind, String action,
                                        JsonNode expected, JsonNode actual) {
         // Top-level envelope keys

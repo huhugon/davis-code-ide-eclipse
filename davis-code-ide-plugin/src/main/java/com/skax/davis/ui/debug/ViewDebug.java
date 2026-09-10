@@ -179,23 +179,6 @@ public class ViewDebug {
 		"}";
 		this.websocketManager.testMessage(agentTaskEndMessage);
 
-		//code_diff type test (new spec)
-		String newCodeDiffMessage1 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
-		"  \"timestamp\": \"2025-09-22T10:00:19.120450+00:00\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"code_diff\",\n" +
-		"    \"message\": \"소스코드가 수정되었습니다.\",\n" +
-		"    \"filePath\": \"test/src/main/java/nexbank/xyz/xyzac/FUBranchManager.java\",\n" +
-		"    \"modifiedCode\": \"public class FUBranchManager {\\n    private String branchCode;\\n    private String branchName;\\n    private String regionCode;\\n    private Logger logger;\\n    private DatabaseConnection dbConnection;\\n    private CacheManager cacheManager;\\n    private ValidationService validationService;\\n    private AuditLogger auditLogger;\\n    \\n    public FUBranchManager(String branchCode) {\\n        this.branchCode = branchCode;\\n        this.logger = LoggerFactory.getLogger(FUBranchManager.class);\\n        this.dbConnection = new DatabaseConnection();\\n        this.cacheManager = CacheManager.getInstance();\\n        this.validationService = new ValidationService();\\n        this.auditLogger = new AuditLogger();\\n    }\\n    \\n    public void process() {\\n        logger.debug(\\\"Processing branch: \\\" + branchCode);\\n        try {\\n            validateBranchCode();\\n            loadBranchData();\\n            performBusinessLogic();\\n            updateCache();\\n            auditLogger.log(\\\"Branch processed successfully: \\\" + branchCode);\\n        } catch (ValidationException e) {\\n            logger.error(\\\"Validation failed for branch: \\\" + branchCode, e);\\n            throw new BranchProcessingException(\\\"Failed to process branch\\\", e);\\n        } catch (Exception e) {\\n            logger.error(\\\"Unexpected error processing branch: \\\" + branchCode, e);\\n            rollback();\\n            throw new BranchProcessingException(\\\"Unexpected error occurred\\\", e);\\n        }\\n    }\\n    \\n    private void validateBranchCode() throws ValidationException {\\n        if (branchCode == null || branchCode.trim().isEmpty()) {\\n            throw new ValidationException(\\\"Branch code cannot be null or empty\\\");\\n        }\\n        if (!validationService.isValidBranchCode(branchCode)) {\\n            throw new ValidationException(\\\"Invalid branch code format: \\\" + branchCode);\\n        }\\n        logger.debug(\\\"Branch code validation passed\\\");\\n    }\\n    \\n    private void loadBranchData() {\\n        String cachedData = cacheManager.get(branchCode);\\n        if (cachedData != null) {\\n            logger.debug(\\\"Loading branch data from cache\\\");\\n            parseBranchData(cachedData);\\n        } else {\\n            logger.debug(\\\"Loading branch data from database\\\");\\n            String data = dbConnection.queryBranchData(branchCode);\\n            parseBranchData(data);\\n            cacheManager.put(branchCode, data);\\n        }\\n    }\\n    \\n    private void parseBranchData(String data) {\\n        // Parse JSON or XML data\\n        this.branchName = extractField(data, \\\"branchName\\\");\\n        this.regionCode = extractField(data, \\\"regionCode\\\");\\n        logger.debug(\\\"Branch data parsed: \\\" + branchName);\\n    }\\n    \\n    private String extractField(String data, String fieldName) {\\n        // Simple field extraction logic\\n        return data.contains(fieldName) ? data.split(fieldName)[1].split(\\\",\\\")[0] : \\\"\\\";\\n    }\\n    \\n    private void performBusinessLogic() {\\n        logger.debug(\\\"Executing business logic for branch: \\\" + branchName);\\n        calculateMetrics();\\n        applyBusinessRules();\\n        generateReports();\\n    }\\n    \\n    private void calculateMetrics() {\\n        logger.debug(\\\"Calculating branch metrics\\\");\\n        // Complex calculation logic here\\n    }\\n    \\n    private void applyBusinessRules() {\\n        logger.debug(\\\"Applying business rules\\\");\\n        // Business rule engine logic\\n    }\\n    \\n    private void generateReports() {\\n        logger.debug(\\\"Generating reports for branch\\\");\\n        // Report generation logic\\n    }\\n    \\n    private void updateCache() {\\n        logger.debug(\\\"Updating cache for branch: \\\" + branchCode);\\n        cacheManager.invalidate(branchCode);\\n    }\\n    \\n    private void rollback() {\\n        logger.warn(\\\"Rolling back changes for branch: \\\" + branchCode);\\n        // Rollback logic\\n    }\\n    \\n    public String getBranchCode() {\\n        return branchCode;\\n    }\\n    \\n    public void setBranchCode(String branchCode) {\\n        this.branchCode = branchCode;\\n    }\\n    \\n    public String getBranchName() {\\n        return branchName;\\n    }\\n    \\n    public String getRegionCode() {\\n        return regionCode;\\n    }\\n}\",\n" +
-		"    \"originalCode\": \"public class FUBranchManager {\\n    private String branchCode;\\n    \\n    public void process() {\\n        // old implementation\\n    }\\n}\",\n" +
-		"    \"diff\": \"@@ -1,6 +1,8 @@\\n public class FUBranchManager {\\n     private String branchCode;\\n+    private Logger logger;\\n     \\n     public void process() {\\n-        // old implementation\\n+        logger.debug(\\\\\\\"Processing branch: \\\\\\\" + branchCode);\\n+        // new implementation\\n     }\\n }\"\n" +
-		"  }\n" +
-		"}";
-		this.websocketManager.testMessage(newCodeDiffMessage1);
 
 		
 		// stream_chunk test code2
@@ -212,21 +195,6 @@ public class ViewDebug {
 		"}";
 		this.websocketManager.testMessage(streamChunkMessage_code2);
 		
-		//code_diff type test 2 (new spec)
-		String newCodeDiffMessage2 = "{\n" +
-		"  \"kind\": \"chat\",\n" +
-		"  \"action\": \"stream_chunk\",\n" +
-		"  \"streamId\": \"3010c5d7841c462996691990c86d7128\",\n" +
-		"  \"replyTo\": \"c87095f9-4bdd-43a9-a5a0-279d9e496450\",\n" +
-		"  \"timestamp\": \"2025-01-27T12:01:00Z\",\n" +
-		"  \"data\": {\n" +
-		"    \"messageType\": \"code_diff\",\n" +
-		"    \"message\": \"CSS 파일이 수정되었습니다.\",\n" +
-		"    \"filePath\": \"test\\\\css\\\\dark2.min.css\",\n" +
-		"    \"modifiedCode\": \".dark-theme { background: #1e1e1e; color: #ffffff; }\"\n" +
-		"  }\n" +
-		"}";
-		this.websocketManager.testMessage(newCodeDiffMessage2);
 		
 		
 		// stream_chunk test msg1

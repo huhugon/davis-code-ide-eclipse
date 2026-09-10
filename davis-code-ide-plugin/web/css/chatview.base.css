@@ -614,6 +614,74 @@ hr {
     opacity: 0.6;
 }
 
+/* ===== 세션 루프 패널 (loop-panel) — 입력창 바로 위 고정, 지속 상태 패널. 테마 무관 공유 ===== */
+/* 색은 큐잉 칩과 동일 원칙: --text-primary/--text-secondary 변수 + 반투명 회색 폴백 */
+#loop-panel {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    /* queued-msg-area 와 동일 — input-container 좌우 마진(12px)과 정렬 */
+    margin: 8px 12px 0;
+}
+.loop-panel-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 6px;
+    background: rgba(128, 128, 128, 0.08);
+    font-size: 12px;
+    color: var(--text-primary, inherit);
+}
+.loop-panel-state {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 8px;
+    font-size: 11px;
+    background: rgba(128, 128, 128, 0.25);
+}
+.loop-panel-state-running,
+.job-card-state-running {
+    background: #58a6ff;
+    color: #ffffff;
+}
+/* 잡 종결 배지 — 활성 카드만 패널에 남지만, 미지 상태(active)가 종결 라벨과 섞이지 않게 색만 구분 */
+.job-card-state-failed,
+.job-card-state-timed_out {
+    background: rgba(248, 81, 73, 0.25);
+    color: #f85149;
+}
+.loop-panel-meta {
+    flex: none;
+    color: var(--text-secondary, #7d8590);
+}
+.loop-panel-prompt {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary, #7d8590);
+}
+.loop-panel-cancel {
+    flex: none;
+    padding: 2px 8px;
+    border: 1px solid rgba(128, 128, 128, 0.45);
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 11px;
+}
+.loop-panel-cancel:hover {
+    background: rgba(128, 128, 128, 0.2);
+}
+.loop-panel-others {
+    padding: 2px 10px;
+    font-size: 11px;
+    color: var(--text-secondary, #7d8590);
+}
+
 /* 채팅 내보내기 드롭다운 — 레이아웃(테마 무관). 색상은 chatview.css / chatview.light.css 가 담당 */
 #header-actions {
     position: relative; /* 드롭다운 앵커 */

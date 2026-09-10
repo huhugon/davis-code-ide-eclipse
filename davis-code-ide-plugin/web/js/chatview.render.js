@@ -316,7 +316,12 @@ function buildToolDesc(toolName, query, fileNameOnly) {
         var cf = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
         return cf ? cf[1].trim() : truncText(query, 60);
     } else if (lower === 'bash' || lower === 'run_command') {
-        return ''; // shown in IN block
+        // 무엇을 실행하는지 헤더에서 바로 보이게 한다 — 도구 이름만 뜨면 펼치기 전엔
+        // 알 수 없다. 전체 명령은 IN 블록이 그대로 보여준다 (VSCode 패리티).
+        var rc = query.match(/command["\s:]*"?([^"}\n]+)/i);
+        var cmdText = rc ? rc[1].trim() : '';
+        if (!cmdText) return '';
+        return '"' + truncText(cmdText, 50) + '"';
     }
     return truncText(query, 80);
 }
@@ -1450,8 +1455,7 @@ function getTurnStepNodes(bubble) {
             if (c.querySelector('.taz-item')) out.push(c);
             continue;
         }
-        if (c.classList.contains('agent-task-container') ||
-            c.classList.contains('code-diff-container')) {
+        if (c.classList.contains('agent-task-container')) {
             out.push(c);
         }
         // 그 외 알 수 없는 노드는 안전하게 무시(chrome 취급).
