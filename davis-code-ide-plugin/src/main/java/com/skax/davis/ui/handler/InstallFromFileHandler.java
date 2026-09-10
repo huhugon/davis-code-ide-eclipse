@@ -1,6 +1,5 @@
 package com.skax.davis.ui.handler;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -92,12 +91,7 @@ public class InstallFromFileHandler extends AbstractHandler {
 					// 2순위: 설치 시 기록한 .version 파일 (파일명에서 추출됨, 미상이면 "local")
 					String resolvedVersion = runtimeManager.getRuntimeVersionFromInfo();
 					if (resolvedVersion == null || resolvedVersion.isBlank()) {
-						try {
-							resolvedVersion = Files.readString(
-								runtimeManager.getRuntimeHome().resolve(".version")).trim();
-						} catch (Exception readEx) {
-							resolvedVersion = null;
-						}
+						resolvedVersion = runtimeManager.getInstalledVersion();
 					}
 					final String displayVersion = resolvedVersion;
 

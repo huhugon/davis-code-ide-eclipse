@@ -28,11 +28,13 @@ import com.skax.davis.ui.logger.LoggerFactory;
  *
  * 기능:
  * - 아카이브 파일(zip, tar.gz) 압축 해제
- * - 기존 Runtime 백업
- * - 설치 실패 시 롤백
  * - 실행 권한 설정
  * - OS 보안 제한 해제 (macOS Gatekeeper, Windows SmartScreen)
  * - Cross-IDE 파일 락 (.lock)
+ *
+ * 설치 대상은 버전별 디렉터리({@code runtime-versions/<version>/})다. 이전 버전은 자기 디렉터리에
+ * 그대로 남으므로 백업·롤백이 필요 없다 — 설치가 실패하면 {@code .version} 이 쓰이지 않아 그 디렉터리는
+ * 설치 후보로 인정되지 않고, 이전 버전이 계속 쓰인다.
  */
 public class RuntimeInstaller {
 
@@ -42,22 +44,22 @@ public class RuntimeInstaller {
     private static final long LOCK_TIMEOUT_MS = 60_000;
 
     /**
-     * 다운로드된 Runtime 설치
+     * 다운로드된 Runtime 설치. 잠금을 잡은 뒤 대상 디렉토리를 비우고 새로 푼다.
      *
      * @param downloadedFile 다운로드된 아카이브 파일
-     * @param targetDir Runtime 설치 디렉토리
+     * @param targetDir Runtime 설치 디렉토리 (버전별 디렉토리)
+     * @param lockFile 설치 잠금 파일 (다른 IDE·CLI 와 공유하는 자리)
      * @param monitor Progress monitor
      * @throws IOException 설치 실패 시
      */
-    public void install(Path downloadedFile, Path targetDir, IProgressMonitor monitor) throws IOException {
+    public void install(Path downloadedFile, Path targetDir, Path lockFile, IProgressMonitor monitor) throws IOException {
         logger.info("Installing Runtime from " + downloadedFile + " to " + targetDir);
 
         monitor.subTask("Acquiring install lock...");
-        Path lockFile = targetDir.resolve(".lock");
         java.nio.channels.FileLock fileLock = null;
         java.io.RandomAccessFile raf = null;
         try {
-            Files.createDirectories(targetDir);
+            Files.createDirectories(lockFile.getParent());
             raf = new java.io.RandomAccessFile(lockFile.toFile(), "rw");
             long start = System.currentTimeMillis();
             while (fileLock == null) {
@@ -86,40 +88,15 @@ public class RuntimeInstaller {
     private void installLocked(Path downloadedFile, Path targetDir, IProgressMonitor monitor) throws IOException {
         monitor.subTask("Installing Runtime...");
 
-        // 1. 기존 Runtime 백업
-        Path backupDir = targetDir.resolveSibling("runtime-backup");
-        boolean hasBackup = false;
-
-        Path existingExecutable = getExecutablePath(targetDir);
-        if (Files.exists(existingExecutable)) {
-            logger.debug("Backing up existing Runtime to " + backupDir);
-            monitor.subTask("Backing up existing Runtime...");
-
-            // 기존 백업이 있으면 삭제
-            if (Files.exists(backupDir)) {
-                deleteDirectory(backupDir);
-            }
-
-            // 현재 Runtime 백업
-            copyDirectory(targetDir, backupDir);
-            hasBackup = true;
-            logger.debug("Backup completed");
-        }
-
         try {
-            // 2. 기존 파일 삭제
-            if (Files.exists(existingExecutable)) {
-                logger.debug("Removing existing executable");
-                Files.deleteIfExists(existingExecutable);
+            // 1. 같은 버전 디렉토리가 있으면 통째로 비운다 (이전 산출물 잔류 방지)
+            if (Files.exists(targetDir)) {
+                logger.debug("Clearing existing version directory " + targetDir);
+                deleteDirectory(targetDir);
             }
-            // onedir 구조의 _internal/ 폴더 삭제 (구버전 잔류 방지)
-            Path internalDir = targetDir.resolve("_internal");
-            if (Files.exists(internalDir)) {
-                logger.debug("Removing existing _internal directory");
-                deleteDirectory(internalDir);
-            }
+            Files.createDirectories(targetDir);
 
-            // 3. 아카이브 압축 해제
+            // 2. 아카이브 압축 해제
             monitor.subTask("Extracting archive...");
             String archiveType = detectArchiveType(downloadedFile);
             logger.debug("Detected archive type: " + archiveType);
@@ -135,46 +112,22 @@ public class RuntimeInstaller {
                 Files.copy(downloadedFile, executable, StandardCopyOption.REPLACE_EXISTING);
             }
 
-            // 4. 실행 권한 설정 (Unix/Mac)
+            // 3. 실행 권한 설정 (Unix/Mac)
             Path executable = getExecutablePath(targetDir);
             if (!Platform.OS_WIN32.equals(Platform.getOS())) {
                 logger.debug("Setting executable permission on " + executable);
                 executable.toFile().setExecutable(true, false);
             }
 
-            // 5. OS 보안 제한 해제
+            // 4. OS 보안 제한 해제
             monitor.subTask("Removing security restrictions...");
             removeSecurityRestrictions(executable);
-
-            // 6. 백업 삭제 (설치 성공)
-            if (hasBackup && Files.exists(backupDir)) {
-                logger.debug("Installation successful, removing backup");
-                deleteDirectory(backupDir);
-            }
 
             logger.info("Runtime installation completed successfully");
 
         } catch (Exception e) {
-            // 7. 실패 시 롤백
-            logger.error("Installation failed, attempting rollback", e);
-
-            if (hasBackup && Files.exists(backupDir)) {
-                try {
-                    monitor.subTask("Rolling back...");
-                    // 실패한 설치 삭제
-                    if (Files.exists(targetDir)) {
-                        deleteDirectory(targetDir);
-                    }
-                    // 백업에서 복구
-                    copyDirectory(backupDir, targetDir);
-                    // 백업 삭제
-                    deleteDirectory(backupDir);
-                    logger.info("Rollback completed successfully");
-                } catch (IOException rollbackError) {
-                    logger.error("Rollback failed", rollbackError);
-                }
-            }
-
+            // 실패한 디렉토리는 .version 이 없어 설치 후보가 아니다 — 이전 버전이 그대로 쓰인다
+            logger.error("Installation failed", e);
             throw new IOException("Runtime installation failed: " + e.getMessage(), e);
         }
     }
@@ -381,27 +334,6 @@ public class RuntimeInstaller {
     }
 
     /**
-     * 디렉토리 복사
-     */
-    private void copyDirectory(Path source, Path target) throws IOException {
-        Files.walkFileTree(source, new SimpleFileVisitor<Path>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
-                Path targetDir = target.resolve(source.relativize(dir));
-                Files.createDirectories(targetDir);
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                Path targetFile = target.resolve(source.relativize(file));
-                Files.copy(file, targetFile, StandardCopyOption.REPLACE_EXISTING);
-                return FileVisitResult.CONTINUE;
-            }
-        });
-    }
-
-    /**
      * 디렉토리 삭제
      */
     private void deleteDirectory(Path directory) throws IOException {
@@ -429,7 +361,7 @@ public class RuntimeInstaller {
      *
      * <p>git은 loose object를 항상 읽기 전용으로 생성하며, Windows에서는 읽기 전용 파일의
      * 삭제가 거부({@link AccessDeniedException})된다. (Unix는 부모 디렉토리 권한에만 의존하므로 영향 없음)
-     * runtime-backup 정리/롤백 시 이 읽기 전용 git object 때문에 업데이트가 실패하던 문제를 방지한다.
+     * 설치 디렉토리 정리 시 이 읽기 전용 파일 때문에 업데이트가 실패하지 않게 한다.
      */
     private void deleteWithReadOnlyFallback(Path path) throws IOException {
         try {

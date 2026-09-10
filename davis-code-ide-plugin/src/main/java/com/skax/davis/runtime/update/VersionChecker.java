@@ -1,16 +1,14 @@
 package com.skax.davis.runtime.update;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.FileReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.runtime.RuntimeLayout;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -155,22 +153,13 @@ public class VersionChecker {
     }
 
     /**
-     * 로컬 .version 파일에서 버전 조회
+     * 설치본의 .version 에서 버전 조회 (설치 위치 해석은 RuntimeManager 가 한다)
      */
     private VersionInfo getVersionFromLocalFile() {
         try {
-            String userHome = System.getProperty("user.home");
-            Path versionFilePath = Path.of(userHome, ".davis-code", "runtime", ".version");
-            File versionFile = versionFilePath.toFile();
-
-            if (!versionFile.exists()) {
-                logger.debug("Local .version file not found: " + versionFilePath);
-                return null;
-            }
-
-            String version = Files.readString(versionFilePath).trim();
-            if (version.isEmpty()) {
-                logger.debug("Local .version file is empty");
+            String version = RuntimeManager.getInstance().getInstalledVersion();
+            if (version == null || RuntimeLayout.MANUAL_VERSION.equals(version)) {
+                logger.debug("Local .version file not found");
                 return null;
             }
 

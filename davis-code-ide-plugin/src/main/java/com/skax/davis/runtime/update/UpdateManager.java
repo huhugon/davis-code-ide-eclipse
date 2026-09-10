@@ -23,6 +23,7 @@ import org.eclipse.ui.PlatformUI;
 
 import com.skax.davis.runtime.ForeignRuntimeInstance;
 import com.skax.davis.runtime.RuntimeDownloader;
+import com.skax.davis.runtime.RuntimeLayout;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
 import com.skax.davis.ui.chat.view.ChatContentView;
@@ -164,14 +165,15 @@ public class UpdateManager {
      */
     private IStatus performUpdate(Shell shell, VersionInfo updateInfo, IProgressMonitor monitor) {
         RuntimeManager runtimeManager = RuntimeManager.getInstance();
-        Path runtimeHome = runtimeManager.getRuntimeHome();
+        RuntimeLayout layout = runtimeManager.getLayout();
 
         try {
             monitor.beginTask("AXGentic Runtime 업데이트 중", 100);
 
-            // 1. 다운로드
+            // 1. 다운로드 — 버전 디렉터리 상위에 임시 파일을 둔다
             monitor.subTask("Runtime " + updateInfo.version + " 다운로드 중...");
-            Path downloadFile = runtimeHome.resolve("davis-runtime.download.eclipse");
+            Files.createDirectories(layout.getVersionsDir());
+            Path downloadFile = layout.getVersionsDir().resolve("davis-runtime.download.eclipse");
 
             RuntimeDownloader downloader = RuntimeDownloader.getInstance(getAdminApiUrl());
             if (downloader == null) {
@@ -222,13 +224,16 @@ public class UpdateManager {
             Thread.sleep(2000);
             monitor.worked(10);
 
-            // 6. 설치
+            // 6. 설치 — runtime-versions/<version>/ (같은 버전이 있으면 installer 가 잠금 아래에서 비운다).
+            //    잠금 파일은 CLI 와 같은 자리(runtime/.lock)에 두어 도구 간 동시 설치를 막는다.
             monitor.subTask("Runtime 설치 중...");
             logger.info("Installing new Runtime version...");
-            installer.install(downloadFile, runtimeHome, monitor);
+            Path installDir = layout.versionDir(updateInfo.version);
+            installer.install(downloadFile, installDir, layout.getDataPath().resolve(".lock"), monitor);
 
-            // 7. 버전 정보 저장
-            Files.writeString(runtimeHome.resolve(".version"), updateInfo.version);
+            // 7. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
+            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), updateInfo.version);
+            runtimeManager.pruneOldRuntimeVersions();
             monitor.worked(10);
 
             // 8. 다운로드 파일 삭제

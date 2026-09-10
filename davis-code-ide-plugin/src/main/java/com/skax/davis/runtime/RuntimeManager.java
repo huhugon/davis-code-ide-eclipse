@@ -8,10 +8,15 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
@@ -106,9 +111,11 @@ public class RuntimeManager {
     // 기본값: Dell 개발서버 (localhost:8001은 개발용)
     private static final String DEFAULT_ADMIN_API_URL = DavisPreferenceConstants.DEFAULT_ADMIN_BACKEND_URL + "/api/";
     private static final int DEFAULT_RUNTIME_PORT = 8000;
+    /** 현재 설치본·실행 중인 버전 외에 남겨 두는 옛 런타임 버전 개수 (CLI 와 동일). */
+    private static final int KEEP_OLD_RUNTIME_VERSIONS = 2;
 
     private Process runtimeProcess;
-    private Path runtimeHome;
+    private final RuntimeLayout layout;  // 설치 위치 해석 (~/.davis-code/runtime-versions/<ver>, 폴백 ~/.davis-code/runtime)
     private Path instanceDir;  // 인스턴스별 디렉토리 (~/.davis-code/instances/{port}/)
     private int runtimePort = DEFAULT_RUNTIME_PORT;  // 기본값 8000 (필요 시 eclipse.ini에서 override)
     private boolean isRunning = false;
@@ -133,9 +140,8 @@ public class RuntimeManager {
     }
 
     private RuntimeManager() {
-        // 런타임 홈 디렉토리: ~/.davis-code/runtime/
         String userHome = System.getProperty("user.home");
-        this.runtimeHome = Paths.get(userHome, ".davis-code", "runtime");
+        this.layout = new RuntimeLayout(Paths.get(userHome), Platform.OS_WIN32.equals(Platform.getOS()));
 
         this.runtimePort = DavisPreferenceUtil.getRuntimePort();
 
@@ -144,7 +150,7 @@ public class RuntimeManager {
 
         // stopOnExit preference 읽기 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
 
-        logger.debug("RuntimeManager initialized. Home: " + runtimeHome + ", Port: " + runtimePort + ", InstanceDir: " + instanceDir);
+        logger.debug("RuntimeManager initialized. DataPath: " + layout.getDataPath() + ", Port: " + runtimePort + ", InstanceDir: " + instanceDir);
 
         // JVM Shutdown Hook 등록 (Eclipse 비정상 종료 시에도 Runtime 프로세스 종료)
         registerShutdownHook();
@@ -241,9 +247,9 @@ public class RuntimeManager {
         monitor.beginTask("Runtime 다운로드 중...", 3);
 
         try {
-            // 1. 설치 디렉토리 생성
-            logger.debug("Creating runtime directory...");
-            Files.createDirectories(runtimeHome);
+            // 1. 데이터 디렉토리 생성
+            logger.debug("Creating runtime data directory...");
+            Files.createDirectories(layout.getDataPath());
             monitor.worked(1);
 
             // 2. 다운로드 및 설치
@@ -357,9 +363,9 @@ public class RuntimeManager {
                 }
             }
 
-            // 1. 설치 디렉토리 생성
-            logger.debug("Creating runtime directory...");
-            Files.createDirectories(runtimeHome);
+            // 1. 데이터 디렉토리 생성
+            logger.debug("Creating runtime data directory...");
+            Files.createDirectories(layout.getDataPath());
             monitor.worked(1);
 
             // 2. 설치 확인 및 다운로드 (Fallback 로직 포함)
@@ -580,8 +586,9 @@ public class RuntimeManager {
             String downloadUrl = fixDownloadUrl(platformInfo.url);
             logger.debug("Corrected download URL: " + downloadUrl);
 
-            // 다운로드 파일 (형식은 나중에 감지)
-            Path downloadFile = runtimeHome.resolve("davis-runtime.download.eclipse");
+            // 다운로드 파일 (형식은 나중에 감지) — 버전 디렉터리 상위에 둔다
+            Files.createDirectories(layout.getVersionsDir());
+            Path downloadFile = layout.getVersionsDir().resolve("davis-runtime.download.eclipse");
             monitor.subTask(String.format(
                 "Runtime 다운로드 중... (%s)",
                 formatBytes(platformInfo.size)
@@ -605,22 +612,22 @@ public class RuntimeManager {
             monitor.worked(10);
             logger.debug("Checksum verification passed");
 
-            // 5. 파일 형식 감지 및 압축 해제
+            // 5. 파일 형식 감지 및 압축 해제 — runtime-versions/<version>/ 에 푼다
             monitor.subTask("압축 해제 중...");
             String archiveType = detectArchiveType(downloadFile);
             logger.debug("Detected archive type: " + archiveType);
+            Path installDir = layout.freshVersionDir(manifest.version);
 
             if ("tar.gz".equals(archiveType) || "gzip".equals(archiveType)) {
                 logger.debug("Extracting tar.gz file...");
-                extractTarGz(downloadFile, runtimeHome);
+                extractTarGz(downloadFile, installDir);
             } else if ("zip".equals(archiveType)) {
                 logger.debug("Extracting ZIP file...");
-                extractZip(downloadFile, runtimeHome);
+                extractZip(downloadFile, installDir);
             } else {
                 // 단일 실행 파일인 경우 (압축 없음)
                 logger.debug("Single executable file detected, moving to target...");
-                Path executable = runtimeHome.resolve("davis-runtime");
-                Files.move(downloadFile, executable);
+                Files.move(downloadFile, installDir.resolve(layout.executableName()));
             }
             monitor.worked(10);
 
@@ -629,8 +636,11 @@ public class RuntimeManager {
             logger.debug("Archive extraction completed");
 
             // 6. 실행 권한 부여 (Unix/Mac)
-            Path executable = getRuntimeExecutable();
-            if (!Platform.OS_WIN32.equals(platform)) {
+            Path executable = layout.installedExecutable(installDir);
+            if (executable == null) {
+                throw new IOException("압축 해제 후 실행 파일을 찾을 수 없습니다: " + installDir);
+            }
+            if (!Platform.OS_WIN32.equals(Platform.getOS())) {
                 logger.debug("Setting executable permission...");
                 executable.toFile().setExecutable(true, false);
             }
@@ -638,8 +648,9 @@ public class RuntimeManager {
             // 7. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
             removeSecurityRestrictions(executable);
 
-            // 8. 버전 정보 저장
-            Files.writeString(runtimeHome.resolve(".version"), manifest.version);
+            // 8. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
+            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), manifest.version);
+            pruneOldRuntimeVersions();
 
             // .env 파일 생성은 Runtime이 자체적으로 처리 (run.py에서 .env.example 복사)
             // IDE는 환경변수로만 설정을 전달하고, Runtime은 settings.json으로 오버라이드 관리
@@ -680,56 +691,51 @@ public class RuntimeManager {
             logger.debug("Extracted version from filename: " + version);
             monitor.worked(5);
 
-            // 3. 설치 디렉토리 생성
-            Files.createDirectories(runtimeHome);
-            monitor.worked(5);
+            // 3. 설치 디렉토리 준비 — runtime-versions/<version>/ (같은 버전이 있으면 비운다)
+            Files.createDirectories(layout.getVersionsDir());
+            Path installDir = layout.freshVersionDir(version);
+            monitor.worked(10);
 
-            // 4. 기존 파일 삭제 (있으면)
-            Path existingExecutable = getRuntimeExecutable();
-            if (Files.exists(existingExecutable)) {
-                logger.debug("Removing existing executable: " + existingExecutable);
-                Files.deleteIfExists(existingExecutable);
-            }
-            monitor.worked(5);
-
-            // 5. 아카이브 추출
+            // 4. 아카이브 추출
             monitor.subTask("아카이브 추출 중...");
             String lowerFilename = filename.toLowerCase();
             if (lowerFilename.endsWith(".tar.gz") || lowerFilename.endsWith(".tgz")) {
-                extractTarGz(archiveFile, runtimeHome);
+                extractTarGz(archiveFile, installDir);
             } else if (lowerFilename.endsWith(".zip")) {
-                extractZip(archiveFile, runtimeHome);
+                extractZip(archiveFile, installDir);
             } else if (!lowerFilename.contains(".")) {
                 // 확장자 없는 단일 실행 파일
-                Path executable = runtimeHome.resolve("davis-runtime");
-                Files.copy(archiveFile, executable);
+                Files.copy(archiveFile, installDir.resolve(layout.executableName()));
             } else {
                 throw new Exception("지원하지 않는 파일 형식입니다. tar.gz, zip 또는 실행 파일만 지원됩니다.");
             }
             monitor.worked(50);
 
-            // 6. 실행 권한 부여 (Unix/Mac)
-            String platform = Platform.getOS();
-            Path executable = getRuntimeExecutable();
-            if (!Platform.OS_WIN32.equals(platform)) {
+            // 5. 실행 권한 부여 (Unix/Mac)
+            Path executable = layout.installedExecutable(installDir);
+            if (executable == null) {
+                throw new Exception("아카이브 추출 후 실행 파일을 찾을 수 없습니다: " + installDir);
+            }
+            if (!Platform.OS_WIN32.equals(Platform.getOS())) {
                 logger.debug("Setting executable permission...");
                 executable.toFile().setExecutable(true, false);
             }
 
-            // 7. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
+            // 6. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
             removeSecurityRestrictions(executable);
             monitor.worked(10);
 
-            // 8. 버전 정보 저장
-            Files.writeString(runtimeHome.resolve(".version"), version);
+            // 7. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
+            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), version);
             logger.debug("Version file created: " + version);
             monitor.worked(10);
 
-            // 9. 설치 확인
+            // 8. 설치 확인
             if (!isInstalled()) {
                 throw new Exception("설치 후 실행 파일을 찾을 수 없습니다: " + executable);
             }
             monitor.worked(10);
+            pruneOldRuntimeVersions();
 
             monitor.done();
             logger.debug("Runtime v" + version + " 로컬 파일에서 설치 완료");
@@ -739,6 +745,57 @@ public class RuntimeManager {
             logger.error("Local file installation failed", e);
             throw e;
         }
+    }
+
+    /**
+     * 설치 성공 직후 옛 버전의 설치 산출물을 정리한다. 실행 중인 런타임이 쓰는 버전은 인스턴스 기록의
+     * 실행 파일 경로로 알아내 남긴다. 정리 실패는 설치 결과에 영향을 주지 않는다.
+     */
+    public void pruneOldRuntimeVersions() {
+        try {
+            RuntimeLayout.PruneResult result =
+                    layout.pruneOldVersions(KEEP_OLD_RUNTIME_VERSIONS, collectInUseRuntimeDirs());
+            if (!result.removed.isEmpty()) {
+                logger.info("옛 Runtime 버전 삭제: " + String.join(", ", result.removed));
+            }
+            if (!result.trimmed.isEmpty()) {
+                // 지우지 않은 것을 지웠다고 적으면 디스크를 보는 사람이 원인을 다른 데서 찾는다.
+                logger.info("사용자 데이터가 있어 설치 산출물만 지우고 남긴 옛 Runtime 버전: "
+                        + String.join(", ", result.trimmed));
+            }
+        } catch (RuntimeException e) {
+            logger.warn("옛 Runtime 버전 정리 실패: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 실행 중인 런타임의 실행 파일 디렉터리 목록. {@code instances/<port>/runtime.json} 의 {@code executable}
+     * 필드를 읽는다. 읽지 못하거나 필드가 없으면 그 인스턴스는 제외하고, 인스턴스 디렉터리가 없으면 빈 목록이다.
+     */
+    private static List<Path> collectInUseRuntimeDirs() {
+        Set<Path> dirs = new LinkedHashSet<>();
+        Path instancesDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances");
+        try (DirectoryStream<Path> ports = Files.newDirectoryStream(instancesDir, Files::isDirectory)) {
+            for (Path port : ports) {
+                try {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> json = new com.fasterxml.jackson.databind.ObjectMapper()
+                            .readValue(Files.readString(port.resolve("runtime.json")), Map.class);
+                    Object executable = json.get("executable");
+                    if (executable instanceof String && !((String) executable).isEmpty()) {
+                        Path parent = Paths.get((String) executable).getParent();
+                        if (parent != null) {
+                            dirs.add(parent);
+                        }
+                    }
+                } catch (IOException | RuntimeException e) {
+                    // 이 인스턴스는 판단에서 제외한다.
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            // 인스턴스 디렉터리가 없으면 실행 중인 것도 없다.
+        }
+        return new ArrayList<>(dirs);
     }
 
     /**
@@ -779,8 +836,8 @@ public class RuntimeManager {
             }
         }
 
-        // 버전 문자열 검증 (숫자와 점으로만 구성)
-        if (name.matches("[0-9.]+")) {
+        // 버전 문자열 검증 (점으로 구분된 숫자 묶음 — ".." 같은 점만 있는 값은 버전이 아니다)
+        if (name.matches("\\d+(\\.\\d+)*")) {
             return name;
         }
 
@@ -792,8 +849,8 @@ public class RuntimeManager {
      * 설치 여부 확인
      */
     public boolean isInstalled() {
-        Path executable = getRuntimeExecutable();
-        boolean installed = Files.exists(executable) && Files.isExecutable(executable);
+        RuntimeLayout.Installation installation = layout.resolve();
+        boolean installed = installation != null && Files.isExecutable(installation.executable);
         logger.debug("Runtime installed: " + installed);
         return installed;
     }
@@ -815,14 +872,13 @@ public class RuntimeManager {
             }
 
             // 로컬 버전 확인
-            Path versionFile = runtimeHome.resolve(".version");
-            if (!Files.exists(versionFile)) {
+            String localVersion = getInstalledVersion();
+            if (localVersion == null || RuntimeLayout.MANUAL_VERSION.equals(localVersion)) {
                 // .version 파일이 없으면 수동 설치로 간주
                 // 수동 설치된 Runtime은 자동 업데이트하지 않음
                 logger.debug("Version file not found - assuming manual installation, skipping update");
                 return false;
             }
-            String localVersion = Files.readString(versionFile).trim();
 
             // 서버 버전 확인 (stable_only 설정 적용)
             boolean stableOnly = isStableOnly();
@@ -864,7 +920,7 @@ public class RuntimeManager {
         logger.warn("   - 다운로드 경로: Admin Backend 또는 내부 배포 서버에서 다운로드");
         logger.warn("");
         logger.warn("2. 파일 압축 해제");
-        logger.warn("   - 압축 해제 위치: " + runtimeHome);
+        logger.warn("   - 압축 해제 위치: " + layout.getDataPath());
         logger.warn("   - 해제 후 davis-runtime" + (Platform.OS_WIN32.equals(Platform.getOS()) ? ".exe" : "") + " 파일이 있어야 합니다");
         logger.warn("");
         logger.warn("3. Eclipse 재시작");
@@ -884,20 +940,8 @@ public class RuntimeManager {
      * @return 설치된 버전 문자열, 수동 설치인 경우 "manual", 설치되지 않았으면 null
      */
     public String getInstalledVersion() {
-        try {
-            Path versionFile = runtimeHome.resolve(".version");
-            if (!Files.exists(versionFile)) {
-                // .version 파일이 없지만 실행 파일이 있으면 수동 설치
-                if (isInstalled()) {
-                    return "manual";
-                }
-                return null;
-            }
-            return Files.readString(versionFile).trim();
-        } catch (Exception e) {
-            logger.warn("Failed to read installed version: " + e.getMessage());
-            return null;
-        }
+        RuntimeLayout.Installation installation = layout.resolve();
+        return installation != null ? installation.version : null;
     }
 
     /**
@@ -1084,49 +1128,12 @@ public class RuntimeManager {
     }
 
     /**
-     * OS별 실행 파일 경로
-     * 새 구조: runtimeHome/davis-runtime (또는 davis-runtime.exe)
-     * 레거시 구조: runtimeHome/dist/davis-runtime (하위 호환성)
+     * 현재 쓸 실행 파일. 설치 위치 해석은 {@link RuntimeLayout#resolve()} 한 곳에서 한다.
+     * 설치본이 없으면 null.
      */
     private Path getRuntimeExecutable() {
-        String os = Platform.getOS();
-
-        if (Platform.OS_WIN32.equals(os)) {
-            // Windows: davis-runtime.exe
-            // 새 구조 먼저 확인
-            Path newPath = runtimeHome.resolve("davis-runtime.exe");
-            if (Files.exists(newPath)) {
-                return newPath;
-            }
-            // 레거시 구조 (dist/ 폴더)
-            return runtimeHome.resolve("dist").resolve("davis-runtime.exe");
-        } else if (Platform.OS_MACOSX.equals(os)) {
-            // macOS: 새 구조 먼저 확인 (단일 실행 파일)
-            Path newPath = runtimeHome.resolve("davis-runtime");
-            if (Files.exists(newPath)) {
-                return newPath;
-            }
-            // 레거시 구조: .app 번들 확인
-            Path appBundle = runtimeHome.resolve("dist")
-                .resolve("davis-runtime.app")
-                .resolve("Contents")
-                .resolve("MacOS")
-                .resolve("davis-runtime");
-            if (Files.exists(appBundle)) {
-                return appBundle;
-            }
-            // 레거시 구조: 단일 실행 파일 (onefile 모드)
-            return runtimeHome.resolve("dist").resolve("davis-runtime");
-        } else {
-            // Linux: davis-runtime
-            // 새 구조 먼저 확인
-            Path newPath = runtimeHome.resolve("davis-runtime");
-            if (Files.exists(newPath)) {
-                return newPath;
-            }
-            // 레거시 구조
-            return runtimeHome.resolve("dist").resolve("davis-runtime");
-        }
+        RuntimeLayout.Installation installation = layout.resolve();
+        return installation != null ? installation.executable : null;
     }
 
     /**
@@ -1140,7 +1147,7 @@ public class RuntimeManager {
         }
 
         String startContext = buildContextId("START", startSequence.incrementAndGet());
-        logLifecycle(startContext, "Start requested (installed=" + isInstalled() + ", runtimeHome=" + runtimeHome + ", port=" + runtimePort + ")");
+        logLifecycle(startContext, "Start requested (installed=" + isInstalled() + ", executable=" + getRuntimeExecutable() + ", port=" + runtimePort + ")");
         logLifecycle(startContext, "State before start: " + buildStateSnapshot());
 
         boolean haveProcessHandle = (runtimeProcess != null || runtimePid != null);
@@ -1165,8 +1172,8 @@ public class RuntimeManager {
 
         try {
             Path executable = getRuntimeExecutable();
-            if (!Files.exists(executable)) {
-                throw new FileNotFoundException("Runtime이 설치되지 않았습니다: " + executable);
+            if (executable == null || !Files.exists(executable)) {
+                throw new FileNotFoundException("Runtime이 설치되지 않았습니다: " + layout.getVersionsDir() + " 또는 " + layout.getDataPath());
             }
 
             // STEP 1: Port conflict resolution (before any health check).
@@ -1203,7 +1210,9 @@ public class RuntimeManager {
             ProcessBuilder pb = new ProcessBuilder(
                 RuntimeLaunchCommand.build(executable.toString(), runtimePort, instanceDir.toString())
             );
-            pb.directory(runtimeHome.toFile());
+            // 작업 디렉토리는 항상 데이터 디렉토리 — 상대 경로 쓰기가 설치 디렉토리로 들어가지 않게 한다
+            Files.createDirectories(layout.getDataPath());
+            pb.directory(layout.getDataPath().toFile());
             pb.redirectErrorStream(true);
 
             // 기본 환경 변수
@@ -1987,19 +1996,20 @@ public class RuntimeManager {
      * 다운로드된 바이너리가 Gatekeeper에 의해 차단되지 않도록 함
      *
      * PyInstaller --onedir 모드에서는 _internal/ 디렉토리 안의 공유 라이브러리
-     * (Python, .so/.dylib)에도 quarantine 속성이 있으므로 runtimeHome 전체에 적용
+     * (Python, .so/.dylib)에도 quarantine 속성이 있으므로 실행 파일이 있는 디렉토리 전체에 적용
      */
     private void applyMacOSCodeSignature(Path executable) {
+        Path installDir = executable.getParent();
         try {
             logger.debug("Applying macOS code signature to: " + executable);
 
-            // 1. 확장 속성 제거 — runtimeHome 전체 (recursive)
+            // 1. 확장 속성 제거 — 설치 디렉토리 전체 (recursive)
             //    PyInstaller _internal/Python 등 공유 라이브러리의 quarantine도 제거
-            ProcessBuilder xattrPb = new ProcessBuilder("xattr", "-cr", runtimeHome.toString());
+            ProcessBuilder xattrPb = new ProcessBuilder("xattr", "-cr", installDir.toString());
             xattrPb.redirectErrorStream(true);
             Process xattrProcess = xattrPb.start();
             xattrProcess.waitFor();
-            logger.debug("Extended attributes cleared for: " + runtimeHome);
+            logger.debug("Extended attributes cleared for: " + installDir);
 
             // 2. ad-hoc 서명 적용 (실행 파일)
             ProcessBuilder codesignPb = new ProcessBuilder(
@@ -2032,16 +2042,17 @@ public class RuntimeManager {
      * 다운로드된 파일의 SmartScreen 경고를 제거함
      *
      * PyInstaller --onedir 모드에서는 _internal/ 안의 DLL도 차단되므로
-     * runtimeHome 전체에 재귀적으로 적용
+     * 실행 파일이 있는 디렉토리 전체에 재귀적으로 적용
      */
     private void removeWindowsZoneIdentifier(Path executable) {
+        Path installDir = executable.getParent();
         try {
-            logger.debug("Removing Windows Zone.Identifier from: " + runtimeHome);
+            logger.debug("Removing Windows Zone.Identifier from: " + installDir);
 
-            // PowerShell: runtimeHome 하위 모든 파일에 Unblock-File 재귀 적용
+            // PowerShell: 설치 디렉토리 하위 모든 파일에 Unblock-File 재귀 적용
             ProcessBuilder pb = new ProcessBuilder(
                 "powershell", "-NoProfile", "-Command",
-                "Get-ChildItem", "-Path", "'" + runtimeHome.toString() + "'",
+                "Get-ChildItem", "-Path", "'" + installDir.toString() + "'",
                 "-Recurse", "|", "Unblock-File"
             );
             pb.redirectErrorStream(true);
@@ -2049,7 +2060,7 @@ public class RuntimeManager {
             int exitCode = process.waitFor();
 
             if (exitCode == 0) {
-                logger.debug("Windows Zone.Identifier removed for all files in: " + runtimeHome);
+                logger.debug("Windows Zone.Identifier removed for all files in: " + installDir);
             } else {
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(process.getInputStream()))) {
@@ -2257,8 +2268,8 @@ public class RuntimeManager {
         return projectId;
     }
 
-    public Path getRuntimeHome() {
-        return runtimeHome;
+    public RuntimeLayout getLayout() {
+        return layout;
     }
 
     public int getRuntimePort() {
