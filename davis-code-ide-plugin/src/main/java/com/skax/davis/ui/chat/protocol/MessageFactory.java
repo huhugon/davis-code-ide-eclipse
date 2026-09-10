@@ -570,8 +570,26 @@ public class MessageFactory {
                 response.setTokenUsage(tokenUsage);
             }
         } catch (Exception e) {
-            // Silently ignore parsing errors — tokenUsage is optional
-            // Log at debug level if logger available, but don't break stream_end handling
+            // tokenUsage는 선택 항목이라 stream_end 처리를 막지 않는다. 다만 조용히 버리면
+            // 컨텍스트 사용량 표시가 이유 없이 사라지므로 경고는 남긴다.
+            warn("tokenUsage 파싱 실패 — 컨텍스트 사용량 표시를 건너뛴다: "
+                + e.getClass().getSimpleName() + " - " + e.getMessage());
+        }
+    }
+
+    /**
+     * 실패 경로 전용 지연 로거.
+     *
+     * <p>static 로거 필드로 두지 않는 것이 핵심이다 — DavisLogger 생성자는 Eclipse
+     * Platform 로그와 preference에 접근하므로, static 필드면 Tycho-surefire에서 이 클래스의
+     * init 자체가 깨져 MessageFactory를 쓰는 모든 테스트가 ERROR가 된다. 로깅이 실패해도
+     * 원래 처리 흐름을 막지 않도록 한 번 더 감싼다.
+     */
+    private static void warn(String message) {
+        try {
+            com.skax.davis.ui.logger.LoggerFactory.getLogger(MessageFactory.class).warn(message);
+        } catch (Throwable ignored) {
+            // 로깅 불가 환경(헤드리스 테스트 등) — 진단 로그 하나 때문에 흐름을 끊지 않는다
         }
     }
 

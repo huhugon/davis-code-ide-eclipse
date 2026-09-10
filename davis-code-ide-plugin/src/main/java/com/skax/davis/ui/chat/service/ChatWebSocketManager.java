@@ -2987,7 +2987,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             notifyLlmConfigListeners(action, msg);
         } catch (Exception e) {
-            logger.warn("Failed to handle llm_config message: {}", e.getMessage());
+            logger.warn("Failed to handle llm_config message (action={}): {} - {}",
+                wsMessage.getAction(), e.getClass().getSimpleName(), e.getMessage());
         }
     }
 
@@ -3044,7 +3045,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             notifyMcpConfigListeners(action, wsMessage.getReplyTo(), msg);
         } catch (Exception e) {
-            logger.warn("Failed to handle mcp_config message: {}", e.getMessage());
+            // 여기서 끊기면 리스너가 통지받지 못해 설정 화면은 빈 목록·시간 초과로만 보인다.
+            // 로그만으로 원인을 확인할 수 있도록 action과 예외 타입을 함께 남긴다.
+            logger.warn("Failed to handle mcp_config message (action={}): {} - {}",
+                wsMessage.getAction(), e.getClass().getSimpleName(), e.getMessage());
         }
     }
 
@@ -3109,7 +3113,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             notifyToolPermissionListeners(action, msg);
         } catch (Exception e) {
-            logger.warn("Failed to handle tool_permission message: {}", e.getMessage());
+            logger.warn("Failed to handle tool_permission message (action={}): {} - {}",
+                wsMessage.getAction(), e.getClass().getSimpleName(), e.getMessage());
         }
     }
 
