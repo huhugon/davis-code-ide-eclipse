@@ -22,6 +22,32 @@ public class MessageFactory {
     private static final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
+     * 기본 분기가 마지막으로 무시한 메시지 종류 — 계약 시험이 읽는 관측 지점.
+     *
+     * <p>기본 분기가 무시로 바뀌면서 "적응하지 않은 s2c" 와 "의도적으로 표시하지 않는
+     * s2c" 가 둘 다 {@code null} 이 됐다. 반환값만으로는 구분되지 않아, 계약 시험이
+     * 미적응 메시지를 더는 잡지 못한다. 무시한 종류를 여기 남겨 그 구분을 되돌린다.
+     *
+     * <p>프로덕션 흐름은 이 값을 읽지 않는다. 문자열 대입뿐이라 실패해도 흐름에 영향이
+     * 없고, 마지막 값만 필요해 경합을 따지지 않는다.
+     */
+    private static volatile String lastIgnoredType;
+
+    /**
+     * 기본 분기가 마지막으로 무시한 종류를 돌려주고 비운다 — 계약 시험 전용.
+     *
+     * <p>프로덕션 코드는 부르지 않는다. 비우고 돌려주는 것은 시험이 회차 사이 초기화를
+     * 잊어 앞 회차의 값을 이번 것으로 읽는 일을 막기 위해서다.
+     *
+     * @return 무시한 {@code kind/action}, 마지막 호출 이후 무시가 없었으면 {@code null}
+     */
+    public static String consumeLastIgnoredType() {
+        String ignored = lastIgnoredType;
+        lastIgnoredType = null;
+        return ignored;
+    }
+
+    /**
      * 빠른 경로(예: ADR-007 ping/pong) 처리용 공유 ObjectMapper getter.
      * 별도 인스턴스 생성을 피해 메모리/초기화 비용을 절감한다.
      */
@@ -192,13 +218,23 @@ public class MessageFactory {
             // kind=job 도 같은 상류 경로로 JobEventBroker 에 라우팅된다 — 잡 패널 동기화
             // (job_status push·재접속 job_list 스냅샷)는 채팅 표면을 타지 않는다.
             default:
-                // Handle system and workspace messages as info messages
-                if (message.getKind().equals(MessageKind.SYSTEM) || message.getKind().equals(MessageKind.WORKSPACE)) {
-                    response = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE,
-                        String.format("[%s] %s", message.getAction(), message.getDataString("message")));
-                } else {
-                    response = new ChatResponse(ChatResponse.Type.ERROR, "Unknown message type: " + messageType);
-                }
+                // 모르는 종류는 무시한다 — 사용자에게 보이지 않게.
+                //
+                // 런타임은 클라이언트가 무엇을 아는지 보지 않고 발신한다. 여기서 오류나
+                // 정보 버블을 만들면, 플러그인이 한 릴리스만 뒤처져도 런타임이 새로 보내기
+                // 시작한 종류가 그대로 사용자 화면에 뜬다. CLI 는 같은 구조에서 진행 중인
+                // 턴을 오류로 끝내 47초 만에 답을 통째로 잃은 적이 있다.
+                //
+                // 표시해야 하는 종류는 위에 case 를 추가한다. 기본값을 닫아 두고 예외를
+                // 적는 쪽이라, 새 종류가 생겨도 조용히 지나간다.
+                //
+                // 무시한 것은 kind·action 을 나눠 남긴다 — 문구 하나로 뭉치면 나중에
+                // "무시하면 안 되는 것이 무시되고 있다" 를 집계할 수 없다.
+                warn(String.format(
+                    "처리하지 않는 서버 메시지를 무시한다: kind=%s action=%s",
+                    message.getKind(), message.getAction()));
+                lastIgnoredType = messageType;
+                response = null;
                 break;
         }
 
@@ -570,8 +606,26 @@ public class MessageFactory {
                 response.setTokenUsage(tokenUsage);
             }
         } catch (Exception e) {
-            // Silently ignore parsing errors — tokenUsage is optional
-            // Log at debug level if logger available, but don't break stream_end handling
+            // tokenUsage는 선택 항목이라 stream_end 처리를 막지 않는다. 다만 조용히 버리면
+            // 컨텍스트 사용량 표시가 이유 없이 사라지므로 경고는 남긴다.
+            warn("tokenUsage 파싱 실패 — 컨텍스트 사용량 표시를 건너뛴다: "
+                + e.getClass().getSimpleName() + " - " + e.getMessage());
+        }
+    }
+
+    /**
+     * 실패 경로 전용 지연 로거.
+     *
+     * <p>static 로거 필드로 두지 않는 것이 핵심이다 — DavisLogger 생성자는 Eclipse
+     * Platform 로그와 preference에 접근하므로, static 필드면 Tycho-surefire에서 이 클래스의
+     * init 자체가 깨져 MessageFactory를 쓰는 모든 테스트가 ERROR가 된다. 로깅이 실패해도
+     * 원래 처리 흐름을 막지 않도록 한 번 더 감싼다.
+     */
+    private static void warn(String message) {
+        try {
+            com.skax.davis.ui.logger.LoggerFactory.getLogger(MessageFactory.class).warn(message);
+        } catch (Throwable ignored) {
+            // 로깅 불가 환경(헤드리스 테스트 등) — 진단 로그 하나 때문에 흐름을 끊지 않는다
         }
     }
 

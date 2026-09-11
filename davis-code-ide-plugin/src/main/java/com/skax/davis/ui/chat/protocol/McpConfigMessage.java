@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
@@ -22,7 +23,14 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *
  * <p>Credential values are never included in responses — only key names
  * ({@link McpServerStatus#credentialKeys}) and schema declarations.
+ *
+ * <p>ignoreUnknown: 런타임 프로토콜은 응답 필드 추가를 하위호환으로 전제한다. 이 모델은
+ * 플러그인보다 먼저 올라간 런타임의 응답을 받을 수 있으므로(런타임은 배포 매니페스트에서
+ * 독립적으로 갱신된다) 모르는 필드를 무시해야 그 전제가 성립한다. 없으면
+ * ChatWebSocketManager.handleMcpConfigMessage의 convertValue가 UnrecognizedPropertyException을
+ * 던지고 catch가 응답을 버려, 개인 MCP 설정 화면이 빈 목록·시간 초과로 끝난다.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class McpConfigMessage {
 
   // Request fields

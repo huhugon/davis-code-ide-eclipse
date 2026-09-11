@@ -143,8 +143,9 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 
 ### 13. data 모델 strict 파싱 (모르는 필드에 깨짐)
 - **증상**: 런타임이 config류 응답(mcp_config, llm_config 등)에 새 필드를 추가하면 해당 설정 UI가 빈 목록·무응답이 된다 (채팅 정상, 크래시 없음).
-- **원인**: 봉투 `WebSocketMessage`에는 `@JsonIgnoreProperties(ignoreUnknown=true)`가 있어 봉투 필드 추가는 안전하나, `data`로 역직렬화되는 도메인 모델(McpConfigMessage, McpServerStatus, LlmConfigMessage, TokenUsage, ContextBreakdown 등)에는 없다. `handleMcpConfigMessage`/`handleLlmConfigMessage`가 매 호출 기본 `new ObjectMapper()`(FAIL_ON_UNKNOWN_PROPERTIES=true)로 `convertValue(data, X.class)`를 호출 → 모르는 필드에서 예외 → try/catch가 응답을 조용히 버려 리스너 미통지.
-- **대응**: `data`로 역직렬화되는 모든 도메인 모델에 `@JsonIgnoreProperties(ignoreUnknown=true)`를 붙이거나 공용 관대 ObjectMapper를 쓴다. 런타임 프로토콜은 필드 추가(additive)를 하위호환으로 전제하므로, Eclipse도 모르는 필드를 무시해야 그 전제가 성립한다 (VSCode·IntelliJ는 이미 관대). 채팅 경로(`ChatResponse`)는 `MessageFactory`의 수동 Map 추출이라 이 함정과 무관하다.
+- **원인**: 핸들러는 매 호출 기본 `new ObjectMapper()`(FAIL_ON_UNKNOWN_PROPERTIES=true)로 `convertValue(data, X.class)`를 호출한다. 모델이 모르는 필드를 허용하지 않으면 예외가 나고 try/catch가 응답을 버려 리스너가 통지받지 못한다. 런타임은 배포 매니페스트 기준으로 플러그인과 독립 갱신되므로 버전 스큐는 상시 발생한다.
+- **대응**: `data`로 역직렬화되는 모델에는 **반드시 `@JsonIgnoreProperties(ignoreUnknown=true)`를 붙인다**. 런타임 프로토콜은 필드 추가(additive)를 하위호환으로 전제하며, Eclipse도 모르는 필드를 무시해야 그 전제가 성립한다 (VSCode·IntelliJ는 이미 관대). 현재 대상 모델(WebSocketMessage, LlmConfigMessage, McpConfigMessage, McpServerStatus, McpCredentialSchemaEntry, ToolPermissionMessage, ToolPermissionRuleInfo, TokenUsage, ContextBreakdown)은 전부 선언돼 있고, `ProtocolForwardCompatTest`가 이를 리플렉션으로 강제한다 — **새 data 모델을 추가하면 그 목록에도 넣을 것**. 채팅 경로(`ChatResponse`)는 `MessageFactory`의 수동 Map 추출이라 이 함정과 무관하다.
+- **함께 볼 것**: 파싱 실패 경고를 새로 추가할 때 `MessageFactory` 같은 프로토콜 클래스에 static 로거 필드를 두지 말 것 — 함정 11에 걸린다. 실패 경로에서 지연 생성한다.
 
 ## 테스트 실행
 

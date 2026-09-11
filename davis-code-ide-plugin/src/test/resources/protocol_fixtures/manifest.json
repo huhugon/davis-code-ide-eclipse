@@ -1,5 +1,5 @@
 {
-  "count": 110,
+  "count": 111,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -84,6 +84,7 @@
     "notification.notify.loop_end.s2c.json",
     "notification.notify.proactive.s2c.json",
     "permission.permission_mode_changed.s2c.json",
+    "permission.permission_mode_changed.server_initiated.s2c.json",
     "permission.set_permission_mode.c2s.json",
     "system.ack.s2c.json",
     "system.announcement.s2c.json",

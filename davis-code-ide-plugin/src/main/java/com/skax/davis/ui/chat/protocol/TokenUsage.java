@@ -1,11 +1,18 @@
 package com.skax.davis.ui.chat.protocol;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
  * Token usage statistics from stream_end message.
  * Maps to Runtime's tokenUsage field (optional, DC-1019).
+ *
+ * <p>ignoreUnknown: 런타임은 이 페이로드에 지표를 계속 추가하며 "구 IDE는 무시한다"를
+ * 하위호환 전제로 삼는다. 없으면 MessageFactory.extractTokenUsage의 convertValue가 예외로
+ * 끊겨 컨텍스트 사용량 표시 전체가 사라진다 — 실패가 화면에 드러나지 않는 경로라 특히
+ * 관대 파싱이 필요하다. IntelliJ의 동명 모델도 같은 설정을 쓴다.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class TokenUsage {
 
     @JsonProperty("contextBreakdown")

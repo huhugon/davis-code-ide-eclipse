@@ -3,6 +3,7 @@ package com.skax.davis.ui.chat.protocol;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
@@ -16,7 +17,11 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * {@code "credential_schema"} (stdio, user types secret values) vs {@code "oauth"} (remote
  * SSE/streamable_http, user clicks a login button). {@link #oauthAuthenticated}/
  * {@link #oauthExpiresAt} are only meaningful when authMode is {@code "oauth"}.
+ *
+ * <p>ignoreUnknown: {@link McpConfigMessage}와 같은 이유 — 서버 항목에 필드가 추가돼도
+ * 목록 전체가 드롭되지 않아야 한다.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class McpServerStatus {
 
   @JsonProperty("server_name")
