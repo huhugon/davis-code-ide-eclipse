@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -39,6 +40,11 @@ class ForeignRuntimeScannerTest {
 
     private static String runtimeJson(long pid, String controller) {
         return "{\"pid\": " + pid + ", \"controller\": \"" + controller + "\"}";
+    }
+
+    private static String runtimeJson(long pid, String controller, Path executable) {
+        return "{\"pid\": " + pid + ", \"controller\": \"" + controller
+                + "\", \"executable\": \"" + executable.toString().replace("\\", "\\\\") + "\"}";
     }
 
     @Test
@@ -176,5 +182,62 @@ class ForeignRuntimeScannerTest {
         assertEquals(8001, found.get(0).getPort());
         assertEquals(8003, found.get(1).getPort());
         assertEquals(8005, found.get(2).getPort());
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // 잠금 판정 — 설치 대상 버전 디렉터리를 잡고 있는 인스턴스만 종료 대상이다
+    // ─────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("같은 버전 디렉터리를 실행 중이면 잠금 주체다 — 재설치가 그 디렉터리를 지운다")
+    void sameVersionDir_locks(@TempDir Path tmp) throws IOException {
+        Path versions = tmp.resolve("runtime-versions");
+        Path target = versions.resolve("3.5.2-dev.B");
+        writeInstance(tmp, 8001, runtimeJson(2222L, "eclipse", target.resolve("davis-runtime")));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+        assertTrue(found.get(0).locksInstallDir(target));
+    }
+
+    @Test
+    @DisplayName("다른 버전 디렉터리를 실행 중이면 잠금 주체가 아니다 — 종료를 요구하지 않는다")
+    void otherVersionDir_doesNotLock(@TempDir Path tmp) throws IOException {
+        Path versions = tmp.resolve("runtime-versions");
+        Path target = versions.resolve("3.5.2-dev.B");
+        Path other = versions.resolve("3.5.2-dev.A");
+        writeInstance(tmp, 8002, runtimeJson(3333L, "intellij", other.resolve("davis-runtime")));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+        assertFalse(found.get(0).locksInstallDir(target));
+    }
+
+    @Test
+    @DisplayName("실행 파일 경로를 모르면 잠금 주체로 본다 — 모르는 것을 안전하다고 읽지 않는다")
+    void unknownExecutable_locks(@TempDir Path tmp) throws IOException {
+        Path target = tmp.resolve("runtime-versions").resolve("3.5.2-dev.B");
+        writeInstance(tmp, 8003, runtimeJson(4444L, "vscode"));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+        assertEquals("", found.get(0).getExecutable());
+        assertTrue(found.get(0).locksInstallDir(target));
+    }
+
+    @Test
+    @DisplayName("dist/ 하위 배치도 같은 버전이면 잠금 주체다 — 설치 해석이 그 자리도 후보로 본다")
+    void distSubdir_locks(@TempDir Path tmp) throws IOException {
+        Path target = tmp.resolve("runtime-versions").resolve("3.5.2-dev.B");
+        writeInstance(tmp, 8005, runtimeJson(6666L, "eclipse",
+                target.resolve("dist").resolve("davis-runtime")));
+
+        List<ForeignRuntimeInstance> found = ForeignRuntimeScanner.scan(tmp, 8000, ALL_ALIVE);
+
+        assertEquals(1, found.size());
+        assertTrue(found.get(0).locksInstallDir(target));
     }
 }

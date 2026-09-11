@@ -1772,9 +1772,41 @@ public class RuntimeManager {
      * 인스턴스가 띄운 런타임도 똑같이 exe 를 잠그기 때문이다.</p>
      */
     public List<ForeignRuntimeInstance> findForeignLiveInstances() {
+        return findForeignLiveInstances(null);
+    }
+
+    /**
+     * 이 세션이 소유하지 않은 살아있는 Runtime 인스턴스 목록.
+     *
+     * <p>{@code targetVersion} 을 주면 <b>그 버전 디렉터리를 잡고 있는 인스턴스만</b>
+     * 돌려준다. 설치는 버전별 디렉터리에 들어가므로 다른 버전을 실행 중인 런타임은 이번에
+     * 교체할 파일을 잠그지 않는다 — 종료를 요구할 이유가 없다.
+     *
+     * <p>버전을 모르는 호출자는 {@code null} 을 준다. 그때는 살아 있는 인스턴스를 전부
+     * 돌려준다 — 무엇을 설치할지 모르면 좁힐 근거가 없다.
+     */
+    public List<ForeignRuntimeInstance> findForeignLiveInstances(String targetVersion) {
         Path instancesDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances");
-        List<ForeignRuntimeInstance> found =
+        List<ForeignRuntimeInstance> alive =
                 ForeignRuntimeScanner.scan(instancesDir, runtimePort, this::isProcessRunning);
+        List<ForeignRuntimeInstance> found;
+        if (targetVersion == null || targetVersion.isEmpty()) {
+            found = alive;
+        } else {
+            // versionDir 이 이름을 검증한다 — '../' 같은 값이 versionsDir 밖을 가리키면
+            // 모든 인스턴스가 "다른 버전" 으로 분류돼 종료 요구가 통째로 사라진다.
+            Path targetDir = layout.versionDir(targetVersion);
+            found = new java.util.ArrayList<>();
+            for (ForeignRuntimeInstance i : alive) {
+                if (i.locksInstallDir(targetDir)) {
+                    found.add(i);
+                }
+            }
+            if (alive.size() != found.size()) {
+                logger.info((alive.size() - found.size())
+                        + " live instance(s) run a different version; not asking to stop them.");
+            }
+        }
         if (!found.isEmpty()) {
             logger.info("Found " + found.size() + " foreign runtime instance(s): " + found);
         }

@@ -238,7 +238,7 @@ public final class RuntimeLayout {
      * 비교 가능한 정규 경로. 심볼릭 링크를 풀어 양쪽을 같은 표기로 맞춘다 (macOS 의 {@code /var} 와
      * {@code /private/var}). 아직 없는 경로는 실재하는 가장 가까운 조상까지만 풀고 나머지를 도로 붙인다.
      */
-    private static Path canonical(Path target) {
+    static Path canonical(Path target) {
         Path full = target.toAbsolutePath().normalize();
         Path head = full;
         Path tail = full.getFileSystem().getPath("");

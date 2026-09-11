@@ -191,11 +191,13 @@ public class UpdateManager {
             }
             monitor.worked(10);
 
-            // 3. 다른 IDE가 띄운 Runtime 확인 — 설치 디렉토리가 공유라 살아있는 인스턴스가
-            //    하나라도 있으면 그 프로세스가 davis-runtime.exe를 잠가 교체가 거부된다.
-            //    자기 런타임을 끄기 전에 물어본다 — 취소해도 아무것도 망가지지 않는 시점이다.
+            // 3. 다른 IDE가 띄운 Runtime 확인 — 설치할 버전의 디렉터리를 잡고 있는 인스턴스만
+            //    교체를 막는다. 다른 버전을 실행 중인 런타임은 그 파일을 잠그지 않으므로
+            //    종료를 요구하지 않는다. 자기 런타임을 끄기 전에 물어본다 — 취소해도
+            //    아무것도 망가지지 않는 시점이다.
             monitor.subTask("실행 중인 다른 Runtime 확인 중...");
-            List<ForeignRuntimeInstance> foreign = runtimeManager.findForeignLiveInstances();
+            List<ForeignRuntimeInstance> foreign =
+                    runtimeManager.findForeignLiveInstances(updateInfo.version);
             if (!foreign.isEmpty() && !confirmForeignShutdown(shell, foreign)) {
                 logger.info("User cancelled update at foreign runtime confirmation");
                 Files.deleteIfExists(downloadFile);
