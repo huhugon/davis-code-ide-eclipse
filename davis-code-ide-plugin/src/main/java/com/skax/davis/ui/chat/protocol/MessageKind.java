@@ -69,6 +69,9 @@ public class MessageKind {
 	 */
 	public static final String JOB = "job";
 
+	/** Agent config domain - 설정 새로고침(config_reload)·반영 시점 조회(config_status) (DC-1929) */
+	public static final String AGENT_CONFIG = "agent_config";
+
     private MessageKind() {
         // Utility class - prevent instantiation
     }

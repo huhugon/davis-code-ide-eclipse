@@ -180,6 +180,15 @@ public class MessageFactory {
             case "workspace/permission_mode_changed":
                 response = convertPermissionModeChanged(message);
                 break;
+            case "agent_config/ack":
+            case "agent_config/config_status":
+                // DC-1929: 설정 새로고침 결과 / 반영 시점 조회 — 신규 POJO 없이 data Map을 그대로 전달.
+                // 주의: config_reload 요청의 응답은 action="config_reload"가 아니라 범용
+                // "ack"로 온다(다른 도메인의 ack와 재사용,
+                // agent_config_service.py._handle_config_reload). config_status만 action을
+                // 그대로 echo한다.
+                response = convertAgentConfig(message);
+                break;
             case "chat_history/chat_history_list":
             case "chat_history/chat_history_add":
             case "chat_history/chat_history_remove":
@@ -280,6 +289,26 @@ public class MessageFactory {
     private static ChatResponse convertPermissionModeChanged(WebSocketMessage message) {
         String mode = message.getDataString("mode");
         ChatResponse response = new ChatResponse(ChatResponse.Type.PERMISSION_MODE_CHANGED, mode);
+        response.setData(message.getData());
+        return response;
+    }
+
+    /**
+     * DC-1929: config_reload/config_status 응답 변환.
+     * agent_count/items/message/project_id/skill_count 는 신규 POJO 없이 data Map 그대로 전달한다
+     * (chat_history_list 와 동일한 관례 — WebSocketMessage.data 가 이미 범용 Map이라 별도 모델이
+     * 필요 없다).
+     *
+     * <p>action 정규화 — config_status 응답은 action="config_status"를 그대로 echo하지만,
+     * config_reload 응답은 범용 "ack"로 온다({@code agent_config_service.py._handle_config_reload}).
+     * {@link ChatResponse.Type#CONFIG_RELOAD}/{@link ChatResponse.Type#CONFIG_STATUS} 두 값만
+     * 노출하도록 여기서 정규화한다.</p>
+     */
+    private static ChatResponse convertAgentConfig(WebSocketMessage message) {
+        String normalizedType = ChatResponse.Type.CONFIG_STATUS.equals(message.getAction())
+            ? ChatResponse.Type.CONFIG_STATUS
+            : ChatResponse.Type.CONFIG_RELOAD;
+        ChatResponse response = new ChatResponse(normalizedType, message.getDataString("message"));
         response.setData(message.getData());
         return response;
     }

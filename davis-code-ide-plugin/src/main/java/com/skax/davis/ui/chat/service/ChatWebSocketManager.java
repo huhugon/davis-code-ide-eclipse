@@ -1113,6 +1113,57 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    // ── DC-1929: 설정 새로고침(config_reload) / 반영 시점 조회(config_status) ──
+    // chatId 불필요(프로젝트 스코프) — Runtime 픽스처도 chatId: null.
+
+    /**
+     * DC-1929: Send config_reload to Runtime — 캐시 무효화 + orchestrator 명시 리셋을 트리거한다.
+     * 결과(성공/실패, "다음 요청부터 적용됩니다" 류 메시지)는 kind=agent_config 응답으로 비동기 push.
+     *
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendConfigReload() {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.AGENT_CONFIG)
+                .action("config_reload")
+                .reqId(reqId)
+                .data(new java.util.HashMap<>())
+                .build();
+            sendWebSocketMessage(msg);
+            logger.debug("config_reload sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send config_reload: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1929: Send config_status to Runtime — 각 설정 항목의 다음 자동 갱신까지 남은 시간을
+     * 조회한다(호버 툴팁용, 매번 새로 조회 — 캐시하지 않음).
+     *
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendConfigStatus() {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.AGENT_CONFIG)
+                .action("config_status")
+                .reqId(reqId)
+                .data(new java.util.HashMap<>())
+                .build();
+            sendWebSocketMessage(msg);
+            logger.debug("config_status sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send config_status: {}", e.getMessage());
+            return null;
+        }
+    }
+
     // ── DC-1502: 이 PC에 저장된 도구 허용 설정(local_allow/session_allow) 조회·해제 ──
 
     /**

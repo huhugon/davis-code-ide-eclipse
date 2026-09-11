@@ -1,0 +1,28 @@
+{
+  "action": "config_status",
+  "chatId": null,
+  "data": {
+    "agent_count": 0,
+    "items": [
+      {
+        "label": "\uc124\uc815",
+        "next_refresh_in_seconds": 120
+      },
+      {
+        "label": "MCP \uc11c\ubc84",
+        "next_refresh_in_seconds": 2700
+      },
+      {
+        "label": "\uc2a4\ud0ac",
+        "next_refresh_in_seconds": null
+      }
+    ],
+    "message": "",
+    "project_id": 1,
+    "skill_count": 0
+  },
+  "kind": "agent_config",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

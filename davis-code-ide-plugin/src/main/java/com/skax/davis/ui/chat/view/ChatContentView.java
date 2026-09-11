@@ -5031,7 +5031,49 @@ public class ChatContentView implements
 				handlePermissionModeChanged(chatResponse);
 				break;
 
+			case ChatResponse.Type.CONFIG_RELOAD:
+				handleConfigReload(chatResponse);
+				break;
+
+			case ChatResponse.Type.CONFIG_STATUS:
+				handleConfigStatus(chatResponse);
+				break;
+
 		}
+	}
+
+	/** DC-1929: 설정 새로고침 결과 — message 문구를 헤더 알림으로 전달한다. */
+	private void handleConfigReload(ChatResponse chatResponse) {
+		Map<String, Object> data = chatResponse.getData();
+		String message = data != null && data.get("message") != null
+			? String.valueOf(data.get("message")) : chatResponse.getMessage();
+		if (message == null) return;
+		String escaped = StringEscapeUtil.escapeJavaScript(message);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnConfigReloadResult === 'function') { window.davisOnConfigReloadResult('" + escaped + "'); }");
+			}
+		}, browser);
+	}
+
+	/** DC-1929: 반영 시점 조회 결과 — items 배열을 JSON으로 직렬화해 호버 툴팁에 전달한다. */
+	private void handleConfigStatus(ChatResponse chatResponse) {
+		Map<String, Object> data = chatResponse.getData();
+		if (data == null) {
+			logger.warn("config_status response has no data payload");
+			return;
+		}
+		String json = JsonUtil.toJsonString(data);
+		if (json == null) {
+			logger.warn("Failed to convert config_status data to JSON");
+			return;
+		}
+		String escaped = StringEscapeUtil.escapeJavaScript(json);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnConfigStatus === 'function') { window.davisOnConfigStatus('" + escaped + "'); }");
+			}
+		}, browser);
 	}
 
 	private void handlePermissionModeChanged(ChatResponse chatResponse) {
@@ -5831,6 +5873,24 @@ public class ChatContentView implements
 			webSocketFacade.sendChatHistoryList();
 		} else if (websocketManager != null) {
 			websocketManager.sendChatHistoryList();
+		}
+	}
+
+	/** DC-1929: 설정 새로고침 요청. */
+	public void sendConfigReload() {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendConfigReload();
+		} else if (websocketManager != null) {
+			websocketManager.sendConfigReload();
+		}
+	}
+
+	/** DC-1929: 반영 시점 조회 요청(호버 툴팁용). */
+	public void sendConfigStatus() {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendConfigStatus();
+		} else if (websocketManager != null) {
+			websocketManager.sendConfigStatus();
 		}
 	}
 	

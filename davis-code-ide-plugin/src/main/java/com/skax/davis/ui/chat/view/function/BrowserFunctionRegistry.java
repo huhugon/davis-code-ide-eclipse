@@ -41,6 +41,10 @@ public class BrowserFunctionRegistry {
 		new RetryConnectionFunction(browser, "davisRetryConnection", view);
 		new StartRuntimeFunction(browser, "davisStartRuntime", view);
 
+		// DC-1929: 설정 새로고침 버튼 + 반영 시점 호버 툴팁
+		new ReloadConfigFunction(browser, "davisReloadConfig", view);
+		new GetConfigStatusFunction(browser, "davisGetConfigStatus", view);
+
 		// Resource management functions
 		new AddResourceByPathFunction(browser, "addResourceByPath", view);
 		new OpenResourceManagementFunction(browser, "davisOpenResourceManagement", view);

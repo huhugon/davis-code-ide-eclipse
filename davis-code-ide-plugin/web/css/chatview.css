@@ -175,6 +175,25 @@ body {
     border-color: transparent;
 }
 
+/* DC-1929: 설정 새로고침 호버 툴팁 — 색상(다크). 레이아웃은 chatview.base.css */
+#config-status-popup {
+    background: var(--surface-1, #252526);
+    border-color: var(--border-subtle, rgba(255, 255, 255, 0.12));
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+#config-status-popup .config-status-title {
+    color: var(--text-secondary, #8b949e);
+}
+
+.config-status-item .config-status-label {
+    color: var(--text-primary, #d6d9de);
+}
+
+.config-status-item .config-status-value {
+    color: var(--text-secondary, #8b949e);
+}
+
 #header-actions button {
     background-color: transparent;
     border: 1px solid transparent;

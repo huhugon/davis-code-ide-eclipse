@@ -172,6 +172,30 @@ public class WebSocketFacade {
 	}
 	
 	/**
+	 * DC-1929: 설정 새로고침 요청 전송.
+	 */
+	public void sendConfigReload() {
+		if (manager != null) {
+			manager.sendConfigReload();
+			logger.debug("Config reload request sent");
+		} else {
+			logger.warn("Cannot send config reload request: WebSocket manager is null");
+		}
+	}
+
+	/**
+	 * DC-1929: 반영 시점 조회 요청 전송(호버 툴팁용).
+	 */
+	public void sendConfigStatus() {
+		if (manager != null) {
+			manager.sendConfigStatus();
+			logger.debug("Config status request sent");
+		} else {
+			logger.warn("Cannot send config status request: WebSocket manager is null");
+		}
+	}
+
+	/**
 	 * Sends a history add message.
 	 *
 	 */

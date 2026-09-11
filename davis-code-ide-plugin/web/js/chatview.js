@@ -3655,6 +3655,25 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) { popup.style.display = 'none'; }
     });
 
+    // DC-1929: 설정 새로고침 — 클릭 시 config_reload, 마우스 오버 시 config_status(반영 시점) 조회.
+    var reloadConfigBtn = document.getElementById('reload-config-btn');
+    if (reloadConfigBtn) {
+        reloadConfigBtn.onclick = function(e) {
+            e.stopPropagation();
+            if (reloadConfigBtn.disabled) return;
+            reloadConfigBtn.disabled = true;
+            if (typeof davisReloadConfig === 'function') { davisReloadConfig(); }
+            setTimeout(function() { reloadConfigBtn.disabled = false; }, 2000);
+        };
+        reloadConfigBtn.addEventListener('mouseenter', function() {
+            if (typeof davisGetConfigStatus === 'function') { davisGetConfigStatus(); }
+        });
+        reloadConfigBtn.addEventListener('mouseleave', function() {
+            var popup = document.getElementById('config-status-popup');
+            if (popup) { popup.style.display = 'none'; }
+        });
+    }
+
     // Add event listener for history button
     var historyBtn = document.getElementById('history-btn');
     if (historyBtn) {
@@ -5145,6 +5164,58 @@ function handleExportMenuItem(mode) {
         davisExportChatSession(mode, title);
     }
 }
+
+// DC-1929: 설정 새로고침 — 반영 시점 호버 툴팁 / 새로고침 결과 토스트.
+// VSCode ChatHeader.tsx의 formatNextRefresh/buildDisplayItems와 동일한 규칙을 그대로 이식한다:
+// Runtime이 내려주는 9개 항목 중 5개(프로젝트 설정·에이전트·MCP 서버·스킬·훅)만 노출하고,
+// 훅은 별도 캐시가 없어 "설정" 항목의 next_refresh_in_seconds 값을 그대로 재사용한다.
+function formatConfigNextRefresh(seconds) {
+    if (seconds === null || seconds === undefined) return '자동 갱신 없음';
+    if (seconds <= 0) return '곧 자동 갱신';
+    var minutes = Math.ceil(seconds / 60);
+    return minutes + '분 후 자동 갱신';
+}
+
+function buildConfigStatusDisplayItems(items) {
+    var byLabel = {};
+    (items || []).forEach(function(item) {
+        byLabel[item.label] = item.next_refresh_in_seconds;
+    });
+    var settingsSeconds = byLabel['설정'];
+    return [
+        { label: '프로젝트 설정', seconds: settingsSeconds },
+        { label: '에이전트', seconds: byLabel['에이전트'] },
+        { label: 'MCP 서버', seconds: byLabel['MCP 서버'] },
+        { label: '스킬', seconds: byLabel['스킬'] },
+        { label: '훅', seconds: settingsSeconds }
+    ];
+}
+
+window.davisOnConfigReloadResult = function(message) {
+    if (message && typeof showToast === 'function') { showToast(message, 3500); }
+};
+
+window.davisOnConfigStatus = function(jsonStr) {
+    var popup = document.getElementById('config-status-popup');
+    var container = document.getElementById('config-status-items');
+    if (!popup || !container) return;
+    var data;
+    try {
+        data = JSON.parse(jsonStr);
+    } catch (e) {
+        return;
+    }
+    var displayItems = buildConfigStatusDisplayItems(data.items);
+    var html = '';
+    displayItems.forEach(function(item) {
+        html += '<div class="config-status-item">' +
+            '<span class="config-status-label">' + escapeHtml(item.label) + '</span>' +
+            '<span class="config-status-value">' + escapeHtml(formatConfigNextRefresh(item.seconds)) + '</span>' +
+            '</div>';
+    });
+    container.innerHTML = html;
+    popup.style.display = '';
+};
 
 // Show/hide history button
 function setHistoryButtonVisible(visible) {
