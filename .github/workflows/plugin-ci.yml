@@ -36,6 +36,7 @@ jobs:
     name: Detect code changes
     runs-on:
       group: organization/Default
+    timeout-minutes: 30
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
@@ -73,6 +74,7 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on:
       group: organization/Default
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
       base_version: ${{ steps.version.outputs.base_version }}
@@ -226,6 +228,7 @@ jobs:
     needs: build
     runs-on:
       group: organization/Default
+    timeout-minutes: 30
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
@@ -346,6 +349,7 @@ jobs:
     needs: build
     runs-on:
       group: organization/Default
+    timeout-minutes: 30
     # main 브랜치는 태그를 통해서만 배포 (직접 푸시 시 스킵)
     if: startsWith(github.ref, 'refs/tags/v')
 
@@ -374,6 +378,7 @@ jobs:
     needs: build
     runs-on:
       group: organization/Default
+    timeout-minutes: 30
     if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - uses: peter-evans/repository-dispatch@v3
@@ -389,6 +394,7 @@ jobs:
     needs: build
     runs-on:
       group: organization/Default
+    timeout-minutes: 30
     if: (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - uses: peter-evans/repository-dispatch@v3
@@ -405,6 +411,7 @@ jobs:
     name: Bump Version After Release
     runs-on:
       group: organization/Default
+    timeout-minutes: 30
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
