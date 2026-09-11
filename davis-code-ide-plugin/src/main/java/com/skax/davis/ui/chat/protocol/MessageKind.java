@@ -54,8 +54,8 @@ public class MessageKind {
 	 * <p>s2c 단방향 전용이다 — c2s 요청도 replyTo도 없다. Runtime은 클라이언트 capability
 	 * 게이팅 없이 발신하므로, IDE는 이 kind를 반드시 전용 경로로 가로채야 한다
 	 * ({@code ChatWebSocketManager.receiveMessage} → {@code NotificationCenter}).
-	 * 방치하면 {@code MessageFactory.toLegacyChatResponse}의 default 분기가
-	 * "Unknown message type"을 ERROR 버블로 채팅에 노출한다.</p>
+	 * 방치하면 {@code MessageFactory.toLegacyChatResponse}의 default 분기가 이 알림을
+	 * 조용히 버려 사용자가 통지를 받지 못한다 — 오류로 드러나지 않아 더 찾기 어렵다.</p>
 	 */
 	public static final String NOTIFICATION = "notification";
 

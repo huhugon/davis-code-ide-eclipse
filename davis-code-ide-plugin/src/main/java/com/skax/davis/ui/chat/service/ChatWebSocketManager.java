@@ -1813,15 +1813,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             }
 
             // 세션 루프 응답/상태 push — 루프 broker로 라우팅 (chat 경로 제외).
-            // 선분기 없이 두면 MessageFactory default 분기가 "Unknown message type"을
-            // 채팅 ERROR 버블로 노출한다.
+            // 선분기 없이 두면 MessageFactory default 분기가 이 응답을 조용히 버려
+            // 루프 상태가 갱신되지 않는다.
             if (MessageKind.LOOP.equals(wsMessage.getKind())) {
                 handleLoopMessage(wsMessage);
                 return;
             }
 
             // 백그라운드 잡 응답/상태 push/재접속 catch-up — 잡 broker 로 라우팅 (chat 경로 제외).
-            // loop 와 같은 이유로 선분기 필수 — 없으면 "Unknown message type" ERROR 버블.
+            // loop 와 같은 이유로 선분기 필수 — 없으면 default 분기가 조용히 버린다.
             if (MessageKind.JOB.equals(wsMessage.getKind())) {
                 handleJobMessage(wsMessage);
                 return;
@@ -1837,8 +1837,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             // 사용자 대면 알림 push (kind=notification) — 토스트/알림 센터로 라우팅 (chat 경로 제외).
             // Runtime은 클라이언트 capability 게이팅 없이 발신하므로 여기서 반드시 가로채야 한다 —
-            // 방치하면 MessageFactory default 분기가 "Unknown message type"을 채팅 ERROR 버블로
-            // 노출한다. 미지 action(향후 확장)은 표시하지 않고 소비만 한다.
+            // 방치하면 MessageFactory default 분기가 조용히 버려 사용자가 통지를 못 받는다.
+            // 미지 action(향후 확장)은 표시하지 않고 소비만 한다.
             if (MessageKind.NOTIFICATION.equals(wsMessage.getKind())) {
                 if (NotificationAction.NOTIFY.equals(wsMessage.getAction())) {
                     NotificationCenter.getInstance().handlePush(wsMessage.getData(), wsMessage.getChatId());

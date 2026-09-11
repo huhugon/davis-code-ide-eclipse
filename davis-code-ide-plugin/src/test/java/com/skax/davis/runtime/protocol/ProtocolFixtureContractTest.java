@@ -69,8 +69,8 @@ class ProtocolFixtureContractTest {
     );
 
     /**
-     * {@code MessageFactory.toLegacyChatResponse}의 default 분기(= "Unknown message type" ERROR
-     * 버블)에 떨어져도 되는 {kind}/{action} 목록.
+     * {@code MessageFactory.toLegacyChatResponse}의 default 분기(= 무시 + 경고 로그)에
+     * 떨어져도 되는 {kind}/{action} 목록.
      *
      * <p>두 부류만 허용한다:
      * <ul>
@@ -259,17 +259,24 @@ class ProtocolFixtureContractTest {
                 }
 
                 WebSocketMessage parsed = MessageFactory.parse(fixture.toString());
+                // 앞 회차의 무시 기록이 이번 판정에 섞이지 않게 비우고 시작한다.
+                MessageFactory.consumeLastIgnoredType();
                 // websocketManager 인자는 s2c 변환 경로에서 사용되지 않아 null로 충분하다.
                 ChatResponse response = MessageFactory.toLegacyChatResponse(null, parsed);
+                String ignoredType = MessageFactory.consumeLastIgnoredType();
+
+                if (ignoredType != null) {
+                    // 기본 분기가 삼켰다. 이제 버블로 보이지 않으므로 반환값만으로는
+                    // 의도된 do-nothing 과 구분되지 않는다 — 그래서 여기서 가른다.
+                    unrouted.add(filename + " → 기본 분기가 무시: " + ignoredType);
+                    continue;
+                }
                 if (response == null) {
                     continue; // 명시적 do-nothing 케이스 또는 diff kind (DiffController가 처리)
                 }
 
                 String message = String.valueOf(response.getMessage());
-                if (ChatResponse.Type.ERROR.equals(response.getType())
-                        && message.startsWith("Unknown message type:")) {
-                    unrouted.add(filename + " → 채팅 ERROR 버블: " + message);
-                } else if (ChatResponse.Type.CHAT_MESSAGE.equals(response.getType())
+                if (ChatResponse.Type.CHAT_MESSAGE.equals(response.getType())
                         && message.startsWith("[" + action + "] ")) {
                     unrouted.add(filename + " → 채팅 info 버블: " + message);
                 }
