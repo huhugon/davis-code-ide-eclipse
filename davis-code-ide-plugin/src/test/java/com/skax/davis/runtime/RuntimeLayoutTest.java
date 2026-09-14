@@ -75,7 +75,7 @@ class RuntimeLayoutTest {
 
 		String[] escaping = { "..", ".", "", "../skills", "3.5.0/..", sibling.toString() };
 		for (String bad : escaping) {
-			assertThrows(IllegalArgumentException.class, () -> layout.freshVersionDir(bad), "'" + bad + "'");
+			assertThrows(IllegalArgumentException.class, () -> layout.versionDir(bad), "'" + bad + "'");
 		}
 
 		assertTrue(Files.exists(sibling.resolve("SKILL.md")), "runtime-versions 밖은 건드리지 않는다");
@@ -173,24 +173,17 @@ class RuntimeLayoutTest {
 	}
 
 	@Test
-	void freshVersionDirWipesPreviousContentAndInstallLandsOutsideDataPath() throws IOException {
+	void completeInstallNeedsBothVersionFileAndExecutable() throws IOException {
 		RuntimeLayout layout = posix();
-		Path stale = Files.createDirectories(layout.versionDir("3.6.0"));
-		Files.createFile(stale.resolve("leftover.bin"));
+		Path dir = Files.createDirectories(layout.versionDir("3.6.0"));
+		assertFalse(layout.isCompleteInstall(dir));
 
-		Path dir = layout.freshVersionDir("3.6.0");
-
-		assertEquals(layout.getVersionsDir().resolve("3.6.0"), dir);
-		assertTrue(Files.isDirectory(dir));
-		assertFalse(Files.exists(dir.resolve("leftover.bin")));
-
-		// 설치 마지막 단계 모사: 실행 파일 다음 .version
 		Files.createFile(dir.resolve(layout.executableName()));
-		Files.writeString(dir.resolve(RuntimeLayout.VERSION_FILE), "3.6.0");
+		assertFalse(layout.isCompleteInstall(dir), ".version 은 설치 마지막에 쓰인다 — 없으면 끊긴 설치다");
 
-		RuntimeLayout.Installation inst = layout.resolve();
-		assertEquals(dir, inst.dir);
-		assertEquals("3.6.0", inst.version);
+		Files.writeString(dir.resolve(RuntimeLayout.VERSION_FILE), "3.6.0");
+		assertTrue(layout.isCompleteInstall(dir));
+		assertEquals(dir, layout.resolve().dir);
 		assertNull(layout.installedExecutable(layout.getDataPath()), "runtime/ 에는 실행 파일이 없다");
 	}
 

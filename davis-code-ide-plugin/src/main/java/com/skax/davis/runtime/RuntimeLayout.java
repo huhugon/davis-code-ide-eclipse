@@ -158,16 +158,11 @@ public final class RuntimeLayout {
     }
 
     /**
-     * 버전 디렉터리를 비운 상태로 준비한다. 같은 버전을 다시 설치할 때 이전 산출물이 섞이지 않게
-     * 기존 디렉터리는 통째로 지운다. 버전 디렉터리에는 설치 산출물만 있으므로 사용자 데이터는 없다.
+     * 설치가 끝난 디렉터리인가 — {@code .version} 과 실행 파일이 둘 다 있다. {@code .version} 은 설치 마지막에 쓰인다.
+     * 이런 디렉터리는 다시 설치할 때도 지우지 않는다 — 그 파일로 돌고 있는 런타임이 있을 수 있다({@link RuntimeVersionInstall}).
      */
-    public Path freshVersionDir(String version) throws IOException {
-        Path dir = versionDir(version);
-        if (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
-            deleteRecursively(dir);
-        }
-        Files.createDirectories(dir);
-        return dir;
+    public boolean isCompleteInstall(Path dir) {
+        return readInstalledVersion(dir) != null && installedExecutable(dir) != null;
     }
 
     /**
@@ -327,7 +322,7 @@ public final class RuntimeLayout {
         }
     }
 
-    private static void deleteRecursively(Path root) throws IOException {
+    static void deleteRecursively(Path root) throws IOException {
         List<Path> paths = new ArrayList<>();
         try (Stream<Path> walk = Files.walk(root)) {
             walk.sorted(Comparator.reverseOrder()).forEach(paths::add);

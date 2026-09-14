@@ -612,47 +612,61 @@ public class RuntimeManager {
         Thread.sleep(2000);
     }
 
-    /** 검증을 마친 내려받은 파일을 runtime-versions/&lt;version&gt;/ 에 풀고 설치를 마무리한다. */
+    /** 검증을 마친 내려받은 파일을 runtime-versions/&lt;version&gt;/ 에 들이고 내려받은 파일을 지운다. */
     private void installVerifiedDownload(Path downloadFile, String version, IProgressMonitor monitor) throws Exception {
-        // 파일 형식 감지 및 압축 해제
-        monitor.subTask("압축 해제 중...");
-        String archiveType = ArchiveExtractor.detectType(downloadFile);
-        logger.debug("Detected archive type: " + archiveType);
-        Path installDir = layout.freshVersionDir(version);
-
-        if (ArchiveExtractor.TYPE_TAR_GZ.equals(archiveType)) {
-            logger.debug("Extracting tar.gz file...");
-            extractTarGz(downloadFile, installDir);
-        } else if (ArchiveExtractor.TYPE_ZIP.equals(archiveType)) {
-            logger.debug("Extracting ZIP file...");
-            extractZip(downloadFile, installDir);
-        } else {
-            // 단일 실행 파일인 경우 (압축 없음)
-            logger.debug("Single executable file detected, moving to target...");
-            Files.move(downloadFile, installDir.resolve(layout.executableName()));
+        try {
+            installArchive(downloadFile, version, monitor);
+        } finally {
+            Files.deleteIfExists(downloadFile);
         }
-        monitor.worked(10);
+    }
 
-        // 다운로드 파일 삭제
-        Files.deleteIfExists(downloadFile);
-        logger.debug("Archive extraction completed");
+    /**
+     * 아카이브(또는 압축 없는 실행 파일)를 {@code runtime-versions/<version>/} 에 설치한다 — 다운로드 설치·파일 설치·메뉴
+     * 업데이트가 모두 이 함수를 거친다.
+     *
+     * <p>이 설치만 쓰는 스테이징에 풀고 실행 준비를 마친 뒤, 설치 잠금 안에서 버전 디렉터리로 들인다. 같은 버전의 완전한
+     * 설치본이 이미 있으면 지우지 않고 그것을 쓰게 한다 — 그 파일로 돌고 있는 런타임(다른 IDE·CLI 포함)이 있을 수 있다.
+     * 원본 파일은 건드리지 않는다.
+     */
+    public RuntimeVersionInstall.Outcome installArchive(Path archive, String version, IProgressMonitor monitor) throws Exception {
+        Path staging = RuntimeVersionInstall.createStaging(layout.getVersionsDir());
+        try {
+            monitor.subTask("압축 해제 중...");
+            Path unpacked = staging.resolve("unpacked");
+            // 형식은 이름이 아니라 내용(magic bytes)으로 본다 — 브라우저가 name.tar (1).gz 처럼 이름을 바꿔도 설치된다
+            String archiveType = ArchiveExtractor.detectType(archive);
+            logger.debug("Detected archive type: " + archiveType);
+            if (ArchiveExtractor.TYPE_TAR_GZ.equals(archiveType)) {
+                extractTarGz(archive, unpacked);
+            } else if (ArchiveExtractor.TYPE_ZIP.equals(archiveType)) {
+                extractZip(archive, unpacked);
+            } else {
+                // 압축 없는 단일 실행 파일
+                Files.createDirectories(unpacked);
+                Files.copy(archive, unpacked.resolve(layout.executableName()));
+            }
 
-        // 실행 권한 부여 (Unix/Mac)
-        Path executable = layout.installedExecutable(installDir);
-        if (executable == null) {
-            throw new IOException("압축 해제 후 실행 파일을 찾을 수 없습니다: " + installDir);
+            Path executable = layout.installedExecutable(unpacked);
+            if (executable == null) {
+                throw new IOException("압축 해제 후 실행 파일을 찾을 수 없습니다: " + archive.getFileName());
+            }
+            if (!Platform.OS_WIN32.equals(Platform.getOS())) {
+                executable.toFile().setExecutable(true, false);
+            }
+            // OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
+            removeSecurityRestrictions(executable);
+
+            monitor.subTask("설치 중...");
+            RuntimeVersionInstall.Outcome outcome = RuntimeVersionInstall.commit(
+                    layout, version, unpacked, monitor::isCanceled, this::pruneOldRuntimeVersions);
+            if (outcome == RuntimeVersionInstall.Outcome.KEPT_EXISTING) {
+                logger.info("Runtime " + version + " 이 이미 설치돼 있어 지우지 않고 그 설치본을 씁니다");
+            }
+            return outcome;
+        } finally {
+            RuntimeVersionInstall.deleteStaging(staging);
         }
-        if (!Platform.OS_WIN32.equals(Platform.getOS())) {
-            logger.debug("Setting executable permission...");
-            executable.toFile().setExecutable(true, false);
-        }
-
-        // OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
-        removeSecurityRestrictions(executable);
-
-        // 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
-        Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), version);
-        pruneOldRuntimeVersions();
     }
 
     /**
@@ -684,53 +698,24 @@ public class RuntimeManager {
             monitor.subTask("파일 무결성 확인 중...");
             verifyAgainstPublishedChecksum(archiveFile, version);
 
-            // 3. 설치 디렉토리 준비 — runtime-versions/<version>/ (같은 버전이 있으면 비운다)
-            Files.createDirectories(layout.getVersionsDir());
-            Path installDir = layout.freshVersionDir(version);
-            monitor.worked(10);
-
-            // 4. 아카이브 추출
-            monitor.subTask("아카이브 추출 중...");
-            // 형식은 이름이 아니라 내용(magic bytes)으로 본다 — 브라우저가 name.tar (1).gz 처럼 확장자 사이에
-            // 중복 접미사를 넣어도 설치되게 한다 (다운로드 경로의 판정과 같다)
+            // 3. 형식 확인 — 압축본은 내용(magic bytes)으로 보고, 압축이 아니면 확장자 없는 실행 파일만 받는다
             String archiveType = ArchiveExtractor.detectType(archiveFile);
-            if (ArchiveExtractor.TYPE_TAR_GZ.equals(archiveType)) {
-                extractTarGz(archiveFile, installDir);
-            } else if (ArchiveExtractor.TYPE_ZIP.equals(archiveType)) {
-                extractZip(archiveFile, installDir);
-            } else if (!filename.contains(".")) {
-                // 확장자 없는 단일 실행 파일
-                Files.copy(archiveFile, installDir.resolve(layout.executableName()));
-            } else {
+            if (!ArchiveExtractor.TYPE_TAR_GZ.equals(archiveType) && !ArchiveExtractor.TYPE_ZIP.equals(archiveType)
+                    && filename.contains(".")) {
                 throw new Exception("지원하지 않는 파일 형식입니다. tar.gz, zip 또는 실행 파일만 지원됩니다.");
             }
-            monitor.worked(50);
-
-            // 5. 실행 권한 부여 (Unix/Mac)
-            Path executable = layout.installedExecutable(installDir);
-            if (executable == null) {
-                throw new Exception("아카이브 추출 후 실행 파일을 찾을 수 없습니다: " + installDir);
-            }
-            if (!Platform.OS_WIN32.equals(Platform.getOS())) {
-                logger.debug("Setting executable permission...");
-                executable.toFile().setExecutable(true, false);
-            }
-
-            // 6. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
-            removeSecurityRestrictions(executable);
             monitor.worked(10);
 
-            // 7. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
-            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), version);
-            logger.debug("Version file created: " + version);
-            monitor.worked(10);
+            // 4. 설치 — 같은 버전의 완전한 설치본이 있으면 지우지 않는다(실행 중인 런타임이 쓰고 있을 수 있다)
+            monitor.subTask("아카이브 추출 중...");
+            installArchive(archiveFile, version, monitor);
+            monitor.worked(60);
 
-            // 8. 설치 확인
+            // 5. 설치 확인
             if (!isInstalled()) {
-                throw new Exception("설치 후 실행 파일을 찾을 수 없습니다: " + executable);
+                throw new Exception("설치 후 실행 파일을 찾을 수 없습니다: " + getRuntimeExecutable());
             }
             monitor.worked(10);
-            pruneOldRuntimeVersions();
 
             monitor.done();
             logger.debug("Runtime v" + version + " 로컬 파일에서 설치 완료");

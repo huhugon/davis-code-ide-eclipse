@@ -58,7 +58,6 @@ public class UpdateManager {
     public static final int FOREIGN_SHUTDOWN_TIMEOUT_SECONDS = 10;
 
     private final VersionChecker versionChecker;
-    private final RuntimeInstaller installer;
     private final AtomicBoolean updateInProgress = new AtomicBoolean(false);
 
     private static UpdateManager INSTANCE;
@@ -75,7 +74,6 @@ public class UpdateManager {
 
     private UpdateManager() {
         this.versionChecker = new VersionChecker();
-        this.installer = new RuntimeInstaller();
     }
 
     /**
@@ -226,16 +224,11 @@ public class UpdateManager {
             Thread.sleep(2000);
             monitor.worked(10);
 
-            // 6. 설치 — runtime-versions/<version>/ (같은 버전이 있으면 installer 가 잠금 아래에서 비운다).
-            //    잠금 파일은 CLI 와 같은 자리(runtime/.lock)에 두어 도구 간 동시 설치를 막는다.
+            // 6. 설치 — runtime-versions/<version>/. 다운로드 설치·파일 설치와 같은 함수다: 스테이징에 풀고, CLI 와 같은
+            //    설치 잠금(runtime/.lock) 안에서 들이며, 같은 버전의 완전한 설치본은 지우지 않는다.
             monitor.subTask("Runtime 설치 중...");
             logger.info("Installing new Runtime version...");
-            Path installDir = layout.versionDir(updateInfo.version);
-            installer.install(downloadFile, installDir, layout.getDataPath().resolve(".lock"), monitor);
-
-            // 7. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
-            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), updateInfo.version);
-            runtimeManager.pruneOldRuntimeVersions();
+            runtimeManager.installArchive(downloadFile, updateInfo.version, monitor);
             monitor.worked(10);
 
             // 8. 다운로드 파일 삭제
