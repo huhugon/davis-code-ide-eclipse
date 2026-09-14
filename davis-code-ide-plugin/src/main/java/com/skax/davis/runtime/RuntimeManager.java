@@ -1654,6 +1654,40 @@ public class RuntimeManager {
     }
 
     /**
+     * 인스턴스 기록의 포트 연결 상태를 탐침한다.
+     *
+     * <p>연결 성공 → {@link InstanceRecordAbandonment.PortProbe#IN_USE},
+     * 연결 거부(ConnectException 또는 "Connection refused" SocketException) →
+     * {@link InstanceRecordAbandonment.PortProbe#FREE},
+     * 그 밖의 IOException(SocketTimeoutException 포함) →
+     * {@link InstanceRecordAbandonment.PortProbe#UNKNOWN}.</p>
+     *
+     * <p>타임아웃은 Windows 2000ms, 그 밖 500ms — Windows 는 연결 거부가 1초 가량 늦게 온다.</p>
+     *
+     * @param port 확인할 포트 번호
+     * @return 포트 연결 상태
+     */
+    private InstanceRecordAbandonment.PortProbe probeRecordPort(int port) {
+        try (java.net.Socket socket = new java.net.Socket()) {
+            String osName = System.getProperty("os.name", "");
+            int timeoutMs = osName.toLowerCase().contains("win") ? 2000 : 500;
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), timeoutMs);
+            return InstanceRecordAbandonment.PortProbe.IN_USE;
+        } catch (java.net.ConnectException e) {
+            return InstanceRecordAbandonment.PortProbe.FREE;
+        } catch (java.net.SocketException e) {
+            // 플랫폼/JDK 의존: 연결 거부가 ConnectException 대신
+            // SocketException("Connection refused")으로 오는 경우가 있다.
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("connection refused")) {
+                return InstanceRecordAbandonment.PortProbe.FREE;
+            }
+            return InstanceRecordAbandonment.PortProbe.UNKNOWN;
+        } catch (IOException e) {
+            return InstanceRecordAbandonment.PortProbe.UNKNOWN;
+        }
+    }
+
+    /**
      * 8000-8099 범위에서 사용 가능한 포트를 순차 탐색합니다.
      * @return 사용 가능한 포트 번호, 없으면 -1
      */
@@ -1669,6 +1703,7 @@ public class RuntimeManager {
     /**
      * 좀비 Runtime 정리: eclipse 소유의 stale runtime.json을 스캔하여 정리합니다.
      * 프로세스가 살아있으면 해당 포트를 재사용하고, 죽었으면 runtime.json을 삭제합니다.
+     * 버림 판정은 재사용 자격보다 먼저 한다 — 다른 IDE·버전의 죽은 기록도 치운다.
      * @return 재사용할 포트 번호, 없으면 -1
      */
     public int cleanupStaleRuntimes() {
@@ -1687,15 +1722,7 @@ public class RuntimeManager {
                     java.util.Map<String, Object> json = new com.fasterxml.jackson.databind.ObjectMapper().readValue(raw, java.util.Map.class);
                     String controller = String.valueOf(json.getOrDefault("controller", ""));
                     String version = String.valueOf(json.getOrDefault("version", ""));
-                    if (!SharedRuntimeReusePolicy.launchMatches(readLaunch(json), expectedLaunch())) {
-                        continue;
-                    }
-                    if (!SharedRuntimeReusePolicy.isReusableRecord(
-                            controller, version,
-                            Boolean.getBoolean("davis.runtime.shared"), "eclipse", getInstalledVersion())) {
-                        continue;
-                    }
-                    int pid = json.containsKey("pid") ? ((Number) json.get("pid")).intValue() : -1;
+                    int pid =json.containsKey("pid") ? ((Number) json.get("pid")).intValue() : -1;
                     boolean pidAlive = pid > 0 && isProcessRunning((long) pid);
 
                     // DC-436: heartbeat_at 기반 stale 판정 (없으면 legacy config)
@@ -1711,6 +1738,49 @@ public class RuntimeManager {
                     }
                     boolean heartbeatFresh = heartbeatAgeMs != null && heartbeatAgeMs <= STALE_THRESHOLD_MS;
 
+                    // 버림 판정 — 재사용 자격과 무관하게 먼저 한다 (다른 IDE·버전의 죽은 기록도 정리)
+                    // pid가 죽은 기록은 heartbeat와 무관하게 항상 판정 대상이다 —
+                    // heartbeat_at이 fresh(≤120초)여도 죽은 프로세스의 기록은 버림 후보다.
+                    if (!pidAlive || heartbeatAgeMs == null || !heartbeatFresh) {
+                        int recordPort;
+                        try {
+                            recordPort = Integer.parseInt(dir.getFileName().toString());
+                        } catch (NumberFormatException e) {
+                            recordPort = -1;
+                        }
+                        InstanceRecordAbandonment.PortProbe probe =
+                                recordPort > 0 ? probeRecordPort(recordPort)
+                                        : InstanceRecordAbandonment.PortProbe.UNKNOWN;
+                        boolean heartbeatStale = heartbeatAgeMs == null || !heartbeatFresh;
+                        boolean ownController = "eclipse".equals(controller);
+                        String updatedAt = json.get("updated_at") instanceof String
+                                ? (String) json.get("updated_at") : null;
+                        String startedAt = json.get("started_at") instanceof String
+                                ? (String) json.get("started_at") : null;
+                        Long recordAgeMs = InstanceRecordAbandonment.recordAgeMs(
+                                updatedAt, startedAt, System.currentTimeMillis());
+                        if (InstanceRecordAbandonment.isAbandoned(
+                                pidAlive, probe, heartbeatStale, recordAgeMs, ownController)) {
+                            logger.info("Abandoned instance record on port " + dir.getFileName()
+                                    + " (pid=" + pid + ", pidAlive=" + pidAlive
+                                    + ", controller=" + controller
+                                    + ", probe=" + probe
+                                    + ", heartbeatStale=" + heartbeatStale
+                                    + ", recordAgeMs=" + recordAgeMs + ") — deleting.");
+                            Files.deleteIfExists(rjPath);
+                            continue;
+                        }
+                    }
+
+                    if (!SharedRuntimeReusePolicy.launchMatches(readLaunch(json), expectedLaunch())) {
+                        continue;
+                    }
+                    if (!SharedRuntimeReusePolicy.isReusableRecord(
+                            controller, version,
+                            Boolean.getBoolean("davis.runtime.shared"), "eclipse", getInstalledVersion())) {
+                        continue;
+                    }
+
                     if (pidAlive && (heartbeatAgeMs == null || heartbeatFresh)) {
                         // Process alive + heartbeat fresh (or legacy) — reuse
                         try {
@@ -1722,12 +1792,11 @@ public class RuntimeManager {
                             return port;
                         } catch (NumberFormatException ignored) {}
                     } else if (!pidAlive) {
-                        // Process dead — cleanup
+                        // Process dead but record not confirmed abandoned (port in use or undetermined) — leaving it
                         String hbInfo = heartbeatAgeMs != null
                                 ? "hb age=" + (heartbeatAgeMs / 1000) + "s" : "no heartbeat";
-                        logger.info("Cleaning up stale runtime.json for port " + dir.getFileName()
-                                + " (pid dead, " + hbInfo + ")");
-                        Files.deleteIfExists(rjPath);
+                        logger.info("pid dead but record not confirmed abandoned (port in use or undetermined) — leaving it"
+                                + " for port " + dir.getFileName() + " (pid=" + pid + ", " + hbInfo + ")");
                     } else {
                         // Process alive but heartbeat stale — skip reuse, leave for davis-cli cleanup
                         logger.warn("Skipping port " + dir.getFileName() + ": pid " + pid
