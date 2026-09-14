@@ -269,61 +269,26 @@ public class RuntimeManager {
     }
 
     /**
-     * JVM Shutdown Hook 등록
-     * Eclipse가 비정상 종료되어도 Runtime 프로세스가 orphan으로 남지 않도록 보장
+     * JVM Shutdown Hook 등록 — Eclipse 가 비정상 종료돼도 이 Eclipse 가 띄운 Runtime 이 남지 않게 한다.
      *
-     * PID 파일을 사용하여 Eclipse가 시작한 Runtime을 추적하고 종료합니다.
+     * <p>종료 대상은 프로세스 핸들이 있는 런타임뿐이다. 핸들이 없는 런타임(다른 창·다른 IDE 가 띄워 채택한
+     * 것)은 PID 파일이나 포트로 찾아 죽이지 않는다 — 다른 클라이언트가 쓰고 있을 수 있다. 붙은 연결이
+     * 없는 런타임은 런타임의 연결 유휴 감시가 정리한다 (ADR-063 종료 계약).
      */
     private void registerShutdownHook() {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             logger.debug("Shutdown hook: Checking for Runtime to stop...");
 
-            // 1. 프로세스 참조가 있으면 직접 종료
-            if (runtimeProcess != null && runtimeProcess.isAlive()) {
-                logger.debug("Shutdown hook: Stopping Eclipse-managed runtime process (pid=" + runtimeProcess.pid() + ")...");
-                try {
-                    stopProcess("[HOOK]", true);
-                } catch (Exception e) {
-                    logger.error("Shutdown hook: Failed to stop Eclipse-managed runtime", e);
-                }
+            if (runtimeProcess == null || !runtimeProcess.isAlive()) {
+                logger.debug("Shutdown hook: No runtime launched by this Eclipse — leaving port "
+                    + runtimePort + " untouched");
                 return;
             }
-
-            // 2. 프로세스 참조가 없으면 인메모리 runtimePort/instanceDir 사용 (Platform은 shutdown 중 null이므로 preference 미사용)
-            logger.debug("Shutdown hook: Using in-memory port=" + runtimePort + ", instanceDir=" + instanceDir);
-
-            Path pidFile = instanceDir.resolve("davis-runtime.pid");
-            if (Files.exists(pidFile)) {
-                try {
-                    String pidStr = Files.readString(pidFile).trim();
-                    logger.debug("Shutdown hook: Found PID file with pid=" + pidStr);
-
-                    // PID가 유효하고 프로세스가 실행 중인지 확인
-                    long pid = Long.parseLong(pidStr);
-                    if (isProcessRunning(pid)) {
-                        logger.debug("Shutdown hook: Killing orphaned runtime process (pid=" + pid + ")...");
-                        // Graceful shutdown 시도
-                        requestGracefulShutdown("[HOOK]");
-                        Thread.sleep(2000);
-
-                        // 아직 실행 중이면 강제 종료
-                        if (isProcessRunning(pid)) {
-                            killProcess(pidStr);
-                        }
-                        logger.debug("Shutdown hook: Orphaned runtime process stopped");
-                    } else {
-                        logger.debug("Shutdown hook: PID " + pid + " is not running, nothing to stop");
-                    }
-                } catch (Exception e) {
-                    logger.error("Shutdown hook: Failed to stop runtime via PID file", e);
-                }
-            } else {
-                logger.debug("Shutdown hook: No PID file found for port " + runtimePort);
-            }
-            // PID 파일 없어도 해당 포트를 사용 중인 프로세스가 있으면 종료 시도
-            if (isPortInUse(runtimePort)) {
-                logger.debug("Shutdown hook: Port " + runtimePort + " still in use, attempting to kill process...");
-                killProcessUsingPort(runtimePort);
+            logger.debug("Shutdown hook: Stopping Eclipse-managed runtime process (pid=" + runtimeProcess.pid() + ")...");
+            try {
+                stopProcess("[HOOK]", true);
+            } catch (Exception e) {
+                logger.error("Shutdown hook: Failed to stop Eclipse-managed runtime", e);
             }
         }, "Runtime-Shutdown-Hook"));
         logger.debug("JVM Shutdown Hook registered for Runtime cleanup");
