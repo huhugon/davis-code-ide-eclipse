@@ -1670,7 +1670,8 @@ public class ChatContentView implements
 							break;
 						case "update":
 							monitor.setTaskName("Runtime 업데이트 중...");
-							runtimeMgr.stop();
+							// 자기 런타임은 다른 IDE 런타임 종료 동의 뒤에 downloadOnly 안에서 멈춘다 —
+							// 여기서 먼저 멈추면 거절해도 이미 꺼진 뒤다
 							runtimeMgr.downloadOnly(monitor);
 							runtimeMgr.start();
 							break;
@@ -1696,6 +1697,13 @@ public class ChatContentView implements
 					}
 
 					return Status.OK_STATUS;
+				} catch (com.skax.davis.runtime.ForeignRuntimeShutdownDeclined e) {
+					// 다른 IDE 런타임 종료에 동의하지 않은 것은 실패가 아니라 취소다
+					logger.info("Runtime {} cancelled: {}", action, e.getMessage());
+					if (runtimeStatusPoller != null) {
+						runtimeStatusPoller.forceUpdate();
+					}
+					return Status.CANCEL_STATUS;
 				} catch (Exception e) {
 					logger.error("Failed to execute runtime action: {}", action, e);
 					return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,

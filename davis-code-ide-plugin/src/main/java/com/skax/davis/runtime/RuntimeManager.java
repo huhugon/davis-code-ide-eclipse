@@ -261,6 +261,10 @@ public class RuntimeManager {
             monitor.done();
             logger.debug("Runtime download completed");
 
+        } catch (ForeignRuntimeShutdownDeclined e) {
+            // 실패가 아니라 취소다 — 오류로 기록하지 않고 호출자에게 넘긴다
+            monitor.done();
+            throw e;
         } catch (Exception e) {
             monitor.done();
             logger.error("Runtime download failed", e);
@@ -384,6 +388,10 @@ public class RuntimeManager {
                 downloadAndInstall(monitor);
                 logger.debug("Runtime downloaded and installed successfully");
                 return true;
+            } catch (ForeignRuntimeShutdownDeclined e) {
+                // 실패가 아니라 취소다 — 오류로 기록하지 않는다
+                logger.info("Runtime install cancelled: " + e.getMessage());
+                return isInstalled();
             } catch (Exception e) {
                 logger.error("Failed to download Runtime: " + e.getMessage());
                 logger.debug("Checking for manually installed Runtime...");
@@ -410,15 +418,7 @@ public class RuntimeManager {
             monitor.subTask("Runtime 업데이트 중...");
 
             try {
-                // 업데이트 전 기존 Runtime 종료 (포트 충돌 방지)
-                if (isRunning) {
-                    logger.debug("Stopping existing runtime before update...");
-                    monitor.subTask("기존 Runtime 종료 중...");
-                    stop();
-                    // 프로세스 완전 종료 대기
-                    Thread.sleep(2000);
-                }
-
+                // 기존 Runtime 종료는 downloadAndInstall 이 다른 IDE 런타임 동의 뒤에 한다
                 downloadAndInstall(monitor);
                 logger.debug("Runtime updated successfully");
             } catch (InterruptedException e) {
@@ -577,45 +577,17 @@ public class RuntimeManager {
             monitor.worked(10);
             logger.debug("Checksum verification passed");
 
-            // 5. 파일 형식 감지 및 압축 해제 — runtime-versions/<version>/ 에 푼다
-            monitor.subTask("압축 해제 중...");
-            String archiveType = detectArchiveType(downloadFile);
-            logger.debug("Detected archive type: " + archiveType);
-            Path installDir = layout.freshVersionDir(manifest.version);
-
-            if ("tar.gz".equals(archiveType) || "gzip".equals(archiveType)) {
-                logger.debug("Extracting tar.gz file...");
-                extractTarGz(downloadFile, installDir);
-            } else if ("zip".equals(archiveType)) {
-                logger.debug("Extracting ZIP file...");
-                extractZip(downloadFile, installDir);
-            } else {
-                // 단일 실행 파일인 경우 (압축 없음)
-                logger.debug("Single executable file detected, moving to target...");
-                Files.move(downloadFile, installDir.resolve(layout.executableName()));
-            }
-            monitor.worked(10);
-
-            // 다운로드 파일 삭제
-            Files.deleteIfExists(downloadFile);
-            logger.debug("Archive extraction completed");
-
-            // 6. 실행 권한 부여 (Unix/Mac)
-            Path executable = layout.installedExecutable(installDir);
-            if (executable == null) {
-                throw new IOException("압축 해제 후 실행 파일을 찾을 수 없습니다: " + installDir);
-            }
-            if (!Platform.OS_WIN32.equals(Platform.getOS())) {
-                logger.debug("Setting executable permission...");
-                executable.toFile().setExecutable(true, false);
-            }
-
-            // 7. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
-            removeSecurityRestrictions(executable);
-
-            // 8. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
-            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), manifest.version);
-            pruneOldRuntimeVersions();
+            // 5. 설치 — 설치 버전 디렉터리를 잡고 있는 다른 IDE 런타임의 종료 동의를 자기 런타임을 끄기 전에
+            //    받는다. 메뉴의 업데이트(UpdateManager)와 같은 순서다. 거절하면 아무것도 멈추지 않는다.
+            monitor.subTask("실행 중인 다른 Runtime 확인 중...");
+            InstallSequence.run(
+                findForeignLiveInstances(manifest.version),
+                foreign -> com.skax.davis.runtime.update.UpdateManager.getInstance().confirmForeignShutdown(null, foreign),
+                () -> Files.deleteIfExists(downloadFile),
+                this::stopForInstall,
+                instance -> shutdownForeignInstance(instance,
+                    com.skax.davis.runtime.update.UpdateManager.FOREIGN_SHUTDOWN_TIMEOUT_SECONDS),
+                () -> installVerifiedDownload(downloadFile, manifest.version, monitor));
 
             // .env 파일 생성은 Runtime이 자체적으로 처리 (run.py에서 .env.example 복사)
             // IDE는 환경변수로만 설정을 전달하고, Runtime은 settings.json으로 오버라이드 관리
@@ -625,11 +597,69 @@ public class RuntimeManager {
 
             logger.debug("Runtime v" + manifest.version + " 설치 완료");
 
+        } catch (ForeignRuntimeShutdownDeclined e) {
+            // 실패가 아니라 취소다 — 오류로 기록하지 않고 호출자에게 넘긴다
+            monitor.done();
+            throw e;
         } catch (Exception e) {
             monitor.done();
             logger.error("Runtime download failed", e);
             throw e;  // 원본 Exception을 그대로 throw
         }
+    }
+
+    /** 설치 직전에 자기 런타임을 멈춘다 — 실행 중일 때만. 파일 잠금이 풀리도록 잠시 기다린다. */
+    private void stopForInstall() throws InterruptedException {
+        if (!isRunning) {
+            return;
+        }
+        logger.debug("Stopping existing runtime before install...");
+        // 종전 업데이트 경로와 같은 stop() — 핸들 없이 채택한 런타임을 끌지는 명시적 정지 경로 정리에서 정한다
+        stop();
+        Thread.sleep(2000);
+    }
+
+    /** 검증을 마친 내려받은 파일을 runtime-versions/&lt;version&gt;/ 에 풀고 설치를 마무리한다. */
+    private void installVerifiedDownload(Path downloadFile, String version, IProgressMonitor monitor) throws Exception {
+        // 파일 형식 감지 및 압축 해제
+        monitor.subTask("압축 해제 중...");
+        String archiveType = detectArchiveType(downloadFile);
+        logger.debug("Detected archive type: " + archiveType);
+        Path installDir = layout.freshVersionDir(version);
+
+        if ("tar.gz".equals(archiveType) || "gzip".equals(archiveType)) {
+            logger.debug("Extracting tar.gz file...");
+            extractTarGz(downloadFile, installDir);
+        } else if ("zip".equals(archiveType)) {
+            logger.debug("Extracting ZIP file...");
+            extractZip(downloadFile, installDir);
+        } else {
+            // 단일 실행 파일인 경우 (압축 없음)
+            logger.debug("Single executable file detected, moving to target...");
+            Files.move(downloadFile, installDir.resolve(layout.executableName()));
+        }
+        monitor.worked(10);
+
+        // 다운로드 파일 삭제
+        Files.deleteIfExists(downloadFile);
+        logger.debug("Archive extraction completed");
+
+        // 실행 권한 부여 (Unix/Mac)
+        Path executable = layout.installedExecutable(installDir);
+        if (executable == null) {
+            throw new IOException("압축 해제 후 실행 파일을 찾을 수 없습니다: " + installDir);
+        }
+        if (!Platform.OS_WIN32.equals(Platform.getOS())) {
+            logger.debug("Setting executable permission...");
+            executable.toFile().setExecutable(true, false);
+        }
+
+        // OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
+        removeSecurityRestrictions(executable);
+
+        // 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
+        Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), version);
+        pruneOldRuntimeVersions();
     }
 
     /**

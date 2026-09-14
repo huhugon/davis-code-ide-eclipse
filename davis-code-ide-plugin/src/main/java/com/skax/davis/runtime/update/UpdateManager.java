@@ -55,7 +55,7 @@ public class UpdateManager {
      * shutdown 요청에 202 를 즉시 반환하고 0.5초 뒤 스스로 SIGTERM 하므로 보통 1초 안팎에
      * 포트가 풀리고, 폴링이 그 즉시 다음 단계로 넘어간다.</p>
      */
-    private static final int FOREIGN_SHUTDOWN_TIMEOUT_SECONDS = 10;
+    public static final int FOREIGN_SHUTDOWN_TIMEOUT_SECONDS = 10;
 
     private final VersionChecker versionChecker;
     private final RuntimeInstaller installer;
@@ -291,7 +291,7 @@ public class UpdateManager {
      *
      * @return 사용자가 진행에 동의하면 true
      */
-    private boolean confirmForeignShutdown(Shell shell, List<ForeignRuntimeInstance> foreign) {
+    public boolean confirmForeignShutdown(Shell shell, List<ForeignRuntimeInstance> foreign) {
         StringBuilder list = new StringBuilder();
         for (ForeignRuntimeInstance instance : foreign) {
             list.append("  - ").append(instance.getDisplayName())
