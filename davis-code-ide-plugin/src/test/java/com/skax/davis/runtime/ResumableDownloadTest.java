@@ -13,7 +13,9 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.runtime.NullProgressMonitor;
@@ -41,6 +43,7 @@ class ResumableDownloadTest {
 
     private HttpServer server;
     private final AtomicReference<String> rangeHeader = new AtomicReference<>();
+    private final List<String> logs = new ArrayList<>();
     private Path target;
     private Path temp;
     private Path sidecar;
@@ -142,9 +145,38 @@ class ResumableDownloadTest {
         assertNoLeftovers();
     }
 
+    @Test
+    @DisplayName("206 응답의 Content-Range 시작 위치가 요청과 다르면 이어 붙이지 않고 임시 파일·URL 기록을 지운 뒤 실패한다")
+    void failsAndCleansUpWhenContentRangeStartDiffers() throws Exception {
+        // 요청한 6이 아니라 0부터 같은 길이를 준다 — 이어 붙이면 크기는 맞지만 내용이 틀린다
+        String url = serve(true, 0);
+        Files.write(temp, Arrays.copyOfRange(CONTENT, 0, 6));
+        Files.write(sidecar, url.getBytes(StandardCharsets.UTF_8));
+
+        IOException error = assertThrows(IOException.class, () -> download(url, CONTENT.length));
+
+        assertEquals("bytes=6-", rangeHeader.get());
+        assertTrue(error.getMessage().contains("Content-Range"), error.getMessage());
+        assertFalse(Files.exists(target));
+        assertNoLeftovers();
+    }
+
+    @Test
+    @DisplayName("요청 URL을 로그에 남기고, 예상 크기를 모르면 크기 검증을 건너뛴다고 남긴다")
+    void logsUrlAndSkippedSizeCheckWhenSizeUnknown() throws Exception {
+        String url = serve(true);
+
+        download(url, 0);
+
+        assertArrayEquals(CONTENT, Files.readAllBytes(target));
+        assertTrue(logs.stream().anyMatch(m -> m.contains(url)), logs.toString());
+        assertTrue(logs.stream().anyMatch(m -> m.contains("size check skipped")), logs.toString());
+        assertNoLeftovers();
+    }
+
     private void download(String url, long expectedSize) throws IOException {
         ResumableDownload.download(url, target, expectedSize, TIMEOUT_MS, TIMEOUT_MS,
-                new NullProgressMonitor(), message -> { });
+                new NullProgressMonitor(), logs::add);
     }
 
     private void assertNoLeftovers() {
@@ -152,8 +184,15 @@ class ResumableDownloadTest {
         assertFalse(Files.exists(sidecar), "URL 기록 파일이 남았다");
     }
 
-    /** CONTENT 를 내려주는 서버를 띄운다. honorRange 가 false 면 Range 를 무시하고 항상 200 전체를 준다. */
     private String serve(boolean honorRange) throws IOException {
+        return serve(honorRange, -1);
+    }
+
+    /**
+     * CONTENT 를 내려주는 서버를 띄운다. honorRange 가 false 면 Range 를 무시하고 항상 200 전체를 준다.
+     * servedStart 가 0 이상이면 Range 요청에 요청 위치 대신 그 위치부터 요청한 길이만큼을 206 으로 준다.
+     */
+    private String serve(boolean honorRange, int servedStart) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             String range = exchange.getRequestHeaders().getFirst("Range");
@@ -161,7 +200,12 @@ class ResumableDownloadTest {
             int start = honorRange && range != null
                     ? Integer.parseInt(range.replaceAll("^bytes=(\\d+)-$", "$1"))
                     : 0;
-            byte[] body = Arrays.copyOfRange(CONTENT, start, CONTENT.length);
+            int from = start > 0 && servedStart >= 0 ? servedStart : start;
+            byte[] body = Arrays.copyOfRange(CONTENT, from, from + CONTENT.length - start);
+            if (start > 0) {
+                exchange.getResponseHeaders().set("Content-Range",
+                        "bytes " + from + "-" + (from + body.length - 1) + "/" + CONTENT.length);
+            }
             exchange.sendResponseHeaders(start > 0 ? 206 : 200, body.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(body);

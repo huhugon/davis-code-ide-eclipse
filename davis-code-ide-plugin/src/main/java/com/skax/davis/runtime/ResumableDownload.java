@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 
@@ -26,7 +28,10 @@ import org.eclipse.core.runtime.IProgressMonitor;
  *   <li>임시 파일 옆 URL 기록(<대상>.tmp.url)이 현재 URL과 같을 때만 이어 받는다.
  *       기록이 없거나 다르면 임시 파일을 버리고 처음부터 받는다.</li>
  *   <li>Range 요청에 서버가 206이 아닌 코드로 답하면 이어 붙이지 않고 처음부터 쓴다.</li>
- *   <li>예상 크기(&gt; 0)와 받은 크기가 다르면 임시 파일과 URL 기록을 지우고 실패한다.</li>
+ *   <li>206 응답의 Content-Range 시작 위치가 요청 위치와 다르거나 읽을 수 없으면 이어 붙이지 않는다.
+ *       임시 파일과 URL 기록을 지우고 실패하므로 다음 시도는 처음부터 받는다.</li>
+ *   <li>예상 크기(&gt; 0)와 받은 크기가 다르면 임시 파일과 URL 기록을 지우고 실패한다.
+ *       예상 크기를 모르면 검증을 건너뛰고 그 사실을 로그에 남긴다.</li>
  * </ul>
  */
 final class ResumableDownload {
@@ -34,6 +39,8 @@ final class ResumableDownload {
     private static final int BUFFER_SIZE = 8192;
     private static final long PROGRESS_INTERVAL_MS = 500;
     private static final int MAX_ERROR_BODY_LENGTH = 200;
+    private static final Pattern CONTENT_RANGE_START =
+            Pattern.compile("^\\s*bytes\\s+(\\d{1,18})-", Pattern.CASE_INSENSITIVE);
 
     private ResumableDownload() {
     }
@@ -55,6 +62,7 @@ final class ResumableDownload {
         if (offset > 0) {
             monitor.subTask("다운로드 재개: " + formatBytes(offset) + "/" + formatBytes(expectedSize));
         }
+        log.accept("Download URL: " + downloadUrl + (offset > 0 ? " (Range: bytes=" + offset + "-)" : ""));
 
         HttpURLConnection conn = (HttpURLConnection) new URL(downloadUrl).openConnection();
         try {
@@ -72,6 +80,14 @@ final class ResumableDownload {
             }
 
             boolean append = offset > 0 && responseCode == HttpURLConnection.HTTP_PARTIAL;
+            String contentRange = conn.getHeaderField("Content-Range");
+            if (append && contentRangeStart(contentRange) != offset) {
+                // 다른 위치부터 온 본문을 이어 붙이면 크기가 맞아도 내용이 틀린다 — 받던 파일을 버리고 실패한다
+                Files.deleteIfExists(tempPath);
+                Files.deleteIfExists(urlRecord);
+                throw new IOException("이어 받기 응답의 시작 위치가 요청(" + offset + "바이트)과 다릅니다 (Content-Range: "
+                        + contentRange + "). 받던 파일을 지웠으니 다시 시도하면 처음부터 받습니다.");
+            }
             if (offset > 0 && !append) {
                 log.accept("Server ignored Range (HTTP " + responseCode + ") - rewriting from start");
             }
@@ -81,7 +97,9 @@ final class ResumableDownload {
         }
 
         long actualSize = Files.size(tempPath);
-        if (expectedSize > 0 && actualSize != expectedSize) {
+        if (expectedSize <= 0) {
+            log.accept("Expected size unknown - size check skipped (received " + formatBytes(actualSize) + ")");
+        } else if (actualSize != expectedSize) {
             Files.deleteIfExists(tempPath);
             Files.deleteIfExists(urlRecord);
             throw new IOException("다운로드한 파일 크기가 예상과 다릅니다 (예상 " + expectedSize
@@ -122,6 +140,15 @@ final class ResumableDownload {
         Files.deleteIfExists(tempPath);
         Files.write(urlRecord, downloadUrl.getBytes(StandardCharsets.UTF_8));
         return 0;
+    }
+
+    /** {@code Content-Range: bytes <start>-<end>/<total>} 의 시작 위치. 헤더가 없거나 형식이 다르면 -1. */
+    private static long contentRangeStart(String contentRange) {
+        if (contentRange == null) {
+            return -1;
+        }
+        Matcher matcher = CONTENT_RANGE_START.matcher(contentRange);
+        return matcher.find() ? Long.parseLong(matcher.group(1)) : -1;
     }
 
     /** 응답 본문을 임시 파일에 쓴다. startOffset 이 0이면 파일을 비우고 처음부터 쓴다. */

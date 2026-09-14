@@ -665,6 +665,7 @@ public class RuntimeManager {
     /**
      * 로컬 파일에서 Runtime 설치
      * Admin Backend 없이 수동으로 Runtime을 설치할 때 사용
+     * Admin 서버가 설정돼 있으면 풀기 전에 배포된 같은 버전의 체크섬과 대조한다 (조회할 수 없으면 건너뛴다)
      *
      * @param archiveFile tar.gz 또는 zip 아카이브 파일 경로
      * @param monitor 진행률 모니터
@@ -680,11 +681,15 @@ public class RuntimeManager {
             }
             monitor.worked(5);
 
-            // 2. 파일명에서 버전 추출
+            // 2. 파일명에서 버전 추출 — 디렉터리 이름으로 쓸 수 없는 버전이면 여기서 중단한다
             String filename = archiveFile.getFileName().toString();
-            String version = extractVersionFromFilename(filename);
+            String version = RuntimeArchiveName.versionOf(filename);
             logger.debug("Extracted version from filename: " + version);
             monitor.worked(5);
+
+            // 2-1. 배포된 같은 버전의 체크섬과 대조 — 설치 디렉토리를 비우기 전에 한다
+            monitor.subTask("파일 무결성 확인 중...");
+            verifyAgainstPublishedChecksum(archiveFile, version);
 
             // 3. 설치 디렉토리 준비 — runtime-versions/<version>/ (같은 버전이 있으면 비운다)
             Files.createDirectories(layout.getVersionsDir());
@@ -743,6 +748,39 @@ public class RuntimeManager {
     }
 
     /**
+     * 선택한 파일을 배포된 같은 버전 Runtime 의 sha256 과 대조한다. 일치하지 않으면 예외를 던진다.
+     * Admin 서버 미설정·버전 미상·미지원 플랫폼·매니페스트 조회 실패면 대조를 건너뛰고 사유를 로그에 남긴다 —
+     * 에어갭 환경의 수동 설치는 계속 되어야 한다.
+     */
+    private void verifyAgainstPublishedChecksum(Path archiveFile, String version) throws Exception {
+        String adminApiUrl = getAdminApiUrl();
+        if (adminApiUrl == null) {
+            logger.info("체크섬 대조 건너뜀: Admin 서버가 설정되지 않았습니다 (Standalone)");
+            return;
+        }
+        if (RuntimeArchiveName.LOCAL_VERSION.equals(version)) {
+            logger.info("체크섬 대조 건너뜀: 파일명에서 버전을 알 수 없습니다");
+            return;
+        }
+        String platform = mapPlatformName();
+        if (platform == null) {
+            logger.warn("체크섬 대조 건너뜀: 지원하지 않는 플랫폼입니다: " + Platform.getOS() + "/" + Platform.getOSArch());
+            return;
+        }
+        String expectedSha256 = ManifestChecksumLookup.expectedSha256(adminApiUrl, version, platform);
+        if (expectedSha256.isBlank()) {
+            logger.warn("체크섬 대조 건너뜀: 배포 매니페스트에서 Runtime " + version + " (" + platform
+                    + ") 의 체크섬을 확인하지 못했습니다 (서버 연결 실패, 미배포 버전 또는 플랫폼 누락)");
+            return;
+        }
+        if (!getDownloader().verifyChecksum(archiveFile, expectedSha256)) {
+            throw new Exception("선택한 파일이 배포된 Runtime " + version
+                    + " 과(와) 일치하지 않습니다 (체크섬 불일치). 설치하지 않았습니다.");
+        }
+        logger.info("체크섬 대조 통과: Runtime " + version + " (" + platform + ")");
+    }
+
+    /**
      * 설치 성공 직후 옛 버전의 설치 산출물을 정리한다. 실행 중인 런타임이 쓰는 버전은 인스턴스 기록의
      * 실행 파일 경로로 알아내 남긴다. 정리 실패는 설치 결과에 영향을 주지 않는다.
      */
@@ -791,53 +829,6 @@ public class RuntimeManager {
             // 인스턴스 디렉터리가 없으면 실행 중인 것도 없다.
         }
         return new ArrayList<>(dirs);
-    }
-
-    /**
-     * 파일명에서 버전 추출
-     * 예: davis-runtime-2.0.0.202601090946-macos.tar.gz → 2.0.0.202601090946
-     *     davis-runtime-2.0.0.202601090946-windows.zip → 2.0.0.202601090946
-     *     davis-runtime → local (버전 정보 없음)
-     */
-    private String extractVersionFromFilename(String filename) {
-        // 패턴: davis-runtime-VERSION-PLATFORM.ext
-        // VERSION은 숫자와 점으로 구성 (예: 2.0.0.202601090946)
-
-        // 확장자 제거
-        String name = filename;
-        if (name.endsWith(".tar.gz")) {
-            name = name.substring(0, name.length() - 7);
-        } else if (name.endsWith(".tgz")) {
-            name = name.substring(0, name.length() - 4);
-        } else if (name.endsWith(".zip")) {
-            name = name.substring(0, name.length() - 4);
-        }
-
-        // davis-runtime- 접두사 제거
-        if (name.startsWith("davis-runtime-")) {
-            name = name.substring("davis-runtime-".length());
-        } else if (name.startsWith("davis-runtime")) {
-            // 버전 정보 없는 경우
-            return "local";
-        }
-
-        // 플랫폼 접미사 제거 (마지막 - 이후)
-        int lastDash = name.lastIndexOf('-');
-        if (lastDash > 0) {
-            String possiblePlatform = name.substring(lastDash + 1).toLowerCase();
-            if (possiblePlatform.equals("macos") || possiblePlatform.equals("windows") ||
-                possiblePlatform.equals("linux") || possiblePlatform.equals("darwin")) {
-                name = name.substring(0, lastDash);
-            }
-        }
-
-        // 버전 문자열 검증 (점으로 구분된 숫자 묶음 — ".." 같은 점만 있는 값은 버전이 아니다)
-        if (name.matches("\\d+(\\.\\d+)*")) {
-            return name;
-        }
-
-        // 기본값
-        return "local";
     }
 
     /**
