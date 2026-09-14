@@ -14,9 +14,8 @@ import java.util.List;
  * 거치지 않고 리터럴로 전달되므로, 경로에 공백·작은따옴표·한글 등이 있어도 명령이
  * 깨지거나 임의 명령이 주입될 여지가 없다 (DC-1402).
  *
- * <p>macOS도 이 배열 방식으로 직접 실행한다. 셸 경유의 사유였던 Gatekeeper 처리는
- * 설치/업데이트 시점의 {@code RuntimeManager.applyMacOSCodeSignature}(xattr로 quarantine
- * 제거 + ad-hoc codesign)가 담당하므로, 실행 시 셸 우회가 필요하지 않다.
+ * <p>macOS도 이 배열 방식으로 직접 실행한다. 런타임 산출물은 서명된 채 나오고 설치는 아카이브를
+ * Java 라이브러리로 풀어 격리 속성을 풀린 파일로 옮기지 않으므로, 실행 시 셸 우회가 필요하지 않다.
  */
 public final class RuntimeLaunchCommand {
 

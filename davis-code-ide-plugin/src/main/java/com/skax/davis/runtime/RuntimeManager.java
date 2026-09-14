@@ -654,8 +654,7 @@ public class RuntimeManager {
             if (!Platform.OS_WIN32.equals(Platform.getOS())) {
                 executable.toFile().setExecutable(true, false);
             }
-            // OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
-            removeSecurityRestrictions(executable);
+            // 운영체제 보안 검사는 해제하지 않는다 — 산출물은 서명된 채 나오고, ArchiveExtractor 는 격리 속성을 옮기지 않는다
 
             monitor.subTask("설치 중...");
             RuntimeVersionInstall.Outcome outcome = RuntimeVersionInstall.commit(
@@ -1171,9 +1170,8 @@ public class RuntimeManager {
             // --workspace 인자는 Runtime DC-305 머지 후 활성화 예정
             // DC-1402: 전 플랫폼 공통으로 인자 배열을 직접 전달한다(셸 미경유).
             // macOS도 /bin/sh -c 문자열 조합을 쓰지 않는다 — 경로에 작은따옴표/공백/한글이 있어도
-            // 셸 해석 없이 리터럴로 넘어가 명령 깨짐·주입이 없다. Gatekeeper 처리는 설치 시점의
-            // applyMacOSCodeSignature(xattr quarantine 제거 + ad-hoc codesign)가 담당하므로
-            // 실행 시 셸 우회가 필요하지 않다.
+            // 셸 해석 없이 리터럴로 넘어가 명령 깨짐·주입이 없다. 런타임 산출물은 서명된 채 나오고
+            // 설치가 격리 속성을 풀린 파일로 옮기지 않으므로 실행 시 셸 우회가 필요하지 않다.
             // String workspacePath = getWorkspacePath(); // DC-305 머지 후 활성화
             ProcessBuilder pb = new ProcessBuilder(
                 RuntimeLaunchCommand.build(executable.toString(), runtimePort, instanceDir.toString())
@@ -2104,108 +2102,6 @@ public class RuntimeManager {
         start();
     }
 
-    /**
-     * 다운로드된 바이너리의 OS 보안 제한 해제
-     * - macOS: Gatekeeper 우회를 위한 ad-hoc 코드 서명
-     * - Windows: SmartScreen 경고 제거를 위한 Zone.Identifier 삭제
-     *
-     * @param executable 처리할 실행 파일 경로
-     */
-    private void removeSecurityRestrictions(Path executable) {
-        String os = Platform.getOS();
-
-        if (Platform.OS_MACOSX.equals(os)) {
-            applyMacOSCodeSignature(executable);
-        } else if (Platform.OS_WIN32.equals(os)) {
-            removeWindowsZoneIdentifier(executable);
-        }
-    }
-
-    /**
-     * macOS: ad-hoc 코드 서명 적용
-     * 다운로드된 바이너리가 Gatekeeper에 의해 차단되지 않도록 함
-     *
-     * PyInstaller --onedir 모드에서는 _internal/ 디렉토리 안의 공유 라이브러리
-     * (Python, .so/.dylib)에도 quarantine 속성이 있으므로 실행 파일이 있는 디렉토리 전체에 적용
-     */
-    private void applyMacOSCodeSignature(Path executable) {
-        Path installDir = executable.getParent();
-        try {
-            logger.debug("Applying macOS code signature to: " + executable);
-
-            // 1. 확장 속성 제거 — 설치 디렉토리 전체 (recursive)
-            //    PyInstaller _internal/Python 등 공유 라이브러리의 quarantine도 제거
-            ProcessBuilder xattrPb = new ProcessBuilder("xattr", "-cr", installDir.toString());
-            xattrPb.redirectErrorStream(true);
-            Process xattrProcess = xattrPb.start();
-            xattrProcess.waitFor();
-            logger.debug("Extended attributes cleared for: " + installDir);
-
-            // 2. ad-hoc 서명 적용 (실행 파일)
-            ProcessBuilder codesignPb = new ProcessBuilder(
-                "codesign", "--force", "--deep", "--sign", "-", executable.toString()
-            );
-            codesignPb.redirectErrorStream(true);
-            Process codesignProcess = codesignPb.start();
-            int exitCode = codesignProcess.waitFor();
-
-            if (exitCode == 0) {
-                logger.debug("macOS code signature applied successfully");
-            } else {
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(codesignProcess.getInputStream()))) {
-                    StringBuilder errorOutput = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        errorOutput.append(line).append("\n");
-                    }
-                    logger.warn("macOS code signature failed (exit=" + exitCode + "): " + errorOutput);
-                }
-            }
-        } catch (Exception e) {
-            logger.warn("Failed to apply macOS code signature: " + e.getMessage());
-        }
-    }
-
-    /**
-     * Windows: Zone.Identifier 제거
-     * 다운로드된 파일의 SmartScreen 경고를 제거함
-     *
-     * PyInstaller --onedir 모드에서는 _internal/ 안의 DLL도 차단되므로
-     * 실행 파일이 있는 디렉토리 전체에 재귀적으로 적용
-     */
-    private void removeWindowsZoneIdentifier(Path executable) {
-        Path installDir = executable.getParent();
-        try {
-            logger.debug("Removing Windows Zone.Identifier from: " + installDir);
-
-            // PowerShell: 설치 디렉토리 하위 모든 파일에 Unblock-File 재귀 적용
-            ProcessBuilder pb = new ProcessBuilder(
-                "powershell", "-NoProfile", "-Command",
-                "Get-ChildItem", "-Path", "'" + installDir.toString() + "'",
-                "-Recurse", "|", "Unblock-File"
-            );
-            pb.redirectErrorStream(true);
-            Process process = pb.start();
-            int exitCode = process.waitFor();
-
-            if (exitCode == 0) {
-                logger.debug("Windows Zone.Identifier removed for all files in: " + installDir);
-            } else {
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(process.getInputStream()))) {
-                    StringBuilder errorOutput = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        errorOutput.append(line).append("\n");
-                    }
-                    logger.warn("Windows Unblock-File failed (exit=" + exitCode + "): " + errorOutput);
-                }
-            }
-        } catch (Exception e) {
-            logger.warn("Failed to remove Windows Zone.Identifier: " + e.getMessage());
-        }
-    }
 
     /**
      * ZIP 파일 압축 해제 — 설치 디렉토리 밖을 가리키는 항목이 하나라도 있으면 아무것도 쓰지 않는다
