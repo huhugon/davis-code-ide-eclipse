@@ -20,8 +20,6 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -623,14 +621,14 @@ public class RuntimeManager {
     private void installVerifiedDownload(Path downloadFile, String version, IProgressMonitor monitor) throws Exception {
         // 파일 형식 감지 및 압축 해제
         monitor.subTask("압축 해제 중...");
-        String archiveType = detectArchiveType(downloadFile);
+        String archiveType = ArchiveExtractor.detectType(downloadFile);
         logger.debug("Detected archive type: " + archiveType);
         Path installDir = layout.freshVersionDir(version);
 
-        if ("tar.gz".equals(archiveType) || "gzip".equals(archiveType)) {
+        if (ArchiveExtractor.TYPE_TAR_GZ.equals(archiveType)) {
             logger.debug("Extracting tar.gz file...");
             extractTarGz(downloadFile, installDir);
-        } else if ("zip".equals(archiveType)) {
+        } else if (ArchiveExtractor.TYPE_ZIP.equals(archiveType)) {
             logger.debug("Extracting ZIP file...");
             extractZip(downloadFile, installDir);
         } else {
@@ -698,12 +696,14 @@ public class RuntimeManager {
 
             // 4. 아카이브 추출
             monitor.subTask("아카이브 추출 중...");
-            String lowerFilename = filename.toLowerCase();
-            if (lowerFilename.endsWith(".tar.gz") || lowerFilename.endsWith(".tgz")) {
+            // 형식은 이름이 아니라 내용(magic bytes)으로 본다 — 브라우저가 name.tar (1).gz 처럼 확장자 사이에
+            // 중복 접미사를 넣어도 설치되게 한다 (다운로드 경로의 판정과 같다)
+            String archiveType = ArchiveExtractor.detectType(archiveFile);
+            if (ArchiveExtractor.TYPE_TAR_GZ.equals(archiveType)) {
                 extractTarGz(archiveFile, installDir);
-            } else if (lowerFilename.endsWith(".zip")) {
+            } else if (ArchiveExtractor.TYPE_ZIP.equals(archiveType)) {
                 extractZip(archiveFile, installDir);
-            } else if (!lowerFilename.contains(".")) {
+            } else if (!filename.contains(".")) {
                 // 확장자 없는 단일 실행 파일
                 Files.copy(archiveFile, installDir.resolve(layout.executableName()));
             } else {
@@ -767,10 +767,12 @@ public class RuntimeManager {
             logger.warn("체크섬 대조 건너뜀: 지원하지 않는 플랫폼입니다: " + Platform.getOS() + "/" + Platform.getOSArch());
             return;
         }
-        String expectedSha256 = ManifestChecksumLookup.expectedSha256(adminApiUrl, version, platform);
+        StringBuilder failureReason = new StringBuilder();
+        String expectedSha256 =
+                ManifestChecksumLookup.expectedSha256(adminApiUrl, version, platform, failureReason::append);
         if (expectedSha256.isBlank()) {
             logger.warn("체크섬 대조 건너뜀: 배포 매니페스트에서 Runtime " + version + " (" + platform
-                    + ") 의 체크섬을 확인하지 못했습니다 (서버 연결 실패, 미배포 버전 또는 플랫폼 누락)");
+                    + ") 의 체크섬을 확인하지 못했습니다 — " + failureReason);
             return;
         }
         if (!getDownloader().verifyChecksum(archiveFile, expectedSha256)) {
@@ -2096,40 +2098,11 @@ public class RuntimeManager {
     }
 
     /**
-     * ZIP 파일 압축 해제
+     * ZIP 파일 압축 해제 — 설치 디렉토리 밖을 가리키는 항목이 하나라도 있으면 아무것도 쓰지 않는다
      */
     private void extractZip(Path zipFile, Path targetDir) throws IOException {
         logger.debug("Extracting ZIP: " + zipFile + " to " + targetDir);
-
-        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(zipFile.toFile()))) {
-            ZipEntry entry;
-            byte[] buffer = new byte[8192];
-
-            while ((entry = zis.getNextEntry()) != null) {
-                Path entryPath = targetDir.resolve(entry.getName());
-
-                // 디렉토리 생성
-                if (entry.isDirectory()) {
-                    Files.createDirectories(entryPath);
-                    logger.debug("Created directory: " + entryPath);
-                } else {
-                    // 부모 디렉토리 생성
-                    Files.createDirectories(entryPath.getParent());
-
-                    // 파일 추출
-                    try (FileOutputStream fos = new FileOutputStream(entryPath.toFile())) {
-                        int bytesRead;
-                        while ((bytesRead = zis.read(buffer)) != -1) {
-                            fos.write(buffer, 0, bytesRead);
-                        }
-                    }
-                    logger.debug("Extracted file: " + entryPath);
-                }
-
-                zis.closeEntry();
-            }
-        }
-
+        ArchiveExtractor.extractZip(zipFile, targetDir);
         logger.debug("ZIP extraction completed");
     }
 
@@ -2147,18 +2120,16 @@ public class RuntimeManager {
             byte[] buffer = new byte[8192];
 
             while ((entry = tais.getNextEntry()) != null) {
-                Path entryPath = targetDir.resolve(entry.getName());
-
-                // Path traversal 방지
-                if (!entryPath.normalize().startsWith(targetDir.normalize())) {
-                    throw new IOException("Tar entry outside of target directory: " + entry.getName());
-                }
+                // Path traversal 방지 — zip 과 같은 규칙
+                Path entryPath = ArchiveExtractor.resolveInside(targetDir, entry.getName());
 
                 // 디렉토리 생성
                 if (entry.isDirectory()) {
                     Files.createDirectories(entryPath);
                     logger.debug("Created directory: " + entryPath);
                 } else if (entry.isSymbolicLink()) {
+                    // 밖을 가리키는 링크는 뒤 항목을 설치 디렉토리 밖에 쓰게 하므로 만들기 전에 거절한다
+                    ArchiveExtractor.requireLinkInside(targetDir, entryPath, entry.getLinkName());
                     Path linkTarget = Paths.get(entry.getLinkName());
                     Files.createSymbolicLink(entryPath, linkTarget);
                 } else {
@@ -2184,32 +2155,6 @@ public class RuntimeManager {
         }
 
         logger.debug("tar.gz extraction completed");
-    }
-
-    /**
-     * 파일 형식 감지 (magic bytes 기반)
-     * @return "zip", "gzip", "tar.gz", 또는 "unknown"
-     */
-    private String detectArchiveType(Path file) throws IOException {
-        byte[] header = new byte[4];
-        try (FileInputStream fis = new FileInputStream(file.toFile())) {
-            int bytesRead = fis.read(header);
-            if (bytesRead < 2) {
-                return "unknown";
-            }
-        }
-
-        // ZIP magic: 0x50 0x4B (PK)
-        if (header[0] == 0x50 && header[1] == 0x4B) {
-            return "zip";
-        }
-
-        // GZIP magic: 0x1F 0x8B
-        if ((header[0] & 0xFF) == 0x1F && (header[1] & 0xFF) == 0x8B) {
-            return "tar.gz";
-        }
-
-        return "unknown";
     }
 
     private String formatBytes(long bytes) {

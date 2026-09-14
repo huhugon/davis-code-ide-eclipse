@@ -12,7 +12,8 @@ import java.util.stream.Stream;
  * <ul>
  *   <li>CI 산출물 이름 {@code davis-runtime-<플랫폼>-<버전>.<확장자>} — 플랫폼은 windows·macos-arm64·macos-x64</li>
  *   <li>예전 이름 {@code davis-runtime-<버전>-<플랫폼>.<확장자>} — 위 플랫폼에 더해 macos·linux·darwin</li>
- *   <li>확장자 바로 앞의 브라우저 중복 다운로드 접미사 {@code " (<숫자>)"} 는 떼고 읽는다.</li>
+ *   <li>확장자 바로 앞의 브라우저 중복 다운로드 접미사 {@code " (<숫자>)"} 는 떼고 읽는다.
+ *       {@code .tar (<숫자>).gz} 는 {@code .tar.gz} 확장자에 중복 접미사가 붙은 것으로 본다.</li>
  *   <li>버전은 {@code \d+(\.\d+)*} 로 시작하고, 뒤에 붙는 프리릴리스에는 영문·숫자·하이픈·점을 쓸 수 있다
  *       (고객사 이름에 하이픈이 들어간다).</li>
  * </ul>
@@ -28,6 +29,8 @@ public final class RuntimeArchiveName {
     private static final String PREFIX = "davis-runtime-";
     private static final List<String> EXTENSIONS = List.of(".tar.gz", ".tgz", ".zip");
     private static final Pattern DUPLICATE_SUFFIX = Pattern.compile(" \\(\\d+\\)$");
+    /** 브라우저가 .tar.gz 사이에 넣은 중복 접미사 — name.tar (1).gz 를 name (1).tar.gz 로 옮겨 읽는다. */
+    private static final Pattern TAR_GZ_DUPLICATE_SUFFIX = Pattern.compile("\\.tar( \\(\\d+\\))\\.gz$");
 
     /** CI 가 파일명 앞에 붙이는 플랫폼. */
     private static final List<String> PLATFORMS = byLengthDesc("windows", "macos-arm64", "macos-x64");
@@ -46,7 +49,8 @@ public final class RuntimeArchiveName {
      * @throws IllegalArgumentException 버전 자리에 경로 구분자·{@code ".."}·공백이 있어 디렉터리 이름으로 쓸 수 없을 때
      */
     public static String versionOf(String fileName) {
-        String name = DUPLICATE_SUFFIX.matcher(stripExtension(fileName)).replaceFirst("");
+        String normalized = TAR_GZ_DUPLICATE_SUFFIX.matcher(fileName).replaceFirst("$1.tar.gz");
+        String name = DUPLICATE_SUFFIX.matcher(stripExtension(normalized)).replaceFirst("");
         // 접두사는 선택이다 — 접두사 없는 3.5.2-macos.zip 도 버전으로 읽는다
         boolean prefixed = name.startsWith(PREFIX);
         String candidate = stripPlatform(prefixed ? name.substring(PREFIX.length()) : name);

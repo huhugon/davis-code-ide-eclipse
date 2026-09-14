@@ -36,6 +36,9 @@ class RuntimeArchiveNameTest {
         "davis-runtime-windows-3.5.2 (1).zip, 3.5.2",
         "davis-runtime-macos-arm64-3.5.2-sample-corp (12).tar.gz, 3.5.2-sample-corp",
         "davis-runtime-3.5.2-macos (2).zip, 3.5.2",
+        // .tar.gz 사이에 붙은 중복 다운로드 접미사 — .tar (<숫자>).gz 는 .tar.gz 로 본다
+        "davis-runtime-macos-arm64-3.5.2.tar (1).gz, 3.5.2",
+        "davis-runtime-3.5.2-macos.tar (2).gz, 3.5.2",
         // 버전을 읽을 수 없는 이름
         "3.5.2-macos.zip, 3.5.2",
         "macos-arm64-3.5.2.tar.gz, 3.5.2",

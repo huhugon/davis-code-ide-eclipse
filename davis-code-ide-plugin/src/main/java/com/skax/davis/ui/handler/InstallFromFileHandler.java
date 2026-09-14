@@ -37,8 +37,9 @@ public class InstallFromFileHandler extends AbstractHandler {
 		fileDialog.setText("Runtime 아카이브 파일 선택");
 
 		// installFromFile 이 푸는 형식 전부를 모든 OS 에서 보여준다 — 다른 OS 용 산출물을 고르는 경우도 있다
-		fileDialog.setFilterNames(new String[] { "Runtime Archives (*.tar.gz, *.tgz, *.zip)", "All Files (*.*)" });
-		fileDialog.setFilterExtensions(new String[] { "*.tar.gz;*.tgz;*.zip", "*.*" });
+		// *.gz 는 브라우저가 name.tar (1).gz 로 저장한 파일도 보이게 한다 (형식은 내용으로 판정한다)
+		fileDialog.setFilterNames(new String[] { "Runtime Archives (*.tar.gz, *.tgz, *.gz, *.zip)", "All Files (*.*)" });
+		fileDialog.setFilterExtensions(new String[] { "*.tar.gz;*.tgz;*.gz;*.zip", "*.*" });
 
 		String selectedFile = fileDialog.open();
 		if (selectedFile == null) {
