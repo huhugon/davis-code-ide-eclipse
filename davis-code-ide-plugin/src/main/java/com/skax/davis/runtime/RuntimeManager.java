@@ -1,9 +1,7 @@
 package com.skax.davis.runtime;
 
 import java.io.BufferedReader;
-import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -19,10 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.zip.GZIPInputStream;
 
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -2107,53 +2102,11 @@ public class RuntimeManager {
     }
 
     /**
-     * tar.gz 파일 압축 해제
+     * tar.gz 파일 압축 해제 — 설치 디렉토리 밖에 쓰지 않고(링크를 이어 붙인 이탈 포함) 실패하면 아무것도 남기지 않는다
      */
     private void extractTarGz(Path tarGzFile, Path targetDir) throws IOException {
         logger.debug("Extracting tar.gz: " + tarGzFile + " to " + targetDir);
-
-        try (FileInputStream fis = new FileInputStream(tarGzFile.toFile());
-             GZIPInputStream gzis = new GZIPInputStream(fis);
-             TarArchiveInputStream tais = new TarArchiveInputStream(gzis)) {
-
-            TarArchiveEntry entry;
-            byte[] buffer = new byte[8192];
-
-            while ((entry = tais.getNextEntry()) != null) {
-                // Path traversal 방지 — zip 과 같은 규칙
-                Path entryPath = ArchiveExtractor.resolveInside(targetDir, entry.getName());
-
-                // 디렉토리 생성
-                if (entry.isDirectory()) {
-                    Files.createDirectories(entryPath);
-                    logger.debug("Created directory: " + entryPath);
-                } else if (entry.isSymbolicLink()) {
-                    // 밖을 가리키는 링크는 뒤 항목을 설치 디렉토리 밖에 쓰게 하므로 만들기 전에 거절한다
-                    ArchiveExtractor.requireLinkInside(targetDir, entryPath, entry.getLinkName());
-                    Path linkTarget = Paths.get(entry.getLinkName());
-                    Files.createSymbolicLink(entryPath, linkTarget);
-                } else {
-                    // 부모 디렉토리 생성
-                    Files.createDirectories(entryPath.getParent());
-
-                    // 파일 추출
-                    try (FileOutputStream fos = new FileOutputStream(entryPath.toFile())) {
-                        int bytesRead;
-                        while ((bytesRead = tais.read(buffer)) != -1) {
-                            fos.write(buffer, 0, bytesRead);
-                        }
-                    }
-
-                    // 실행 권한 복원 (Unix/Mac)
-                    if ((entry.getMode() & 0111) != 0) {
-                        entryPath.toFile().setExecutable(true, false);
-                    }
-
-                    logger.debug("Extracted file: " + entryPath);
-                }
-            }
-        }
-
+        ArchiveExtractor.extractTarGz(tarGzFile, targetDir);
         logger.debug("tar.gz extraction completed");
     }
 

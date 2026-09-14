@@ -1,25 +1,19 @@
 package com.skax.davis.runtime.update;
 
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 
+import com.skax.davis.runtime.ArchiveExtractor;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -40,7 +34,6 @@ public class RuntimeInstaller {
 
     private static final Logger logger = LoggerFactory.getLogger(RuntimeInstaller.class);
 
-    private static final int BUFFER_SIZE = 8192;
     private static final long LOCK_TIMEOUT_MS = 60_000;
 
     /**
@@ -151,90 +144,20 @@ public class RuntimeInstaller {
     }
 
     /**
-     * ZIP 파일 압축 해제
+     * ZIP 파일 압축 해제 — 설치 디렉토리 밖에 쓰지 않고 실패하면 아무것도 남기지 않는다
      */
     private void extractZip(Path zipFile, Path targetDir) throws IOException {
         logger.debug("Extracting ZIP: " + zipFile + " to " + targetDir);
-
-        Files.createDirectories(targetDir);
-
-        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(zipFile.toFile()))) {
-            ZipEntry entry;
-            byte[] buffer = new byte[BUFFER_SIZE];
-
-            while ((entry = zis.getNextEntry()) != null) {
-                Path entryPath = targetDir.resolve(entry.getName());
-
-                // Zip Slip 방지
-                if (!entryPath.normalize().startsWith(targetDir.normalize())) {
-                    throw new IOException("Zip entry outside of target directory: " + entry.getName());
-                }
-
-                if (entry.isDirectory()) {
-                    Files.createDirectories(entryPath);
-                } else {
-                    Files.createDirectories(entryPath.getParent());
-                    try (FileOutputStream fos = new FileOutputStream(entryPath.toFile())) {
-                        int bytesRead;
-                        while ((bytesRead = zis.read(buffer)) != -1) {
-                            fos.write(buffer, 0, bytesRead);
-                        }
-                    }
-                }
-
-                zis.closeEntry();
-            }
-        }
-
+        ArchiveExtractor.extractZip(zipFile, targetDir);
         logger.debug("ZIP extraction completed");
     }
 
     /**
-     * tar.gz 파일 압축 해제
+     * tar.gz 파일 압축 해제 — 설치 디렉토리 밖에 쓰지 않고(링크를 이어 붙인 이탈 포함) 실패하면 아무것도 남기지 않는다
      */
     private void extractTarGz(Path tarGzFile, Path targetDir) throws IOException {
         logger.debug("Extracting tar.gz: " + tarGzFile + " to " + targetDir);
-
-        Files.createDirectories(targetDir);
-
-        try (FileInputStream fis = new FileInputStream(tarGzFile.toFile());
-             GZIPInputStream gzis = new GZIPInputStream(fis);
-             TarArchiveInputStream tais = new TarArchiveInputStream(gzis)) {
-
-            TarArchiveEntry entry;
-            byte[] buffer = new byte[BUFFER_SIZE];
-
-            while ((entry = tais.getNextEntry()) != null) {
-                Path entryPath = targetDir.resolve(entry.getName());
-
-                // Path traversal 방지
-                if (!entryPath.normalize().startsWith(targetDir.normalize())) {
-                    throw new IOException("Tar entry outside of target directory: " + entry.getName());
-                }
-
-                if (entry.isDirectory()) {
-                    Files.createDirectories(entryPath);
-                } else if (entry.isSymbolicLink()) {
-                    Path linkTarget = Paths.get(entry.getLinkName());
-                    Files.createSymbolicLink(entryPath, linkTarget);
-                } else {
-                    Files.createDirectories(entryPath.getParent());
-
-                    try (FileOutputStream fos = new FileOutputStream(entryPath.toFile())) {
-                        int bytesRead;
-                        while ((bytesRead = tais.read(buffer)) != -1) {
-                            fos.write(buffer, 0, bytesRead);
-                        }
-                    }
-
-                    // 실행 권한 복원 (Unix/Mac)
-                    if ((entry.getMode() & 0111) != 0) {
-                        entryPath.toFile().setExecutable(true, false);
-                    }
-                }
-            }
-        }
-
+        ArchiveExtractor.extractTarGz(tarGzFile, targetDir);
         logger.debug("tar.gz extraction completed");
     }
 
