@@ -1785,6 +1785,11 @@ public class RuntimeManager {
                         // Process alive + heartbeat fresh (or legacy) — reuse
                         try {
                             int port = Integer.parseInt(dir.getFileName().toString());
+                            if (!recordMatchesPortProcess(port, pid, json)) {
+                                logger.info("Skipping port " + port
+                                        + ": record does not match the process on that port (pid=" + pid + ")");
+                                continue;
+                            }
                             String hbInfo = heartbeatAgeMs != null
                                     ? "hb=" + (heartbeatAgeMs / 1000) + "s" : "legacy";
                             logger.info("Found alive eclipse runtime on port " + port
@@ -1950,6 +1955,58 @@ public class RuntimeManager {
             logger.warn("Failed to find process using port " + port + ": " + e.getMessage());
         }
         return null;
+    }
+
+    /**
+     * 재사용 후보 기록이 그 포트를 잡고 있는 프로세스의 것인지 확인한다 — {@link RecordPortBinding}.
+     *
+     * <p>{@link #findProcessUsingPort} 의 null 은 "점유자 없음" 과 "조회 도구 없음" 을 가르지 못하므로
+     * 점유자 미확인으로 다루고 /health 에 묻는다.</p>
+     */
+    private boolean recordMatchesPortProcess(int port, long recordPid, Map<String, Object> record) {
+        String ownerPid = findProcessUsingPort(port);
+        Map<String, Object> health = ownerPid != null ? null : fetchHealth(port);
+        Object admin = health != null ? health.get("admin") : null;
+        Object launch = record.get("launch");
+        return RecordPortBinding.matches(recordPid,
+                nonEmptyString(record.get("version")),
+                launch instanceof Map ? nonEmptyString(((Map<?, ?>) launch).get("davis_runtime_profile")) : null,
+                ownerPid != null, ownerPid,
+                health != null,
+                health != null && health.get("pid") instanceof Number ? ((Number) health.get("pid")).longValue() : null,
+                health != null ? nonEmptyString(health.get("version")) : null,
+                admin instanceof Map ? nonEmptyString(((Map<?, ?>) admin).get("profile")) : null);
+    }
+
+    private static String nonEmptyString(Object value) {
+        return value instanceof String && !((String) value).isEmpty() ? (String) value : null;
+    }
+
+    /**
+     * 포트의 /health 응답 본문을 Map 으로 돌려준다. 200 이 아니거나 실패하면 null.
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> fetchHealth(int port) {
+        try {
+            URL healthUrl = new URL("http://127.0.0.1:" + port + "/health");
+            HttpURLConnection conn = (HttpURLConnection) healthUrl.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(1000);
+            conn.setReadTimeout(1000);
+            try {
+                if (conn.getResponseCode() != 200) {
+                    return null;
+                }
+                try (java.io.InputStream body = conn.getInputStream()) {
+                    return new com.fasterxml.jackson.databind.ObjectMapper().readValue(body, Map.class);
+                }
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception e) {
+            logger.debug("Health fetch failed on port " + port + ": " + e.getMessage());
+            return null;
+        }
     }
 
     /**
