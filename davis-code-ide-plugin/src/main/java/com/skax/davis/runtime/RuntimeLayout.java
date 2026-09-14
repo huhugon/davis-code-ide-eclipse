@@ -183,6 +183,11 @@ public final class RuntimeLayout {
      * @param inUseExecutableDirs 실행 중인 런타임의 실행 파일 디렉터리. {@code dist/} 배치면 버전 디렉터리의 하위다.
      */
     public PruneResult pruneOldVersions(int keep, Collection<Path> inUseExecutableDirs) {
+        return pruneOldVersions(keep, inUseExecutableDirs, System.currentTimeMillis());
+    }
+
+    /** {@link #pruneOldVersions(int, Collection)} 과 같고, 설치 중 판정의 기준 시각을 받는다. */
+    PruneResult pruneOldVersions(int keep, Collection<Path> inUseExecutableDirs, long nowMs) {
         Set<String> pinned = new LinkedHashSet<>();
         Installation active = resolve();
         if (active != null) {
@@ -208,6 +213,10 @@ public final class RuntimeLayout {
         int from = Math.min(Math.max(keep, 0), candidates.size());
         for (Path stale : candidates.subList(from, candidates.size())) {
             String name = stale.getFileName().toString();
+            if (isInstallInProgress(stale, nowMs)) {
+                // 다른 클라이언트가 아직 .version 을 쓰기 전일 수 있다 — 지금 걷으면 그 설치가 깨진 채 완료로 표시된다
+                continue;
+            }
             try {
                 if (removeInstallArtifacts(versionDir(name))) {
                     removed.add(name);
@@ -284,16 +293,38 @@ public final class RuntimeLayout {
         return dirs;
     }
 
-    /** 설치 시각: {@code .version} 수정 시각. 실패 시 디렉터리 수정 시각, 그것도 실패면 0. */
+    /**
+     * 설치 시각: {@code .version} 수정 시각. 없으면 0(가장 오래됨).
+     *
+     * <p>디렉터리 수정 시각으로 대신하지 않는다 — 산출물이 걷히고 잔재만 남은 디렉터리는 걷은 순간으로 갱신돼 있어,
+     * 정리에서 보관 칸을 차지하고 완전한 설치본을 대신 밀어낸다. {@link #resolve()} 는 {@code .version} 이 있는
+     * 설치본만 후보라 영향이 없다.</p>
+     */
     private static long installedAt(Path dir) {
-        for (Path target : new Path[] { dir.resolve(VERSION_FILE), dir }) {
-            try {
-                return Files.getLastModifiedTime(target).toMillis();
-            } catch (IOException | RuntimeException e) {
-                // 다음 후보
-            }
+        try {
+            return Files.getLastModifiedTime(dir.resolve(VERSION_FILE)).toMillis();
+        } catch (IOException | RuntimeException e) {
+            return 0L;
         }
-        return 0L;
+    }
+
+    /** {@code .version} 이 없는 버전 디렉터리를 설치 중으로 보고 정리에서 건너뛰는 시간. CLI 설치 잠금의 부실 기준과 같다. */
+    static final long INCOMPLETE_INSTALL_GRACE_MS = 10L * 60_000L;
+
+    /**
+     * 다른 클라이언트가 지금 풀고 있는 디렉터리인가 — {@code .version} 이 없고 디렉터리가 최근에 바뀌었다. 클라이언트마다
+     * 설치 잠금이 서로 배제되지 않고 버전 디렉터리에 바로 푸는 설치기도 있어, 순위만으로는 보호되지 않는다. 오래된 잔재는
+     * 여기에 걸리지 않고 정리된다.
+     */
+    private static boolean isInstallInProgress(Path dir, long nowMs) {
+        if (Files.exists(dir.resolve(VERSION_FILE), LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
+        try {
+            return nowMs - Files.getLastModifiedTime(dir).toMillis() < INCOMPLETE_INSTALL_GRACE_MS;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     private static void deleteRecursively(Path root) throws IOException {
