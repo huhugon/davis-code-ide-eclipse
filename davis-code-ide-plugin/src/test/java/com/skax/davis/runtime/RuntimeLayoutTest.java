@@ -255,6 +255,7 @@ class RuntimeLayoutTest {
 		Files.createDirectories(old.resolve("_internal")).resolve("lib.so").toFile().createNewFile();
 		Files.createFile(old.resolve(".lock"));
 		Files.createFile(old.resolve(".DS_Store"));
+		Files.createFile(old.resolve("._davis-runtime"));
 
 		RuntimeLayout.PruneResult result = layout.pruneOldVersions(0, List.of());
 

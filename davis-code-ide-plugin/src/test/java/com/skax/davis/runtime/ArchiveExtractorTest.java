@@ -202,6 +202,50 @@ class ArchiveExtractorTest {
         assertTrue(Files.exists(target.resolve("stale.so")));
     }
 
+    @Test
+    void skipsAppleDoubleEntriesInZip() throws IOException {
+        Path zip = zip("mac.zip", "__MACOSX/", "__MACOSX/._davis-runtime", "davis-runtime", "._davis-runtime",
+                "_internal/", "_internal/._lib.so", "_internal/lib.so");
+        Path target = Files.createDirectories(tempDir.resolve("install"));
+
+        ArchiveExtractor.extractZip(zip, target);
+
+        assertEquals(java.util.Arrays.asList("_internal", "_internal/lib.so", "davis-runtime"), entriesUnder(target));
+    }
+
+    @Test
+    void skipsAppleDoubleEntriesInTarGz() throws IOException {
+        Path tar = tarGz("mac.tar.gz", fileEntry("._davis-runtime", "meta"), fileEntry("davis-runtime", "exe"),
+                dirEntry("_internal"), fileEntry("_internal/._lib.so", "meta"), fileEntry("_internal/lib.so", "so"));
+        Path target = Files.createDirectories(tempDir.resolve("install"));
+
+        ArchiveExtractor.extractTarGz(tar, target);
+
+        assertEquals(java.util.Arrays.asList("_internal", "_internal/lib.so", "davis-runtime"), entriesUnder(target));
+    }
+
+    @Test
+    void appleDoubleEntryRule() {
+        assertTrue(ArchiveExtractor.isAppleDoubleEntry("._davis-runtime"));
+        assertTrue(ArchiveExtractor.isAppleDoubleEntry("davis-runtime-1.0.0/_internal/._lib.so"));
+        assertTrue(ArchiveExtractor.isAppleDoubleEntry("__MACOSX/"));
+        assertTrue(ArchiveExtractor.isAppleDoubleEntry("./__MACOSX/davis-runtime"));
+        assertTrue(ArchiveExtractor.isAppleDoubleEntry("dir\\._x"));
+        assertFalse(ArchiveExtractor.isAppleDoubleEntry("davis-runtime"));
+        assertFalse(ArchiveExtractor.isAppleDoubleEntry("_internal/.hidden"));
+        assertFalse(ArchiveExtractor.isAppleDoubleEntry("a/__MACOSX/b"));
+        assertFalse(ArchiveExtractor.isAppleDoubleEntry(""));
+    }
+
+    private static java.util.List<String> entriesUnder(Path dir) throws IOException {
+        try (Stream<Path> s = Files.walk(dir)) {
+            return s.filter(p -> !p.equals(dir))
+                    .map(p -> dir.relativize(p).toString().replace('\\', '/'))
+                    .sorted()
+                    .collect(java.util.stream.Collectors.toList());
+        }
+    }
+
     private void assumeSymlinks() {
         try {
             Path probe = Files.createSymbolicLink(tempDir.resolve("probe"), tempDir.resolve("nowhere"));

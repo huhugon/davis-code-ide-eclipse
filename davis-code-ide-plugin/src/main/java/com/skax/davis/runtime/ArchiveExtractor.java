@@ -14,6 +14,8 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
@@ -57,6 +59,22 @@ public final class ArchiveExtractor {
         void into(Path root) throws IOException;
     }
 
+    /**
+     * macOS 에서 만든 아카이브에 섞이는 AppleDouble 메타데이터 항목인가 — 마지막 조각이 {@code ._} 로 시작하거나
+     * 첫 조각이 {@code __MACOSX} 다. 시스템 tar 는 이것을 확장 속성으로 되돌리지만 여기서는 파일로 풀려
+     * 설치 폴더에 {@code ._davis-runtime} 같은 파일이 남는다. CLI·VSCode·IntelliJ 와 같은 규칙이다.
+     */
+    static boolean isAppleDoubleEntry(String entryName) {
+        List<String> parts = new ArrayList<>();
+        for (String part : entryName.split("[\\\\/]")) {
+            if (!part.isEmpty() && !".".equals(part)) {
+                parts.add(part);
+            }
+        }
+        return !parts.isEmpty()
+                && ("__MACOSX".equals(parts.get(0)) || parts.get(parts.size() - 1).startsWith("._"));
+    }
+
     /** zip 을 {@code targetDir} 에 푼다. {@code targetDir} 은 없거나 비어 있어야 한다. */
     public static void extractZip(Path zipFile, Path targetDir) throws IOException {
         extractAtomically(targetDir, root -> {
@@ -64,7 +82,9 @@ public final class ArchiveExtractor {
                 ZipEntry entry;
                 while ((entry = zis.getNextEntry()) != null) {
                     Path entryPath = resolveInside(root, entry.getName());
-                    if (entry.isDirectory()) {
+                    if (isAppleDoubleEntry(entry.getName())) {
+                        // 경로 검사는 거친 뒤 건너뛴다
+                    } else if (entry.isDirectory()) {
                         ensureDirectoryInside(root, entryPath, entry.getName());
                     } else {
                         writeFileInside(root, entryPath, entry.getName(), zis);
@@ -85,7 +105,9 @@ public final class ArchiveExtractor {
                 while ((entry = tar.getNextEntry()) != null) {
                     String name = entry.getName();
                     Path entryPath = resolveInside(root, name);
-                    if (entry.isDirectory()) {
+                    if (isAppleDoubleEntry(name)) {
+                        // 경로 검사는 거친 뒤 건너뛴다
+                    } else if (entry.isDirectory()) {
                         ensureDirectoryInside(root, entryPath, name);
                     } else if (entry.isSymbolicLink()) {
                         createLinkInside(root, entryPath, name, entry.getLinkName());

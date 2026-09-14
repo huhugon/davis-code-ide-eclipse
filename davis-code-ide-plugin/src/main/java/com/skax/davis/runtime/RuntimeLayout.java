@@ -265,7 +265,8 @@ public final class RuntimeLayout {
             }
         }
         try (Stream<Path> entries = Files.list(dir)) {
-            if (entries.anyMatch(p -> !IGNORABLE_LEFTOVERS.contains(p.getFileName().toString()))) {
+            if (entries.map(p -> p.getFileName().toString())
+                    .anyMatch(n -> !IGNORABLE_LEFTOVERS.contains(n) && !ArchiveExtractor.isAppleDoubleEntry(n))) {
                 return false;
             }
         }
