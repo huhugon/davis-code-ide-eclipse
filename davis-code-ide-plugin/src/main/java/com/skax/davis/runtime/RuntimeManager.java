@@ -1911,50 +1911,54 @@ public class RuntimeManager {
     }
 
     /**
-     * 특정 포트를 사용 중인 프로세스의 PID 조회
+     * 특정 포트에서 대기 중인 프로세스의 PID 조회
+     *
+     * <p>명령 출력은 임시 파일로 받고 종료를 기다린 뒤 읽는다. 파이프로 받으면서 종료부터 기다리면, 출력이 파이프
+     * 버퍼를 넘을 때 명령이 쓰기에서 막혀 시간 초과로 끝난다 — 그 포트의 연결 줄(TIME_WAIT 등)이 많으면 넘는다.</p>
+     *
      * @param port 포트 번호
-     * @return PID 문자열, 찾지 못하면 null
+     * @return PID 문자열, 찾지 못하거나 조회하지 못하면 null
      */
     private String findProcessUsingPort(int port) {
+        boolean windows = Platform.OS_WIN32.equals(Platform.getOS());
+        ProcessBuilder pb = windows
+                // Windows: findstr 는 부분 일치다 — 줄 선택은 PortListeners 가 한다
+                ? new ProcessBuilder("cmd", "/c", "netstat -ano | findstr :" + port)
+                // macOS/Linux: -sTCP:LISTEN 없이 실행하면 클라이언트(Eclipse WebSocket)도 포함되어 Eclipse가 kill될 수 있음
+                : new ProcessBuilder("lsof", "-i", ":" + port, "-sTCP:LISTEN", "-t");
+        Path output = null;
         try {
-            String os = Platform.getOS();
-            ProcessBuilder pb;
-
-            if (Platform.OS_WIN32.equals(os)) {
-                // Windows: netstat -ano | findstr LISTENING | findstr :PORT
-                pb = new ProcessBuilder("cmd", "/c", "netstat -ano | findstr LISTENING | findstr :" + port);
-            } else {
-                // macOS/Linux: lsof -i :PORT -sTCP:LISTEN -t (LISTEN 상태인 서버 프로세스만 찾음)
-                // -sTCP:LISTEN 없이 실행하면 클라이언트(Eclipse WebSocket)도 포함되어
-                // Eclipse가 kill될 수 있음
-                pb = new ProcessBuilder("lsof", "-i", ":" + port, "-sTCP:LISTEN", "-t");
+            output = Files.createTempFile("davis-port-query-", ".txt");
+            Process process = pb.redirectOutput(output.toFile())
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                logger.warn("Port query timed out for port " + port);
+                return null;
             }
-
-            Process process = pb.start();
-            boolean finished = process.waitFor(5, TimeUnit.SECONDS);
-
-            if (finished && process.exitValue() == 0) {
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(process.getInputStream()))) {
-                    String line = reader.readLine();
-                    if (line != null && !line.isEmpty()) {
-                        if (Platform.OS_WIN32.equals(os)) {
-                            // Windows netstat 출력에서 PID 추출 (마지막 컬럼)
-                            String[] parts = line.trim().split("\\s+");
-                            if (parts.length > 0) {
-                                return parts[parts.length - 1];
-                            }
-                        } else {
-                            // macOS/Linux lsof -t는 PID만 출력
-                            return line.trim();
-                        }
-                    }
-                }
+            if (process.exitValue() != 0) {
+                return null;
             }
+            String text = new String(Files.readAllBytes(output));
+            if (windows) {
+                List<String> pids = PortListeners.fromNetstat(text, port);
+                return pids.isEmpty() ? null : pids.get(0);
+            }
+            String first = text.trim().split("\\r?\\n")[0].trim(); // lsof -t 는 PID 만 출력한다
+            return first.isEmpty() ? null : first;
         } catch (Exception e) {
             logger.warn("Failed to find process using port " + port + ": " + e.getMessage());
+            return null;
+        } finally {
+            if (output != null) {
+                try {
+                    Files.deleteIfExists(output);
+                } catch (IOException ignored) {
+                    // 시간 초과로 명령이 아직 파일을 잡고 있으면 임시 디렉터리에 남는다
+                }
+            }
         }
-        return null;
     }
 
     /**
