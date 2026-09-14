@@ -180,3 +180,7 @@ mvn -pl davis-code-ide-plugin test -Dtest=ProtocolFixtureContractTest
 | `davis-code-ide-plugin/web/` | HTML/JS 자산 (bundleresource:// 로드) |
 | `davis-code-ide-plugin/src/test/resources/protocol_fixtures/` | 프로토콜 픽스처 (읽기전용) |
 | `.github/workflows/plugin-ci.yml` | CI/CD 게이트 정의 |
+
+### 채팅 응답 대기와 종료 판단
+
+요청 ID는 실제 요청 수명 동안 유지하고 완료·취소·오류·연결 종료에서 정리한다. 모델 추론·MCP 연결 준비·도구 사이 대기에는 도구 카드가 없을 수 있으므로 침묵 시간이나 연결 정상 여부만으로 턴을 종료하면 안 된다. terminal=false는 세그먼트 종료이며 턴을 유지한다. 서버 대화 ID를 복구하면 UI의 메시지 필터에도 같은 ID를 전달한다. 실행 상한은 Runtime이 집행하고 IDE는 확인된 종료 신호를 반영한다.
