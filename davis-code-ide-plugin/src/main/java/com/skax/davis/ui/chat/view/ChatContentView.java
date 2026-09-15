@@ -374,6 +374,8 @@ public class ChatContentView implements
 		return csid;
 	}
 	private String chatSessionId = "";
+	private final com.skax.davis.ui.chat.protocol.ChatSessionGuard chatSessionGuard =
+		new com.skax.davis.ui.chat.protocol.ChatSessionGuard();
 
 	// ── 세션 루프 상태 (ADR-039) — LoopStatusBroker push 로 갱신 ──
 	private volatile java.util.List<java.util.Map<String, Object>> sessionLoops = java.util.Collections.emptyList();
@@ -3588,6 +3590,11 @@ public class ChatContentView implements
 	
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
+		if (!this.isHistoryLoading
+			&& !chatResponse.getType().startsWith("chat_history_")
+			&& !chatSessionGuard.acceptsTurn(this.chatSessionId, chatResponse.getChatId())) {
+			return;
+		}
 		// DC-1206: 활성 응답에서 envelope chatId 회수 (chatSessionId 유실 복구)
 		attemptChatIdRecoveryFromActiveResponse(chatResponse);
 
@@ -4932,6 +4939,7 @@ public class ChatContentView implements
 				break;
 		
 			case ChatResponse.Type.CHAT_HISTORY_ADD:
+				if (!chatSessionGuard.acceptsCreation(chatResponse.getReplyTo())) break;
 				String chatId = chatResponse.getChatId();
 				// 응답이 도착했으므로 pending·재시도·타이머를 일괄 정리 (유령 재요청 방지)
 				resetChatSessionRequestState();
@@ -5212,6 +5220,7 @@ public class ChatContentView implements
 	 * requests do not use the previous chat_id and the webview does not show the old tenant's thread.
 	 */
 	private void resetChatSessionForLicenseChange() {
+		chatSessionGuard.reset();
 		logger.debug("Resetting chat session for license key change");
 		applyChatSessionId("");
 		if (this.websocketManager != null) {
@@ -5904,9 +5913,9 @@ public class ChatContentView implements
 	
 	public void sendChatHistoryAdd() {
 		if (webSocketFacade != null) {
-			webSocketFacade.sendChatHistoryAdd();
+			webSocketFacade.sendChatHistoryAdd(chatSessionGuard::requested);
 		} else if (websocketManager != null) {
-			websocketManager.sendChatHistoryAdd();
+			websocketManager.sendChatHistoryAdd(chatSessionGuard::requested);
 		}
 	}
 
@@ -6178,6 +6187,7 @@ public class ChatContentView implements
 
 	@Override
 	public void startNewChatSession() {
+		chatSessionGuard.reset();
 		logger.debug("Starting new chat session: previous chatId={}", this.chatSessionId);
 
 		applyChatSessionId("");
@@ -7976,6 +7986,7 @@ public class ChatContentView implements
 	 * 제외 대상: 제어·히스토리·인증 메시지.
 	 */
 	private void attemptChatIdRecoveryFromActiveResponse(ChatResponse chatResponse) {
+		if (!chatSessionGuard.canRecover()) return;
 		if (chatResponse == null) {
 			return;
 		}

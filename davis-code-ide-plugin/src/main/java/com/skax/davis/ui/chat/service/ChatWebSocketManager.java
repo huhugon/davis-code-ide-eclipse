@@ -2637,7 +2637,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * Send history add message
      */
     public void sendChatHistoryAdd() {
+        sendChatHistoryAdd(null);
+    }
+
+    public void sendChatHistoryAdd(java.util.function.Consumer<String> beforeSend) {
         WebSocketMessage message = MessageFactory.createChatHistoryAdd();
+        if (beforeSend != null) beforeSend.accept(message.getReqId());
         sendWebSocketMessage(message);
     }
 

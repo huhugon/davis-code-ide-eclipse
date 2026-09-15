@@ -200,8 +200,12 @@ public class WebSocketFacade {
 	 *
 	 */
 	public void sendChatHistoryAdd() {
+		sendChatHistoryAdd(null);
+	}
+
+	public void sendChatHistoryAdd(java.util.function.Consumer<String> beforeSend) {
 		if (manager != null) {
-			manager.sendChatHistoryAdd();
+			manager.sendChatHistoryAdd(beforeSend);
 			logger.debug("New Chat Session request sent");
 		} else {
 			logger.warn("Cannot send New Chat Session request : WebSocket manager is null");
