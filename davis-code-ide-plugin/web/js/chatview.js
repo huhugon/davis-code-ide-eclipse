@@ -3569,7 +3569,12 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Close autocomplete on outside click
-    document.addEventListener('click', function(e) {
+    // 판정은 mousedown 시점에 한다. click 시점으로 두면 팝업 안에서 단계를 넘기는 선택
+    // (카테고리 → 항목, mcp 서버 → 도구 힌트)에서 목록을 다시 그리며 클릭된 요소가 DOM 에서
+    // 빠지고, 그 뒤 document 까지 버블링된 같은 이벤트에서 popup.contains(e.target) 가 false 가 돼
+    // 바깥 클릭으로 오판한다. mousedown 시점에는 아직 재렌더 전이라 팝업 안이 정확히 판정된다.
+    document.addEventListener('mousedown', function(e) {
+        if (e.button !== 0) return;   // 좌클릭만 닫는다 — 우클릭·휠클릭은 click 이벤트가 없어 원래 닫지 않았다
         if (!isAutocompleteVisible()) return;
         var popup = document.getElementById('autocomplete-popup');
         var input = document.getElementById('chat-input');
