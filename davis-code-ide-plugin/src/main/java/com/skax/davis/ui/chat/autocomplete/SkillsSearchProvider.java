@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.ui.chat.workspace.WorkspaceMessageBuilder;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -85,8 +86,10 @@ public class SkillsSearchProvider {
 			}
 
 			Integer projectId = manager.getProjectId();
+			// workspace_path 는 로컬 스킬의 범위를 정한다. workspace_sync 와 같은 출처를
+			// 써야 런타임이 들고 있는 문자열과 매칭된다 (SlashAutocompleteQuery 주석 참고).
 			String urlStr = runtimeUrl + "/api/autocomplete/slash"
-				+ (projectId != null ? "?project_id=" + projectId : "");
+				+ SlashAutocompleteQuery.build(projectId, WorkspaceMessageBuilder.getWorkspacePath());
 			URL url = new URL(urlStr);
 			HttpURLConnection conn = (HttpURLConnection) url.openConnection();
 			conn.setRequestMethod("GET");

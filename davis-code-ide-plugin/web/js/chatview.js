@@ -3655,6 +3655,25 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) { popup.style.display = 'none'; }
     });
 
+    // DC-1929: 설정 새로고침 — 클릭 시 config_reload, 마우스 오버 시 config_status(반영 시점) 조회.
+    var reloadConfigBtn = document.getElementById('reload-config-btn');
+    if (reloadConfigBtn) {
+        reloadConfigBtn.onclick = function(e) {
+            e.stopPropagation();
+            if (reloadConfigBtn.disabled) return;
+            reloadConfigBtn.disabled = true;
+            if (typeof davisReloadConfig === 'function') { davisReloadConfig(); }
+            setTimeout(function() { reloadConfigBtn.disabled = false; }, 2000);
+        };
+        reloadConfigBtn.addEventListener('mouseenter', function() {
+            if (typeof davisGetConfigStatus === 'function') { davisGetConfigStatus(); }
+        });
+        reloadConfigBtn.addEventListener('mouseleave', function() {
+            var popup = document.getElementById('config-status-popup');
+            if (popup) { popup.style.display = 'none'; }
+        });
+    }
+
     // Add event listener for history button
     var historyBtn = document.getElementById('history-btn');
     if (historyBtn) {
@@ -5145,6 +5164,58 @@ function handleExportMenuItem(mode) {
         davisExportChatSession(mode, title);
     }
 }
+
+// DC-1929: 설정 새로고침 — 반영 시점 호버 툴팁 / 새로고침 결과 토스트.
+// VSCode ChatHeader.tsx의 formatNextRefresh/buildDisplayItems와 동일한 규칙을 그대로 이식한다:
+// Runtime이 내려주는 9개 항목 중 5개(프로젝트 설정·에이전트·MCP 서버·스킬·훅)만 노출하고,
+// 훅은 별도 캐시가 없어 "설정" 항목의 next_refresh_in_seconds 값을 그대로 재사용한다.
+function formatConfigNextRefresh(seconds) {
+    if (seconds === null || seconds === undefined) return '자동 갱신 없음';
+    if (seconds <= 0) return '곧 자동 갱신';
+    var minutes = Math.ceil(seconds / 60);
+    return minutes + '분 후 자동 갱신';
+}
+
+function buildConfigStatusDisplayItems(items) {
+    var byLabel = {};
+    (items || []).forEach(function(item) {
+        byLabel[item.label] = item.next_refresh_in_seconds;
+    });
+    var settingsSeconds = byLabel['설정'];
+    return [
+        { label: '프로젝트 설정', seconds: settingsSeconds },
+        { label: '에이전트', seconds: byLabel['에이전트'] },
+        { label: 'MCP 서버', seconds: byLabel['MCP 서버'] },
+        { label: '스킬', seconds: byLabel['스킬'] },
+        { label: '훅', seconds: settingsSeconds }
+    ];
+}
+
+window.davisOnConfigReloadResult = function(message) {
+    if (message && typeof showToast === 'function') { showToast(message, 3500); }
+};
+
+window.davisOnConfigStatus = function(jsonStr) {
+    var popup = document.getElementById('config-status-popup');
+    var container = document.getElementById('config-status-items');
+    if (!popup || !container) return;
+    var data;
+    try {
+        data = JSON.parse(jsonStr);
+    } catch (e) {
+        return;
+    }
+    var displayItems = buildConfigStatusDisplayItems(data.items);
+    var html = '';
+    displayItems.forEach(function(item) {
+        html += '<div class="config-status-item">' +
+            '<span class="config-status-label">' + escapeHtml(item.label) + '</span>' +
+            '<span class="config-status-value">' + escapeHtml(formatConfigNextRefresh(item.seconds)) + '</span>' +
+            '</div>';
+    });
+    container.innerHTML = html;
+    popup.style.display = '';
+};
 
 // Show/hide history button
 function setHistoryButtonVisible(visible) {
@@ -9527,3 +9598,80 @@ function turnReviewStatusLabel(status, isFinalized) {
     }
     return base;
 }
+
+// Retry status affects rendering only; lifecycle and activity still belong to the existing spinner.
+(function installRetryStatus() {
+    var owner = null;
+    var stream = null;
+    var calls = Object.create(null);
+    var displayedCall = null;
+    var suspended = false;
+    function canonical(id) {
+        return typeof resolveBubbleMessageId === 'function' ? resolveBubbleMessageId(id) : id;
+    }
+    function instance() {
+        if (!owner) return null;
+        var el = document.getElementById(owner) || document.getElementById('message-' + owner);
+        var container = el && el.querySelector('.taz-thinking');
+        return container && container.__davisInstance;
+    }
+    function clear() {
+        var inst = instance();
+        if (inst && typeof inst.setStatusOverride === 'function') inst.setStatusOverride(null);
+        displayedCall = null;
+    }
+    function reset() { clear(); stream = null; calls = Object.create(null); }
+    window.davisClearRetryStatus = function() { reset(); suspended = true; };
+    function wrap(name, before) {
+        var original = window[name];
+        if (typeof original !== 'function') return;
+        window[name] = function() { before.apply(null, arguments); return original.apply(this, arguments); };
+    }
+    wrap('davisOnStreamStart', function(messageId) {
+        reset(); owner = canonical(messageId); suspended = false;
+    });
+    wrap('davisOnStreamEnd', function() { reset(); suspended = true; });
+    wrap('davisHilEnter', function() { reset(); suspended = true; });
+    wrap('davisSetMode', function(mode) { if (mode === 'idle') { reset(); suspended = true; } });
+    wrap('davisSetProgressForMessage', function(messageId, mode) {
+        if (canonical(messageId) === owner && mode === 'idle') { reset(); suspended = true; }
+    });
+    // Real main-lane activity can remove the visual override, without rewriting hint or mode.
+    wrap('davisNoteActivity', clear);
+    window.davisApplyRetryStatus = function(messageId, streamId, data) {
+        if (suspended || !window.__davisStreamActive || window.__davisHilActive
+                || window.__davisHistoryLoading || canonical(messageId) !== owner
+                || typeof streamId !== 'string' || !streamId || !data
+                || data.isReplay === true || data.streamRole === 'sub' || data.taskId) return;
+        var status = data.retryStatus;
+        if (!status || typeof status !== 'object' || Array.isArray(status)
+                || status.version !== 1 || !Number.isSafeInteger(status.sequence) || status.sequence < 1
+                || !Number.isSafeInteger(status.attempt) || status.attempt < 1
+                || typeof status.callId !== 'string' || !status.callId
+                || ['waiting', 'retrying', 'recovered', 'exhausted'].indexOf(status.phase) < 0
+                || ['rate_limit', 'timeout', 'connection', 'server_error', 'transient_http'].indexOf(status.reason) < 0
+                || (status.statusCode != null && (!Number.isInteger(status.statusCode)
+                    || status.statusCode < 100 || status.statusCode > 599))
+                || (status.phase === 'waiting' && (typeof status.waitSeconds !== 'number'
+                    || !Number.isFinite(status.waitSeconds) || status.waitSeconds < 0))) return;
+        if (stream !== null && stream !== streamId) return;
+        var previous = calls[status.callId];
+        if (previous && (previous.closed || status.sequence <= previous.sequence)) return;
+        var inst = instance();
+        if (!inst || typeof inst.setStatusOverride !== 'function') return;
+        stream = streamId;
+        var closed = status.phase === 'recovered' || status.phase === 'exhausted';
+        calls[status.callId] = { sequence: status.sequence, closed: closed };
+        if (closed) {
+            if (displayedCall === status.callId) clear();
+            return;
+        }
+        var reason = { rate_limit: '요청 제한', timeout: '응답 시간 초과', connection: '연결 오류',
+            server_error: '서버 오류', transient_http: '요청 오류' }[status.reason];
+        if (status.statusCode != null) reason += '(' + status.statusCode + ')';
+        var text = reason + ' · ' + (status.phase === 'waiting'
+            ? status.waitSeconds + '초 대기 중' : '요청 ' + status.attempt + '회차 재시도 중');
+        displayedCall = status.callId;
+        inst.setStatusOverride(text);
+    };
+})();

@@ -1,9 +1,7 @@
 package com.skax.davis.runtime;
 
 import java.io.BufferedReader;
-import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -19,12 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -261,6 +254,10 @@ public class RuntimeManager {
             monitor.done();
             logger.debug("Runtime download completed");
 
+        } catch (ForeignRuntimeShutdownDeclined e) {
+            // 실패가 아니라 취소다 — 오류로 기록하지 않고 호출자에게 넘긴다
+            monitor.done();
+            throw e;
         } catch (Exception e) {
             monitor.done();
             logger.error("Runtime download failed", e);
@@ -269,61 +266,26 @@ public class RuntimeManager {
     }
 
     /**
-     * JVM Shutdown Hook 등록
-     * Eclipse가 비정상 종료되어도 Runtime 프로세스가 orphan으로 남지 않도록 보장
+     * JVM Shutdown Hook 등록 — Eclipse 가 비정상 종료돼도 이 Eclipse 가 띄운 Runtime 이 남지 않게 한다.
      *
-     * PID 파일을 사용하여 Eclipse가 시작한 Runtime을 추적하고 종료합니다.
+     * <p>종료 대상은 프로세스 핸들이 있는 런타임뿐이다. 핸들이 없는 런타임(다른 창·다른 IDE 가 띄워 채택한
+     * 것)은 PID 파일이나 포트로 찾아 죽이지 않는다 — 다른 클라이언트가 쓰고 있을 수 있다. 붙은 연결이
+     * 없는 런타임은 런타임의 연결 유휴 감시가 정리한다 (ADR-063 종료 계약).
      */
     private void registerShutdownHook() {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             logger.debug("Shutdown hook: Checking for Runtime to stop...");
 
-            // 1. 프로세스 참조가 있으면 직접 종료
-            if (runtimeProcess != null && runtimeProcess.isAlive()) {
-                logger.debug("Shutdown hook: Stopping Eclipse-managed runtime process (pid=" + runtimeProcess.pid() + ")...");
-                try {
-                    stopProcess("[HOOK]", true);
-                } catch (Exception e) {
-                    logger.error("Shutdown hook: Failed to stop Eclipse-managed runtime", e);
-                }
+            if (runtimeProcess == null || !runtimeProcess.isAlive()) {
+                logger.debug("Shutdown hook: No runtime launched by this Eclipse — leaving port "
+                    + runtimePort + " untouched");
                 return;
             }
-
-            // 2. 프로세스 참조가 없으면 인메모리 runtimePort/instanceDir 사용 (Platform은 shutdown 중 null이므로 preference 미사용)
-            logger.debug("Shutdown hook: Using in-memory port=" + runtimePort + ", instanceDir=" + instanceDir);
-
-            Path pidFile = instanceDir.resolve("davis-runtime.pid");
-            if (Files.exists(pidFile)) {
-                try {
-                    String pidStr = Files.readString(pidFile).trim();
-                    logger.debug("Shutdown hook: Found PID file with pid=" + pidStr);
-
-                    // PID가 유효하고 프로세스가 실행 중인지 확인
-                    long pid = Long.parseLong(pidStr);
-                    if (isProcessRunning(pid)) {
-                        logger.debug("Shutdown hook: Killing orphaned runtime process (pid=" + pid + ")...");
-                        // Graceful shutdown 시도
-                        requestGracefulShutdown("[HOOK]");
-                        Thread.sleep(2000);
-
-                        // 아직 실행 중이면 강제 종료
-                        if (isProcessRunning(pid)) {
-                            killProcess(pidStr);
-                        }
-                        logger.debug("Shutdown hook: Orphaned runtime process stopped");
-                    } else {
-                        logger.debug("Shutdown hook: PID " + pid + " is not running, nothing to stop");
-                    }
-                } catch (Exception e) {
-                    logger.error("Shutdown hook: Failed to stop runtime via PID file", e);
-                }
-            } else {
-                logger.debug("Shutdown hook: No PID file found for port " + runtimePort);
-            }
-            // PID 파일 없어도 해당 포트를 사용 중인 프로세스가 있으면 종료 시도
-            if (isPortInUse(runtimePort)) {
-                logger.debug("Shutdown hook: Port " + runtimePort + " still in use, attempting to kill process...");
-                killProcessUsingPort(runtimePort);
+            logger.debug("Shutdown hook: Stopping Eclipse-managed runtime process (pid=" + runtimeProcess.pid() + ")...");
+            try {
+                stopProcess("[HOOK]", true);
+            } catch (Exception e) {
+                logger.error("Shutdown hook: Failed to stop Eclipse-managed runtime", e);
             }
         }, "Runtime-Shutdown-Hook"));
         logger.debug("JVM Shutdown Hook registered for Runtime cleanup");
@@ -419,6 +381,10 @@ public class RuntimeManager {
                 downloadAndInstall(monitor);
                 logger.debug("Runtime downloaded and installed successfully");
                 return true;
+            } catch (ForeignRuntimeShutdownDeclined e) {
+                // 실패가 아니라 취소다 — 오류로 기록하지 않는다
+                logger.info("Runtime install cancelled: " + e.getMessage());
+                return isInstalled();
             } catch (Exception e) {
                 logger.error("Failed to download Runtime: " + e.getMessage());
                 logger.debug("Checking for manually installed Runtime...");
@@ -445,15 +411,7 @@ public class RuntimeManager {
             monitor.subTask("Runtime 업데이트 중...");
 
             try {
-                // 업데이트 전 기존 Runtime 종료 (포트 충돌 방지)
-                if (isRunning) {
-                    logger.debug("Stopping existing runtime before update...");
-                    monitor.subTask("기존 Runtime 종료 중...");
-                    stop();
-                    // 프로세스 완전 종료 대기
-                    Thread.sleep(2000);
-                }
-
+                // 기존 Runtime 종료는 downloadAndInstall 이 다른 IDE 런타임 동의 뒤에 한다
                 downloadAndInstall(monitor);
                 logger.debug("Runtime updated successfully");
             } catch (InterruptedException e) {
@@ -612,45 +570,17 @@ public class RuntimeManager {
             monitor.worked(10);
             logger.debug("Checksum verification passed");
 
-            // 5. 파일 형식 감지 및 압축 해제 — runtime-versions/<version>/ 에 푼다
-            monitor.subTask("압축 해제 중...");
-            String archiveType = detectArchiveType(downloadFile);
-            logger.debug("Detected archive type: " + archiveType);
-            Path installDir = layout.freshVersionDir(manifest.version);
-
-            if ("tar.gz".equals(archiveType) || "gzip".equals(archiveType)) {
-                logger.debug("Extracting tar.gz file...");
-                extractTarGz(downloadFile, installDir);
-            } else if ("zip".equals(archiveType)) {
-                logger.debug("Extracting ZIP file...");
-                extractZip(downloadFile, installDir);
-            } else {
-                // 단일 실행 파일인 경우 (압축 없음)
-                logger.debug("Single executable file detected, moving to target...");
-                Files.move(downloadFile, installDir.resolve(layout.executableName()));
-            }
-            monitor.worked(10);
-
-            // 다운로드 파일 삭제
-            Files.deleteIfExists(downloadFile);
-            logger.debug("Archive extraction completed");
-
-            // 6. 실행 권한 부여 (Unix/Mac)
-            Path executable = layout.installedExecutable(installDir);
-            if (executable == null) {
-                throw new IOException("압축 해제 후 실행 파일을 찾을 수 없습니다: " + installDir);
-            }
-            if (!Platform.OS_WIN32.equals(Platform.getOS())) {
-                logger.debug("Setting executable permission...");
-                executable.toFile().setExecutable(true, false);
-            }
-
-            // 7. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
-            removeSecurityRestrictions(executable);
-
-            // 8. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
-            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), manifest.version);
-            pruneOldRuntimeVersions();
+            // 5. 설치 — 설치 버전 디렉터리를 잡고 있는 다른 IDE 런타임의 종료 동의를 자기 런타임을 끄기 전에
+            //    받는다. 메뉴의 업데이트(UpdateManager)와 같은 순서다. 거절하면 아무것도 멈추지 않는다.
+            monitor.subTask("실행 중인 다른 Runtime 확인 중...");
+            InstallSequence.run(
+                findForeignLiveInstances(manifest.version),
+                foreign -> com.skax.davis.runtime.update.UpdateManager.getInstance().confirmForeignShutdown(null, foreign),
+                () -> Files.deleteIfExists(downloadFile),
+                this::stopForInstall,
+                instance -> shutdownForeignInstance(instance,
+                    com.skax.davis.runtime.update.UpdateManager.FOREIGN_SHUTDOWN_TIMEOUT_SECONDS),
+                () -> installVerifiedDownload(downloadFile, manifest.version, monitor));
 
             // .env 파일 생성은 Runtime이 자체적으로 처리 (run.py에서 .env.example 복사)
             // IDE는 환경변수로만 설정을 전달하고, Runtime은 settings.json으로 오버라이드 관리
@@ -660,6 +590,10 @@ public class RuntimeManager {
 
             logger.debug("Runtime v" + manifest.version + " 설치 완료");
 
+        } catch (ForeignRuntimeShutdownDeclined e) {
+            // 실패가 아니라 취소다 — 오류로 기록하지 않고 호출자에게 넘긴다
+            monitor.done();
+            throw e;
         } catch (Exception e) {
             monitor.done();
             logger.error("Runtime download failed", e);
@@ -667,9 +601,77 @@ public class RuntimeManager {
         }
     }
 
+    /** 설치 직전에 자기 런타임을 멈춘다 — 실행 중일 때만. 파일 잠금이 풀리도록 잠시 기다린다. */
+    private void stopForInstall() throws InterruptedException {
+        if (!isRunning) {
+            return;
+        }
+        logger.debug("Stopping existing runtime before install...");
+        // 종전 업데이트 경로와 같은 stop() — 핸들 없이 채택한 런타임을 끌지는 명시적 정지 경로 정리에서 정한다
+        stop();
+        Thread.sleep(2000);
+    }
+
+    /** 검증을 마친 내려받은 파일을 runtime-versions/&lt;version&gt;/ 에 들이고 내려받은 파일을 지운다. */
+    private void installVerifiedDownload(Path downloadFile, String version, IProgressMonitor monitor) throws Exception {
+        try {
+            installArchive(downloadFile, version, monitor);
+        } finally {
+            Files.deleteIfExists(downloadFile);
+        }
+    }
+
+    /**
+     * 아카이브(또는 압축 없는 실행 파일)를 {@code runtime-versions/<version>/} 에 설치한다 — 다운로드 설치·파일 설치·메뉴
+     * 업데이트가 모두 이 함수를 거친다.
+     *
+     * <p>이 설치만 쓰는 스테이징에 풀고 실행 준비를 마친 뒤, 설치 잠금 안에서 버전 디렉터리로 들인다. 같은 버전의 완전한
+     * 설치본이 이미 있으면 지우지 않고 그것을 쓰게 한다 — 그 파일로 돌고 있는 런타임(다른 IDE·CLI 포함)이 있을 수 있다.
+     * 원본 파일은 건드리지 않는다.
+     */
+    public RuntimeVersionInstall.Outcome installArchive(Path archive, String version, IProgressMonitor monitor) throws Exception {
+        Path staging = RuntimeVersionInstall.createStaging(layout.getVersionsDir());
+        try {
+            monitor.subTask("압축 해제 중...");
+            Path unpacked = staging.resolve("unpacked");
+            // 형식은 이름이 아니라 내용(magic bytes)으로 본다 — 브라우저가 name.tar (1).gz 처럼 이름을 바꿔도 설치된다
+            String archiveType = ArchiveExtractor.detectType(archive);
+            logger.debug("Detected archive type: " + archiveType);
+            if (ArchiveExtractor.TYPE_TAR_GZ.equals(archiveType)) {
+                extractTarGz(archive, unpacked);
+            } else if (ArchiveExtractor.TYPE_ZIP.equals(archiveType)) {
+                extractZip(archive, unpacked);
+            } else {
+                // 압축 없는 단일 실행 파일
+                Files.createDirectories(unpacked);
+                Files.copy(archive, unpacked.resolve(layout.executableName()));
+            }
+
+            Path executable = layout.installedExecutable(unpacked);
+            if (executable == null) {
+                throw new IOException("압축 해제 후 실행 파일을 찾을 수 없습니다: " + archive.getFileName());
+            }
+            if (!Platform.OS_WIN32.equals(Platform.getOS())) {
+                executable.toFile().setExecutable(true, false);
+            }
+            // 운영체제 보안 검사는 해제하지 않는다 — 산출물은 서명된 채 나오고, ArchiveExtractor 는 격리 속성을 옮기지 않는다
+
+            monitor.subTask("설치 중...");
+            RuntimeVersionInstall.Outcome outcome = RuntimeVersionInstall.commit(
+                    layout, version, unpacked, monitor::isCanceled, this::pruneOldRuntimeVersions);
+            if (outcome == RuntimeVersionInstall.Outcome.KEPT_EXISTING) {
+                logger.info("Runtime " + version + " 이 이미 설치돼 있어 지우지 않고 그 설치본을 씁니다");
+            }
+            return outcome;
+        } finally {
+            RuntimeVersionInstall.deleteStaging(staging);
+        }
+    }
+
     /**
      * 로컬 파일에서 Runtime 설치
      * Admin Backend 없이 수동으로 Runtime을 설치할 때 사용
+     * Admin 서버가 설정돼 있으면 풀기 전에 배포된 같은 버전의 체크섬과 대조한다 (조회할 수 없으면 건너뛴다)
      *
      * @param archiveFile tar.gz 또는 zip 아카이브 파일 경로
      * @param monitor 진행률 모니터
@@ -685,57 +687,34 @@ public class RuntimeManager {
             }
             monitor.worked(5);
 
-            // 2. 파일명에서 버전 추출
+            // 2. 파일명에서 버전 추출 — 디렉터리 이름으로 쓸 수 없는 버전이면 여기서 중단한다
             String filename = archiveFile.getFileName().toString();
-            String version = extractVersionFromFilename(filename);
+            String version = RuntimeArchiveName.versionOf(filename);
             logger.debug("Extracted version from filename: " + version);
             monitor.worked(5);
 
-            // 3. 설치 디렉토리 준비 — runtime-versions/<version>/ (같은 버전이 있으면 비운다)
-            Files.createDirectories(layout.getVersionsDir());
-            Path installDir = layout.freshVersionDir(version);
-            monitor.worked(10);
+            // 2-1. 배포된 같은 버전의 체크섬과 대조 — 설치 디렉토리를 비우기 전에 한다
+            monitor.subTask("파일 무결성 확인 중...");
+            verifyAgainstPublishedChecksum(archiveFile, version);
 
-            // 4. 아카이브 추출
-            monitor.subTask("아카이브 추출 중...");
-            String lowerFilename = filename.toLowerCase();
-            if (lowerFilename.endsWith(".tar.gz") || lowerFilename.endsWith(".tgz")) {
-                extractTarGz(archiveFile, installDir);
-            } else if (lowerFilename.endsWith(".zip")) {
-                extractZip(archiveFile, installDir);
-            } else if (!lowerFilename.contains(".")) {
-                // 확장자 없는 단일 실행 파일
-                Files.copy(archiveFile, installDir.resolve(layout.executableName()));
-            } else {
+            // 3. 형식 확인 — 압축본은 내용(magic bytes)으로 보고, 압축이 아니면 확장자 없는 실행 파일만 받는다
+            String archiveType = ArchiveExtractor.detectType(archiveFile);
+            if (!ArchiveExtractor.TYPE_TAR_GZ.equals(archiveType) && !ArchiveExtractor.TYPE_ZIP.equals(archiveType)
+                    && filename.contains(".")) {
                 throw new Exception("지원하지 않는 파일 형식입니다. tar.gz, zip 또는 실행 파일만 지원됩니다.");
             }
-            monitor.worked(50);
-
-            // 5. 실행 권한 부여 (Unix/Mac)
-            Path executable = layout.installedExecutable(installDir);
-            if (executable == null) {
-                throw new Exception("아카이브 추출 후 실행 파일을 찾을 수 없습니다: " + installDir);
-            }
-            if (!Platform.OS_WIN32.equals(Platform.getOS())) {
-                logger.debug("Setting executable permission...");
-                executable.toFile().setExecutable(true, false);
-            }
-
-            // 6. OS 보안 제한 해제 (macOS: codesign, Windows: Zone.Identifier)
-            removeSecurityRestrictions(executable);
             monitor.worked(10);
 
-            // 7. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
-            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), version);
-            logger.debug("Version file created: " + version);
-            monitor.worked(10);
+            // 4. 설치 — 같은 버전의 완전한 설치본이 있으면 지우지 않는다(실행 중인 런타임이 쓰고 있을 수 있다)
+            monitor.subTask("아카이브 추출 중...");
+            installArchive(archiveFile, version, monitor);
+            monitor.worked(60);
 
-            // 8. 설치 확인
+            // 5. 설치 확인
             if (!isInstalled()) {
-                throw new Exception("설치 후 실행 파일을 찾을 수 없습니다: " + executable);
+                throw new Exception("설치 후 실행 파일을 찾을 수 없습니다: " + getRuntimeExecutable());
             }
             monitor.worked(10);
-            pruneOldRuntimeVersions();
 
             monitor.done();
             logger.debug("Runtime v" + version + " 로컬 파일에서 설치 완료");
@@ -745,6 +724,41 @@ public class RuntimeManager {
             logger.error("Local file installation failed", e);
             throw e;
         }
+    }
+
+    /**
+     * 선택한 파일을 배포된 같은 버전 Runtime 의 sha256 과 대조한다. 일치하지 않으면 예외를 던진다.
+     * Admin 서버 미설정·버전 미상·미지원 플랫폼·매니페스트 조회 실패면 대조를 건너뛰고 사유를 로그에 남긴다 —
+     * 에어갭 환경의 수동 설치는 계속 되어야 한다.
+     */
+    private void verifyAgainstPublishedChecksum(Path archiveFile, String version) throws Exception {
+        String adminApiUrl = getAdminApiUrl();
+        if (adminApiUrl == null) {
+            logger.info("체크섬 대조 건너뜀: Admin 서버가 설정되지 않았습니다 (Standalone)");
+            return;
+        }
+        if (RuntimeArchiveName.LOCAL_VERSION.equals(version)) {
+            logger.info("체크섬 대조 건너뜀: 파일명에서 버전을 알 수 없습니다");
+            return;
+        }
+        String platform = mapPlatformName();
+        if (platform == null) {
+            logger.warn("체크섬 대조 건너뜀: 지원하지 않는 플랫폼입니다: " + Platform.getOS() + "/" + Platform.getOSArch());
+            return;
+        }
+        StringBuilder failureReason = new StringBuilder();
+        String expectedSha256 =
+                ManifestChecksumLookup.expectedSha256(adminApiUrl, version, platform, failureReason::append);
+        if (expectedSha256.isBlank()) {
+            logger.warn("체크섬 대조 건너뜀: 배포 매니페스트에서 Runtime " + version + " (" + platform
+                    + ") 의 체크섬을 확인하지 못했습니다 — " + failureReason);
+            return;
+        }
+        if (!getDownloader().verifyChecksum(archiveFile, expectedSha256)) {
+            throw new Exception("선택한 파일이 배포된 Runtime " + version
+                    + " 과(와) 일치하지 않습니다 (체크섬 불일치). 설치하지 않았습니다.");
+        }
+        logger.info("체크섬 대조 통과: Runtime " + version + " (" + platform + ")");
     }
 
     /**
@@ -796,53 +810,6 @@ public class RuntimeManager {
             // 인스턴스 디렉터리가 없으면 실행 중인 것도 없다.
         }
         return new ArrayList<>(dirs);
-    }
-
-    /**
-     * 파일명에서 버전 추출
-     * 예: davis-runtime-2.0.0.202601090946-macos.tar.gz → 2.0.0.202601090946
-     *     davis-runtime-2.0.0.202601090946-windows.zip → 2.0.0.202601090946
-     *     davis-runtime → local (버전 정보 없음)
-     */
-    private String extractVersionFromFilename(String filename) {
-        // 패턴: davis-runtime-VERSION-PLATFORM.ext
-        // VERSION은 숫자와 점으로 구성 (예: 2.0.0.202601090946)
-
-        // 확장자 제거
-        String name = filename;
-        if (name.endsWith(".tar.gz")) {
-            name = name.substring(0, name.length() - 7);
-        } else if (name.endsWith(".tgz")) {
-            name = name.substring(0, name.length() - 4);
-        } else if (name.endsWith(".zip")) {
-            name = name.substring(0, name.length() - 4);
-        }
-
-        // davis-runtime- 접두사 제거
-        if (name.startsWith("davis-runtime-")) {
-            name = name.substring("davis-runtime-".length());
-        } else if (name.startsWith("davis-runtime")) {
-            // 버전 정보 없는 경우
-            return "local";
-        }
-
-        // 플랫폼 접미사 제거 (마지막 - 이후)
-        int lastDash = name.lastIndexOf('-');
-        if (lastDash > 0) {
-            String possiblePlatform = name.substring(lastDash + 1).toLowerCase();
-            if (possiblePlatform.equals("macos") || possiblePlatform.equals("windows") ||
-                possiblePlatform.equals("linux") || possiblePlatform.equals("darwin")) {
-                name = name.substring(0, lastDash);
-            }
-        }
-
-        // 버전 문자열 검증 (점으로 구분된 숫자 묶음 — ".." 같은 점만 있는 값은 버전이 아니다)
-        if (name.matches("\\d+(\\.\\d+)*")) {
-            return name;
-        }
-
-        // 기본값
-        return "local";
     }
 
     /**
@@ -1203,9 +1170,8 @@ public class RuntimeManager {
             // --workspace 인자는 Runtime DC-305 머지 후 활성화 예정
             // DC-1402: 전 플랫폼 공통으로 인자 배열을 직접 전달한다(셸 미경유).
             // macOS도 /bin/sh -c 문자열 조합을 쓰지 않는다 — 경로에 작은따옴표/공백/한글이 있어도
-            // 셸 해석 없이 리터럴로 넘어가 명령 깨짐·주입이 없다. Gatekeeper 처리는 설치 시점의
-            // applyMacOSCodeSignature(xattr quarantine 제거 + ad-hoc codesign)가 담당하므로
-            // 실행 시 셸 우회가 필요하지 않다.
+            // 셸 해석 없이 리터럴로 넘어가 명령 깨짐·주입이 없다. 런타임 산출물은 서명된 채 나오고
+            // 설치가 격리 속성을 풀린 파일로 옮기지 않으므로 실행 시 셸 우회가 필요하지 않다.
             // String workspacePath = getWorkspacePath(); // DC-305 머지 후 활성화
             ProcessBuilder pb = new ProcessBuilder(
                 RuntimeLaunchCommand.build(executable.toString(), runtimePort, instanceDir.toString())
@@ -1671,6 +1637,40 @@ public class RuntimeManager {
     }
 
     /**
+     * 인스턴스 기록의 포트 연결 상태를 탐침한다.
+     *
+     * <p>연결 성공 → {@link InstanceRecordAbandonment.PortProbe#IN_USE},
+     * 연결 거부(ConnectException 또는 "Connection refused" SocketException) →
+     * {@link InstanceRecordAbandonment.PortProbe#FREE},
+     * 그 밖의 IOException(SocketTimeoutException 포함) →
+     * {@link InstanceRecordAbandonment.PortProbe#UNKNOWN}.</p>
+     *
+     * <p>타임아웃은 Windows 2000ms, 그 밖 500ms — Windows 는 연결 거부가 1초 가량 늦게 온다.</p>
+     *
+     * @param port 확인할 포트 번호
+     * @return 포트 연결 상태
+     */
+    private InstanceRecordAbandonment.PortProbe probeRecordPort(int port) {
+        try (java.net.Socket socket = new java.net.Socket()) {
+            String osName = System.getProperty("os.name", "");
+            int timeoutMs = osName.toLowerCase().contains("win") ? 2000 : 500;
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), timeoutMs);
+            return InstanceRecordAbandonment.PortProbe.IN_USE;
+        } catch (java.net.ConnectException e) {
+            return InstanceRecordAbandonment.PortProbe.FREE;
+        } catch (java.net.SocketException e) {
+            // 플랫폼/JDK 의존: 연결 거부가 ConnectException 대신
+            // SocketException("Connection refused")으로 오는 경우가 있다.
+            if (e.getMessage() != null && e.getMessage().toLowerCase().contains("connection refused")) {
+                return InstanceRecordAbandonment.PortProbe.FREE;
+            }
+            return InstanceRecordAbandonment.PortProbe.UNKNOWN;
+        } catch (IOException e) {
+            return InstanceRecordAbandonment.PortProbe.UNKNOWN;
+        }
+    }
+
+    /**
      * 8000-8099 범위에서 사용 가능한 포트를 순차 탐색합니다.
      * @return 사용 가능한 포트 번호, 없으면 -1
      */
@@ -1686,6 +1686,7 @@ public class RuntimeManager {
     /**
      * 좀비 Runtime 정리: eclipse 소유의 stale runtime.json을 스캔하여 정리합니다.
      * 프로세스가 살아있으면 해당 포트를 재사용하고, 죽었으면 runtime.json을 삭제합니다.
+     * 버림 판정은 재사용 자격보다 먼저 한다 — 다른 IDE·버전의 죽은 기록도 치운다.
      * @return 재사용할 포트 번호, 없으면 -1
      */
     public int cleanupStaleRuntimes() {
@@ -1704,15 +1705,7 @@ public class RuntimeManager {
                     java.util.Map<String, Object> json = new com.fasterxml.jackson.databind.ObjectMapper().readValue(raw, java.util.Map.class);
                     String controller = String.valueOf(json.getOrDefault("controller", ""));
                     String version = String.valueOf(json.getOrDefault("version", ""));
-                    if (!SharedRuntimeReusePolicy.launchMatches(readLaunch(json), expectedLaunch())) {
-                        continue;
-                    }
-                    if (!SharedRuntimeReusePolicy.isReusableRecord(
-                            controller, version,
-                            Boolean.getBoolean("davis.runtime.shared"), "eclipse", getInstalledVersion())) {
-                        continue;
-                    }
-                    int pid = json.containsKey("pid") ? ((Number) json.get("pid")).intValue() : -1;
+                    int pid =json.containsKey("pid") ? ((Number) json.get("pid")).intValue() : -1;
                     boolean pidAlive = pid > 0 && isProcessRunning((long) pid);
 
                     // DC-436: heartbeat_at 기반 stale 판정 (없으면 legacy config)
@@ -1728,10 +1721,58 @@ public class RuntimeManager {
                     }
                     boolean heartbeatFresh = heartbeatAgeMs != null && heartbeatAgeMs <= STALE_THRESHOLD_MS;
 
+                    // 버림 판정 — 재사용 자격과 무관하게 먼저 한다 (다른 IDE·버전의 죽은 기록도 정리)
+                    // pid가 죽은 기록은 heartbeat와 무관하게 항상 판정 대상이다 —
+                    // heartbeat_at이 fresh(≤120초)여도 죽은 프로세스의 기록은 버림 후보다.
+                    if (!pidAlive || heartbeatAgeMs == null || !heartbeatFresh) {
+                        int recordPort;
+                        try {
+                            recordPort = Integer.parseInt(dir.getFileName().toString());
+                        } catch (NumberFormatException e) {
+                            recordPort = -1;
+                        }
+                        InstanceRecordAbandonment.PortProbe probe =
+                                recordPort > 0 ? probeRecordPort(recordPort)
+                                        : InstanceRecordAbandonment.PortProbe.UNKNOWN;
+                        boolean heartbeatStale = heartbeatAgeMs == null || !heartbeatFresh;
+                        boolean ownController = "eclipse".equals(controller);
+                        String updatedAt = json.get("updated_at") instanceof String
+                                ? (String) json.get("updated_at") : null;
+                        String startedAt = json.get("started_at") instanceof String
+                                ? (String) json.get("started_at") : null;
+                        Long recordAgeMs = InstanceRecordAbandonment.recordAgeMs(
+                                updatedAt, startedAt, System.currentTimeMillis());
+                        if (InstanceRecordAbandonment.isAbandoned(
+                                pidAlive, probe, heartbeatStale, recordAgeMs, ownController)) {
+                            logger.info("Abandoned instance record on port " + dir.getFileName()
+                                    + " (pid=" + pid + ", pidAlive=" + pidAlive
+                                    + ", controller=" + controller
+                                    + ", probe=" + probe
+                                    + ", heartbeatStale=" + heartbeatStale
+                                    + ", recordAgeMs=" + recordAgeMs + ") — deleting.");
+                            Files.deleteIfExists(rjPath);
+                            continue;
+                        }
+                    }
+
+                    if (!SharedRuntimeReusePolicy.launchMatches(readLaunch(json), expectedLaunch())) {
+                        continue;
+                    }
+                    if (!SharedRuntimeReusePolicy.isReusableRecord(
+                            controller, version,
+                            Boolean.getBoolean("davis.runtime.shared"), "eclipse", getInstalledVersion())) {
+                        continue;
+                    }
+
                     if (pidAlive && (heartbeatAgeMs == null || heartbeatFresh)) {
                         // Process alive + heartbeat fresh (or legacy) — reuse
                         try {
                             int port = Integer.parseInt(dir.getFileName().toString());
+                            if (!recordMatchesPortProcess(port, pid, json)) {
+                                logger.info("Skipping port " + port
+                                        + ": record does not match the process on that port (pid=" + pid + ")");
+                                continue;
+                            }
                             String hbInfo = heartbeatAgeMs != null
                                     ? "hb=" + (heartbeatAgeMs / 1000) + "s" : "legacy";
                             logger.info("Found alive eclipse runtime on port " + port
@@ -1739,12 +1780,11 @@ public class RuntimeManager {
                             return port;
                         } catch (NumberFormatException ignored) {}
                     } else if (!pidAlive) {
-                        // Process dead — cleanup
+                        // Process dead but record not confirmed abandoned (port in use or undetermined) — leaving it
                         String hbInfo = heartbeatAgeMs != null
                                 ? "hb age=" + (heartbeatAgeMs / 1000) + "s" : "no heartbeat";
-                        logger.info("Cleaning up stale runtime.json for port " + dir.getFileName()
-                                + " (pid dead, " + hbInfo + ")");
-                        Files.deleteIfExists(rjPath);
+                        logger.info("pid dead but record not confirmed abandoned (port in use or undetermined) — leaving it"
+                                + " for port " + dir.getFileName() + " (pid=" + pid + ", " + hbInfo + ")");
                     } else {
                         // Process alive but heartbeat stale — skip reuse, leave for davis-cli cleanup
                         logger.warn("Skipping port " + dir.getFileName() + ": pid " + pid
@@ -1772,9 +1812,41 @@ public class RuntimeManager {
      * 인스턴스가 띄운 런타임도 똑같이 exe 를 잠그기 때문이다.</p>
      */
     public List<ForeignRuntimeInstance> findForeignLiveInstances() {
+        return findForeignLiveInstances(null);
+    }
+
+    /**
+     * 이 세션이 소유하지 않은 살아있는 Runtime 인스턴스 목록.
+     *
+     * <p>{@code targetVersion} 을 주면 <b>그 버전 디렉터리를 잡고 있는 인스턴스만</b>
+     * 돌려준다. 설치는 버전별 디렉터리에 들어가므로 다른 버전을 실행 중인 런타임은 이번에
+     * 교체할 파일을 잠그지 않는다 — 종료를 요구할 이유가 없다.
+     *
+     * <p>버전을 모르는 호출자는 {@code null} 을 준다. 그때는 살아 있는 인스턴스를 전부
+     * 돌려준다 — 무엇을 설치할지 모르면 좁힐 근거가 없다.
+     */
+    public List<ForeignRuntimeInstance> findForeignLiveInstances(String targetVersion) {
         Path instancesDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances");
-        List<ForeignRuntimeInstance> found =
+        List<ForeignRuntimeInstance> alive =
                 ForeignRuntimeScanner.scan(instancesDir, runtimePort, this::isProcessRunning);
+        List<ForeignRuntimeInstance> found;
+        if (targetVersion == null || targetVersion.isEmpty()) {
+            found = alive;
+        } else {
+            // versionDir 이 이름을 검증한다 — '../' 같은 값이 versionsDir 밖을 가리키면
+            // 모든 인스턴스가 "다른 버전" 으로 분류돼 종료 요구가 통째로 사라진다.
+            Path targetDir = layout.versionDir(targetVersion);
+            found = new java.util.ArrayList<>();
+            for (ForeignRuntimeInstance i : alive) {
+                if (i.locksInstallDir(targetDir)) {
+                    found.add(i);
+                }
+            }
+            if (alive.size() != found.size()) {
+                logger.info((alive.size() - found.size())
+                        + " live instance(s) run a different version; not asking to stop them.");
+            }
+        }
         if (!found.isEmpty()) {
             logger.info("Found " + found.size() + " foreign runtime instance(s): " + found);
         }
@@ -1822,50 +1894,106 @@ public class RuntimeManager {
     }
 
     /**
-     * 특정 포트를 사용 중인 프로세스의 PID 조회
+     * 특정 포트에서 대기 중인 프로세스의 PID 조회
+     *
+     * <p>명령 출력은 임시 파일로 받고 종료를 기다린 뒤 읽는다. 파이프로 받으면서 종료부터 기다리면, 출력이 파이프
+     * 버퍼를 넘을 때 명령이 쓰기에서 막혀 시간 초과로 끝난다 — 그 포트의 연결 줄(TIME_WAIT 등)이 많으면 넘는다.</p>
+     *
      * @param port 포트 번호
-     * @return PID 문자열, 찾지 못하면 null
+     * @return PID 문자열, 찾지 못하거나 조회하지 못하면 null
      */
     private String findProcessUsingPort(int port) {
+        boolean windows = Platform.OS_WIN32.equals(Platform.getOS());
+        ProcessBuilder pb = windows
+                // Windows: findstr 는 부분 일치다 — 줄 선택은 PortListeners 가 한다
+                ? new ProcessBuilder("cmd", "/c", "netstat -ano | findstr :" + port)
+                // macOS/Linux: -sTCP:LISTEN 없이 실행하면 클라이언트(Eclipse WebSocket)도 포함되어 Eclipse가 kill될 수 있음
+                : new ProcessBuilder("lsof", "-i", ":" + port, "-sTCP:LISTEN", "-t");
+        Path output = null;
         try {
-            String os = Platform.getOS();
-            ProcessBuilder pb;
-
-            if (Platform.OS_WIN32.equals(os)) {
-                // Windows: netstat -ano | findstr LISTENING | findstr :PORT
-                pb = new ProcessBuilder("cmd", "/c", "netstat -ano | findstr LISTENING | findstr :" + port);
-            } else {
-                // macOS/Linux: lsof -i :PORT -sTCP:LISTEN -t (LISTEN 상태인 서버 프로세스만 찾음)
-                // -sTCP:LISTEN 없이 실행하면 클라이언트(Eclipse WebSocket)도 포함되어
-                // Eclipse가 kill될 수 있음
-                pb = new ProcessBuilder("lsof", "-i", ":" + port, "-sTCP:LISTEN", "-t");
+            output = Files.createTempFile("davis-port-query-", ".txt");
+            Process process = pb.redirectOutput(output.toFile())
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                logger.warn("Port query timed out for port " + port);
+                return null;
             }
-
-            Process process = pb.start();
-            boolean finished = process.waitFor(5, TimeUnit.SECONDS);
-
-            if (finished && process.exitValue() == 0) {
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(process.getInputStream()))) {
-                    String line = reader.readLine();
-                    if (line != null && !line.isEmpty()) {
-                        if (Platform.OS_WIN32.equals(os)) {
-                            // Windows netstat 출력에서 PID 추출 (마지막 컬럼)
-                            String[] parts = line.trim().split("\\s+");
-                            if (parts.length > 0) {
-                                return parts[parts.length - 1];
-                            }
-                        } else {
-                            // macOS/Linux lsof -t는 PID만 출력
-                            return line.trim();
-                        }
-                    }
-                }
+            if (process.exitValue() != 0) {
+                return null;
             }
+            String text = new String(Files.readAllBytes(output));
+            if (windows) {
+                List<String> pids = PortListeners.fromNetstat(text, port);
+                return pids.isEmpty() ? null : pids.get(0);
+            }
+            String first = text.trim().split("\\r?\\n")[0].trim(); // lsof -t 는 PID 만 출력한다
+            return first.isEmpty() ? null : first;
         } catch (Exception e) {
             logger.warn("Failed to find process using port " + port + ": " + e.getMessage());
+            return null;
+        } finally {
+            if (output != null) {
+                try {
+                    Files.deleteIfExists(output);
+                } catch (IOException ignored) {
+                    // 시간 초과로 명령이 아직 파일을 잡고 있으면 임시 디렉터리에 남는다
+                }
+            }
         }
-        return null;
+    }
+
+    /**
+     * 재사용 후보 기록이 그 포트를 잡고 있는 프로세스의 것인지 확인한다 — {@link RecordPortBinding}.
+     *
+     * <p>{@link #findProcessUsingPort} 의 null 은 "점유자 없음" 과 "조회 도구 없음" 을 가르지 못하므로
+     * 점유자 미확인으로 다루고 /health 에 묻는다.</p>
+     */
+    private boolean recordMatchesPortProcess(int port, long recordPid, Map<String, Object> record) {
+        String ownerPid = findProcessUsingPort(port);
+        Map<String, Object> health = ownerPid != null ? null : fetchHealth(port);
+        Object admin = health != null ? health.get("admin") : null;
+        Object launch = record.get("launch");
+        return RecordPortBinding.matches(recordPid,
+                nonEmptyString(record.get("version")),
+                launch instanceof Map ? nonEmptyString(((Map<?, ?>) launch).get("davis_runtime_profile")) : null,
+                ownerPid != null, ownerPid,
+                health != null,
+                health != null && health.get("pid") instanceof Number ? ((Number) health.get("pid")).longValue() : null,
+                health != null ? nonEmptyString(health.get("version")) : null,
+                admin instanceof Map ? nonEmptyString(((Map<?, ?>) admin).get("profile")) : null);
+    }
+
+    private static String nonEmptyString(Object value) {
+        return value instanceof String && !((String) value).isEmpty() ? (String) value : null;
+    }
+
+    /**
+     * 포트의 /health 응답 본문을 Map 으로 돌려준다. 200 이 아니거나 실패하면 null.
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> fetchHealth(int port) {
+        try {
+            URL healthUrl = new URL("http://127.0.0.1:" + port + "/health");
+            HttpURLConnection conn = (HttpURLConnection) healthUrl.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(1000);
+            conn.setReadTimeout(1000);
+            try {
+                if (conn.getResponseCode() != 200) {
+                    return null;
+                }
+                try (java.io.InputStream body = conn.getInputStream()) {
+                    return new com.fasterxml.jackson.databind.ObjectMapper().readValue(body, Map.class);
+                }
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception e) {
+            logger.debug("Health fetch failed on port " + port + ": " + e.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -1974,224 +2102,23 @@ public class RuntimeManager {
         start();
     }
 
-    /**
-     * 다운로드된 바이너리의 OS 보안 제한 해제
-     * - macOS: Gatekeeper 우회를 위한 ad-hoc 코드 서명
-     * - Windows: SmartScreen 경고 제거를 위한 Zone.Identifier 삭제
-     *
-     * @param executable 처리할 실행 파일 경로
-     */
-    private void removeSecurityRestrictions(Path executable) {
-        String os = Platform.getOS();
-
-        if (Platform.OS_MACOSX.equals(os)) {
-            applyMacOSCodeSignature(executable);
-        } else if (Platform.OS_WIN32.equals(os)) {
-            removeWindowsZoneIdentifier(executable);
-        }
-    }
 
     /**
-     * macOS: ad-hoc 코드 서명 적용
-     * 다운로드된 바이너리가 Gatekeeper에 의해 차단되지 않도록 함
-     *
-     * PyInstaller --onedir 모드에서는 _internal/ 디렉토리 안의 공유 라이브러리
-     * (Python, .so/.dylib)에도 quarantine 속성이 있으므로 실행 파일이 있는 디렉토리 전체에 적용
-     */
-    private void applyMacOSCodeSignature(Path executable) {
-        Path installDir = executable.getParent();
-        try {
-            logger.debug("Applying macOS code signature to: " + executable);
-
-            // 1. 확장 속성 제거 — 설치 디렉토리 전체 (recursive)
-            //    PyInstaller _internal/Python 등 공유 라이브러리의 quarantine도 제거
-            ProcessBuilder xattrPb = new ProcessBuilder("xattr", "-cr", installDir.toString());
-            xattrPb.redirectErrorStream(true);
-            Process xattrProcess = xattrPb.start();
-            xattrProcess.waitFor();
-            logger.debug("Extended attributes cleared for: " + installDir);
-
-            // 2. ad-hoc 서명 적용 (실행 파일)
-            ProcessBuilder codesignPb = new ProcessBuilder(
-                "codesign", "--force", "--deep", "--sign", "-", executable.toString()
-            );
-            codesignPb.redirectErrorStream(true);
-            Process codesignProcess = codesignPb.start();
-            int exitCode = codesignProcess.waitFor();
-
-            if (exitCode == 0) {
-                logger.debug("macOS code signature applied successfully");
-            } else {
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(codesignProcess.getInputStream()))) {
-                    StringBuilder errorOutput = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        errorOutput.append(line).append("\n");
-                    }
-                    logger.warn("macOS code signature failed (exit=" + exitCode + "): " + errorOutput);
-                }
-            }
-        } catch (Exception e) {
-            logger.warn("Failed to apply macOS code signature: " + e.getMessage());
-        }
-    }
-
-    /**
-     * Windows: Zone.Identifier 제거
-     * 다운로드된 파일의 SmartScreen 경고를 제거함
-     *
-     * PyInstaller --onedir 모드에서는 _internal/ 안의 DLL도 차단되므로
-     * 실행 파일이 있는 디렉토리 전체에 재귀적으로 적용
-     */
-    private void removeWindowsZoneIdentifier(Path executable) {
-        Path installDir = executable.getParent();
-        try {
-            logger.debug("Removing Windows Zone.Identifier from: " + installDir);
-
-            // PowerShell: 설치 디렉토리 하위 모든 파일에 Unblock-File 재귀 적용
-            ProcessBuilder pb = new ProcessBuilder(
-                "powershell", "-NoProfile", "-Command",
-                "Get-ChildItem", "-Path", "'" + installDir.toString() + "'",
-                "-Recurse", "|", "Unblock-File"
-            );
-            pb.redirectErrorStream(true);
-            Process process = pb.start();
-            int exitCode = process.waitFor();
-
-            if (exitCode == 0) {
-                logger.debug("Windows Zone.Identifier removed for all files in: " + installDir);
-            } else {
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(process.getInputStream()))) {
-                    StringBuilder errorOutput = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        errorOutput.append(line).append("\n");
-                    }
-                    logger.warn("Windows Unblock-File failed (exit=" + exitCode + "): " + errorOutput);
-                }
-            }
-        } catch (Exception e) {
-            logger.warn("Failed to remove Windows Zone.Identifier: " + e.getMessage());
-        }
-    }
-
-    /**
-     * ZIP 파일 압축 해제
+     * ZIP 파일 압축 해제 — 설치 디렉토리 밖을 가리키는 항목이 하나라도 있으면 아무것도 쓰지 않는다
      */
     private void extractZip(Path zipFile, Path targetDir) throws IOException {
         logger.debug("Extracting ZIP: " + zipFile + " to " + targetDir);
-
-        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(zipFile.toFile()))) {
-            ZipEntry entry;
-            byte[] buffer = new byte[8192];
-
-            while ((entry = zis.getNextEntry()) != null) {
-                Path entryPath = targetDir.resolve(entry.getName());
-
-                // 디렉토리 생성
-                if (entry.isDirectory()) {
-                    Files.createDirectories(entryPath);
-                    logger.debug("Created directory: " + entryPath);
-                } else {
-                    // 부모 디렉토리 생성
-                    Files.createDirectories(entryPath.getParent());
-
-                    // 파일 추출
-                    try (FileOutputStream fos = new FileOutputStream(entryPath.toFile())) {
-                        int bytesRead;
-                        while ((bytesRead = zis.read(buffer)) != -1) {
-                            fos.write(buffer, 0, bytesRead);
-                        }
-                    }
-                    logger.debug("Extracted file: " + entryPath);
-                }
-
-                zis.closeEntry();
-            }
-        }
-
+        ArchiveExtractor.extractZip(zipFile, targetDir);
         logger.debug("ZIP extraction completed");
     }
 
     /**
-     * tar.gz 파일 압축 해제
+     * tar.gz 파일 압축 해제 — 설치 디렉토리 밖에 쓰지 않고(링크를 이어 붙인 이탈 포함) 실패하면 아무것도 남기지 않는다
      */
     private void extractTarGz(Path tarGzFile, Path targetDir) throws IOException {
         logger.debug("Extracting tar.gz: " + tarGzFile + " to " + targetDir);
-
-        try (FileInputStream fis = new FileInputStream(tarGzFile.toFile());
-             GZIPInputStream gzis = new GZIPInputStream(fis);
-             TarArchiveInputStream tais = new TarArchiveInputStream(gzis)) {
-
-            TarArchiveEntry entry;
-            byte[] buffer = new byte[8192];
-
-            while ((entry = tais.getNextEntry()) != null) {
-                Path entryPath = targetDir.resolve(entry.getName());
-
-                // Path traversal 방지
-                if (!entryPath.normalize().startsWith(targetDir.normalize())) {
-                    throw new IOException("Tar entry outside of target directory: " + entry.getName());
-                }
-
-                // 디렉토리 생성
-                if (entry.isDirectory()) {
-                    Files.createDirectories(entryPath);
-                    logger.debug("Created directory: " + entryPath);
-                } else if (entry.isSymbolicLink()) {
-                    Path linkTarget = Paths.get(entry.getLinkName());
-                    Files.createSymbolicLink(entryPath, linkTarget);
-                } else {
-                    // 부모 디렉토리 생성
-                    Files.createDirectories(entryPath.getParent());
-
-                    // 파일 추출
-                    try (FileOutputStream fos = new FileOutputStream(entryPath.toFile())) {
-                        int bytesRead;
-                        while ((bytesRead = tais.read(buffer)) != -1) {
-                            fos.write(buffer, 0, bytesRead);
-                        }
-                    }
-
-                    // 실행 권한 복원 (Unix/Mac)
-                    if ((entry.getMode() & 0111) != 0) {
-                        entryPath.toFile().setExecutable(true, false);
-                    }
-
-                    logger.debug("Extracted file: " + entryPath);
-                }
-            }
-        }
-
+        ArchiveExtractor.extractTarGz(tarGzFile, targetDir);
         logger.debug("tar.gz extraction completed");
-    }
-
-    /**
-     * 파일 형식 감지 (magic bytes 기반)
-     * @return "zip", "gzip", "tar.gz", 또는 "unknown"
-     */
-    private String detectArchiveType(Path file) throws IOException {
-        byte[] header = new byte[4];
-        try (FileInputStream fis = new FileInputStream(file.toFile())) {
-            int bytesRead = fis.read(header);
-            if (bytesRead < 2) {
-                return "unknown";
-            }
-        }
-
-        // ZIP magic: 0x50 0x4B (PK)
-        if (header[0] == 0x50 && header[1] == 0x4B) {
-            return "zip";
-        }
-
-        // GZIP magic: 0x1F 0x8B
-        if ((header[0] & 0xFF) == 0x1F && (header[1] & 0xFF) == 0x8B) {
-            return "tar.gz";
-        }
-
-        return "unknown";
     }
 
     private String formatBytes(long bytes) {

@@ -374,6 +374,8 @@ public class ChatContentView implements
 		return csid;
 	}
 	private String chatSessionId = "";
+	private final com.skax.davis.ui.chat.protocol.ChatSessionGuard chatSessionGuard =
+		new com.skax.davis.ui.chat.protocol.ChatSessionGuard();
 
 	// ── 세션 루프 상태 (ADR-039) — LoopStatusBroker push 로 갱신 ──
 	private volatile java.util.List<java.util.Map<String, Object>> sessionLoops = java.util.Collections.emptyList();
@@ -1670,7 +1672,8 @@ public class ChatContentView implements
 							break;
 						case "update":
 							monitor.setTaskName("Runtime 업데이트 중...");
-							runtimeMgr.stop();
+							// 자기 런타임은 다른 IDE 런타임 종료 동의 뒤에 downloadOnly 안에서 멈춘다 —
+							// 여기서 먼저 멈추면 거절해도 이미 꺼진 뒤다
 							runtimeMgr.downloadOnly(monitor);
 							runtimeMgr.start();
 							break;
@@ -1696,6 +1699,13 @@ public class ChatContentView implements
 					}
 
 					return Status.OK_STATUS;
+				} catch (com.skax.davis.runtime.ForeignRuntimeShutdownDeclined e) {
+					// 다른 IDE 런타임 종료에 동의하지 않은 것은 실패가 아니라 취소다
+					logger.info("Runtime {} cancelled: {}", action, e.getMessage());
+					if (runtimeStatusPoller != null) {
+						runtimeStatusPoller.forceUpdate();
+					}
+					return Status.CANCEL_STATUS;
 				} catch (Exception e) {
 					logger.error("Failed to execute runtime action: {}", action, e);
 					return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,
@@ -3580,6 +3590,16 @@ public class ChatContentView implements
 	
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
+		if (!this.isHistoryLoading
+			&& !chatResponse.getType().startsWith("chat_history_")
+			&& !chatSessionGuard.acceptsTurn(this.chatSessionId, chatResponse.getChatId())) {
+			return;
+		}
+        if (ChatResponse.Type.RETRY_STATUS.equals(chatResponse.getType())) {
+            handleRetryStatus(chatResponse);
+            return;
+        }
+
 		// DC-1206: 활성 응답에서 envelope chatId 회수 (chatSessionId 유실 복구)
 		attemptChatIdRecoveryFromActiveResponse(chatResponse);
 
@@ -4924,6 +4944,7 @@ public class ChatContentView implements
 				break;
 		
 			case ChatResponse.Type.CHAT_HISTORY_ADD:
+				if (!chatSessionGuard.acceptsCreation(chatResponse.getReplyTo())) break;
 				String chatId = chatResponse.getChatId();
 				// 응답이 도착했으므로 pending·재시도·타이머를 일괄 정리 (유령 재요청 방지)
 				resetChatSessionRequestState();
@@ -5031,7 +5052,49 @@ public class ChatContentView implements
 				handlePermissionModeChanged(chatResponse);
 				break;
 
+			case ChatResponse.Type.CONFIG_RELOAD:
+				handleConfigReload(chatResponse);
+				break;
+
+			case ChatResponse.Type.CONFIG_STATUS:
+				handleConfigStatus(chatResponse);
+				break;
+
 		}
+	}
+
+	/** DC-1929: 설정 새로고침 결과 — message 문구를 헤더 알림으로 전달한다. */
+	private void handleConfigReload(ChatResponse chatResponse) {
+		Map<String, Object> data = chatResponse.getData();
+		String message = data != null && data.get("message") != null
+			? String.valueOf(data.get("message")) : chatResponse.getMessage();
+		if (message == null) return;
+		String escaped = StringEscapeUtil.escapeJavaScript(message);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnConfigReloadResult === 'function') { window.davisOnConfigReloadResult('" + escaped + "'); }");
+			}
+		}, browser);
+	}
+
+	/** DC-1929: 반영 시점 조회 결과 — items 배열을 JSON으로 직렬화해 호버 툴팁에 전달한다. */
+	private void handleConfigStatus(ChatResponse chatResponse) {
+		Map<String, Object> data = chatResponse.getData();
+		if (data == null) {
+			logger.warn("config_status response has no data payload");
+			return;
+		}
+		String json = JsonUtil.toJsonString(data);
+		if (json == null) {
+			logger.warn("Failed to convert config_status data to JSON");
+			return;
+		}
+		String escaped = StringEscapeUtil.escapeJavaScript(json);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnConfigStatus === 'function') { window.davisOnConfigStatus('" + escaped + "'); }");
+			}
+		}, browser);
 	}
 
 	private void handlePermissionModeChanged(ChatResponse chatResponse) {
@@ -5162,6 +5225,7 @@ public class ChatContentView implements
 	 * requests do not use the previous chat_id and the webview does not show the old tenant's thread.
 	 */
 	private void resetChatSessionForLicenseChange() {
+		chatSessionGuard.reset();
 		logger.debug("Resetting chat session for license key change");
 		applyChatSessionId("");
 		if (this.websocketManager != null) {
@@ -5833,12 +5897,30 @@ public class ChatContentView implements
 			websocketManager.sendChatHistoryList();
 		}
 	}
+
+	/** DC-1929: 설정 새로고침 요청. */
+	public void sendConfigReload() {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendConfigReload();
+		} else if (websocketManager != null) {
+			websocketManager.sendConfigReload();
+		}
+	}
+
+	/** DC-1929: 반영 시점 조회 요청(호버 툴팁용). */
+	public void sendConfigStatus() {
+		if (webSocketFacade != null) {
+			webSocketFacade.sendConfigStatus();
+		} else if (websocketManager != null) {
+			websocketManager.sendConfigStatus();
+		}
+	}
 	
 	public void sendChatHistoryAdd() {
 		if (webSocketFacade != null) {
-			webSocketFacade.sendChatHistoryAdd();
+			webSocketFacade.sendChatHistoryAdd(chatSessionGuard::requested);
 		} else if (websocketManager != null) {
-			websocketManager.sendChatHistoryAdd();
+			websocketManager.sendChatHistoryAdd(chatSessionGuard::requested);
 		}
 	}
 
@@ -6110,6 +6192,7 @@ public class ChatContentView implements
 
 	@Override
 	public void startNewChatSession() {
+		chatSessionGuard.reset();
 		logger.debug("Starting new chat session: previous chatId={}", this.chatSessionId);
 
 		applyChatSessionId("");
@@ -7908,6 +7991,7 @@ public class ChatContentView implements
 	 * 제외 대상: 제어·히스토리·인증 메시지.
 	 */
 	private void attemptChatIdRecoveryFromActiveResponse(ChatResponse chatResponse) {
+		if (!chatSessionGuard.canRecover()) return;
 		if (chatResponse == null) {
 			return;
 		}
@@ -8044,5 +8128,34 @@ public class ChatContentView implements
 		this.chatSessionRetryCount = 0;
 		cancelChatSessionRequestTimeout();
 	}
+
+    private boolean ownsRetryStatus(ChatResponse response) {
+        return !isHistoryLoading && !streamCancelled
+            && response.getStreamId() != null && activeStreamIds.contains(response.getStreamId())
+            && response.getReplyTo() != null
+            && response.getReplyTo().equals(stateManager.getCurrentReqId())
+            && java.util.Objects.equals(chatSessionId, response.getChatId())
+            && !cancelledStreamIds.contains(response.getStreamId())
+            && !"sub".equals(response.getStreamRole())
+            && (response.getTaskId() == null || response.getTaskId().isEmpty());
+    }
+
+    private void handleRetryStatus(ChatResponse response) {
+        if (!ownsRetryStatus(response) || response.getData() == null) return;
+        try {
+            String payload = new com.fasterxml.jackson.databind.ObjectMapper()
+                .writeValueAsString(response.getData());
+            String script = "if (typeof davisApplyRetryStatus === 'function') davisApplyRetryStatus('"
+                + StringEscapeUtil.escapeJavaScript(response.getReplyTo() + "_ai") + "', '"
+                + StringEscapeUtil.escapeJavaScript(response.getStreamId()) + "', JSON.parse('"
+                + StringEscapeUtil.escapeJavaScript(payload) + "'));";
+            SwtUtils.invokeOnDisplayThread(() -> {
+                if (ownsRetryStatus(response) && browser != null && !browser.isDisposed()) browser.execute(script);
+            }, browser);
+        } catch (Exception ignored) {
+            // Display status must never affect chat execution or final error handling.
+        }
+    }
+
 
 }

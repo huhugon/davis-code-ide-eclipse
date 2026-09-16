@@ -263,6 +263,9 @@ class ProtocolFixtureContractTest {
             if ("agent_config/config_reload".equals(route)) {
                 return createConfigReload();
             }
+            if ("agent_config/config_status".equals(route)) {
+                return createConfigStatus();
+            }
             if ("llm_config/llm_config_set".equals(route)) {
                 return createLlmConfigSet(fixtureJson);
             }
@@ -507,6 +510,16 @@ class ProtocolFixtureContractTest {
         return WebSocketMessage.builder()
             .kind("agent_config")
             .action("config_reload")
+            .reqId("req-fixture-0001")
+            .data(new HashMap<>())  // empty data object
+            .build();
+    }
+
+    /** DC-1929: 반영 시점 조회 요청 계약 검증 — data는 config_reload와 동일하게 빈 객체. */
+    private WebSocketMessage createConfigStatus() {
+        return WebSocketMessage.builder()
+            .kind("agent_config")
+            .action("config_status")
             .reqId("req-fixture-0001")
             .data(new HashMap<>())  // empty data object
             .build();

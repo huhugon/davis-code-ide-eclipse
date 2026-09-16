@@ -1,0 +1,23 @@
+{
+  "action": "stream_chunk",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "message": "",
+    "messageType": "system",
+    "retryStatus": {
+      "attempt": 2,
+      "callId": "retry-call-fixture-0001",
+      "phase": "exhausted",
+      "reason": "rate_limit",
+      "sequence": 4,
+      "statusCode": 429,
+      "version": 1
+    },
+    "streamRole": "main",
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

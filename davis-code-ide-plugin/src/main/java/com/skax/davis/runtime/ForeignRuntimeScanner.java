@@ -20,9 +20,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *
  * <p>{@code RuntimeManager.cleanupStaleRuntimes()} 와 달리 <b>controller 로 거르지 않는다</b>.
  * 그쪽은 "재사용할 eclipse 런타임 찾기"가 목적이라 {@code controller != "eclipse"} 를 건너뛰지만,
- * 여기서는 공유 exe 를 잠그는 프로세스를 찾는 것이 목적이므로 소유자와 무관하게 전부 본다.
- * 다른 Eclipse 인스턴스가 띄운 런타임도 똑같이 exe 를 잠그기 때문에 controller 가 아니라
- * <b>포트</b>로 자기 것을 가려낸다.</p>
+ * 여기서는 설치 파일을 잠그는 프로세스를 찾는 것이 목적이므로 소유자와 무관하게 전부 본다.
+ * 다른 Eclipse 인스턴스가 띄운 런타임도 같은 버전이면 똑같이 잠그기 때문에 controller 가
+ * 아니라 <b>포트</b>로 자기 것을 가려낸다.</p>
+ *
+ * <p>이 클래스는 <b>버전으로 좁히지 않는다</b> — 살아 있는 인스턴스를 전부 돌려준다.
+ * 설치는 {@code runtime-versions/<버전>/} 에 버전별로 들어가므로 다른 버전을 실행 중인
+ * 런타임은 교체 대상 파일을 잠그지 않는데, 그 판정은
+ * {@link ForeignRuntimeInstance#locksInstallDir(java.nio.file.Path)} 가 맡는다.</p>
  *
  * <p>판정 기준은 heartbeat 신선도가 아니라 <b>PID 생존</b>이다 — heartbeat 가 낡았어도
  * 프로세스가 살아 있으면 파일 잠금은 그대로다.</p>
@@ -76,7 +81,9 @@ public final class ForeignRuntimeScanner {
                     }
                     String controller = json.get("controller") == null
                             ? "" : String.valueOf(json.get("controller"));
-                    found.add(new ForeignRuntimeInstance(port, pid, controller));
+                    String executable = json.get("executable") == null
+                            ? "" : String.valueOf(json.get("executable"));
+                    found.add(new ForeignRuntimeInstance(port, pid, controller, executable));
                 } catch (Exception e) {
                     // 파싱 실패한 인스턴스는 소유자를 알 수 없다. 존재를 단정할 수 없으므로 건너뛴다 —
                     // 설치가 실패하면 기존 경로대로 AccessDenied 가 그대로 드러난다.

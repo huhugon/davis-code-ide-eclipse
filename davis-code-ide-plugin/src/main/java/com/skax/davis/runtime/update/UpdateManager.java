@@ -55,10 +55,9 @@ public class UpdateManager {
      * shutdown 요청에 202 를 즉시 반환하고 0.5초 뒤 스스로 SIGTERM 하므로 보통 1초 안팎에
      * 포트가 풀리고, 폴링이 그 즉시 다음 단계로 넘어간다.</p>
      */
-    private static final int FOREIGN_SHUTDOWN_TIMEOUT_SECONDS = 10;
+    public static final int FOREIGN_SHUTDOWN_TIMEOUT_SECONDS = 10;
 
     private final VersionChecker versionChecker;
-    private final RuntimeInstaller installer;
     private final AtomicBoolean updateInProgress = new AtomicBoolean(false);
 
     private static UpdateManager INSTANCE;
@@ -75,7 +74,6 @@ public class UpdateManager {
 
     private UpdateManager() {
         this.versionChecker = new VersionChecker();
-        this.installer = new RuntimeInstaller();
     }
 
     /**
@@ -191,11 +189,13 @@ public class UpdateManager {
             }
             monitor.worked(10);
 
-            // 3. 다른 IDE가 띄운 Runtime 확인 — 설치 디렉토리가 공유라 살아있는 인스턴스가
-            //    하나라도 있으면 그 프로세스가 davis-runtime.exe를 잠가 교체가 거부된다.
-            //    자기 런타임을 끄기 전에 물어본다 — 취소해도 아무것도 망가지지 않는 시점이다.
+            // 3. 다른 IDE가 띄운 Runtime 확인 — 설치할 버전의 디렉터리를 잡고 있는 인스턴스만
+            //    교체를 막는다. 다른 버전을 실행 중인 런타임은 그 파일을 잠그지 않으므로
+            //    종료를 요구하지 않는다. 자기 런타임을 끄기 전에 물어본다 — 취소해도
+            //    아무것도 망가지지 않는 시점이다.
             monitor.subTask("실행 중인 다른 Runtime 확인 중...");
-            List<ForeignRuntimeInstance> foreign = runtimeManager.findForeignLiveInstances();
+            List<ForeignRuntimeInstance> foreign =
+                    runtimeManager.findForeignLiveInstances(updateInfo.version);
             if (!foreign.isEmpty() && !confirmForeignShutdown(shell, foreign)) {
                 logger.info("User cancelled update at foreign runtime confirmation");
                 Files.deleteIfExists(downloadFile);
@@ -224,16 +224,11 @@ public class UpdateManager {
             Thread.sleep(2000);
             monitor.worked(10);
 
-            // 6. 설치 — runtime-versions/<version>/ (같은 버전이 있으면 installer 가 잠금 아래에서 비운다).
-            //    잠금 파일은 CLI 와 같은 자리(runtime/.lock)에 두어 도구 간 동시 설치를 막는다.
+            // 6. 설치 — runtime-versions/<version>/. 다운로드 설치·파일 설치와 같은 함수다: 스테이징에 풀고, CLI 와 같은
+            //    설치 잠금(runtime/.lock) 안에서 들이며, 같은 버전의 완전한 설치본은 지우지 않는다.
             monitor.subTask("Runtime 설치 중...");
             logger.info("Installing new Runtime version...");
-            Path installDir = layout.versionDir(updateInfo.version);
-            installer.install(downloadFile, installDir, layout.getDataPath().resolve(".lock"), monitor);
-
-            // 7. 버전 정보 저장 — 마지막에 쓴다. 이 파일이 있어야 설치 후보로 인정된다
-            Files.writeString(installDir.resolve(RuntimeLayout.VERSION_FILE), updateInfo.version);
-            runtimeManager.pruneOldRuntimeVersions();
+            runtimeManager.installArchive(downloadFile, updateInfo.version, monitor);
             monitor.worked(10);
 
             // 8. 다운로드 파일 삭제
@@ -289,7 +284,7 @@ public class UpdateManager {
      *
      * @return 사용자가 진행에 동의하면 true
      */
-    private boolean confirmForeignShutdown(Shell shell, List<ForeignRuntimeInstance> foreign) {
+    public boolean confirmForeignShutdown(Shell shell, List<ForeignRuntimeInstance> foreign) {
         StringBuilder list = new StringBuilder();
         for (ForeignRuntimeInstance instance : foreign) {
             list.append("  - ").append(instance.getDisplayName())

@@ -75,7 +75,7 @@ class RuntimeLayoutTest {
 
 		String[] escaping = { "..", ".", "", "../skills", "3.5.0/..", sibling.toString() };
 		for (String bad : escaping) {
-			assertThrows(IllegalArgumentException.class, () -> layout.freshVersionDir(bad), "'" + bad + "'");
+			assertThrows(IllegalArgumentException.class, () -> layout.versionDir(bad), "'" + bad + "'");
 		}
 
 		assertTrue(Files.exists(sibling.resolve("SKILL.md")), "runtime-versions 밖은 건드리지 않는다");
@@ -173,24 +173,17 @@ class RuntimeLayoutTest {
 	}
 
 	@Test
-	void freshVersionDirWipesPreviousContentAndInstallLandsOutsideDataPath() throws IOException {
+	void completeInstallNeedsBothVersionFileAndExecutable() throws IOException {
 		RuntimeLayout layout = posix();
-		Path stale = Files.createDirectories(layout.versionDir("3.6.0"));
-		Files.createFile(stale.resolve("leftover.bin"));
+		Path dir = Files.createDirectories(layout.versionDir("3.6.0"));
+		assertFalse(layout.isCompleteInstall(dir));
 
-		Path dir = layout.freshVersionDir("3.6.0");
-
-		assertEquals(layout.getVersionsDir().resolve("3.6.0"), dir);
-		assertTrue(Files.isDirectory(dir));
-		assertFalse(Files.exists(dir.resolve("leftover.bin")));
-
-		// 설치 마지막 단계 모사: 실행 파일 다음 .version
 		Files.createFile(dir.resolve(layout.executableName()));
-		Files.writeString(dir.resolve(RuntimeLayout.VERSION_FILE), "3.6.0");
+		assertFalse(layout.isCompleteInstall(dir), ".version 은 설치 마지막에 쓰인다 — 없으면 끊긴 설치다");
 
-		RuntimeLayout.Installation inst = layout.resolve();
-		assertEquals(dir, inst.dir);
-		assertEquals("3.6.0", inst.version);
+		Files.writeString(dir.resolve(RuntimeLayout.VERSION_FILE), "3.6.0");
+		assertTrue(layout.isCompleteInstall(dir));
+		assertEquals(dir, layout.resolve().dir);
 		assertNull(layout.installedExecutable(layout.getDataPath()), "runtime/ 에는 실행 파일이 없다");
 	}
 
@@ -247,6 +240,52 @@ class RuntimeLayoutTest {
 	}
 
 	@Test
+	void pruneCountsLeftoverWithoutVersionFileAsOldest_evenIfDirectoryWasTouchedRecently() throws IOException {
+		// 산출물이 걷히고 잔재만 남은 디렉터리는 .version 이 없고 디렉터리 시각이 걷힌 순간으로 갱신돼 있다.
+		// 그것을 최근 설치로 세면 보관해야 할 완전한 설치본이 대신 지워진다.
+		RuntimeLayout layout = posix();
+		long now = System.currentTimeMillis();
+		installed(layout, "3.9.0", now);
+		Path recent = installed(layout, "3.8.0", now - 10_000);
+		Path older = installed(layout, "3.7.0", now - 20_000);
+		Path leftover = Files.createDirectories(layout.versionDir("3.6.0"));
+		Files.createFile(leftover.resolve("._davis-runtime"));
+		long later = now + 2 * RuntimeLayout.INCOMPLETE_INSTALL_GRACE_MS;
+		// 완전한 설치본들보다 최근이지만 설치 중으로 볼 시간은 지났다
+		Files.setLastModifiedTime(leftover, FileTime.fromMillis(later - RuntimeLayout.INCOMPLETE_INSTALL_GRACE_MS - 60_000));
+
+		RuntimeLayout.PruneResult result = layout.pruneOldVersions(2, List.of(), later);
+
+		assertEquals(List.of("3.6.0"), result.removed);
+		assertTrue(Files.isDirectory(recent));
+		assertTrue(Files.isDirectory(older), "보관 칸은 완전한 설치본이 차지한다");
+	}
+
+	@Test
+	void pruneSkipsDirectoryWithoutVersionFileThatWasJustCreated_anotherClientMayBeInstalling() throws IOException {
+		RuntimeLayout layout = posix();
+		long now = System.currentTimeMillis();
+		installed(layout, "3.9.0", now);
+		Path old = installed(layout, "3.4.0", now - 60_000);
+		Path installing = Files.createDirectories(layout.versionDir("4.0.0"));
+		Files.createDirectories(installing.resolve("_internal")).resolve("lib.so").toFile().createNewFile();
+		Files.writeString(installing.resolve("davis-runtime"), "exe");
+		Files.setLastModifiedTime(installing, FileTime.fromMillis(now - 60_000));
+
+		RuntimeLayout.PruneResult result = layout.pruneOldVersions(0, List.of(), now);
+
+		assertEquals(List.of("3.4.0"), result.removed);
+		assertEquals(List.of(), result.trimmed);
+		assertFalse(Files.exists(old));
+		assertTrue(Files.exists(installing.resolve("_internal").resolve("lib.so")), "설치 중인 파일은 걷지 않는다");
+		assertTrue(Files.exists(installing.resolve("davis-runtime")));
+
+		RuntimeLayout.PruneResult afterGrace =
+				layout.pruneOldVersions(0, List.of(), now + RuntimeLayout.INCOMPLETE_INSTALL_GRACE_MS);
+		assertEquals(List.of("4.0.0"), afterGrace.removed, "설치 중으로 볼 시간이 지나면 정리된다");
+	}
+
+	@Test
 	void pruneRemovesOldVersionHoldingArtifactsOnly_ignorableLeftoversDoNotCount() throws IOException {
 		RuntimeLayout layout = posix();
 		long now = System.currentTimeMillis();
@@ -255,6 +294,7 @@ class RuntimeLayoutTest {
 		Files.createDirectories(old.resolve("_internal")).resolve("lib.so").toFile().createNewFile();
 		Files.createFile(old.resolve(".lock"));
 		Files.createFile(old.resolve(".DS_Store"));
+		Files.createFile(old.resolve("._davis-runtime"));
 
 		RuntimeLayout.PruneResult result = layout.pruneOldVersions(0, List.of());
 

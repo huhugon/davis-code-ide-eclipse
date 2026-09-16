@@ -401,6 +401,7 @@ public class ChatResponse {
 
 	public static class Type {
         public static final String CHAT_REQUEST = "chat_request";
+        public static final String RETRY_STATUS = "retry_status";
         public static final String CHAT_MESSAGE = "chat_message";
         public static final String STREAM_START = "stream_start";
         public static final String STREAM_END = "stream_end";
@@ -450,6 +451,10 @@ public class ChatResponse {
 
         // Permission mode changed (DC-654)
         public static final String PERMISSION_MODE_CHANGED = "permission_mode_changed";
+
+        // Agent config — 설정 새로고침 결과 / 반영 시점 조회 (DC-1929)
+        public static final String CONFIG_RELOAD = "config_reload";
+        public static final String CONFIG_STATUS = "config_status";
     }
 
     /** Auth state values (auth_state response: valid | invalid | expired). Protocol / VS Code parity. */

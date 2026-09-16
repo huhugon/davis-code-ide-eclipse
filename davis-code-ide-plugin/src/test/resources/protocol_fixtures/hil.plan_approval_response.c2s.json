@@ -18,6 +18,7 @@
     "images": [],
     "isMeta": false,
     "model": null,
+    "noTools": false,
     "openEditors": [],
     "planApproved": true,
     "planComment": "Looks good, proceed",

@@ -152,7 +152,8 @@ public class WebSocketMessage {
             .action(ChatAction.CHAT_REQUEST)
             .reqId(PluginUniqueId.createReqId())
             .chatId(chatId)
-            .addData("query", query);
+            .addData("query", query)
+            .addData("retryStatusVersion", 1);
 
         // activeEditor 추가 (optional)
         if (editorInfo.activeEditor != null) {

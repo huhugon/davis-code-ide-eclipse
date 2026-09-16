@@ -88,7 +88,7 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 - **원인**: 외부 `<link href="...">` / `<script src="...">` 는 bundleresource:// 미작동.
 - **대응**: 모든 JS/CSS를 번들 내부에 인라인하거나 `bundleresource://` 프로토콜로 로드.
   - 예: `<img src="bundleresource:///path/to/image.png">`
-- **신규 자산 등록 절차**: CSS/JS는 `ChatViewHtmlLoader`(`davis-code-ide-plugin/src/main/java/com/skax/davis/ui/chat/view/ChatViewHtmlLoader.java`)가 `${css}`/`${js}` 자리에 문자열로 inline 주입하는 것이 정식 패턴. 새 파일은 `getCssContent()`/`getLightCssContent()`/`getJsContent()`에 `loadResourceFile("web/css/<file>.css")` 호출로 등록한다 (JS는 의존 순서 주의). chatview.html에 외부 `<link>`/`<script src>`를 추가하면 silent 미로드 — 금지. (외부 tag 패턴은 VSCode/IntelliJ webview에서만 유효)
+- **신규 자산 등록 절차**: CSS/JS는 `ChatViewHtmlLoader`(`davis-code-ide-plugin/src/main/java/com/skax/davis/ui/chat/view/ChatViewHtmlLoader.java`)가 `${css}`/`${js}` 자리에 문자열로 inline 주입하는 것이 정식 패턴. 새 파일은 `getCssContent()`/`getLightCssContent()`/`getJsContent()`에 `loadResourceFile("web/css/<file>.css")` 호출로 등록한다 (JS는 의존 순서 주의). chatview.html에 외부 `<link>`/`<script src>`를 추가하면 silent 미로드 — 금지. (외부 tag 패턴은 VSCode/IntelliJ webview에서만 유효) **로더 등록만으로 끝이 아니다** — 같은 파일을 `build.properties`의 `bin.includes`에도 넣어야 설치본 jar에 들어간다 (함정 14).
 
 ### 3. 테스트 격리 문제 (headless macOS)
 - **증상**: UI 테스트가 로컬(darwin)에서만 실패. SWT/AWT는 headless X11 불가.
@@ -147,6 +147,11 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 - **대응**: `data`로 역직렬화되는 모델에는 **반드시 `@JsonIgnoreProperties(ignoreUnknown=true)`를 붙인다**. 런타임 프로토콜은 필드 추가(additive)를 하위호환으로 전제하며, Eclipse도 모르는 필드를 무시해야 그 전제가 성립한다 (VSCode·IntelliJ는 이미 관대). 현재 대상 모델(WebSocketMessage, LlmConfigMessage, McpConfigMessage, McpServerStatus, McpCredentialSchemaEntry, ToolPermissionMessage, ToolPermissionRuleInfo, TokenUsage, ContextBreakdown)은 전부 선언돼 있고, `ProtocolForwardCompatTest`가 이를 리플렉션으로 강제한다 — **새 data 모델을 추가하면 그 목록에도 넣을 것**. 채팅 경로(`ChatResponse`)는 `MessageFactory`의 수동 Map 추출이라 이 함정과 무관하다.
 - **함께 볼 것**: 파싱 실패 경고를 새로 추가할 때 `MessageFactory` 같은 프로토콜 클래스에 static 로거 필드를 두지 말 것 — 함정 11에 걸린다. 실패 경로에서 지연 생성한다.
 
+### 14. web/ 리소스가 설치본 jar에서만 빠짐 (build.properties 누락)
+- **증상**: PDE 런타임 워크벤치에서는 정상인데 update site로 설치한 플러그인에서만 특정 UI(예: 백그라운드 잡 카드)가 오류 없이 표시되지 않는다. `.log`에 `Resource not found: web/js/<file>`만 남는다.
+- **원인**: Tycho는 `build.properties`의 `bin.includes`에 나열된 파일만 jar에 넣는다. 개발 모드는 프로젝트 디렉터리 전체가 클래스패스라 누락이 드러나지 않는다. `ChatViewHtmlLoader.loadResourceFile()`은 리소스 부재를 error 로그 + 빈 문자열로 삼키므로(뷰 전체가 죽지 않게 하는 의도적 설계) 병합 HTML은 정상 생성되고, 그 파일이 정의하던 전역(`AxgenticJobs` 등)만 조용히 없어진다. 공유 자산 동기화(메타 리포 `tools/sync-davis-progress.sh`)는 사본과 sha256 매니페스트만 갱신하고 `bin.includes` 등록은 하지 않으며, CI 매니페스트 가드(`shasum -c`)도 사본 내용의 정본 일치만 검사한다. chatview.base.css·styles.css·davis-progress.iife.js·axgentic-jobs.iife.js가 모두 이 경로로 한 번씩 빠졌다.
+- **대응**: `ChatViewHtmlLoader`에 `loadResourceFile("web/...")`을 추가하면 **같은 PR에서 `build.properties` `bin.includes`에도 등록한다** (`web/html/`처럼 디렉터리 항목으로 덮이는 경우만 예외). `ChatViewHtmlLoaderPackagingTest`가 로더 소스의 `loadResourceFile("web/...")` 리터럴 전부를 `bin.includes`와 대조해 누락을 실패시킨다 — 이 테스트가 빨간불이면 원인은 등록 누락이지 테스트가 아니다. 설치본 검증이 필요하면 `mvnw -pl davis-code-ide-plugin package` 후 `target/*.jar`의 `web/` 목록을 직접 확인한다.
+
 ## 테스트 실행
 
 ```bash
@@ -175,3 +180,7 @@ mvn -pl davis-code-ide-plugin test -Dtest=ProtocolFixtureContractTest
 | `davis-code-ide-plugin/web/` | HTML/JS 자산 (bundleresource:// 로드) |
 | `davis-code-ide-plugin/src/test/resources/protocol_fixtures/` | 프로토콜 픽스처 (읽기전용) |
 | `.github/workflows/plugin-ci.yml` | CI/CD 게이트 정의 |
+
+### 채팅 응답 대기와 종료 판단
+
+요청 ID는 실제 요청 수명 동안 유지하고 완료·취소·오류·연결 종료에서 정리한다. 모델 추론·MCP 연결 준비·도구 사이 대기에는 도구 카드가 없을 수 있으므로 침묵 시간이나 연결 정상 여부만으로 턴을 종료하면 안 된다. terminal=false는 세그먼트 종료이며 턴을 유지한다. 서버 대화 ID를 복구하면 UI의 메시지 필터에도 같은 ID를 전달한다. 실행 상한은 Runtime이 집행하고 IDE는 확인된 종료 신호를 반영한다.
