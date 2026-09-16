@@ -391,6 +391,15 @@ public class MessageFactory {
     private static ChatResponse convertStreamChunk(WebSocketMessage message) {
         String messageType = message.getDataString("messageType");
 
+        // Structured status is consumed before text fallback, including malformed versions.
+        if ("system".equals(messageType) && message.getData() != null
+                && message.getData().get("retryStatus") != null) {
+            ChatResponse status = new ChatResponse(ChatResponse.Type.RETRY_STATUS, "");
+            status.setData(message.getData());
+            applyStreamChunkLaneFields(message, status);
+            return status;
+        }
+
         if ("text".equals(messageType)) {
             String textMessage = message.getDataString("message");
 

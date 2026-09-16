@@ -401,6 +401,7 @@ public class ChatResponse {
 
 	public static class Type {
         public static final String CHAT_REQUEST = "chat_request";
+        public static final String RETRY_STATUS = "retry_status";
         public static final String CHAT_MESSAGE = "chat_message";
         public static final String STREAM_START = "stream_start";
         public static final String STREAM_END = "stream_end";

@@ -3595,6 +3595,11 @@ public class ChatContentView implements
 			&& !chatSessionGuard.acceptsTurn(this.chatSessionId, chatResponse.getChatId())) {
 			return;
 		}
+        if (ChatResponse.Type.RETRY_STATUS.equals(chatResponse.getType())) {
+            handleRetryStatus(chatResponse);
+            return;
+        }
+
 		// DC-1206: 활성 응답에서 envelope chatId 회수 (chatSessionId 유실 복구)
 		attemptChatIdRecoveryFromActiveResponse(chatResponse);
 
@@ -8123,5 +8128,34 @@ public class ChatContentView implements
 		this.chatSessionRetryCount = 0;
 		cancelChatSessionRequestTimeout();
 	}
+
+    private boolean ownsRetryStatus(ChatResponse response) {
+        return !isHistoryLoading && !streamCancelled
+            && response.getStreamId() != null && activeStreamIds.contains(response.getStreamId())
+            && response.getReplyTo() != null
+            && response.getReplyTo().equals(stateManager.getCurrentReqId())
+            && java.util.Objects.equals(chatSessionId, response.getChatId())
+            && !cancelledStreamIds.contains(response.getStreamId())
+            && !"sub".equals(response.getStreamRole())
+            && (response.getTaskId() == null || response.getTaskId().isEmpty());
+    }
+
+    private void handleRetryStatus(ChatResponse response) {
+        if (!ownsRetryStatus(response) || response.getData() == null) return;
+        try {
+            String payload = new com.fasterxml.jackson.databind.ObjectMapper()
+                .writeValueAsString(response.getData());
+            String script = "if (typeof davisApplyRetryStatus === 'function') davisApplyRetryStatus('"
+                + StringEscapeUtil.escapeJavaScript(response.getReplyTo() + "_ai") + "', '"
+                + StringEscapeUtil.escapeJavaScript(response.getStreamId()) + "', JSON.parse('"
+                + StringEscapeUtil.escapeJavaScript(payload) + "'));";
+            SwtUtils.invokeOnDisplayThread(() -> {
+                if (ownsRetryStatus(response) && browser != null && !browser.isDisposed()) browser.execute(script);
+            }, browser);
+        } catch (Exception ignored) {
+            // Display status must never affect chat execution or final error handling.
+        }
+    }
+
 
 }

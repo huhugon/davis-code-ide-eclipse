@@ -9598,3 +9598,80 @@ function turnReviewStatusLabel(status, isFinalized) {
     }
     return base;
 }
+
+// Retry status affects rendering only; lifecycle and activity still belong to the existing spinner.
+(function installRetryStatus() {
+    var owner = null;
+    var stream = null;
+    var calls = Object.create(null);
+    var displayedCall = null;
+    var suspended = false;
+    function canonical(id) {
+        return typeof resolveBubbleMessageId === 'function' ? resolveBubbleMessageId(id) : id;
+    }
+    function instance() {
+        if (!owner) return null;
+        var el = document.getElementById(owner) || document.getElementById('message-' + owner);
+        var container = el && el.querySelector('.taz-thinking');
+        return container && container.__davisInstance;
+    }
+    function clear() {
+        var inst = instance();
+        if (inst && typeof inst.setStatusOverride === 'function') inst.setStatusOverride(null);
+        displayedCall = null;
+    }
+    function reset() { clear(); stream = null; calls = Object.create(null); }
+    window.davisClearRetryStatus = function() { reset(); suspended = true; };
+    function wrap(name, before) {
+        var original = window[name];
+        if (typeof original !== 'function') return;
+        window[name] = function() { before.apply(null, arguments); return original.apply(this, arguments); };
+    }
+    wrap('davisOnStreamStart', function(messageId) {
+        reset(); owner = canonical(messageId); suspended = false;
+    });
+    wrap('davisOnStreamEnd', function() { reset(); suspended = true; });
+    wrap('davisHilEnter', function() { reset(); suspended = true; });
+    wrap('davisSetMode', function(mode) { if (mode === 'idle') { reset(); suspended = true; } });
+    wrap('davisSetProgressForMessage', function(messageId, mode) {
+        if (canonical(messageId) === owner && mode === 'idle') { reset(); suspended = true; }
+    });
+    // Real main-lane activity can remove the visual override, without rewriting hint or mode.
+    wrap('davisNoteActivity', clear);
+    window.davisApplyRetryStatus = function(messageId, streamId, data) {
+        if (suspended || !window.__davisStreamActive || window.__davisHilActive
+                || window.__davisHistoryLoading || canonical(messageId) !== owner
+                || typeof streamId !== 'string' || !streamId || !data
+                || data.isReplay === true || data.streamRole === 'sub' || data.taskId) return;
+        var status = data.retryStatus;
+        if (!status || typeof status !== 'object' || Array.isArray(status)
+                || status.version !== 1 || !Number.isSafeInteger(status.sequence) || status.sequence < 1
+                || !Number.isSafeInteger(status.attempt) || status.attempt < 1
+                || typeof status.callId !== 'string' || !status.callId
+                || ['waiting', 'retrying', 'recovered', 'exhausted'].indexOf(status.phase) < 0
+                || ['rate_limit', 'timeout', 'connection', 'server_error', 'transient_http'].indexOf(status.reason) < 0
+                || (status.statusCode != null && (!Number.isInteger(status.statusCode)
+                    || status.statusCode < 100 || status.statusCode > 599))
+                || (status.phase === 'waiting' && (typeof status.waitSeconds !== 'number'
+                    || !Number.isFinite(status.waitSeconds) || status.waitSeconds < 0))) return;
+        if (stream !== null && stream !== streamId) return;
+        var previous = calls[status.callId];
+        if (previous && (previous.closed || status.sequence <= previous.sequence)) return;
+        var inst = instance();
+        if (!inst || typeof inst.setStatusOverride !== 'function') return;
+        stream = streamId;
+        var closed = status.phase === 'recovered' || status.phase === 'exhausted';
+        calls[status.callId] = { sequence: status.sequence, closed: closed };
+        if (closed) {
+            if (displayedCall === status.callId) clear();
+            return;
+        }
+        var reason = { rate_limit: '요청 제한', timeout: '응답 시간 초과', connection: '연결 오류',
+            server_error: '서버 오류', transient_http: '요청 오류' }[status.reason];
+        if (status.statusCode != null) reason += '(' + status.statusCode + ')';
+        var text = reason + ' · ' + (status.phase === 'waiting'
+            ? status.waitSeconds + '초 대기 중' : '요청 ' + status.attempt + '회차 재시도 중');
+        displayedCall = status.callId;
+        inst.setStatusOverride(text);
+    };
+})();

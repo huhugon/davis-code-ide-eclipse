@@ -28,6 +28,7 @@
     "images": [],
     "isMeta": false,
     "model": null,
+    "noTools": false,
     "openEditors": [],
     "planApproved": null,
     "planComment": null,
