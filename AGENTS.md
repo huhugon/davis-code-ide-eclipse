@@ -152,6 +152,11 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 - **원인**: Tycho는 `build.properties`의 `bin.includes`에 나열된 파일만 jar에 넣는다. 개발 모드는 프로젝트 디렉터리 전체가 클래스패스라 누락이 드러나지 않는다. `ChatViewHtmlLoader.loadResourceFile()`은 리소스 부재를 error 로그 + 빈 문자열로 삼키므로(뷰 전체가 죽지 않게 하는 의도적 설계) 병합 HTML은 정상 생성되고, 그 파일이 정의하던 전역(`AxgenticJobs` 등)만 조용히 없어진다. 공유 자산 동기화(메타 리포 `tools/sync-davis-progress.sh`)는 사본과 sha256 매니페스트만 갱신하고 `bin.includes` 등록은 하지 않으며, CI 매니페스트 가드(`shasum -c`)도 사본 내용의 정본 일치만 검사한다. chatview.base.css·styles.css·davis-progress.iife.js·axgentic-jobs.iife.js가 모두 이 경로로 한 번씩 빠졌다.
 - **대응**: `ChatViewHtmlLoader`에 `loadResourceFile("web/...")`을 추가하면 **같은 PR에서 `build.properties` `bin.includes`에도 등록한다** (`web/html/`처럼 디렉터리 항목으로 덮이는 경우만 예외). `ChatViewHtmlLoaderPackagingTest`가 로더 소스의 `loadResourceFile("web/...")` 리터럴 전부를 `bin.includes`와 대조해 누락을 실패시킨다 — 이 테스트가 빨간불이면 원인은 등록 누락이지 테스트가 아니다. 설치본 검증이 필요하면 `mvnw -pl davis-code-ide-plugin package` 후 `target/*.jar`의 `web/` 목록을 직접 확인한다.
 
+### 15. 세션 단위 요청은 인증 완료 후에 보내고, 응답 구독은 화면 수명에 묶지 않는다
+- **증상**: Runtime 재기동 후 개인 원격 MCP 로그인이 풀린 채로 남는다. 설정 화면을 열어야만 복구되고, 화면을 닫아 두면 갱신된 refresh token 이 저장되지 않아 다음 Eclipse 재시작에서 다시 로그인해야 한다. 연결 직후에 보내면 `세션 인증이 완료되지 않았습니다(project_id 없음)` 오류가 돌아온다.
+- **원인**: Runtime 세션의 `project_id` 는 라이선스 인증 응답으로만 채워지므로 인증 전 요청은 정책 검증에서 거부된다. 인증 게이트는 전역 인증(같은 Runtime 프로세스에서 한 번이라도 인증 성공)이 있으면 요청을 통과시켜, 거부가 AUTH_REQUIRED 가 아니라 서비스 오류로 돌아온다. `mcp_config` 응답 리스너를 설정 화면(`PersonalMcpSection`)에서 등록·해제하면 화면이 없는 동안의 응답은 받을 대상이 없다.
+- **대응**: 개인 원격 MCP OAuth 세션 복구는 `ChatContentView.proceedAfterAuth` 에서 연결당 1회 보낸다(`PersonalMcpOAuthRestoreService.restoreAfterAuth`). 연결 직후(`initCommAfterConnected`)나 설정 화면 진입에 두지 말 것. 응답 수신과 토큰 저장은 `PersonalMcpOAuthRestoreService` 가 플러그인 시작 시 등록하는 상시 리스너가 담당하고, 설정 화면은 같은 응답으로 표시만 갱신한다. 세션 시작 시 자동으로 나간 요청의 거부는 팝업하지 않는다 — 설정 화면은 자기 `pendingRequests` 에 있는 요청의 오류만 다이얼로그로 알린다. 백그라운드 복구가 `error` 로 거부돼도 저장된 토큰은 지우지 않는다(일시적 거부까지 재로그인 대상이 된다). 토큰 정리는 `mcp_oauth_complete` 실패 응답에서만 한다.
+
 ## 테스트 실행
 
 ```bash

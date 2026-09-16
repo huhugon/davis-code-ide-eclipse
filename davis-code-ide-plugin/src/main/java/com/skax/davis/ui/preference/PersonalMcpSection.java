@@ -49,7 +49,7 @@ public class PersonalMcpSection {
   private static final int TEST_TIMEOUT_MS = 20000;
   private static final String PREF_POLICY_ENABLED = "mcp.policy.enabled";
 
-  // DC-1227: mcp_oauth_start/restore는 Runtime의 브라우저 콜백 대기(최대 5분,
+  // DC-1227: mcp_oauth_start는 Runtime의 브라우저 콜백 대기(최대 5분,
   // app/mcp/oauth/flow.py의 _CALLBACK_TIMEOUT_SEC)보다 여유 있게 잡아야 한다 — set/test의
   // 20초 타임아웃을 재사용하면 실제 완료 응답이 오기 전에 pending 엔트리가 지워진다.
   private static final int OAUTH_TIMEOUT_MS = 310000;
@@ -80,7 +80,7 @@ public class PersonalMcpSection {
 
   private static final class PendingRequest {
     final String serverName;
-    final String type; // "set" | "test" | "oauthStart" | "oauthRestore"
+    final String type; // "set" | "test" | "oauthStart" (세션 복구는 PersonalMcpOAuthRestoreService 가 추적)
 
     PendingRequest(String serverName, String type) {
       this.serverName = serverName;
@@ -121,9 +121,9 @@ public class PersonalMcpSection {
     wsRegistry = ChatWebSocketManagerRegistry.getInstance();
     if (wsRegistry != null && wsRegistry.hasActiveConnection()) {
       requestStatus();
-      // DC-1227: 설정 화면을 열 때(=이미 연결된 상태) 저장된 개인 원격 MCP OAuth 세션을
-      // 브라우저 없이 복구 시도 — Runtime 재기동으로 메모리 토큰이 유실된 경우 대비.
-      restoreOAuthSessions();
+      // 저장된 OAuth 세션 복구는 여기서 하지 않는다 — 인증 완료 후 연결당 1회
+      // PersonalMcpOAuthRestoreService 가 보내고, 응답·토큰 저장도 그쪽이 화면과 무관하게 처리한다.
+      // 이 화면은 mcp_config_status 재조회로 복구 결과를 표시만 한다.
     }
 
     return group;
@@ -158,9 +158,13 @@ public class PersonalMcpSection {
         String errMsg = (msg != null && msg.message != null) ? msg.message : "알 수 없는 오류";
         if (pending != null && "test".equals(pending.type)) {
           updateTestResult(pending.serverName, errMsg, true);
-        } else {
-          // set 거부(정책 위반 등)는 silent 무시 금지 — 명시 표시
+        } else if (pending != null) {
+          // 사용자가 직접 실행한 저장·해제·로그인의 거부(정책 위반 등)는 silent 무시 금지 — 명시 표시
           MessageDialog.openError(getShell(), "개인 MCP 자격", errMsg);
+        } else {
+          // 이 화면이 보내지 않은 요청(세션 시작 시 자동 복구 등)의 거부 — 사용자가 시작한 작업이
+          // 아니므로 팝업하지 않는다. 원인은 서비스 로그에 남고 상태는 mcp_config_status 로 표시된다.
+          logger.debug("mcp_config error (이 화면의 요청 아님, replyTo={}): {}", replyTo, errMsg);
         }
       } else if ("mcp_oauth_complete".equals(action)) {
         // DC-1227: mcp_oauth_start의 비동기 후속 push 또는 mcp_oauth_restore의 직접 응답
@@ -385,25 +389,10 @@ public class PersonalMcpSection {
     requestStatus();
   }
 
-  /** 연결마다 저장된 refresh_token이 있는 서버 전부를 브라우저 없이 재인증한다. */
-  private void restoreOAuthSessions() {
-    ChatWebSocketManager manager = connectedManager();
-    if (manager == null) {
-      return;
-    }
-    for (String serverName : PersonalMcpOAuthManager.listServerNames()) {
-      PersonalMcpOAuthManager.OAuthTokenRecord record = PersonalMcpOAuthManager.get(serverName);
-      if (record == null) {
-        continue;
-      }
-      String reqId = manager.sendMcpOAuthRestore(
-          serverName, record.refreshToken, record.clientId, record.tokenEndpoint);
-      if (reqId != null) {
-        pendingRequests.put(reqId, new PendingRequest(serverName, "oauthRestore"));
-      }
-    }
-  }
-
+  /**
+   * mcp_oauth_complete 의 화면 반영. 토큰 저장·정리는 PersonalMcpOAuthRestoreService 가 이 화면과
+   * 무관하게 이미 끝냈으므로 여기서는 상태 표시와 사용자 트리거 로그인의 팝업만 담당한다.
+   */
   private void handleOAuthComplete(String replyTo, McpConfigMessage msg) {
     String serverName = msg != null ? msg.oauthServerName : null;
     if (serverName == null) {
@@ -413,21 +402,15 @@ public class PersonalMcpSection {
 
     boolean success = msg.oauthSuccess != null && msg.oauthSuccess;
     if (success) {
-      if (msg.refreshToken != null && msg.clientId != null && msg.tokenEndpoint != null) {
-        PersonalMcpOAuthManager.save(serverName, msg.refreshToken, msg.clientId, msg.tokenEndpoint);
-      }
       updateOAuthStatus(serverName, "로그인 완료", false);
       if (pending != null && "oauthStart".equals(pending.type)) {
         MessageDialog.openInformation(getShell(), "개인 MCP 자격", "'" + serverName + "' MCP 서버 로그인이 완료되었습니다.");
       }
     } else {
-      // refresh_token이 유효하지 않아 재인증에 실패한 경우 — 다음엔 브라우저 로그인부터 다시
-      // 해야 하므로 로컬에 남은 stale 토큰을 정리해 UI가 "로그인됨"으로 잘못 표시되지 않게 한다.
-      PersonalMcpOAuthManager.clear(serverName);
       String errMsg = msg.oauthError != null ? msg.oauthError : "알 수 없는 오류";
       updateOAuthStatus(serverName, errMsg, true);
       if (pending != null && "oauthStart".equals(pending.type)) {
-        // 사용자가 직접 트리거한 로그인 실패만 팝업 — 조용한 백그라운드 restore 실패는 상태 라벨로만 표시
+        // 사용자가 직접 트리거한 로그인 실패만 팝업 — 조용한 백그라운드 복구 실패는 상태 라벨로만 표시
         MessageDialog.openError(getShell(), "개인 MCP 자격", "'" + serverName + "' MCP 서버 로그인 실패: " + errMsg);
       }
     }

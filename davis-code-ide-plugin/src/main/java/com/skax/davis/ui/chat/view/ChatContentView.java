@@ -119,6 +119,7 @@ import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
+import com.skax.davis.ui.preference.PersonalMcpOAuthRestoreService;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
 import com.skax.davis.ui.wizard.CustomNewClassWizard;
@@ -7219,6 +7220,10 @@ public class ChatContentView implements
 		this.websocketManager.sendJobList();
 		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
 		requestLlmConfigStatusForModelSwitcher();
+		// 개인 원격 MCP OAuth 세션 복구 — 인증 완료 후 연결당 1회. 연결 직후(인증 전)에 보내면
+		// 세션에 project_id 가 없어 정책 검증에서 거부된다. 응답 수신·토큰 저장은 설정 화면과
+		// 무관하게 PersonalMcpOAuthRestoreService 가 플러그인 수명 동안 담당한다.
+		PersonalMcpOAuthRestoreService.restoreAfterAuth(this.websocketManager);
 
 		// If auth recovered a cached message, it will be resent after workspace sync completes
 	}
