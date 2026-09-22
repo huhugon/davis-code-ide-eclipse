@@ -11,6 +11,7 @@
     "primaryText": null,
     "reason": "High-risk shell command requires approval",
     "requestId": "req-tool-approval-fixture",
+    "safetyCheck": null,
     "streamRole": null,
     "taskId": null,
     "toolName": "run_command"
