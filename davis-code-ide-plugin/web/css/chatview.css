@@ -1660,6 +1660,29 @@ table tbody tr:hover {
     border-left-color: rgba(126, 231, 135, 0.4);
 }
 
+/* AI 모델 서버 오류 — DAVIS 오류(황색·적색)와 다른 청회색 카드. 출처 라벨과 ⌁ 아이콘으로
+   문구를 읽지 않아도 "모델 서버 쪽" 임이 보이게 한다. severity 색보다 우선한다. */
+.chat-bubble.notify.llm-server {
+    background-color: rgba(111, 143, 179, 0.10);
+    border-left-color: rgba(111, 143, 179, 0.6);
+}
+.chat-bubble.notify.llm-server .notify-icon {
+    color: #6f8fb3;
+    font-weight: bold;
+    font-size: 18px;
+}
+.notify-source {
+    display: inline-block;
+    padding: 1px 6px;
+    margin-bottom: 3px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #6f8fb3;
+    background: rgba(111, 143, 179, 0.18);
+    border-radius: 3px;
+}
+
 .notify-icon {
     font-size: 16px;
     flex-shrink: 0;

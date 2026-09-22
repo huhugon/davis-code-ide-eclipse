@@ -4414,11 +4414,25 @@ public class ChatContentView implements
 				}
 
 				String detailsStr = technicalDetails.toString();
+				// 오류 출처·재시도 가능 여부·미완료 응답 여부를 카드에 싣는다 — 웹뷰가 AI 모델 서버
+				// 오류를 DAVIS 오류와 다른 카드로 그리고, 일시 오류에만 재시도 버튼을 둔다.
+				// 스트리밍 도중 끊긴 경우(이미 흘러나온 본문이 있음)는 본문을 지우지 않고
+				// "응답이 완전히 생성되지 못했습니다" 로 안내한다.
+				String errorSource = ErrorMessageResolver.getSource(errorCode);
+				boolean errorRetryable = ErrorMessageResolver.isRetryable(errorCode);
+				boolean partialResponse = this.stateManager.getCurrentAiMessage() != null
+					&& !this.stateManager.getCurrentAiMessage().toString().trim().isEmpty();
 				NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
 					.type(notifyType)
 					.title(friendlyTitle)
 					.message(friendlyMessage)
-					.addAction("상세 보기", "toggle_details");
+					.source(errorSource)
+					.retryable(errorRetryable)
+					.partialResponse(partialResponse);
+				if (errorRetryable) {
+					notifyBuilder.addAction("재시도", "retry_last_request");
+				}
+				notifyBuilder.addAction("상세 보기", "toggle_details");
 				// DC-1046: personal_llm_forced 위반 시 설정 화면으로 바로 이동하는 액션 추가
 				if ("PERSONAL_LLM_REQUIRED".equals(errorCode)) {
 					notifyBuilder.addAction("설정하러 가기", "open_personal_llm_settings");

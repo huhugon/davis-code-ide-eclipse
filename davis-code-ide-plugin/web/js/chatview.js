@@ -1876,6 +1876,18 @@ function handleNotifyAction(notifyId, action) {
                     button.textContent = isVisible ? '상세 보기' : '상세 숨기기';
                 }
             }
+        } else if (action === 'retry_last_request') {
+            // AI 모델 서버 일시 오류 카드의 "재시도" — 이 카드 앞의 마지막 사용자 메시지를
+            // regenerateMessage 로 그대로 다시 보낸다(카드와 그 뒤 메시지는 지워지고 재전송).
+            var notifyEl = document.getElementById('message-' + notifyId);
+            var prev = notifyEl ? notifyEl.previousElementSibling : null;
+            while (prev && prev.getAttribute('data-role') !== 'user') {
+                prev = prev.previousElementSibling;
+            }
+            var userMessageId = prev ? prev.getAttribute('data-message-id') : null;
+            if (userMessageId) {
+                regenerateMessage(userMessageId);
+            }
         } else if (action === 'open_personal_llm_settings') {
             // DC-1046: personal_llm_forced 에러 카드의 "설정하러 가기" — 기존 davisOpenSettings
             // 브릿지(OpenSettingsFunction, BrowserFunctionRegistry에 이미 등록됨)를 그대로 재사용한다.
@@ -1920,16 +1932,34 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 
     var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + data.id;
-    messageDiv.className = 'chat-bubble notify ' + (data.type || 'info');
-
-    var html = '<div class="notify-icon">' + getNotifyIcon(data.type) + '</div>' +
-        '<div class="notify-content">';
-
-    if (data.title) {
-        html += '<div class="notify-title">' + data.title + '</div>';
+    // AI 모델 서버 오류는 DAVIS 오류와 다른 카드(청회색·출처 라벨)로 그린다 — 문구를 읽지
+    // 않아도 출처가 갈리게 해서 LLM 무응답을 DAVIS 결함으로 오인하지 않게 한다.
+    var isLlmServer = data.source === 'llm_server';
+    messageDiv.className = 'chat-bubble notify ' + (data.type || 'info') + (isLlmServer ? ' llm-server' : '');
+    if (data.source) {
+        messageDiv.setAttribute('data-error-source', data.source);
     }
 
-    html += '<div class="notify-message">' + data.message + '</div>';
+    var html = '<div class="notify-icon">' + (isLlmServer ? '⌁' : getNotifyIcon(data.type)) + '</div>' +
+        '<div class="notify-content">';
+
+    if (isLlmServer) {
+        html += '<div class="notify-source">AI 모델 서버</div>';
+    }
+
+    // 스트리밍 도중 끊긴 경우 제목은 결과를 먼저 말하고 원인(표의 제목)은 본문으로 내린다.
+    var title = data.title;
+    var body = data.message;
+    if (isLlmServer && data.partialResponse) {
+        body = (data.title ? data.title + ' — ' : '') + (data.message || '');
+        title = '응답이 완전히 생성되지 못했습니다';
+    }
+
+    if (title) {
+        html += '<div class="notify-title">' + title + '</div>';
+    }
+
+    html += '<div class="notify-message">' + body + '</div>';
 
     if (data.actions && data.actions.length > 0) {
         html += '<div class="notify-actions">';
