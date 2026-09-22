@@ -29,28 +29,28 @@
       "severity": "error"
     },
     "OPENAI_TOO_MANY_REQUESTS": {
-      "title": "요청 한도 초과",
-      "message": "API 사용량 한도에 도달했습니다.\n잠시 후(1~2분) 다시 시도해주세요.",
+      "title": "AI 모델 서버 요청 한도 초과",
+      "message": "AI 모델 서버의 사용량 한도에 도달했습니다.\n잠시 후(1~2분) 다시 시도해주세요.",
       "severity": "warning"
     },
     "OPENAI_HTTPCORE_CONNECTTIMEOUT": {
-      "title": "서버 연결 시간 초과",
-      "message": "서버에 연결할 수 없습니다.\n네트워크 연결을 확인하고 다시 시도해주세요.",
+      "title": "AI 모델 서버 연결 시간 초과",
+      "message": "AI 모델 서버에 연결할 수 없습니다.\n네트워크 연결을 확인하고 다시 시도해주세요.",
       "severity": "warning"
     },
     "OPENAI_HTTPCORE_READTIMEOUT": {
-      "title": "응답 대기 시간 초과",
-      "message": "서버 응답이 너무 오래 걸리고 있습니다.\n질문을 간결하게 수정하거나 잠시 후 다시 시도해주세요.",
+      "title": "AI 모델 서버 응답 시간 초과",
+      "message": "AI 모델 서버의 응답이 너무 오래 걸리고 있습니다.\n질문을 간결하게 수정하거나 잠시 후 다시 시도해주세요.",
       "severity": "warning"
     },
     "OPENAI_APICONNECTIONERROR": {
-      "title": "네트워크 연결 오류",
-      "message": "서버에 접속할 수 없습니다.\n네트워크 연결 및 서버 URL을 확인해주세요.",
+      "title": "AI 모델 서버 연결 오류",
+      "message": "AI 모델 서버에 접속할 수 없습니다.\n네트워크 연결 및 서버 URL을 확인해주세요.",
       "severity": "error"
     },
     "OPENAI_INTERNAL_SERVER_ERROR": {
-      "title": "AI 서버 오류",
-      "message": "서버에 일시적인 문제가 발생했습니다.\n잠시 후 다시 시도해주세요. 지속되면 관리자에게 문의하세요.",
+      "title": "AI 모델 서버 오류",
+      "message": "AI 모델 서버에 일시적인 문제가 발생했습니다.\n잠시 후 다시 시도해주세요. 지속되면 관리자에게 문의하세요.",
       "severity": "warning"
     },
     "OPENAI_METHOD_NOT_ALLOWED": {
