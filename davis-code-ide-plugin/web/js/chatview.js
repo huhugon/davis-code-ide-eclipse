@@ -8847,13 +8847,25 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     // 푸터
     var footer = document.createElement('div');
     // DC-660: 후속 처리 선택 — 이번만(기본) / 이 세션 동안 / 이 PC에서 항상
+    // DC-2013: run_command 에 한해 "이 대화의 모든 명령 허용"을 추가하고, 고르면 범위 안내 문구를 보인다.
     var followUpGroup = document.createElement('div');
     followUpGroup.className = 'tool-approval-followup-group';
     var followUpOptions = [
         ['none', '이번만 허용', true],
-        ['session', '이 세션 동안 자동 승인', false],
-        ['local', '이 PC에서 항상 허용', false]
+        ['session', '이 세션 동안 자동 승인', false]
     ];
+    if (toolName === 'run_command') {
+        followUpOptions.push(['allCommands', '이 대화의 모든 명령 허용', false]);
+    }
+    followUpOptions.push(['local', '이 PC에서 항상 허용', false]);
+    var allCommandsNotice = document.createElement('div');
+    allCommandsNotice.className = 'tool-approval-followup-notice';
+    allCommandsNotice.textContent = '이 대화에서 실행하는 명령을 종류와 관계없이 묻지 않고 실행합니다. 강제 push 같은 위험 명령은 계속 확인합니다.';
+    allCommandsNotice.style.display = 'none';
+    var onFollowUpChange = function() {
+        var checked = followUpGroup.querySelector('input[name="tool-approval-followup"]:checked');
+        allCommandsNotice.style.display = (checked && checked.value === 'allCommands') ? '' : 'none';
+    };
     for (var fi = 0; fi < followUpOptions.length; fi++) {
         var optValue = followUpOptions[fi][0];
         var optText = followUpOptions[fi][1];
@@ -8867,6 +8879,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         optRadio.value = optValue;
         optRadio.className = 'tool-approval-followup-radio';
         optRadio.checked = optChecked;
+        optRadio.onchange = onFollowUpChange;
         var optLabel = document.createElement('label');
         optLabel.htmlFor = optRadio.id;
         optLabel.className = 'tool-approval-followup-label';
@@ -8875,6 +8888,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         optRow.appendChild(optLabel);
         followUpGroup.appendChild(optRow);
     }
+    followUpGroup.appendChild(allCommandsNotice);
     widget.appendChild(followUpGroup);
 
     footer.className = 'hil-footer';

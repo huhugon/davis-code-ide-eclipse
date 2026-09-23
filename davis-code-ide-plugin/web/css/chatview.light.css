@@ -5207,3 +5207,9 @@ kbd {
     color: #57606a;
     cursor: pointer;
 }
+
+.tool-approval-followup-notice {
+    font-size: 11px;
+    color: #9a6700;
+    padding-left: 20px;
+}
