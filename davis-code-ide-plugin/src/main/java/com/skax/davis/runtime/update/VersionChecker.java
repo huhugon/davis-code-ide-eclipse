@@ -368,7 +368,7 @@ public class VersionChecker {
             return null;
         }
 
-        String checkUpdateUrl = adminApiUrl + "deployments/runtime/check-update";
+        String checkUpdateUrl = UpdateEndpoints.checkUpdate(adminApiUrl);
         logger.debug("Calling Backend check-update: " + checkUpdateUrl);
 
         HttpURLConnection conn = null;
