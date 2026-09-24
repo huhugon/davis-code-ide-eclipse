@@ -82,7 +82,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/turn-progress.test.cjs
+      - run: node --test tests/turn-progress.test.cjs tests/keep-changes.test.cjs
 
   build:
     name: Build Eclipse Plugin
@@ -103,7 +103,7 @@ jobs:
           fetch-depth: 20
 
       - name: Test turn progress lifetime
-        run: node --test tests/turn-progress.test.cjs
+        run: node --test tests/turn-progress.test.cjs tests/keep-changes.test.cjs
 
       - name: Verify shared davis-progress assets
         shell: bash

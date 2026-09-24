@@ -122,4 +122,15 @@ class TurnReviewWebviewPayloadTest {
         assertTrue(json.get("isReplay").asBoolean());
         assertFalse(json.has("replay"), "is-getter 기본 키(replay)로 새면 JS 분기가 깨진다");
     }
+    @Test
+    void backupFailureIsSeparateFromRetainedChanges() throws Exception {
+        TurnReview review = new TurnReview();
+        review.setStatus("ACCEPTED");
+        review.setFinalized(true);
+        review.setBackupError(true);
+        JsonNode json = MAPPER.readTree(MAPPER.writeValueAsString(review));
+        assertTrue(json.get("backupError").asBoolean());
+        assertTrue(json.get("isFinalized").asBoolean());
+        assertTrue("ACCEPTED".equals(json.get("status").asText()));
+    }
 }

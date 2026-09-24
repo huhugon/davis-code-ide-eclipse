@@ -9297,14 +9297,8 @@ function buildTurnReviewHtml(review) {
         html += buildTurnReviewFileSection(files[i], review.turnId);
     }
 
-    // 부분 반영 안내 — hunk 부분승인이 폐지되면서(ADR-038 §1) "일부만 적용"의 대체 방법은
-    // 결정 전에 파일을 직접 고치는 것이다. 결정 버튼이 실제로 뜰 때만 노출한다.
-    var hintActions = review.actions || [];
-    if (!review.isFinalized && hintActions.length > 0) {
-        html += '<div class="turn-review-partial-hint">'
-              + '<span class="turn-review-partial-hint-icon">&#9432;</span>'
-              + '<span>일부만 반영하려면 적용 전에 파일을 직접 고치고 저장하세요.</span>'
-              + '</div>';
+    if (review.backupError) {
+        html += '<div role="status">변경은 유지됐지만 복구 백업을 저장하지 못했습니다. 다음 연결에서 재시도합니다.</div>';
     }
 
     html += '<div class="diff-panel-footer">';
@@ -9316,47 +9310,13 @@ function buildTurnReviewHtml(review) {
 
 function buildTurnReviewFooterInner(review) {
     var turnId = review.turnId || '';
-    var actions = review.actions || [];
-    var status = review.status || '';
-    var isFinalized = !!review.isFinalized;
-
-    // 확정된 종료 상태 또는 actions 없음 → 결과만 표시
-    if (isFinalized || !actions.length) {
-        return '<span class="turn-review-result">' + turnReviewStatusLabel(status, isFinalized) + '</span>';
+    if (review.isReplay || review.status === 'REJECTED' || review.status === 'REJECTING' || review.status === 'IN_PROGRESS' || !(review.files || []).length) {
+        return '<span class="turn-review-result">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
     }
+    return '<button class="diff-btn diff-btn-cancel" data-turn-id="' + escapeHtml(turnId)
+        + '" title="파일 변경만 되돌립니다. 대화는 유지됩니다."'
+        + ' onclick="davisDiffTurnDecide(this.dataset.turnId, \'reject\')">전체 변경 되돌리기</button>';
 
-    // ADR-025 / ADR-037: 편집 턴 결정은 즉시 확정됨.
-    // accept/reject 라벨을 "유지(기본)/되돌리기"로 표시.
-    // 기본값은 "유지" (accept → USER_ACKED)로, 파일 단위 또는 전체 "되돌리기"(reject)는
-    // 비차단 소프트 리젝트(turn/reject)로 구현된다.
-    var html = '';
-    var acceptIsCurrent = status === 'ACCEPTED' || status === 'USER_ACKED';
-    var rejectIsCurrent = status === 'REJECTED';
-
-    if (actions.indexOf('accept') >= 0 || acceptIsCurrent) {
-        // ADR-025: accept → "유지"로 라벨 변경. 기본값/기본 선택지.
-        var acceptClass = 'diff-btn diff-btn-apply' + (acceptIsCurrent ? ' is-current' : '');
-        var acceptDisabled = acceptIsCurrent ? ' disabled' : '';
-        var acceptTitle = acceptIsCurrent ? '현재 선택: 적용됨' : '변경을 그대로 적용합니다';
-        html += '<button class="' + acceptClass + '" title="' + acceptTitle + '"'
-              + acceptDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'accept\')">적용'
-              + (acceptIsCurrent ? ' ✓' : '') + '</button>';
-    }
-    if (actions.indexOf('reject') >= 0 || rejectIsCurrent) {
-        // ADR-025: reject → "되돌리기"로 라벨 변경. 파일 단위 또는 전체 undo (soft reject).
-        var rejectClass = 'diff-btn diff-btn-cancel' + (rejectIsCurrent ? ' is-current' : '');
-        var rejectDisabled = rejectIsCurrent ? ' disabled' : '';
-        var rejectTitle = rejectIsCurrent ? '현재 선택: 거부됨' : '모든 변경을 되돌립니다 (디스크만, 대화는 유지)';
-        // Soft reject (turn/reject) — 대화/LangGraph state 유지하고 디스크만 원복하므로
-        // 별도 confirm dialog 없이 즉시 호출한다. 사용자가 후속 메시지로 피드백 가능.
-        // 파일 단위 undo는 buildTurnReviewFileSection의 버튼으로 제공.
-        html += '<button class="' + rejectClass + '" title="' + rejectTitle + '"'
-              + rejectDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'reject\')">거부'
-              + (rejectIsCurrent ? ' ✓' : '') + '</button>';
-    }
-    return html;
 }
 
 /**
@@ -9656,13 +9616,13 @@ function turnReviewStatusLabel(status, isFinalized) {
     var base;
     switch (status) {
         case 'IN_PROGRESS': base = '진행 중'; break;
-        case 'PENDING_DECISION': base = '결정 대기'; break;
-        case 'PENDING_USER_ACK': base = '결정 대기'; break;
-        case 'USER_ACKED': base = '적용됨'; break;
+        case 'PENDING_DECISION': base = '변경됨'; break;
+        case 'PENDING_USER_ACK': base = '변경됨'; break;
+        case 'USER_ACKED': base = '변경됨'; break;
         case 'ACCEPTING': base = '적용 중...'; break;
-        case 'ACCEPTED': base = '적용됨'; break;
-        case 'REJECTING': base = '거부 중...'; break;
-        case 'REJECTED': base = '거부됨'; break;
+        case 'ACCEPTED': base = '변경됨'; break;
+        case 'REJECTING': base = '되돌리는 중...'; break;
+        case 'REJECTED': base = '되돌림'; break;
         case 'FAILED': base = '실패'; break;
         default: base = status || ''; break;
     }
