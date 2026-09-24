@@ -140,7 +140,7 @@ test('HIL, end and new stream clear retry without restoring old status', () => {
   h.sandbox.davisOnStreamStart('other_ai'); h.send(); assert.doesNotMatch(h.text(), /요청 제한/);
 });
 
-function readApprovalHarness(allowPersistent) {
+function readApprovalHarness(allowPersistent, writeAccess) {
   const source = fs.readFileSync(path.join(__dirname, RETRY_UI_SOURCE), 'utf8');
   const start = source.indexOf('function _renderToolApproval(');
   const end = source.indexOf('// DC-776: Plan Approval', start);
@@ -164,7 +164,7 @@ function readApprovalHarness(allowPersistent) {
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(source.slice(start, end), sandbox);
-  sandbox._renderToolApproval('read-1', 'read_file', {}, '', 'chat-1', 'turn-1', '외부 읽기', '/logs', true, allowPersistent);
+  sandbox._renderToolApproval('read-1', 'read_file', {}, '', 'chat-1', 'turn-1', '외부 읽기', '/logs', true, allowPersistent, writeAccess);
   return { all, sandbox, replies };
 }
 
@@ -201,4 +201,14 @@ test('session tool approval never drains queued external read approval', () => {
   assert.deepEqual(approved, ['ordinary']);
   assert.equal(sandbox._toolApprovalQueue.length, 1);
   assert.equal(sandbox._toolApprovalQueue[0].requestId, 'external');
+});
+
+test('external write shows complete preview and sends only one-use version', () => {
+  const preview = '<report>' + 'a'.repeat(500);
+  const h = readApprovalHarness(false, {version:1, requestId:'write-1', path:'/reports/a', operation:'create', preview, expiresAt:Date.now()/1000+600});
+  assert.deepEqual(h.all.filter(e => e.tag === 'input').map(e => e.value), ['none']);
+  assert.ok(h.all.some(e => e.textContent === preview));
+  h.sandbox.submitToolApproval('read-1', true);
+  assert.equal(h.replies[0][4], 'none');
+  assert.equal(h.replies[0][6], '1');
 });

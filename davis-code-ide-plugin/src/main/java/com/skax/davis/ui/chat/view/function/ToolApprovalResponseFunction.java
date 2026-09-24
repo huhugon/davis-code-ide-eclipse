@@ -60,9 +60,11 @@ public class ToolApprovalResponseFunction extends BrowserFunction {
         // DC-2013: "allCommands"(이 대화의 모든 명령 허용)는 'session_allow_all_commands' 로 보낸다.
         String runtimeFollowUp = ToolApprovalFollowUp.toRuntimeFollowUp(approved, followUpChoice);
 
+        boolean externalWrite = arguments.length > 6 && "1".equals(String.valueOf(arguments[6]));
+        if (externalWrite) runtimeFollowUp = null;
         String comment = approved ? "사용자 승인" : "사용자 거부";
         String turnReqId = !jsTurnReqId.isEmpty() ? jsTurnReqId : null;
-        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, runtimeFollowUp);
+        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, runtimeFollowUp, externalWrite ? 1 : null);
         return null;
     }
 }

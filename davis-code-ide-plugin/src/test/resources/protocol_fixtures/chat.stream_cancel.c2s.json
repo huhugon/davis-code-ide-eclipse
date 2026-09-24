@@ -26,7 +26,8 @@
     "query": null,
     "questionId": null,
     "reason": null,
-    "requestId": null
+    "requestId": null,
+    "writeAccessVersion": null
   },
   "kind": "chat",
   "reqId": "req-fixture-0001",

@@ -8723,7 +8723,7 @@ function _drainQueuedSessionAutoApprovals(toolName) {
     var remaining = [];
     for (var qi = 0; qi < _toolApprovalQueue.length; qi++) {
         var queued = _toolApprovalQueue[qi];
-        if (!queued.externalRead && queued.toolName === toolName) {
+        if (!queued.externalRead && !queued.writeAccess && queued.toolName === toolName) {
             _autoApproveQueuedItem(queued);
         } else {
             remaining.push(queued);
@@ -8732,7 +8732,7 @@ function _drainQueuedSessionAutoApprovals(toolName) {
     _toolApprovalQueue = remaining;
 }
 
-function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead) {
+function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead, writeAccess) {
     if (window.__davisHistoryLoading) {
         return;
     }
@@ -8746,7 +8746,8 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
         displayName: displayName,
         primaryText: primaryText,
         externalRead: externalRead,
-        persistRead: persistRead
+        persistRead: persistRead,
+        writeAccess: writeAccess
     };
     _toolApprovalQueue.push(item);
     _drainToolApprovalQueue();
@@ -8763,11 +8764,11 @@ function _drainToolApprovalQueue() {
     var next = _toolApprovalQueue.shift();
     _renderToolApproval(
         next.requestId, next.toolName, next.args, next.reason, next.chatId, next.turnReqId,
-        next.displayName, next.primaryText, next.externalRead, next.persistRead
+        next.displayName, next.primaryText, next.externalRead, next.persistRead, next.writeAccess
     );
 }
 
-function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead) {
+function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead, writeAccess) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
     window.__davisHilActive = true;
     // DC-723: Java 31s 안전망은 모달 표시 시점에만 등록 (큐 대기 중 타이머 시작 방지)
@@ -8783,6 +8784,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-tool-name', toolName || '');
     widget.setAttribute('data-turn-req-id', turnReqId || '');
+    if (writeAccess) widget.__writeAccess = writeAccess;
 
     // 헤더
     var header = document.createElement('div');
@@ -8796,6 +8798,16 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     // 도구명 — ADR-026: 친화 displayName 우선, 없으면 raw toolName
     widget.appendChild(_makeApprovalRow('도구', displayName || toolName || 'unknown', true));
 
+    if (writeAccess) {
+        title.textContent = '외부 파일 변경 승인';
+        widget.appendChild(_makeApprovalRow(writeAccess.operation === 'create' ? '파일 생성' : '파일 수정', writeAccess.path, false));
+        var preview = document.createElement('pre');
+        preview.className = 'tool-approval-args';
+        preview.textContent = writeAccess.preview;
+        widget.appendChild(preview);
+        widget.appendChild(_makeApprovalRow('만료', new Date(writeAccess.expiresAt * 1000).toLocaleString(), false));
+        widget.appendChild(_makeApprovalRow('승인 범위', '표시된 변경만 한 번 허용합니다. 위치를 바꾸려면 거부 후 새 경로를 요청하세요.', false));
+    }
     // 사유
     if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
 
@@ -8864,6 +8876,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         followUpOptions = [['none', '이번 작업만 허용', true]];
         if (persistRead === true) followUpOptions.push(['local', '이 프로젝트에서 계속 허용', false]);
     }
+    if (writeAccess) followUpOptions = [['none', '이번 변경만 승인', true]];
     var allCommandsNotice = document.createElement('div');
     allCommandsNotice.className = 'tool-approval-followup-notice';
     allCommandsNotice.textContent = '이 대화에서 실행하는 명령을 종류와 관계없이 묻지 않고 실행합니다. 강제 push 같은 위험 명령은 계속 확인합니다.';
@@ -8944,13 +8957,15 @@ function submitToolApproval(requestId, approved) {
     var toolName = widget ? widget.getAttribute('data-tool-name') : '';
     var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
     var checkedRadio = document.querySelector('input[name="tool-approval-followup"]:checked');
-    var followUp = (approved && checkedRadio) ? checkedRadio.value : 'none';
+    var writeAccess = widget && widget.__writeAccess;
+    if (writeAccess && (writeAccess.version !== 1 || !(writeAccess.expiresAt > Date.now() / 1000))) approved = false;
+    var followUp = (!writeAccess && approved && checkedRadio) ? checkedRadio.value : 'none';
     if (followUp === 'session') {
         _drainQueuedSessionAutoApprovals(toolName);
     }
     if (widget) widget.parentNode.removeChild(widget);
     if (typeof davisToolApprovalResponse === 'function') {
-        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '');
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '', writeAccess ? '1' : '');
     }
     _drainAnyHilQueue();
 }

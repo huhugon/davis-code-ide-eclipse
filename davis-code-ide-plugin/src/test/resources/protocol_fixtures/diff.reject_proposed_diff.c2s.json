@@ -26,7 +26,8 @@
     "query": null,
     "questionId": null,
     "reason": null,
-    "requestId": "req-merge-decision-001"
+    "requestId": "req-merge-decision-001",
+    "writeAccessVersion": null
   },
   "kind": "chat",
   "reqId": "req-fixture-0001",

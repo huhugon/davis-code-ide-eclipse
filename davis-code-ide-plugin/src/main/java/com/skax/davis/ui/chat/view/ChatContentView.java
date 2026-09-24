@@ -6995,6 +6995,16 @@ public class ChatContentView implements
 		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 		final String safeDisplayName = StringEscapeUtil.escapeJavaScript(displayName);
 		final String safePrimaryText = StringEscapeUtil.escapeJavaScript(primaryText);
+        String writeAccessJson = "null";
+        if (data.get("writeAccess") instanceof java.util.Map) {
+            try {
+                writeAccessJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(data.get("writeAccess"));
+            } catch (Exception ignored) {
+                getWebSocketManager().sendToolApprovalResponse(requestId, false, "변경 정보를 표시할 수 없습니다", chatId, turnReqId);
+                return;
+            }
+        }
+        final String safeWriteAccess = writeAccessJson;
         final boolean externalRead = data.get("readAccess") instanceof java.util.Map;
         final boolean persistRead = externalRead && Boolean.TRUE.equals(
                 ((java.util.Map<?, ?>) data.get("readAccess")).get("allowPersistent"));
@@ -7008,7 +7018,7 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
 						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "', '"
-						+ safeDisplayName + "', '" + safePrimaryText + "', " + externalRead + ", " + persistRead + ");";
+						+ safeDisplayName + "', '" + safePrimaryText + "', " + externalRead + ", " + persistRead + ", " + safeWriteAccess + ");";
 				this.browser.execute(js);
 			}
 		}, this.browser);

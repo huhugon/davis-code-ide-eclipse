@@ -163,11 +163,12 @@ public class PersonalToolPermissionSection {
     row.setLayout(new GridLayout(2, false));
     row.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
 
-    StringBuilder text = new StringBuilder(rule.toolName != null ? rule.toolName : "");
+    boolean write = "external_file_write".equals(rule.toolName);
+    StringBuilder text = new StringBuilder(write ? "외부 파일 변경 · 승인 대기" : rule.toolName != null ? rule.toolName : "");
     if (rule.argsPattern != null && !rule.argsPattern.isEmpty()) {
       text.append(" · ").append(rule.argsPattern);
     }
-    text.append(" · ").append(rule.isLocal() ? "이 PC" : "이 세션");
+    text.append(" · ").append(write ? "실행 전 철회 가능" : rule.isLocal() ? "이 PC" : "이 세션");
 
     Label ruleLabel = new Label(row, SWT.NONE);
     ruleLabel.setText(text.toString());
