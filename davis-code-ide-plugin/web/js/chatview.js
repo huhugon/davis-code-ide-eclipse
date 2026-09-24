@@ -8723,7 +8723,7 @@ function _drainQueuedSessionAutoApprovals(toolName) {
     var remaining = [];
     for (var qi = 0; qi < _toolApprovalQueue.length; qi++) {
         var queued = _toolApprovalQueue[qi];
-        if (queued.toolName === toolName) {
+        if (!queued.externalRead && queued.toolName === toolName) {
             _autoApproveQueuedItem(queued);
         } else {
             remaining.push(queued);
@@ -8732,7 +8732,7 @@ function _drainQueuedSessionAutoApprovals(toolName) {
     _toolApprovalQueue = remaining;
 }
 
-function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
+function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead) {
     if (window.__davisHistoryLoading) {
         return;
     }
@@ -8744,7 +8744,9 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
         chatId: chatId,
         turnReqId: turnReqId,
         displayName: displayName,
-        primaryText: primaryText
+        primaryText: primaryText,
+        externalRead: externalRead,
+        persistRead: persistRead
     };
     _toolApprovalQueue.push(item);
     _drainToolApprovalQueue();
@@ -8761,11 +8763,11 @@ function _drainToolApprovalQueue() {
     var next = _toolApprovalQueue.shift();
     _renderToolApproval(
         next.requestId, next.toolName, next.args, next.reason, next.chatId, next.turnReqId,
-        next.displayName, next.primaryText
+        next.displayName, next.primaryText, next.externalRead, next.persistRead
     );
 }
 
-function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
+function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
     window.__davisHilActive = true;
     // DC-723: Java 31s 안전망은 모달 표시 시점에만 등록 (큐 대기 중 타이머 시작 방지)
@@ -8858,6 +8860,10 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         followUpOptions.push(['allCommands', '이 대화의 모든 명령 허용', false]);
     }
     followUpOptions.push(['local', '이 PC에서 항상 허용', false]);
+    if (externalRead) {
+        followUpOptions = [['none', '이번 작업만 허용', true]];
+        if (persistRead === true) followUpOptions.push(['local', '이 프로젝트에서 계속 허용', false]);
+    }
     var allCommandsNotice = document.createElement('div');
     allCommandsNotice.className = 'tool-approval-followup-notice';
     allCommandsNotice.textContent = '이 대화에서 실행하는 명령을 종류와 관계없이 묻지 않고 실행합니다. 강제 push 같은 위험 명령은 계속 확인합니다.';

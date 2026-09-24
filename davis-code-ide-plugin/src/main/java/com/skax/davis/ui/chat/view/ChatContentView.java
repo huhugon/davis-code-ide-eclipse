@@ -6995,6 +6995,9 @@ public class ChatContentView implements
 		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 		final String safeDisplayName = StringEscapeUtil.escapeJavaScript(displayName);
 		final String safePrimaryText = StringEscapeUtil.escapeJavaScript(primaryText);
+        final boolean externalRead = data.get("readAccess") instanceof java.util.Map;
+        final boolean persistRead = externalRead && Boolean.TRUE.equals(
+                ((java.util.Map<?, ?>) data.get("readAccess")).get("allowPersistent"));
 
 		logger.info("tool_approval_request — id={} toolName={}", requestId, toolName);
 
@@ -7005,7 +7008,7 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
 						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "', '"
-						+ safeDisplayName + "', '" + safePrimaryText + "');";
+						+ safeDisplayName + "', '" + safePrimaryText + "', " + externalRead + ", " + persistRead + ");";
 				this.browser.execute(js);
 			}
 		}, this.browser);
