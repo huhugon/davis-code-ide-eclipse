@@ -6,6 +6,7 @@
       "accept",
       "reject"
     ],
+    "backupError": false,
     "chatId": "chat-fixture-0001",
     "chatTurnId": null,
     "decisionCount": 0,

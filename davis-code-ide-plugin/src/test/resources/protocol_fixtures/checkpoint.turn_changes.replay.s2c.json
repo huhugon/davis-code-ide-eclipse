@@ -3,6 +3,7 @@
   "chatId": "chat-fixture-0001",
   "data": {
     "actions": [],
+    "backupError": false,
     "chatId": "chat-fixture-0001",
     "chatTurnId": null,
     "decisionCount": 0,
