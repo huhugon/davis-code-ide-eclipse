@@ -148,7 +148,7 @@ jobs:
 
       - name: Test turn progress lifetime
         if: needs.merge-group-verified.outputs.verified != 'true'
-        run: node --test tests/turn-progress.test.cjs tests/keep-changes.test.cjs
+        run: node --test tests/*.test.cjs
 
       - name: Verify shared davis-progress assets
         if: needs.merge-group-verified.outputs.verified != 'true'
