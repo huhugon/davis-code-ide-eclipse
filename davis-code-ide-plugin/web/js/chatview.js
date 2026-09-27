@@ -8795,8 +8795,8 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     header.appendChild(title);
     widget.appendChild(header);
 
-    // 도구명 — ADR-026: 친화 displayName 우선, 없으면 raw toolName
-    widget.appendChild(_makeApprovalRow('도구', displayName || toolName || 'unknown', true));
+    // 도구명 — ADR-026: 친화 displayName 우선, 없으면 toolName(MCP 는 'server › tool', chatview.render.js)
+    widget.appendChild(_makeApprovalRow('도구', displayName || formatToolName(toolName) || 'unknown', true));
 
     if (writeAccess) {
         title.textContent = '외부 파일 변경 승인';
