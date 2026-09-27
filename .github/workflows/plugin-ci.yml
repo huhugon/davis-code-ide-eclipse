@@ -13,6 +13,11 @@ on:
     branches: [main, dev, staging]
     # paths-ignore 미설정 — required check 가 path 필터로 skip 되면 pending 으로 남아
     # docs-only PR 을 BLOCK 한다. 아래 changes job + job-level if 로 docs-only 를 처리.
+  # merge queue 항목마다 필수 검사 "Build Eclipse Plugin" 을 돌려 머지 전 게이트로 쓴다.
+  # 이 트리거가 없으면 merge queue 에서 필수 검사가 보고되지 않아 큐가 멈춘다.
+  # 배포·릴리스 job 은 push·태그 조건이라 merge_group 에서 돌지 않는다.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 # 동일 브랜치에서 중복 빌드 방지 (새 빌드 시작 시 이전 빌드 취소)
@@ -21,7 +26,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   # push 는 진행 중인 실행을 끝까지 돌린다. dev 에 머지가 빌드 시간보다 촘촘하게 들어오면
   # 앞 실행이 매번 취소돼 어떤 커밋도 배포되지 않았다. 대기 중인 실행만 최신으로 교체되므로
-  # 대기열이 끝나면 마지막 커밋이 전부를 담아 배포된다. PR 은 계속 취소한다.
+  # 대기열이 끝나면 마지막 커밋이 전부를 담아 배포된다. PR·merge_group 은 계속 취소한다.
+  # merge_group 의 ref 는 gh-readonly-queue/<base>/pr-<번호>-<sha> 라 항목마다 그룹이 달라
+  # 서로 취소하지 않는다.
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
@@ -70,10 +77,12 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # PR·merge_group 에서만 돈다. push(dev·staging·main·태그)·workflow_dispatch 에서는 돌리지 않는다 —
+  # 머지 전에 PR·merge queue 에서 시험하고, 필수 검사가 아니라 머지를 막지도 않는다.
   turn-lifecycle-windows:
     name: Turn lifecycle (Windows)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
     runs-on:
       group: organization/mygit-runner-window
     timeout-minutes: 15
@@ -84,10 +93,45 @@ jobs:
           node-version: '22'
       - run: node --test tests/turn-progress.test.cjs tests/keep-changes.test.cjs
 
+  # dev push 가 merge queue 에서 이미 시험한 커밋인지 확인한다.
+  # merge queue 는 시험한 merge_group 커밋을 그대로 dev 에 올리므로 push 의 SHA 가 그 실행의
+  # head_sha 와 같다. 같은 워크플로의 성공한 merge_group 실행이 있을 때만 verified=true 를 낸다.
+  # 조회 실패·결과 없음이면 verified 가 비어 build 가 전부 시험한다(fail-closed).
+  # staging·main·태그·workflow_dispatch 에서는 돌지 않으므로 항상 전부 시험한다.
+  merge-group-verified:
+    name: Find merge queue verification
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on:
+      group: organization/Default
+    timeout-minutes: 5
+    outputs:
+      verified: ${{ steps.find.outputs.verified }}
+    steps:
+      - name: 같은 커밋의 성공한 merge_group 실행을 찾는다
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          # 조회가 실패해도 job 을 실패시키지 않는다 — verified 를 비워 두면 build 가 전부 시험한다.
+          count=$(gh api "repos/$REPO/actions/workflows/plugin-ci.yml/runs?event=merge_group&head_sha=$SHA&status=success" \
+            --jq "[.workflow_runs[] | select(.event == \"merge_group\" and .head_sha == \"$SHA\" and .conclusion == \"success\")] | length") \
+            || { echo "merge_group 실행 조회 실패 — 이 실행에서 전부 시험한다"; exit 0; }
+          if [ "${count:-0}" -gt 0 ]; then
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+            echo "merge_group 실행이 $SHA 를 시험했다 — 시험·검사 단계를 건너뛰고 빌드·배포만 한다"
+          else
+            echo "같은 커밋($SHA)의 성공한 merge_group 실행이 없다 — 이 실행에서 전부 시험한다"
+          fi
+
   build:
     name: Build Eclipse Plugin
-    needs: changes
+    needs: [changes, merge-group-verified]
     # docs-only(code=false) 면 skip→success. changes 장애('')·코드변경(true)이면 실행(우회 차단)
+    # merge-group-verified 는 dev push 에서만 돈다. skipped 여도 !cancelled() 라 build 는 실행된다.
+    # 시험·검사 단계는 verified=true 일 때만 건너뛰고, 빌드·산출물 업로드는 항상 한다.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on:
       group: organization/Default
@@ -103,9 +147,11 @@ jobs:
           fetch-depth: 20
 
       - name: Test turn progress lifetime
+        if: needs.merge-group-verified.outputs.verified != 'true'
         run: node --test tests/turn-progress.test.cjs tests/keep-changes.test.cjs
 
       - name: Verify shared davis-progress assets
+        if: needs.merge-group-verified.outputs.verified != 'true'
         shell: bash
         run: |
           # 진행 표시 자산은 VS Code 리포에서 생성해 복사해 온 산출물이다. 여기서 직접
@@ -179,14 +225,24 @@ jobs:
           grep "version=" davis-code-ide-feature/feature.xml | head -3
 
       - name: Build with Maven Tycho
+        env:
+          MQ_VERIFIED: ${{ needs.merge-group-verified.outputs.verified }}
         run: |
+          # merge queue 가 이 커밋을 이미 시험했으면 단위 테스트만 건너뛰고 패키징은 그대로 한다.
+          SKIP_TESTS=""
+          if [ "$MQ_VERIFIED" = "true" ]; then
+            SKIP_TESTS="-DskipTests"
+            echo "merge queue 가 시험한 커밋 — 단위 테스트를 건너뛴다"
+          fi
           # forceContextQualifier로 qualifier를 강제 지정하여 버전 일관성 보장
-          mvn clean verify -B -DforceContextQualifier=${{ steps.version.outputs.qualifier }}
+          mvn clean verify -B -DforceContextQualifier=${{ steps.version.outputs.qualifier }} $SKIP_TESTS
 
       # OSS 고지문 게이트 (DC-1256) — 고지 없이 나간 배포물은 되돌릴 수 없다.
       # 커밋본이 낡았는지도 본다: 의존성이 바뀌었는데 고지문을 재생성하지 않으면
       # 산출물에는 옛 목록이 실린다(빌드는 조용히 통과한다).
+      # 커밋본 검사는 커밋에 대한 것이라 merge queue 가 시험한 커밋이면 건너뛴다.
       - name: OSS notices gate
+        if: needs.merge-group-verified.outputs.verified != 'true'
         run: |
           set -e
           python3 scripts/gen-oss-notices.py \
@@ -194,6 +250,11 @@ jobs:
           git diff --exit-code -- davis-code-ide-plugin/OSS-Notices.txt \
                                   davis-code-ide-plugin/OSS-SBOM.cdx.json \
             || { echo "::error::고지문/SBOM 이 낡았다 — scripts/gen-oss-notices.py 결과를 커밋하라"; exit 1; }
+
+      # 이 실행이 만든 배포 jar 에 고지문이 실렸는지는 배포물마다 확인한다.
+      - name: Plugin jar notices check
+        run: |
+          set -e
           jar=$(find . -name 'com.skax.davis.ui_*.jar' | head -1)
           unzip -l "$jar" | grep -q OSS-Notices.txt \
             || { echo "::error::배포 jar 에 OSS-Notices.txt 가 없다"; exit 1; }
@@ -249,7 +310,9 @@ jobs:
     runs-on:
       group: organization/Default
     timeout-minutes: 30
-    if: startsWith(github.ref, 'refs/tags/v')
+    # merge-group-verified 는 dev push 에서만 돌아 다른 이벤트에서는 skipped 다. 상태 함수 없는 if 는
+    # 암묵 success() 가 상위의 skipped job 까지 보고 이 job 을 건너뛰므로 build 결과로 직접 판정한다.
+    if: ${{ !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
 
     steps:
       - name: Checkout code (full history + tags for release notes)
@@ -371,7 +434,9 @@ jobs:
       group: organization/Default
     timeout-minutes: 30
     # main 브랜치는 태그를 통해서만 배포 (직접 푸시 시 스킵)
-    if: startsWith(github.ref, 'refs/tags/v')
+    # merge-group-verified 는 dev push 에서만 돌아 다른 이벤트에서는 skipped 다. 상태 함수 없는 if 는
+    # 암묵 success() 가 상위의 skipped job 까지 보고 이 job 을 건너뛰므로 build 결과로 직접 판정한다.
+    if: ${{ !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
 
     steps:
       - name: Download Update Site artifact
@@ -399,7 +464,9 @@ jobs:
     runs-on:
       group: organization/Default
     timeout-minutes: 30
-    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # merge-group-verified 는 dev push 에서만 돌아 다른 이벤트에서는 skipped 다. 상태 함수 없는 if 는
+    # 암묵 success() 가 상위의 skipped job 까지 보고 이 job 을 건너뛰므로 build 결과로 직접 판정한다.
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     steps:
       - uses: peter-evans/repository-dispatch@v3
         with:
@@ -415,7 +482,9 @@ jobs:
     runs-on:
       group: organization/Default
     timeout-minutes: 30
-    if: (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # merge-group-verified 는 dev push 에서만 돌아 다른 이벤트에서는 skipped 다. 상태 함수 없는 if 는
+    # 암묵 success() 가 상위의 skipped job 까지 보고 이 job 을 건너뛰므로 build 결과로 직접 판정한다.
+    if: ${{ !cancelled() && needs.build.result == 'success' && (github.ref == 'refs/heads/staging' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     steps:
       - uses: peter-evans/repository-dispatch@v3
         with:
