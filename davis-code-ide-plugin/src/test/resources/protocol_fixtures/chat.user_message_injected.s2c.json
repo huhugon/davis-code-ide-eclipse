@@ -1,0 +1,15 @@
+{
+  "action": "stream_chunk",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "message": "\uadf8 \ud30c\uc77c \ub9d0\uace0 utils.py \ub3c4 \uac19\uc774 \uace0\uccd0\uc918",
+    "messageType": "user_message_injected",
+    "requestId": "fixture-req-midturn-0001",
+    "streamRole": null,
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

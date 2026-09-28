@@ -17,6 +17,7 @@
     "followUp": "session_allow",
     "images": [],
     "isMeta": false,
+    "midTurnInject": null,
     "model": null,
     "noTools": false,
     "openEditors": [],
