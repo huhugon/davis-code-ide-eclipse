@@ -16,7 +16,7 @@ function extract(source, name) {
 const sandbox = {};
 vm.createContext(sandbox);
 vm.runInContext(render.slice(render.indexOf('var TOOL_KINDS'), render.indexOf('};', render.indexOf('var TOOL_KINDS')) + 2), sandbox);
-for (const name of ['getToolKind', 'formatToolName', 'extractRunCommand', 'buildToolDesc', 'buildToolInBlock']) {
+for (const name of ['getToolKind', 'formatToolName', 'extractToolArg', 'extractRunCommand','buildToolDesc', 'buildToolInBlock']) {
   vm.runInContext(extract(render, name), sandbox);
 }
 for (const name of ['truncText', 'filePathBasename']) vm.runInContext(extract(main, name), sandbox);
