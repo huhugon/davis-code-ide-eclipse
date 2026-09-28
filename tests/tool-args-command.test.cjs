@@ -1,0 +1,43 @@
+const RENDER = '../davis-code-ide-plugin/web/js/chatview.render.js';
+const CHATVIEW = '../davis-code-ide-plugin/web/js/chatview.js';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+// chatview.render.js 는 chatview.js 의 전역 헬퍼에 기대므로 필요한 두 함수만 원본에서 꺼내 함께 싣는다.
+// chatview.js 전체는 로드 시 DOM 에 접근해 vm 샌드박스에서 실행할 수 없다.
+function helperSource(name) {
+  const src = fs.readFileSync(path.join(__dirname, CHATVIEW), 'utf8');
+  const m = src.match(new RegExp('^function ' + name + '\\([\\s\\S]*?^}', 'm'));
+  assert.ok(m, name + ' not found in chatview.js');
+  return m[0];
+}
+
+function mount() {
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(helperSource('truncText') + '\n' + helperSource('filePathBasename'), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, RENDER), 'utf8'), sandbox);
+  return sandbox;
+}
+
+// Java 는 toolArgs 를 Jackson 으로 직렬화해 넘긴다 — JSON.stringify 와 같은 모양.
+const argsOf = command => JSON.stringify({ command });
+
+for (const command of [
+  'python -c "print(1)"',
+  "awk -F, '{print $1}' a.csv",
+]) {
+  test('run_command 헤더·IN 블록에 명령 전체가 보인다: ' + command, () => {
+    const w = mount();
+    assert.equal(w.buildToolDesc('run_command', argsOf(command)), '"' + command + '"');
+    assert.equal(w.buildToolInBlock('run_command', argsOf(command)), command);
+  });
+}
+
+test('JSON 이 아닌 문자열 인자는 IN 블록에 원문 그대로 보인다', () => {
+  const w = mount();
+  assert.equal(w.buildToolInBlock('run_command', 'ls -la'), 'ls -la');
+});
