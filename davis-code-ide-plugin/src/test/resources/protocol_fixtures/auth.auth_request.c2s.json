@@ -2,6 +2,7 @@
   "action": "auth_request",
   "chatId": null,
   "data": {
+    "client_capabilities": [],
     "credentials": {
       "licenseKey": "sk-test-license-key-fixture"
     },
