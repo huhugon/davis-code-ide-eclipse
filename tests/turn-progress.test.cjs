@@ -139,3 +139,76 @@ test('HIL, end and new stream clear retry without restoring old status', () => {
   h.sandbox.davisOnStreamEnd(); h.send({sequence: 3}); assert.doesNotMatch(h.text(), /요청 제한/);
   h.sandbox.davisOnStreamStart('other_ai'); h.send(); assert.doesNotMatch(h.text(), /요청 제한/);
 });
+
+function readApprovalHarness(allowPersistent, writeAccess) {
+  const source = fs.readFileSync(path.join(__dirname, RETRY_UI_SOURCE), 'utf8');
+  const start = source.indexOf('function _renderToolApproval(');
+  const end = source.indexOf('// DC-776: Plan Approval', start);
+  const all = [];
+  function element(tag) {
+    const e = { tag, style: {}, children: [], attrs: {}, textContent: '',
+      appendChild(child) { this.children.push(child); child.parentNode = this; },
+      removeChild(child) { this.children = this.children.filter(c => c !== child); },
+      setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; },
+      addEventListener() {},
+      querySelector() { return all.find(c => c.tag === 'input' && c.checked); },
+    };
+    all.push(e); return e;
+  }
+  const content = element('div'); content.id = 'content';
+  const replies = [];
+  const sandbox = { document: { createElement: element, getElementById: id => all.find(e => e.id === id), querySelector: () => all.find(e => e.tag === 'input' && e.checked) },
+    _maybeHilLeave() {}, _drainAnyHilQueue() {},
+    davisToolApprovalResponse(...args) { replies.push(args); },
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source.slice(start, end), sandbox);
+  sandbox._renderToolApproval('read-1', 'read_file', {}, '', 'chat-1', 'turn-1', '외부 읽기', '/logs', true, allowPersistent, writeAccess);
+  return { all, sandbox, replies };
+}
+
+test('external read approval offers only task/local choices and submits local scope', () => {
+  const h = readApprovalHarness(true);
+  const choices = h.all.filter(e => e.tag === 'input');
+  assert.deepEqual(choices.map(e => e.value), ['none', 'local']);
+  for (const c of choices) c.checked = c.value === 'local';
+  h.sandbox.submitToolApproval('read-1', true);
+  assert.equal(h.replies[0][4], 'local');
+});
+
+test('external read policy hides persistent approval and denial never persists', () => {
+  const h = readApprovalHarness(false);
+  assert.deepEqual(h.all.filter(e => e.tag === 'input').map(e => e.value), ['none']);
+  h.sandbox.submitToolApproval('read-1', false);
+  assert.equal(h.replies[0][1], 'false');
+  assert.equal(h.replies[0][4], 'none');
+});
+
+
+test('session tool approval never drains queued external read approval', () => {
+  const source = fs.readFileSync(path.join(__dirname, RETRY_UI_SOURCE), 'utf8');
+  const start = source.indexOf('function _drainQueuedSessionAutoApprovals(');
+  const end = source.indexOf('function showToolApproval(', start);
+  const approved = [];
+  const sandbox = { _toolApprovalQueue: [
+    { requestId: 'ordinary', toolName: 'read_file' },
+    { requestId: 'external', toolName: 'read_file', externalRead: true }
+  ], _autoApproveQueuedItem: item => approved.push(item.requestId) };
+  vm.createContext(sandbox);
+  vm.runInContext(source.slice(start, end), sandbox);
+  sandbox._drainQueuedSessionAutoApprovals('read_file');
+  assert.deepEqual(approved, ['ordinary']);
+  assert.equal(sandbox._toolApprovalQueue.length, 1);
+  assert.equal(sandbox._toolApprovalQueue[0].requestId, 'external');
+});
+
+test('external write shows complete preview and sends only one-use version', () => {
+  const preview = '<report>' + 'a'.repeat(500);
+  const h = readApprovalHarness(false, {version:1, requestId:'write-1', path:'/reports/a', operation:'create', preview, expiresAt:Date.now()/1000+600});
+  assert.deepEqual(h.all.filter(e => e.tag === 'input').map(e => e.value), ['none']);
+  assert.ok(h.all.some(e => e.textContent === preview));
+  h.sandbox.submitToolApproval('read-1', true);
+  assert.equal(h.replies[0][4], 'none');
+  assert.equal(h.replies[0][6], '1');
+});

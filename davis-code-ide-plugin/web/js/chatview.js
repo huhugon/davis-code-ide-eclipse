@@ -1876,6 +1876,18 @@ function handleNotifyAction(notifyId, action) {
                     button.textContent = isVisible ? '상세 보기' : '상세 숨기기';
                 }
             }
+        } else if (action === 'retry_last_request') {
+            // AI 모델 서버 일시 오류 카드의 "재시도" — 이 카드 앞의 마지막 사용자 메시지를
+            // regenerateMessage 로 그대로 다시 보낸다(카드와 그 뒤 메시지는 지워지고 재전송).
+            var notifyEl = document.getElementById('message-' + notifyId);
+            var prev = notifyEl ? notifyEl.previousElementSibling : null;
+            while (prev && prev.getAttribute('data-role') !== 'user') {
+                prev = prev.previousElementSibling;
+            }
+            var userMessageId = prev ? prev.getAttribute('data-message-id') : null;
+            if (userMessageId) {
+                regenerateMessage(userMessageId);
+            }
         } else if (action === 'open_personal_llm_settings') {
             // DC-1046: personal_llm_forced 에러 카드의 "설정하러 가기" — 기존 davisOpenSettings
             // 브릿지(OpenSettingsFunction, BrowserFunctionRegistry에 이미 등록됨)를 그대로 재사용한다.
@@ -1920,16 +1932,34 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 
     var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + data.id;
-    messageDiv.className = 'chat-bubble notify ' + (data.type || 'info');
-
-    var html = '<div class="notify-icon">' + getNotifyIcon(data.type) + '</div>' +
-        '<div class="notify-content">';
-
-    if (data.title) {
-        html += '<div class="notify-title">' + data.title + '</div>';
+    // AI 모델 서버 오류는 DAVIS 오류와 다른 카드(청회색·출처 라벨)로 그린다 — 문구를 읽지
+    // 않아도 출처가 갈리게 해서 LLM 무응답을 DAVIS 결함으로 오인하지 않게 한다.
+    var isLlmServer = data.source === 'llm_server';
+    messageDiv.className = 'chat-bubble notify ' + (data.type || 'info') + (isLlmServer ? ' llm-server' : '');
+    if (data.source) {
+        messageDiv.setAttribute('data-error-source', data.source);
     }
 
-    html += '<div class="notify-message">' + data.message + '</div>';
+    var html = '<div class="notify-icon">' + (isLlmServer ? '⌁' : getNotifyIcon(data.type)) + '</div>' +
+        '<div class="notify-content">';
+
+    if (isLlmServer) {
+        html += '<div class="notify-source">AI 모델 서버</div>';
+    }
+
+    // 스트리밍 도중 끊긴 경우 제목은 결과를 먼저 말하고 원인(표의 제목)은 본문으로 내린다.
+    var title = data.title;
+    var body = data.message;
+    if (isLlmServer && data.partialResponse) {
+        body = (data.title ? data.title + ' — ' : '') + (data.message || '');
+        title = '응답이 완전히 생성되지 못했습니다';
+    }
+
+    if (title) {
+        html += '<div class="notify-title">' + title + '</div>';
+    }
+
+    html += '<div class="notify-message">' + body + '</div>';
 
     if (data.actions && data.actions.length > 0) {
         html += '<div class="notify-actions">';
@@ -3569,7 +3599,12 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Close autocomplete on outside click
-    document.addEventListener('click', function(e) {
+    // 판정은 mousedown 시점에 한다. click 시점으로 두면 팝업 안에서 단계를 넘기는 선택
+    // (카테고리 → 항목, mcp 서버 → 도구 힌트)에서 목록을 다시 그리며 클릭된 요소가 DOM 에서
+    // 빠지고, 그 뒤 document 까지 버블링된 같은 이벤트에서 popup.contains(e.target) 가 false 가 돼
+    // 바깥 클릭으로 오판한다. mousedown 시점에는 아직 재렌더 전이라 팝업 안이 정확히 판정된다.
+    document.addEventListener('mousedown', function(e) {
+        if (e.button !== 0) return;   // 좌클릭만 닫는다 — 우클릭·휠클릭은 click 이벤트가 없어 원래 닫지 않았다
         if (!isAutocompleteVisible()) return;
         var popup = document.getElementById('autocomplete-popup');
         var input = document.getElementById('chat-input');
@@ -8688,7 +8723,7 @@ function _drainQueuedSessionAutoApprovals(toolName) {
     var remaining = [];
     for (var qi = 0; qi < _toolApprovalQueue.length; qi++) {
         var queued = _toolApprovalQueue[qi];
-        if (queued.toolName === toolName) {
+        if (!queued.externalRead && !queued.writeAccess && queued.toolName === toolName) {
             _autoApproveQueuedItem(queued);
         } else {
             remaining.push(queued);
@@ -8697,7 +8732,7 @@ function _drainQueuedSessionAutoApprovals(toolName) {
     _toolApprovalQueue = remaining;
 }
 
-function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
+function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead, writeAccess) {
     if (window.__davisHistoryLoading) {
         return;
     }
@@ -8709,7 +8744,10 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
         chatId: chatId,
         turnReqId: turnReqId,
         displayName: displayName,
-        primaryText: primaryText
+        primaryText: primaryText,
+        externalRead: externalRead,
+        persistRead: persistRead,
+        writeAccess: writeAccess
     };
     _toolApprovalQueue.push(item);
     _drainToolApprovalQueue();
@@ -8726,11 +8764,11 @@ function _drainToolApprovalQueue() {
     var next = _toolApprovalQueue.shift();
     _renderToolApproval(
         next.requestId, next.toolName, next.args, next.reason, next.chatId, next.turnReqId,
-        next.displayName, next.primaryText
+        next.displayName, next.primaryText, next.externalRead, next.persistRead, next.writeAccess
     );
 }
 
-function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
+function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead, writeAccess) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
     window.__davisHilActive = true;
     // DC-723: Java 31s 안전망은 모달 표시 시점에만 등록 (큐 대기 중 타이머 시작 방지)
@@ -8746,6 +8784,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-tool-name', toolName || '');
     widget.setAttribute('data-turn-req-id', turnReqId || '');
+    if (writeAccess) widget.__writeAccess = writeAccess;
 
     // 헤더
     var header = document.createElement('div');
@@ -8756,9 +8795,19 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     header.appendChild(title);
     widget.appendChild(header);
 
-    // 도구명 — ADR-026: 친화 displayName 우선, 없으면 raw toolName
-    widget.appendChild(_makeApprovalRow('도구', displayName || toolName || 'unknown', true));
+    // 도구명 — ADR-026: 친화 displayName 우선, 없으면 toolName(MCP 는 'server › tool', chatview.render.js)
+    widget.appendChild(_makeApprovalRow('도구', displayName || formatToolName(toolName) || 'unknown', true));
 
+    if (writeAccess) {
+        title.textContent = '외부 파일 변경 승인';
+        widget.appendChild(_makeApprovalRow(writeAccess.operation === 'create' ? '파일 생성' : '파일 수정', writeAccess.path, false));
+        var preview = document.createElement('pre');
+        preview.className = 'tool-approval-args';
+        preview.textContent = writeAccess.preview;
+        widget.appendChild(preview);
+        widget.appendChild(_makeApprovalRow('만료', new Date(writeAccess.expiresAt * 1000).toLocaleString(), false));
+        widget.appendChild(_makeApprovalRow('승인 범위', '표시된 변경만 한 번 허용합니다. 위치를 바꾸려면 거부 후 새 경로를 요청하세요.', false));
+    }
     // 사유
     if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
 
@@ -8812,13 +8861,30 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     // 푸터
     var footer = document.createElement('div');
     // DC-660: 후속 처리 선택 — 이번만(기본) / 이 세션 동안 / 이 PC에서 항상
+    // DC-2013: run_command 에 한해 "이 대화의 모든 명령 허용"을 추가하고, 고르면 범위 안내 문구를 보인다.
     var followUpGroup = document.createElement('div');
     followUpGroup.className = 'tool-approval-followup-group';
     var followUpOptions = [
         ['none', '이번만 허용', true],
-        ['session', '이 세션 동안 자동 승인', false],
-        ['local', '이 PC에서 항상 허용', false]
+        ['session', '이 세션 동안 자동 승인', false]
     ];
+    if (toolName === 'run_command') {
+        followUpOptions.push(['allCommands', '이 대화의 모든 명령 허용', false]);
+    }
+    followUpOptions.push(['local', '이 PC에서 항상 허용', false]);
+    if (externalRead) {
+        followUpOptions = [['none', '이번 작업만 허용', true]];
+        if (persistRead === true) followUpOptions.push(['local', '이 프로젝트에서 계속 허용', false]);
+    }
+    if (writeAccess) followUpOptions = [['none', '이번 변경만 승인', true]];
+    var allCommandsNotice = document.createElement('div');
+    allCommandsNotice.className = 'tool-approval-followup-notice';
+    allCommandsNotice.textContent = '이 대화에서 실행하는 명령을 종류와 관계없이 묻지 않고 실행합니다. 강제 push 같은 위험 명령은 계속 확인합니다.';
+    allCommandsNotice.style.display = 'none';
+    var onFollowUpChange = function() {
+        var checked = followUpGroup.querySelector('input[name="tool-approval-followup"]:checked');
+        allCommandsNotice.style.display = (checked && checked.value === 'allCommands') ? '' : 'none';
+    };
     for (var fi = 0; fi < followUpOptions.length; fi++) {
         var optValue = followUpOptions[fi][0];
         var optText = followUpOptions[fi][1];
@@ -8832,6 +8898,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         optRadio.value = optValue;
         optRadio.className = 'tool-approval-followup-radio';
         optRadio.checked = optChecked;
+        optRadio.onchange = onFollowUpChange;
         var optLabel = document.createElement('label');
         optLabel.htmlFor = optRadio.id;
         optLabel.className = 'tool-approval-followup-label';
@@ -8840,6 +8907,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         optRow.appendChild(optLabel);
         followUpGroup.appendChild(optRow);
     }
+    followUpGroup.appendChild(allCommandsNotice);
     widget.appendChild(followUpGroup);
 
     footer.className = 'hil-footer';
@@ -8889,13 +8957,15 @@ function submitToolApproval(requestId, approved) {
     var toolName = widget ? widget.getAttribute('data-tool-name') : '';
     var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
     var checkedRadio = document.querySelector('input[name="tool-approval-followup"]:checked');
-    var followUp = (approved && checkedRadio) ? checkedRadio.value : 'none';
+    var writeAccess = widget && widget.__writeAccess;
+    if (writeAccess && (writeAccess.version !== 1 || !(writeAccess.expiresAt > Date.now() / 1000))) approved = false;
+    var followUp = (!writeAccess && approved && checkedRadio) ? checkedRadio.value : 'none';
     if (followUp === 'session') {
         _drainQueuedSessionAutoApprovals(toolName);
     }
     if (widget) widget.parentNode.removeChild(widget);
     if (typeof davisToolApprovalResponse === 'function') {
-        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '');
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '', writeAccess ? '1' : '');
     }
     _drainAnyHilQueue();
 }
@@ -9227,14 +9297,8 @@ function buildTurnReviewHtml(review) {
         html += buildTurnReviewFileSection(files[i], review.turnId);
     }
 
-    // 부분 반영 안내 — hunk 부분승인이 폐지되면서(ADR-038 §1) "일부만 적용"의 대체 방법은
-    // 결정 전에 파일을 직접 고치는 것이다. 결정 버튼이 실제로 뜰 때만 노출한다.
-    var hintActions = review.actions || [];
-    if (!review.isFinalized && hintActions.length > 0) {
-        html += '<div class="turn-review-partial-hint">'
-              + '<span class="turn-review-partial-hint-icon">&#9432;</span>'
-              + '<span>일부만 반영하려면 적용 전에 파일을 직접 고치고 저장하세요.</span>'
-              + '</div>';
+    if (review.backupError) {
+        html += '<div role="status">변경은 유지됐지만 복구 백업을 저장하지 못했습니다. 다음 연결에서 재시도합니다.</div>';
     }
 
     html += '<div class="diff-panel-footer">';
@@ -9246,47 +9310,13 @@ function buildTurnReviewHtml(review) {
 
 function buildTurnReviewFooterInner(review) {
     var turnId = review.turnId || '';
-    var actions = review.actions || [];
-    var status = review.status || '';
-    var isFinalized = !!review.isFinalized;
-
-    // 확정된 종료 상태 또는 actions 없음 → 결과만 표시
-    if (isFinalized || !actions.length) {
-        return '<span class="turn-review-result">' + turnReviewStatusLabel(status, isFinalized) + '</span>';
+    if (review.isReplay || review.status === 'REJECTED' || review.status === 'REJECTING' || review.status === 'IN_PROGRESS' || !(review.files || []).length) {
+        return '<span class="turn-review-result">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
     }
+    return '<button class="diff-btn diff-btn-cancel" data-turn-id="' + escapeHtml(turnId)
+        + '" title="파일 변경만 되돌립니다. 대화는 유지됩니다."'
+        + ' onclick="davisDiffTurnDecide(this.dataset.turnId, \'reject\')">전체 변경 되돌리기</button>';
 
-    // ADR-025 / ADR-037: 편집 턴 결정은 즉시 확정됨.
-    // accept/reject 라벨을 "유지(기본)/되돌리기"로 표시.
-    // 기본값은 "유지" (accept → USER_ACKED)로, 파일 단위 또는 전체 "되돌리기"(reject)는
-    // 비차단 소프트 리젝트(turn/reject)로 구현된다.
-    var html = '';
-    var acceptIsCurrent = status === 'ACCEPTED' || status === 'USER_ACKED';
-    var rejectIsCurrent = status === 'REJECTED';
-
-    if (actions.indexOf('accept') >= 0 || acceptIsCurrent) {
-        // ADR-025: accept → "유지"로 라벨 변경. 기본값/기본 선택지.
-        var acceptClass = 'diff-btn diff-btn-apply' + (acceptIsCurrent ? ' is-current' : '');
-        var acceptDisabled = acceptIsCurrent ? ' disabled' : '';
-        var acceptTitle = acceptIsCurrent ? '현재 선택: 적용됨' : '변경을 그대로 적용합니다';
-        html += '<button class="' + acceptClass + '" title="' + acceptTitle + '"'
-              + acceptDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'accept\')">적용'
-              + (acceptIsCurrent ? ' ✓' : '') + '</button>';
-    }
-    if (actions.indexOf('reject') >= 0 || rejectIsCurrent) {
-        // ADR-025: reject → "되돌리기"로 라벨 변경. 파일 단위 또는 전체 undo (soft reject).
-        var rejectClass = 'diff-btn diff-btn-cancel' + (rejectIsCurrent ? ' is-current' : '');
-        var rejectDisabled = rejectIsCurrent ? ' disabled' : '';
-        var rejectTitle = rejectIsCurrent ? '현재 선택: 거부됨' : '모든 변경을 되돌립니다 (디스크만, 대화는 유지)';
-        // Soft reject (turn/reject) — 대화/LangGraph state 유지하고 디스크만 원복하므로
-        // 별도 confirm dialog 없이 즉시 호출한다. 사용자가 후속 메시지로 피드백 가능.
-        // 파일 단위 undo는 buildTurnReviewFileSection의 버튼으로 제공.
-        html += '<button class="' + rejectClass + '" title="' + rejectTitle + '"'
-              + rejectDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'reject\')">거부'
-              + (rejectIsCurrent ? ' ✓' : '') + '</button>';
-    }
-    return html;
 }
 
 /**
@@ -9586,13 +9616,13 @@ function turnReviewStatusLabel(status, isFinalized) {
     var base;
     switch (status) {
         case 'IN_PROGRESS': base = '진행 중'; break;
-        case 'PENDING_DECISION': base = '결정 대기'; break;
-        case 'PENDING_USER_ACK': base = '결정 대기'; break;
-        case 'USER_ACKED': base = '적용됨'; break;
+        case 'PENDING_DECISION': base = '변경됨'; break;
+        case 'PENDING_USER_ACK': base = '변경됨'; break;
+        case 'USER_ACKED': base = '변경됨'; break;
         case 'ACCEPTING': base = '적용 중...'; break;
-        case 'ACCEPTED': base = '적용됨'; break;
-        case 'REJECTING': base = '거부 중...'; break;
-        case 'REJECTED': base = '거부됨'; break;
+        case 'ACCEPTED': base = '변경됨'; break;
+        case 'REJECTING': base = '되돌리는 중...'; break;
+        case 'REJECTED': base = '되돌림'; break;
         case 'FAILED': base = '실패'; break;
         default: base = status || ''; break;
     }

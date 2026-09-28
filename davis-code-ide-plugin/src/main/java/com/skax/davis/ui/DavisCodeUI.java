@@ -15,6 +15,7 @@ import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
+import com.skax.davis.ui.preference.PersonalMcpOAuthRestoreService;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.ProjectChangeMonitor;
@@ -62,6 +63,10 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 		// Initialize new registry for managing multiple WebSocket connections
 		this.websocketManagerRegistry = ChatWebSocketManagerRegistry.getInstance();
+
+		// 개인 원격 MCP OAuth 복구 응답 구독 — 설정 화면이 닫혀 있어도 갱신된 토큰을 저장하도록
+		// 플러그인 수명 동안 유지한다
+		PersonalMcpOAuthRestoreService.ensureSubscribed();
 
 		// ChatView HTML 템플릿 캐시 초기화 (운영 모드에서만 실행됨)
 		ChatViewHtmlLoader.initializeCache();

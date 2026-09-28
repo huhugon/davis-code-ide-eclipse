@@ -294,28 +294,46 @@ function updateLastParagraph(messageId, paragraphHtml, segmentId, semanticType) 
 // escapeHtml, getToolStatusLabel, debouncedScroll 등 chatview.js 의 전역 함수.
 // ============================================================================
 
+// Runtime 이 보내는 내장 도구 이름 그대로 분류한다(부분일치 금지 — VSCode·IntelliJ·Desktop 과 같은 규칙).
+var TOOL_KINDS = {
+    read_file: 'read', outline: 'read', read_symbol: 'read', git_diff: 'read',
+    edit_file: 'edit', create_file: 'edit', delete_file: 'edit',
+    glob_search: 'search', grep_search: 'search',
+    run_command: 'run'
+};
+
+/**
+ * 도구 분류(read/edit/search/run) — 아이콘과 헤더 설명이 함께 쓴다. 분류 밖이면 null(상태 도트).
+ * *_search(jira_search·web_search·rag_search)는 검색이다. tool_search(도구를 찾는 메타 도구)와
+ * MCP 도구(server__tool)는 일반 표시로 둔다.
+ */
+function getToolKind(name) {
+    var n = (name || '').toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(TOOL_KINDS, n)) return TOOL_KINDS[n];
+    if (/_search$/.test(n) && n !== 'tool_search' && n.indexOf('__') < 0) return 'search';
+    return null;
+}
+
+/** MCP 도구(server__tool)는 'server › tool' 로 보여준다. 그 외는 그대로. */
+function formatToolName(name) {
+    var sep = (name || '').indexOf('__');
+    return sep > 0 ? name.substring(0, sep) + ' \u203a ' + name.substring(sep + 2) : (name || '');
+}
+
 function buildToolDesc(toolName, query, fileNameOnly) {
     if (!query) return '';
     var lower = toolName.toLowerCase();
-    if (lower === 'read' || lower === 'read_file') {
+    var kind = getToolKind(lower);
+    if (kind === 'read' || kind === 'edit') {
         // Extract file_path from JSON-like query
         var fp = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
         if (!fp) return truncText(query, 80);
         var path = fp[1].trim();
-        return fileNameOnly ? filePathBasename(path) : path;
-    } else if (lower === 'glob' || lower === 'glob_search') {
+        return fileNameOnly && kind === 'read' ? filePathBasename(path) : path;
+    } else if (lower === 'glob_search' || lower === 'grep_search') {
         var gp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
         return gp ? 'pattern: "' + gp[1].trim() + '"' : truncText(query, 80);
-    } else if (lower === 'grep' || lower === 'grep_search') {
-        var grp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
-        return grp ? 'pattern: "' + grp[1].trim() + '"' : truncText(query, 80);
-    } else if (lower === 'edit' || lower === 'edit_file') {
-        var ef = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
-        return ef ? ef[1].trim() : truncText(query, 60);
-    } else if (lower === 'create_file') {
-        var cf = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
-        return cf ? cf[1].trim() : truncText(query, 60);
-    } else if (lower === 'bash' || lower === 'run_command') {
+    } else if (kind === 'run') {
         // 무엇을 실행하는지 헤더에서 바로 보이게 한다 — 도구 이름만 뜨면 펼치기 전엔
         // 알 수 없다. 전체 명령은 IN 블록이 그대로 보여준다 (VSCode 패리티).
         var rc = query.match(/command["\s:]*"?([^"}\n]+)/i);
@@ -331,18 +349,12 @@ function buildToolDesc(toolName, query, fileNameOnly) {
  */
 function buildToolInBlock(toolName, query) {
     if (!query) return '';
-    var lower = toolName.toLowerCase();
 
-    // For bash/run_command: show command
-    if (lower === 'bash' || lower === 'run_command') {
+    // For run_command: show command
+    if (getToolKind(toolName) === 'run') {
         var cmd = query.match(/command["\s:]*"?([^"}\n]+)/i);
         var cmdText = cmd ? cmd[1].trim() : query.replace(/\n/g, ' ').trim();
         return cmdText;
-    }
-
-    // For agent tasks: show multi-line description
-    if (lower === 'agent' || lower.indexOf('agent') >= 0) {
-        return query.length > 200 ? query.substring(0, 197) + '...' : query;
     }
 
     return null; // no IN block for simple tools
@@ -473,16 +485,7 @@ function removeTazAreaForMessage(messageElement) {
 }
 
 // DC-822: 도구 마커 아이콘 (VSCode MessageToolCall.tsx 매핑 그대로 포팅).
-// 자주 쓰는 4종(read/edit/search/run)은 도트 대신 도구 아이콘, 그 외는 상태 도트.
-function getToolIconKind(name) {
-    var n = (name || '').toLowerCase();
-    if (n === 'read' || n === 'read_file') return 'read';
-    if (n === 'edit' || n === 'edit_file' || n === 'create_file' || n === 'write') return 'edit';
-    if (n === 'grep' || n === 'glob' || n === 'grep_search' || n === 'glob_search' || /_search$/.test(n)) return 'search';
-    if (n === 'bash' || n === 'run_command') return 'run';
-    return null;
-}
-
+// 자주 쓰는 4종(getToolKind: read/edit/search/run)은 도트 대신 도구 아이콘, 그 외는 상태 도트.
 // 인라인 SVG path — VSCode 컨벤션(16 viewBox, currentColor, stroke-width 1.5).
 var TOOL_ICON_PATHS = {
     read: '<path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6L9 2z"/><path d="M9 2v4h4"/><path d="M5.5 9h5M5.5 11.5h5"/>',
@@ -493,7 +496,7 @@ var TOOL_ICON_PATHS = {
 
 /** 도구 마커 HTML — 아이콘 종류 있으면 SVG 아이콘, 없으면 상태 도트. statusKey: running|success|error. */
 function buildToolMarker(toolName, statusKey) {
-    var kind = getToolIconKind(toolName);
+    var kind = getToolKind(toolName);
     if (kind) {
         return '<svg class="taz-tool-icon taz-tool-icon--' + statusKey + '" width="14" height="14" viewBox="0 0 16 16"' +
             ' fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -556,7 +559,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     // Header (always visible)
     var html = '<div class="taz-header" title="클릭하여 상세 보기" onclick="toggleTazDetails(\'' + toolCallId + '\')">' +
         buildToolMarker(toolName, 'running') +
-        '<span class="taz-tool-name">' + escapeHtml(toolName) + '</span>';
+        '<span class="taz-tool-name">' + escapeHtml(formatToolName(toolName)) + '</span>';
     if (desc) {
         html += ' <span class="taz-desc">' + escapeHtml(desc) + '</span>';
     }
@@ -1187,7 +1190,7 @@ function appendAgentTaskToolStart(messageId, taskId, toolCallId, toolName, query
                 ? ' onclick="toggleSubAgentToolDetails(\'' + safeTaskId + '\', \'' + safeToolCallId + '\')"'
                 : '') +
             '>' +
-            '<span class="timeline-tool-name">' + escapeHtml(toolName) + '</span>';
+            '<span class="timeline-tool-name">' + escapeHtml(formatToolName(toolName)) + '</span>';
     if (desc) {
         headerHtml += '<span class="timeline-tool-desc">' + escapeHtml(desc) + '</span>';
     }

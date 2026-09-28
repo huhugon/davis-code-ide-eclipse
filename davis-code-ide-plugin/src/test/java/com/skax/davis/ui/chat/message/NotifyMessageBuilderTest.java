@@ -261,4 +261,33 @@ class NotifyMessageBuilderTest {
 		assertEquals(NotifyMessage.Type.WARNING, msg.getType());
 		assertTrue(msg.getMessage().contains("time"));
 	}
+
+	@Test
+	@DisplayName("오류 출처·재시도·미완료 표식이 JSON 에 실려 웹뷰가 카드 모양을 가를 수 있다")
+	void errorSourceFields_areSerialized() {
+		NotifyMessage msg = NotifyMessage.builder()
+			.type(NotifyMessage.Type.ERROR)
+			.title("AI 모델 서버 응답 시간 초과")
+			.message("AI 모델 서버의 응답이 너무 오래 걸리고 있습니다.")
+			.source("llm_server")
+			.retryable(true)
+			.partialResponse(true)
+			.addAction("재시도", "retry_last_request")
+			.build();
+
+		String json = msg.toJson();
+		assertTrue(json.contains("\"source\":\"llm_server\""), json);
+		assertTrue(json.contains("\"retryable\":true"), json);
+		assertTrue(json.contains("\"partialResponse\":true"), json);
+		assertTrue(json.contains("retry_last_request"), json);
+	}
+
+	@Test
+	@DisplayName("출처를 주지 않으면 재시도·미완료는 false 로 나가 기존 카드가 그대로 그려진다")
+	void errorSourceFields_defaultToNotRetryable() {
+		NotifyMessage msg = NotifyMessage.builder().type(NotifyMessage.Type.ERROR).title("t").message("m").build();
+		String json = msg.toJson();
+		assertTrue(json.contains("\"retryable\":false"), json);
+		assertTrue(json.contains("\"partialResponse\":false"), json);
+	}
 }

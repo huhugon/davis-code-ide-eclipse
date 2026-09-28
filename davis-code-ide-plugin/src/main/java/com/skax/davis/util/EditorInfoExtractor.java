@@ -177,26 +177,8 @@ public class EditorInfoExtractor {
             IEditorReference[] editorRefs = activePage.getEditorReferences();
             for (IEditorReference editorRef : editorRefs) {
                 try {
-                    if (editorRef.getEditorInput() instanceof IFileEditorInput) {
-                        IFileEditorInput input = (IFileEditorInput) editorRef.getEditorInput();
-                        IFile file = input.getFile();
-                        if (file != null && file.getLocation() != null) {
-                            String filePath = file.getLocation().toOSString().replace('\\', '/');
-                            info.openEditors.add(new OpenEditor(filePath));
-
-                            // V2 dirty editor guard용 dirtyFiles 수집.
-                            // isDirty 호출 시 editor가 깨어날 수 있으므로 false로 lookup
-                            // (이미 활성화된 editor만 체크 — closed restorable editor는 dirty일 수 없음).
-                            try {
-                                IEditorPart editor = editorRef.getEditor(false);
-                                if (editor != null && editor.isDirty()) {
-                                    info.dirtyFiles.add(filePath);
-                                }
-                            } catch (Exception ignore) {
-                                // dirty 판정 실패 — 보수적으로 무시 (false negative 허용)
-                            }
-                        }
-                    }
+                    IEditorPart editor = editorRef.getEditor(false);
+                    OpenEditorSnapshot.collect(info, editorRef.getEditorInput(), editor != null && editor.isDirty());
                 } catch (Exception e) {
                     // 개별 에디터 처리 실패 시 건너뛰기
                     logger.debug("Failed to process editor reference: " + e.getMessage());

@@ -131,6 +131,19 @@ class NotificationPayloadTest {
         }
 
         @Test
+        @DisplayName("DC-1531: 스킬 예산 초과 source는 스킬 라벨로 표시된다")
+        void skillSourceHasDisplayLabel() {
+            Map<String, Object> data = new HashMap<>();
+            data.put("message", "fork skill budget exceeded");
+            data.put("source", NotificationPayload.SOURCE_SKILL);
+
+            NotificationPayload p = NotificationPayload.fromWire(data);
+
+            assertNotNull(p);
+            assertEquals("스킬", p.getSourceLabel());
+        }
+
+        @Test
         @DisplayName("첨부 목록의 비문자열·빈 항목은 걸러진다")
         void attachmentsAreSanitized() {
             Map<String, Object> data = new HashMap<>();

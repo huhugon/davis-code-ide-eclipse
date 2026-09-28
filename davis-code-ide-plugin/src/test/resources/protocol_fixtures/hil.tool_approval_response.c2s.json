@@ -26,7 +26,8 @@
     "query": null,
     "questionId": null,
     "reason": null,
-    "requestId": "req-tool-approval-fixture"
+    "requestId": "req-tool-approval-fixture",
+    "writeAccessVersion": null
   },
   "kind": "chat",
   "reqId": "req-fixture-0001",

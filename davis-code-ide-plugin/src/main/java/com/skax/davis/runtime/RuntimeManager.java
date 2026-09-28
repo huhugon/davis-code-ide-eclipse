@@ -106,6 +106,13 @@ public class RuntimeManager {
     private static final int DEFAULT_RUNTIME_PORT = 8000;
     /** 현재 설치본·실행 중인 버전 외에 남겨 두는 옛 런타임 버전 개수 (CLI 와 동일). */
     private static final int KEEP_OLD_RUNTIME_VERSIONS = 2;
+    /**
+     * 새 프로세스가 /health 를 응답할 때까지 기다리는 상한(초). 새 버전 설치 직후 첫 기동은
+     * macOS/Windows 서명 검사로 최대 1분 가까이 걸릴 수 있어(DC-2150, CLI 쪽 동일 결함 DC-2146)
+     * 여유를 두고 180으로 잡는다. 죽은 프로세스는 이 한도와 무관하게 waitForHealthy 내부의
+     * isAlive() 폴링이 한 주기(~1초) 안에 즉시 감지한다.
+     */
+    private static final int HEALTH_CHECK_TIMEOUT_SECONDS = 180;
 
     private Process runtimeProcess;
     private final RuntimeLayout layout;  // 설치 위치 해석 (~/.davis-code/runtime-versions/<ver>, 폴백 ~/.davis-code/runtime)
@@ -1220,11 +1227,11 @@ public class RuntimeManager {
             // 출력 캡처
             startOutputCapture();
 
-            // 헬스 체크 (60초 타임아웃: CSV 다운로드 등 초기화 시간 고려)
+            // 헬스 체크 (DC-2150: 새 버전 첫 기동의 서명 검사 지연을 고려해 180초 타임아웃)
             // waitForHealthy()는 실패 시 상세 에러 메시지와 함께 예외를 던짐
             long healthStart = System.currentTimeMillis();
             try {
-                if (waitForHealthy(60)) {
+                if (waitForHealthy(HEALTH_CHECK_TIMEOUT_SECONDS)) {
                     long elapsed = System.currentTimeMillis() - healthStart;
                     logLifecycle(startContext, "Runtime reported healthy in " + elapsed + " ms on port " + runtimePort);
                     status = RuntimeStatus.RUNNING;
@@ -1234,7 +1241,7 @@ public class RuntimeManager {
                     isRunning = false;
                     status = RuntimeStatus.STOPPED;
                     stop();
-                    throw new Exception("Runtime 시작 시간 초과 (60초)");
+                    throw new Exception("Runtime 시작 시간 초과 (" + HEALTH_CHECK_TIMEOUT_SECONDS + "초)");
                 }
             } catch (Exception healthEx) {
                 logLifecycle(startContext, "Health check failed: " + healthEx.getMessage());

@@ -40,6 +40,9 @@ public class TurnReview {
     private String resolution;
     /** True이면 결정이 즉시 확정되어 turn 종료 (ACCEPTED/REJECTED 시 즉시 set). */
     private boolean isFinalized;
+    private boolean backupError;
+    public boolean isBackupError() { return backupError; }
+    public void setBackupError(boolean value) { backupError = value; }
     /**
      * 채팅 히스토리 재전달 여부 (envelope-level). 재시작 후 과거 turn의 turn_changes가
      * 히스토리에서 다시 내려올 때 true — actions는 빈 배열, isFinalized=true로 온다.

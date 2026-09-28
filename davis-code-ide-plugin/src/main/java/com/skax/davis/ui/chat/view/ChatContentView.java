@@ -119,6 +119,7 @@ import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
+import com.skax.davis.ui.preference.PersonalMcpOAuthRestoreService;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.ui.util.SwtUtils;
 import com.skax.davis.ui.wizard.CustomNewClassWizard;
@@ -4413,11 +4414,25 @@ public class ChatContentView implements
 				}
 
 				String detailsStr = technicalDetails.toString();
+				// 오류 출처·재시도 가능 여부·미완료 응답 여부를 카드에 싣는다 — 웹뷰가 AI 모델 서버
+				// 오류를 DAVIS 오류와 다른 카드로 그리고, 일시 오류에만 재시도 버튼을 둔다.
+				// 스트리밍 도중 끊긴 경우(이미 흘러나온 본문이 있음)는 본문을 지우지 않고
+				// "응답이 완전히 생성되지 못했습니다" 로 안내한다.
+				String errorSource = ErrorMessageResolver.getSource(errorCode);
+				boolean errorRetryable = ErrorMessageResolver.isRetryable(errorCode);
+				boolean partialResponse = this.stateManager.getCurrentAiMessage() != null
+					&& !this.stateManager.getCurrentAiMessage().toString().trim().isEmpty();
 				NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
 					.type(notifyType)
 					.title(friendlyTitle)
 					.message(friendlyMessage)
-					.addAction("상세 보기", "toggle_details");
+					.source(errorSource)
+					.retryable(errorRetryable)
+					.partialResponse(partialResponse);
+				if (errorRetryable) {
+					notifyBuilder.addAction("재시도", "retry_last_request");
+				}
+				notifyBuilder.addAction("상세 보기", "toggle_details");
 				// DC-1046: personal_llm_forced 위반 시 설정 화면으로 바로 이동하는 액션 추가
 				if ("PERSONAL_LLM_REQUIRED".equals(errorCode)) {
 					notifyBuilder.addAction("설정하러 가기", "open_personal_llm_settings");
@@ -6980,6 +6995,19 @@ public class ChatContentView implements
 		final String safeTurnReqId = StringEscapeUtil.escapeJavaScript(turnReqId);
 		final String safeDisplayName = StringEscapeUtil.escapeJavaScript(displayName);
 		final String safePrimaryText = StringEscapeUtil.escapeJavaScript(primaryText);
+        String writeAccessJson = "null";
+        if (data.get("writeAccess") instanceof java.util.Map) {
+            try {
+                writeAccessJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(data.get("writeAccess"));
+            } catch (Exception ignored) {
+                getWebSocketManager().sendToolApprovalResponse(requestId, false, "변경 정보를 표시할 수 없습니다", chatId, turnReqId);
+                return;
+            }
+        }
+        final String safeWriteAccess = writeAccessJson;
+        final boolean externalRead = data.get("readAccess") instanceof java.util.Map;
+        final boolean persistRead = externalRead && Boolean.TRUE.equals(
+                ((java.util.Map<?, ?>) data.get("readAccess")).get("allowPersistent"));
 
 		logger.info("tool_approval_request — id={} toolName={}", requestId, toolName);
 
@@ -6990,7 +7018,7 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				String js = "showToolApproval('" + safeId + "', '" + safeToolName + "', "
 						+ safeArgs + ", '" + safeReason + "', '" + safeChatId + "', '" + safeTurnReqId + "', '"
-						+ safeDisplayName + "', '" + safePrimaryText + "');";
+						+ safeDisplayName + "', '" + safePrimaryText + "', " + externalRead + ", " + persistRead + ", " + safeWriteAccess + ");";
 				this.browser.execute(js);
 			}
 		}, this.browser);
@@ -7219,6 +7247,10 @@ public class ChatContentView implements
 		this.websocketManager.sendJobList();
 		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
 		requestLlmConfigStatusForModelSwitcher();
+		// 개인 원격 MCP OAuth 세션 복구 — 인증 완료 후 연결당 1회. 연결 직후(인증 전)에 보내면
+		// 세션에 project_id 가 없어 정책 검증에서 거부된다. 응답 수신·토큰 저장은 설정 화면과
+		// 무관하게 PersonalMcpOAuthRestoreService 가 플러그인 수명 동안 담당한다.
+		PersonalMcpOAuthRestoreService.restoreAfterAuth(this.websocketManager);
 
 		// If auth recovered a cached message, it will be resent after workspace sync completes
 	}

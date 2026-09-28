@@ -1632,6 +1632,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * 누수 위험이 있어 제거됨. followUp이 null/empty 면 "이번만" — 영속 룰 등록 없음.)
      */
     public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, String followUp) {
+        sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, followUp, null);
+    }
+
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, String followUp, Integer writeAccessVersion) {
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
@@ -1640,7 +1644,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 .addData("requestId", requestId)
                 .addData("approved", approved)
                 .addData("comment", comment != null ? comment : "");
-        if (followUp != null && !followUp.isEmpty()) {
+        if (Integer.valueOf(1).equals(writeAccessVersion)) {
+            builder.addData("writeAccessVersion", 1);
+        } else if (followUp != null && !followUp.isEmpty()) {
             builder.addData("followUp", followUp);
         }
         sendMessageDirect(MessageFactory.serialize(builder.build()));

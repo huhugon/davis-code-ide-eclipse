@@ -354,7 +354,7 @@ public class VersionChecker {
      * Backend check-update 엔드포인트 호출
      *
      * POST {adminApiUrl}/deployments/runtime/check-update
-     * Request JSON: {"current_version": String, "channel": "dev"|"stable", "platform": String|null}
+     * Request JSON: {"current_version": String, "channel": "latest"|"stable", "platform": String|null}
      * Response JSON: {"update_available": boolean, "current_version": String, "latest_version": String|null, ...}
      *
      * @param currentVersion 현재 설치된 Runtime 버전
@@ -368,14 +368,16 @@ public class VersionChecker {
             return null;
         }
 
-        String checkUpdateUrl = adminApiUrl + "deployments/runtime/check-update";
+        String checkUpdateUrl = UpdateEndpoints.checkUpdate(adminApiUrl);
         logger.debug("Calling Backend check-update: " + checkUpdateUrl);
 
         HttpURLConnection conn = null;
         try {
             // 1. 요청 JSON 생성
             boolean stableOnly = RuntimeManager.getInstance().isStableOnly();
-            String channel = stableOnly ? "stable" : "dev";
+            // 갱신 채널 이름은 다른 경로와 동일하게 "latest" 를 쓴다.
+            // Backend 는 "stable" 인지만 비교하므로 비-stable 쪽 이름은 동작에 영향이 없다.
+            String channel = stableOnly ? "stable" : "latest";
 
             String requestJson = buildCheckUpdateRequest(currentVersion, channel, platform);
             byte[] requestBytes = requestJson.getBytes("UTF-8");

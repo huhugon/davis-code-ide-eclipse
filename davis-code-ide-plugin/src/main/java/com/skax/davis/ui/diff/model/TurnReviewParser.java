@@ -37,6 +37,7 @@ public final class TurnReviewParser {
             review.setCommitSha(getString(data, "commitSha"));
             review.setResolution(getString(data, "resolution"));
             review.setFinalized(getBool(data, "isFinalized"));
+            review.setBackupError(getBool(data, "backupError"));
             // 히스토리 재전달 플래그 — 소비 측 read-only 분기 기준.
             review.setReplay(getBool(data, "isReplay"));
             review.setDecisionCount(getInt(data, "decisionCount"));
