@@ -188,6 +188,37 @@
   height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap) - var(--dc-rail-first-top));
 }
 
+/* 턴 헤더(에이전트명 · N step · Ns) 레이아웃과 구분자 — 색상 무관이라 테마 공유 파일에 둔다.
+   테마 파일에 두면 반대 테마에서 세 항목이 간격·가운뎃점 없이 붙어 그려진다. 색은 테마 파일에 있다. */
+.cc-turn-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: var(--dc-font-label);
+  letter-spacing: 0.3px;
+  user-select: none;
+}
+/* 토글은 종료/인터럽트로 step 이 있는(토글 가능) 턴에서만 클릭/표시 */
+.cc-turn--toggleable > .cc-turn-header {
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.cc-turn-agent {
+  font-weight: 600;
+  color: inherit;
+}
+.cc-turn-step-count,
+.cc-turn-time {
+  font-weight: 400;
+  font-size: calc(var(--dc-font-label) - 1px);
+}
+.cc-turn-step-count::before,
+.cc-turn-time::before {
+  content: '· ';
+  opacity: 1;
+}
+
 /* 턴 접힘/펼침 구조 규칙 — 색상 무관이라 테마 공유 파일에 둔다.
    테마 파일(chatview.css/chatview.light.css)에 두면 반대 테마에서 접힘이 동작하지 않는다.
    토글 화살표는 토글 가능한 턴에서만 표시, 접힘 상태에 따라 회전한다. */

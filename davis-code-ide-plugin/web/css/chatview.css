@@ -585,38 +585,12 @@ body {
     content: none;
 }
 
+/* 턴 헤더 레이아웃·구분자·토글 규칙은 테마 공유 chatview.base.css 에 있다. 여기는 색만. */
 .cc-turn-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 6px;
-    font-size: var(--dc-font-label);
-    letter-spacing: 0.3px;
     color: #7d8590;
-    user-select: none;
-}
-/* 토글은 종료/인터럽트로 step 이 있는(토글 가능) 턴에서만 클릭/표시 */
-.cc-turn--toggleable > .cc-turn-header {
-    cursor: pointer;
-    transition: color 0.15s ease;
 }
 .cc-turn--toggleable > .cc-turn-header:hover {
     color: #d6d9de;
-}
-/* 토글 화살표 표시/회전·접힘 숨김 규칙은 테마 공유 chatview.base.css 에 있다. */
-.cc-turn-agent {
-    font-weight: 600;
-    color: inherit;
-}
-.cc-turn-step-count,
-.cc-turn-time {
-    font-weight: 400;
-    font-size: calc(var(--dc-font-label) - 1px);
-}
-.cc-turn-step-count::before,
-.cc-turn-time::before {
-    content: '· ';
-    opacity: 1;
 }
 
 /* DC-821: rail(x=8) 중앙에 노드 도트 (모든 assistant 버블) */

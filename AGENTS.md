@@ -112,8 +112,8 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 
 ### 7. 다크/라이트 테마 CSS 패리티
 - **증상**: 한쪽 테마에서만 스타일 누락·이중 렌더링 (다른 테마는 정상).
-- **원인**: 테마별 CSS가 완전 분리 — `ChatViewHtmlLoader`가 다크=`web/css/chatview.css`, 라이트=`web/css/chatview.light.css` 중 **테마당 한 파일만** 주입한다.
-- **대응**: chatview 셀렉터 추가·수정 시 두 파일을 항상 함께 수정. 입력창은 `textarea#chat-input`(글자 transparent, 커서만 표시) 위에 `div#chat-input-highlight` 미러를 겹치는 2겹 구조라 특히 패리티에 민감. 빌드 없이 실 CSS 추출 + 로컬 HTTP 서버(Playwright는 file:// 차단) 스크린샷으로 두 테마를 빠르게 검증할 수 있다.
+- **원인**: `ChatViewHtmlLoader`가 테마 공유 `web/css/chatview.base.css` 뒤에 다크=`web/css/chatview.css`, 라이트=`web/css/chatview.light.css` 중 **테마당 한 파일만** 붙여 주입한다. 레이아웃·구분자 같은 구조 규칙을 테마 파일 한쪽에만 두면 반대 테마에서 조용히 빠진다.
+- **대응**: 색과 무관한 구조 규칙(`display`·`gap`·`cursor`·`::before` 구분자 등)은 `chatview.base.css`에 한 번만 정의하고, 테마 파일에는 색만 둔다. 턴 헤더·접힘 규칙은 `TurnCollapseCssParityTest`가 base 단일 정의와 테마 파일의 색 외 속성 부재를 검사한다. 색은 두 테마 파일을 함께 수정한다. 입력창은 `textarea#chat-input`(글자 transparent, 커서만 표시) 위에 `div#chat-input-highlight` 미러를 겹치는 2겹 구조라 특히 패리티에 민감. 빌드 없이 실 CSS 추출 + 로컬 HTTP 서버(Playwright는 file:// 차단) 스크린샷으로 두 테마를 빠르게 검증할 수 있다.
 
 ### 8. CSS concat 주입 시 UTF-8 BOM
 - **증상**: `:root`에 정의한 디자인 토큰(`--panel-bg` 등)이 적용되지 않고 인라인 `var(--x, 폴백)`의 하드코딩 폴백만 렌더링.
@@ -156,6 +156,11 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 - **증상**: Runtime 재기동 후 개인 원격 MCP 로그인이 풀린 채로 남는다. 설정 화면을 열어야만 복구되고, 화면을 닫아 두면 갱신된 refresh token 이 저장되지 않아 다음 Eclipse 재시작에서 다시 로그인해야 한다. 연결 직후에 보내면 `세션 인증이 완료되지 않았습니다(project_id 없음)` 오류가 돌아온다.
 - **원인**: Runtime 세션의 `project_id` 는 라이선스 인증 응답으로만 채워지므로 인증 전 요청은 정책 검증에서 거부된다. 인증 게이트는 전역 인증(같은 Runtime 프로세스에서 한 번이라도 인증 성공)이 있으면 요청을 통과시켜, 거부가 AUTH_REQUIRED 가 아니라 서비스 오류로 돌아온다. `mcp_config` 응답 리스너를 설정 화면(`PersonalMcpSection`)에서 등록·해제하면 화면이 없는 동안의 응답은 받을 대상이 없다.
 - **대응**: 개인 원격 MCP OAuth 세션 복구는 `ChatContentView.proceedAfterAuth` 에서 연결당 1회 보낸다(`PersonalMcpOAuthRestoreService.restoreAfterAuth`). 연결 직후(`initCommAfterConnected`)나 설정 화면 진입에 두지 말 것. 응답 수신과 토큰 저장은 `PersonalMcpOAuthRestoreService` 가 플러그인 시작 시 등록하는 상시 리스너가 담당하고, 설정 화면은 같은 응답으로 표시만 갱신한다. 세션 시작 시 자동으로 나간 요청의 거부는 팝업하지 않는다 — 설정 화면은 자기 `pendingRequests` 에 있는 요청의 오류만 다이얼로그로 알린다. 백그라운드 복구가 `error` 로 거부돼도 저장된 토큰은 지우지 않는다(일시적 거부까지 재로그인 대상이 된다). 토큰 정리는 `mcp_oauth_complete` 실패 응답에서만 한다.
+
+### 16. 웹뷰 JS 헬퍼 추가 시 tool-kind 테스트의 함수 목록 누락
+- **증상**: `chatview.render.js`에 헬퍼를 추가하고 `buildToolDesc`·`buildToolInBlock` 등에서 호출하면, 로컬 개별 테스트는 통과하는데 CI `Build Eclipse Plugin`이 `tests/tool-kind.test.cjs`에서 `ReferenceError: <헬퍼> is not defined`로 실패한다.
+- **원인**: `tests/tool-kind.test.cjs`는 `chatview.render.js` 전체를 싣지 않고 함수를 이름으로 골라 `vm` 샌드박스에 싣는다(파일 전체는 DOM 전역에 기대 샌드박스에서 실행되지 않는다). 목록에 없는 함수는 샌드박스에 없다. CI는 `node --test tests/*.test.cjs`로 전체 JS 테스트를 실행한다.
+- **대응**: 목록에 있는 함수가 새 헬퍼를 호출하게 되면 같은 PR에서 `tool-kind.test.cjs`의 함수 목록에도 추가한다. 커밋 전에 `node --test tests/*.test.cjs`로 전체를 돌린다.
 
 ## 테스트 실행
 
