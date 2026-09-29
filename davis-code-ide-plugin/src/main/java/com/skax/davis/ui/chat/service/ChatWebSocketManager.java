@@ -88,6 +88,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // onClose 콜백이 onReconnectFailed로 흘러갈 때 listener 알림(ERROR 로그)을 스킵하기 위한 가드.
     // onReconnectFailed에서 항상 false로 리셋되므로 다음 비정상 종료는 정상적으로 ERROR 처리됨.
     private volatile boolean userInitiatedDisconnect = false;
+    private volatile boolean midTurnInputSupported = false;
 
     // DCI-676: WebSocket Heartbeat watchdog (ADR-007)
     // Runtime이 30s마다 보내는 system/ping을 감지하여 pong 응답 + 90s timeout watchdog 동작.
@@ -389,6 +390,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     	logger.debug("websocket is opened with CSID: {}", currentCsid);
                         isConnected = true;
                         reconnectAttempts = 0;
+                        refreshRuntimeFeaturesAsync();
                         // DCI-676: capability gating — 첫 ping 수신 시 자동 시작.
                         // (구버전 runtime 호환을 위해 onOpen에서 미리 시작하지 않음)
                         onConnectionEvent(true);
@@ -410,6 +412,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onClose(int code, String reason, boolean remote) {
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
+                        midTurnInputSupported = false;
                         runtimeSessionId = "";
                         // DCI-676: 연결 종료 시 watchdog 정리
                         cancelPingWatchdog();
@@ -580,6 +583,26 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return isConnected;
     }
 
+    /** 턴 도중 입력(ADR-071) 기능 협상 결과 — 연결 동안 캐시, 조회 실패·구버전은 false. */
+    public boolean isMidTurnInputSupported() {
+        return midTurnInputSupported;
+    }
+
+    /** 연결 직후 /info 를 조회해 기능 플래그를 캐시한다 (HTTP 이므로 별도 스레드). */
+    private void refreshRuntimeFeaturesAsync() {
+        Thread t = new Thread(() -> {
+            try {
+                midTurnInputSupported = RuntimeManager.getInstance().fetchMidTurnInputSupport();
+                logger.debug("Runtime feature midTurnInput={}", midTurnInputSupported);
+            } catch (Exception e) {
+                midTurnInputSupported = false;
+                logger.debug("Runtime feature negotiation failed: {}", e.getMessage());
+            }
+        }, "davis-runtime-features");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public void sendMessage(String message) {
         if (client != null && client.isOpen()) {
             sendChatMessage(message);
@@ -674,6 +697,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, images, false);
+    }
+
+    /** midTurnInject=true 이면 진행 중인 턴에 입력을 실어 보낸다(ADR-071, data.midTurnInject). */
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
         // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
 
@@ -696,6 +724,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             logger.debug("Chat request created with {} images", images.size());
         } else {
             chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+        }
+
+        if (midTurnInject && chatRequest.getData() != null) {
+            chatRequest.getData().put("midTurnInject", true);
         }
 
         // Add mode to request data (quick/edit/agent)

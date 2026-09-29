@@ -101,6 +101,7 @@ import com.skax.davis.ui.chat.message.ToolMessage;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
+import com.skax.davis.ui.chat.protocol.MidTurnInputPolicy;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
@@ -344,18 +345,6 @@ public class ChatContentView implements
 	// 응답 처리 중(isProcessingMessage) 전송 시도는 즉시 전송 대신 이 큐에 스냅샷으로 쌓이고,
 	// 정상 turn 완료(terminal STREAM_END, 취소 아님)에서만 FIFO 로 자동 전송(flush)된다.
 	// 취소/에러로 턴이 끝나면 자동 전송하지 않고 입력창으로 복원한다 (오발사 방지).
-	private static final class QueuedChatMessage {
-		final int id;
-		final String wire;
-		final List<ImageAttachmentItem> images;
-
-		QueuedChatMessage(int id, String wire, List<ImageAttachmentItem> images) {
-			this.id = id;
-			this.wire = wire;
-			this.images = images;
-		}
-	}
-
 	private final List<QueuedChatMessage> queuedMessages = new ArrayList<>();
 	private int queuedMessageIdSeq = 0;
 
@@ -2209,7 +2198,13 @@ public class ChatContentView implements
 		// 비잠금) 이게 없으면 카드 대기 중 입력이 즉시 전송돼 턴 뮤텍스에 매달린다.
 		if (this.isProcessingMessage
 				|| (this.websocketManager != null && this.websocketManager.hasActiveInterrupts())) {
-			enqueueQueuedMessage(message.trim());
+			QueuedChatMessage queued = enqueueQueuedMessage(message.trim());
+			// 턴 도중 입력(ADR-071): 기능이 있으면 대기열에 둔 채 즉시 전송한다. 없으면(구버전
+			// Runtime·슬래시 명령) 종전대로 로컬 대기열에서 턴 종료 뒤 전송.
+			if (MidTurnInputPolicy.shouldSendImmediately(
+					this.websocketManager != null && this.websocketManager.isMidTurnInputSupported(), queued.wire)) {
+				sendMidTurnInput(queued);
+			}
 			return null;
 		}
 
@@ -2410,10 +2405,13 @@ public class ChatContentView implements
 	 * 응답 처리 중 전송 시도를 큐에 쌓는다. 입력 시점 상태(wire 텍스트 + 첨부 이미지)를
 	 * 스냅샷으로 보존하고, 입력창·이미지 프리뷰는 일반 전송과 동일하게 비운다.
 	 */
-	private void enqueueQueuedMessage(String wire) {
+	private QueuedChatMessage enqueueQueuedMessage(String wire) {
 		List<ImageAttachmentItem> imagesSnapshot = new ArrayList<>(pendingImages);
 		pendingImages.clear();
-		queuedMessages.add(new QueuedChatMessage(++queuedMessageIdSeq, wire, imagesSnapshot));
+		QueuedChatMessage queued = new QueuedChatMessage(++queuedMessageIdSeq, wire, imagesSnapshot);
+		synchronized (queuedMessages) {
+			queuedMessages.add(queued);
+		}
 		logger.debug("Chat message queued while processing (queue size={})", queuedMessages.size());
 		renderQueuedChipsInBrowser();
 		SwtUtils.invokeOnDisplayThread(() -> {
@@ -2422,6 +2420,129 @@ public class ChatContentView implements
 				this.inputArea.setText("");
 			}
 		}, this.inputArea);
+		return queued;
+	}
+
+	/**
+	 * 대기열 항목을 진행 중인 턴에 즉시 전송한다 (chat_request.data.midTurnInject=true).
+	 * 항목은 대기열에 남는다 — ack(queued:true)가 오면 "전달됨" 표시, user_message_injected 로
+	 * 반영되면 제거, 종단 turn 종료까지 미반영이면 maybeFlushQueuedMessage 가 플래그 없이 재전송한다.
+	 * 전송~요청 id 기록을 대기열 락으로 묶어, 빠른 ack 가 id 기록 전에 처리되는 경합을 막는다.
+	 */
+	private void sendMidTurnInput(QueuedChatMessage queued) {
+		boolean activeEditorEnabled = isActiveEditorEnabled();
+		IResource currentResource = activeEditorEnabled && this.resourceSelectionManager != null
+			? this.resourceSelectionManager.getCurrentSelectedResource() : null;
+		List<ImageAttachmentItem> images = queued.images.isEmpty() ? null : new ArrayList<>(queued.images);
+		this.websocketManager.setChatMode(this.currentMode);
+		this.websocketManager.setEditMode(this.editMode);
+		this.websocketManager.setSelectedModel(this.selectedModel);
+		synchronized (queuedMessages) {
+			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(
+				queued.wire, currentResource, activeEditorEnabled, resourceRepository, images, true);
+			int index = indexOfQueued(queued.id);
+			if (reqId != null && index >= 0) {
+				queuedMessages.set(index, queuedMessages.get(index).withMidTurnReqId(reqId));
+			}
+		}
+	}
+
+	/** 대기열에서 id 로 항목 위치 조회. 없으면 -1. 호출자가 queuedMessages 락을 잡는다. */
+	private int indexOfQueued(int id) {
+		for (int i = 0; i < queuedMessages.size(); i++) {
+			if (queuedMessages.get(i).id == id) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/** ack(queued:true/false) 처리 — 요청 id(replyTo)로 항목을 찾아 전달됨 표시 또는 안내 후 로컬 대기 유지. */
+	private void handleMidTurnQueueAck(ChatResponse ack) {
+		Map<String, Object> data = ack.getData();
+		boolean queued = data != null && Boolean.TRUE.equals(data.get("queued"));
+		if (queued) {
+			synchronized (queuedMessages) {
+				for (int i = 0; i < queuedMessages.size(); i++) {
+					QueuedChatMessage q = queuedMessages.get(i);
+					if (q.midTurnReqId != null && q.midTurnReqId.equals(ack.getReplyTo())) {
+						queuedMessages.set(i, q.asDelivered());
+						break;
+					}
+				}
+			}
+			renderQueuedChipsInBrowser();
+			return;
+		}
+		// 거부: 항목은 로컬 대기열에 그대로 두고(미전달), 턴 종료 뒤 재전송한다.
+		String notice = MidTurnInputPolicy.rejectionNotice(data != null ? (String) data.get("reason") : null);
+		if (notice != null) {
+			final String js = "if (typeof showToast === 'function') showToast('"
+				+ StringEscapeUtil.escapeJavaScript(notice) + "', 3000);";
+			SwtUtils.invokeOnDisplayThread(() -> executeJavaScript(js), this.browser);
+		}
+	}
+
+	/** 확정 커서 이후의 미확정 답변 텍스트를 현재 답변 버블에 확정 렌더한다 (세그먼트 종료·반영 통지 공용). */
+	private void confirmPendingAiText() {
+		final String segReqId = this.stateManager.getCurrentReqId();
+		if (segReqId == null || this.stateManager.getCurrentAiMessage().length() <= this.lastConfirmedPosition) {
+			return;
+		}
+		final String segMsg = this.stateManager.getCurrentAiMessage().toString();
+		// 꼬리 시작 위치·segment 는 lastConfirmedPosition 갱신 전에 캡처.
+		final int segTailStart = Math.min(this.lastConfirmedPosition, segMsg.length());
+		final Integer segSegId = this.currentSegmentId;
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (USE_INCREMENTAL_RENDERING) {
+				// 꼬리를 풀 마크다운으로 확정 렌더 후 마감 (DC-822 중복 방지 finalizeLastSegment — stream_end 꼬리와 동일 경로).
+				String segTail = segMsg.substring(segTailStart);
+				if (!segTail.isEmpty()) {
+					String segTailHtml = FlexmarkParser.getInstance().parseToHtml(segTail);
+					this.browser.execute("finalizeLastSegment('" + segReqId + "_ai', " + (segSegId != null ? segSegId.toString() : "null") + ", '" + StringEscapeUtil.escapeJavaScript(segTailHtml) + "');");
+				} else {
+					this.browser.execute("completeParagraph('" + segReqId + "_ai');");
+				}
+			} else {
+				String htmlContent = FlexmarkParser.getInstance().parseToHtml(segMsg);
+				this.browser.execute("updateMessageContent('" + segReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+			}
+		}, this.browser);
+		this.lastConfirmedPosition = segMsg.length();
+	}
+
+	/** 반영 통지 처리 — 대기열 항목을 빼고 대화에 사용자 메시지로 그린다. */
+	private void handleUserMessageInjected(ChatResponse injected) {
+		if (shouldDropStreamChunk(injected)) {
+			return;
+		}
+		Object requestId = injected.getData() != null ? injected.getData().get("requestId") : null;
+		QueuedChatMessage removed = null;
+		synchronized (queuedMessages) {
+			for (int i = 0; i < queuedMessages.size(); i++) {
+				QueuedChatMessage q = queuedMessages.get(i);
+				if (q.midTurnReqId != null && q.midTurnReqId.equals(requestId)) {
+					removed = queuedMessages.remove(i);
+					break;
+				}
+			}
+		}
+		renderQueuedChipsInBrowser();
+		final String messageId = requestId != null ? String.valueOf(requestId) : PluginUniqueId.createReqId();
+		final String text = injected.getMessage() != null ? injected.getMessage() : "";
+		final String html = escapeAndConvertUserMessage(text);
+		final List<ImageAttachmentItem> images = removed != null ? removed.images : null;
+		// 진행 중 답변을 그 자리에서 확정한 뒤 사용자 버블을 넣고, 이후 답변은 새 버블로 이어 쓴다.
+		confirmPendingAiText();
+		final String curReqId = this.stateManager.getCurrentReqId();
+		final String aiMessageId = curReqId != null ? curReqId + "_ai" : "";
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("davisInsertInjectedUserMessage('" + StringEscapeUtil.escapeJavaScript(messageId) + "', '"
+				+ StringEscapeUtil.escapeJavaScript(aiMessageId) + "');");
+			this.browser.execute("updateMessageContent('" + StringEscapeUtil.escapeJavaScript(messageId) + "', '"
+				+ StringEscapeUtil.escapeJavaScript(html) + "');");
+		}, this.browser);
+		appendUserMessageImagesFromItems(messageId, images);
 	}
 
 	/** 큐 칩 UI 갱신 — JS renderQueuedChips([{id, text}]) 호출. */
@@ -2664,7 +2785,9 @@ public class ChatContentView implements
 			if (i > 0) jsArray.append(",");
 			QueuedChatMessage q = queuedMessages.get(i);
 			jsArray.append("{'id':").append(q.id)
-				.append(",'text':'").append(StringEscapeUtil.escapeJavaScript(q.wire)).append("'}");
+				.append(",'text':'").append(StringEscapeUtil.escapeJavaScript(q.wire)).append("'")
+				.append(",'delivered':").append(q.delivered)
+				.append(",'sent':").append(q.isSentMidTurn()).append("}");
 		}
 		jsArray.append("]");
 		SwtUtils.invokeOnDisplayThread(() -> {
@@ -2674,7 +2797,11 @@ public class ChatContentView implements
 
 	/** 큐 칩 ✕ 클릭 — 해당 항목만 제거 (RemoveQueuedMessageFunction 진입점). */
 	public void removeQueuedMessageById(int id) {
-		boolean removed = queuedMessages.removeIf(q -> q.id == id);
+		boolean removed;
+		synchronized (queuedMessages) {
+			// 즉시 전송한 항목은 서버 큐에서 뺄 수 없다 — 로컬에서만 지우면 나중에 반영돼 지운 입력이 나타난다.
+			removed = queuedMessages.removeIf(q -> q.id == id && !q.isSentMidTurn());
+		}
 		if (removed) {
 			renderQueuedChipsInBrowser();
 		}
@@ -2706,7 +2833,13 @@ public class ChatContentView implements
 			restoreQueuedMessagesToInput();
 			return;
 		}
-		QueuedChatMessage next = queuedMessages.remove(0);
+		QueuedChatMessage next;
+		synchronized (queuedMessages) {
+			// 종단 턴 종료 — 서버는 큐를 버렸으므로 전체 항목의 즉시 전송·전달됨 상태를 초기화한다.
+			// (첫 항목만 재전송되고 남은 항목이 다음 턴 동안 "전달됨" 으로 잘못 표시되는 것을 막는다)
+			QueuedChatMessage.resetMidTurnState(queuedMessages);
+			next = queuedMessages.remove(0);
+		}
 		renderQueuedChipsInBrowser();
 		// 스냅샷 이미지를 pendingImages 로 복원 — 이어지는 handleSendMessage 가 소비한다.
 		pendingImages.clear();
@@ -2733,7 +2866,9 @@ public class ChatContentView implements
 			joined.append(q.wire);
 			restoredImages.addAll(q.images);
 		}
-		queuedMessages.clear();
+		synchronized (queuedMessages) {
+			queuedMessages.clear();
+		}
 		renderQueuedChipsInBrowser();
 		if (!restoredImages.isEmpty()) {
 			pendingImages.addAll(restoredImages);
@@ -2756,7 +2891,9 @@ public class ChatContentView implements
 		if (queuedMessages.isEmpty()) {
 			return;
 		}
-		queuedMessages.clear();
+		synchronized (queuedMessages) {
+			queuedMessages.clear();
+		}
 		renderQueuedChipsInBrowser();
 	}
 
@@ -3971,6 +4108,14 @@ public class ChatContentView implements
 				break;
 			}
 
+			case ChatResponse.Type.MIDTURN_QUEUE_ACK:
+				handleMidTurnQueueAck(chatResponse);
+				break;
+
+			case ChatResponse.Type.USER_MESSAGE_INJECTED:
+				handleUserMessageInjected(chatResponse);
+				break;
+
 			case ChatResponse.Type.TURN_START: {
 				// DC-823: 턴 시작 경계 — 현재 reqId 버블에 turn 메타 부착 + 헤더/티커 시작.
 				// 취소 후 늦게 도착한 프레임은 드롭(streamCancelled).
@@ -4196,22 +4341,7 @@ public class ChatContentView implements
 				// 세그먼트 종료(terminal=false) — HIL 승인 대기 등. 턴·서브에이전트·
 				// 취소버튼·입력 잠금을 유지하고 pending text 만 확정한다 (VS Code parity).
 				if (!streamTerminal) {
-					final String segReqId = this.stateManager.getCurrentReqId();
-					if (segReqId != null && this.stateManager.getCurrentAiMessage().length() > 0) {
-						final String segMsgSnapshot = this.stateManager.getCurrentAiMessage().toString();
-						final int segConfirmedPos = this.lastConfirmedPosition;
-						SwtUtils.invokeOnDisplayThread(() -> {
-							if (USE_INCREMENTAL_RENDERING) {
-								String newText = segMsgSnapshot.substring(segConfirmedPos);
-								if (!newText.isEmpty()) {
-									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-									this.browser.execute("updateLastParagraph('" + segReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-									this.browser.execute("completeParagraph('" + segReqId + "_ai');");
-									this.lastConfirmedPosition = segMsgSnapshot.length();
-								}
-							}
-						}, this.browser);
-					}
+					confirmPendingAiText();
 					// 세그먼트 토큰은 턴 종료 전 per-message 라인을 띄우지 않는다.
 					firstTextChunk = true;
 					lastUpdateTime = 0;

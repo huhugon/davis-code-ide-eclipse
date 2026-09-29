@@ -964,6 +964,33 @@ public class RuntimeManager {
      * @return Runtime 버전 문자열, 조회 실패 시 null
      */
     public String getRuntimeVersionFromInfo() {
+        String json = readInfoBody();
+        if (json == null) {
+            return null;
+        }
+        // 간단한 JSON 파싱 ("version": "2.0.0")
+        int versionIdx = json.indexOf("\"version\"");
+        if (versionIdx >= 0) {
+            int colonIdx = json.indexOf(":", versionIdx);
+            int startQuote = json.indexOf("\"", colonIdx);
+            int endQuote = json.indexOf("\"", startQuote + 1);
+            if (startQuote >= 0 && endQuote > startQuote) {
+                return json.substring(startQuote + 1, endQuote);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Runtime /info 의 {@code features.midTurnInput} (턴 도중 입력, ADR-071) 지원 여부.
+     * 조회 실패·키 없음은 false — 구버전 Runtime 은 종전 동작을 유지한다. 네트워크 호출이므로 UI 스레드 금지.
+     */
+    public boolean fetchMidTurnInputSupport() {
+        return RuntimeFeatures.supportsMidTurnInput(readInfoBody());
+    }
+
+    /** /info 응답 본문(200 일 때만). 실패 시 null — 호출자는 예외를 받지 않는다. */
+    private String readInfoBody() {
         try {
             URL url = new URL(getRuntimeUrl() + "/info");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -979,21 +1006,11 @@ public class RuntimeManager {
                     while ((line = reader.readLine()) != null) {
                         response.append(line);
                     }
-                    // 간단한 JSON 파싱 ("version": "2.0.0")
-                    String json = response.toString();
-                    int versionIdx = json.indexOf("\"version\"");
-                    if (versionIdx >= 0) {
-                        int colonIdx = json.indexOf(":", versionIdx);
-                        int startQuote = json.indexOf("\"", colonIdx);
-                        int endQuote = json.indexOf("\"", startQuote + 1);
-                        if (startQuote >= 0 && endQuote > startQuote) {
-                            return json.substring(startQuote + 1, endQuote);
-                        }
-                    }
+                    return response.toString();
                 }
             }
         } catch (Exception e) {
-            logger.debug("Failed to get runtime version from /info: " + e.getMessage());
+            logger.debug("Failed to read runtime /info: " + e.getMessage());
         }
         return null;
     }

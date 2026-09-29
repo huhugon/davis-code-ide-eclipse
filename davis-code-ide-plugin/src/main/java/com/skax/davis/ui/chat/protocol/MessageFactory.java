@@ -203,9 +203,12 @@ public class MessageFactory {
                 // replyTo = 원 TOOL_INVOKE의 reqId (= IDE의 toolCallId)
                 response = convertToolResult(message);
                 break;
+            case "chat/ack":
+                // 턴 도중 입력 큐잉 결과(data.queued)만 전달한다. 그 밖의 chat ack 는 종전대로 무시.
+                response = message.getDataValue("queued") != null ? convertMidTurnQueueAck(message) : null;
+                break;
             case "auth/ack":
             case "workspace/ack":
-            case "chat/ack":
             case "chat_history/ack":
             case "system/ack":
             case "system/update_available":
@@ -418,6 +421,13 @@ public class MessageFactory {
             applyStreamChunkLaneFields(message, thinkingResponse);
             return thinkingResponse;
 
+        } else if ("user_message_injected".equals(messageType)) {
+            // 턴 도중 입력이 모델 호출에 반영됨. data.requestId = 입력을 보낸 요청 id(대기열 항목 식별자).
+            ChatResponse response = new ChatResponse(ChatResponse.Type.USER_MESSAGE_INJECTED,
+                    message.getDataString("message"));
+            response.setData(message.getData());
+            return response;
+
         } else if ("tool_call".equals(messageType)) {
             ChatResponse response = new ChatResponse(ChatResponse.Type.TOOL_CALL, message.getDataString("message"));
             response.setToolName(message.getDataString("toolName"));
@@ -537,6 +547,13 @@ public class MessageFactory {
             applyStreamChunkLaneFields(message, fallback);
             return fallback;
         }
+    }
+
+    /** 턴 도중 입력 큐잉 ack — replyTo = 입력을 보낸 요청 id, data = {queued, activeReqId, reason}. */
+    private static ChatResponse convertMidTurnQueueAck(WebSocketMessage message) {
+        ChatResponse response = new ChatResponse(ChatResponse.Type.MIDTURN_QUEUE_ACK, message.getDataString("message"));
+        response.setData(message.getData());
+        return response;
     }
 
     /** DC-823: epoch ms 등 정수 페이로드를 null-safe 하게 Long 으로 변환. 파싱 불가/없음이면 null. */

@@ -773,6 +773,47 @@ function davisMarkLoopTurnBoundary() {
 }
 
 /**
+ * 턴 도중 입력(ADR-071)이 반영된 시점에 대화 순서를 [답변1][사용자][답변2] 로 만든다.
+ * 진행 중 답변 버블은 그 자리에서 마감(인디케이터·턴 타이머 정지)하고 사용자 버블을 아래에 붙인 뒤,
+ * 이후 오는 청크·도구 호출이 새 답변 버블로 이어지도록 turn 별칭(_turnBubbleAlias)을 새 버블로 옮긴다.
+ * Java 는 같은 aiMessageId 로 계속 호출하고 resolveBubbleMessageId 가 새 버블로 해석하므로 턴 단위
+ * 처리(turn_end·토큰 사용량·취소)는 같은 턴으로 유지되고 버블만 나뉜다.
+ * 진행 중 답변 버블이 없으면 사용자 버블만 붙이고 턴 매핑·스트리밍 추적을 보존한다.
+ */
+function davisInsertInjectedUserMessage(userMessageId, aiMessageId) {
+    var baseId = aiMessageId ? resolveBubbleMessageId(aiMessageId) : null;
+    var oldEl = baseId ? document.getElementById('message-' + baseId) : null;
+    if (!oldEl) {
+        var savedTurnBubble = _activeTurnAssistantBubbleId;
+        var savedStreaming = _currentStreamingMessageId;
+        appendMessage(userMessageId, 'user');
+        _activeTurnAssistantBubbleId = savedTurnBubble;
+        if (savedStreaming) {
+            _currentStreamingMessageId = savedStreaming;
+        }
+        return;
+    }
+    var streamId = oldEl.getAttribute('data-stream-id');
+    var turnId = oldEl.getAttribute('data-turn-id');
+    var startedAt = oldEl.getAttribute('data-turn-started-at');
+    removeDavisingIndicator(oldEl);
+    stopTurnTicker(oldEl);
+
+    appendMessage(userMessageId, 'user');
+
+    var newId = aiMessageId + '_after_' + userMessageId;
+    Object.keys(_turnBubbleAlias).forEach(function (k) {
+        if (_turnBubbleAlias[k] === baseId) _turnBubbleAlias[k] = newId;
+    });
+    _turnBubbleAlias[aiMessageId] = newId;
+    _turnBubbleAlias[baseId] = newId;
+    appendMessage(newId, 'assistant', streamId || undefined);
+    if (turnId) {
+        onTurnStart(newId, turnId, startedAt ? Number(startedAt) : null);
+    }
+}
+
+/**
  * 인터리브 스트림(외부 lane)의 버블 생성 — current 턴의 재사용 매핑을 보존한 채
  * 별도 버블을 만든다. appendMessage 를 그대로 쓰면 DC-1112 재사용이 current 버블에
  * 병합하거나, 매핑이 외부 lane 버블로 넘어가 current 턴의 후속 라운드가 흩어진다.
@@ -4698,7 +4739,9 @@ function davisSetProcessing(on) {
 }
 
 /**
- * 큐 칩 렌더 — Java renderQueuedChipsInBrowser 가 [{id, text}] 로 호출.
+ * 큐 칩 렌더 — Java renderQueuedChipsInBrowser 가 [{id, text, delivered, sent}] 로 호출.
+ * sent=true(즉시 전송됨)는 서버 큐에서 뺄 수 없으므로 ✕ 를 숨긴다.
+ * delivered=true 는 Runtime 이 턴 도중 입력으로 접수(ack queued:true)해 반영을 기다리는 항목이다.
  * ✕ 클릭 → davisRemoveQueuedMessage(id) (Java BrowserFunction).
  */
 function renderQueuedChips(items) {
@@ -4715,7 +4758,8 @@ function renderQueuedChips(items) {
         html += '<div class="queued-msg-chip" title="' + escapeHtml(it.text) + '">' +
             '<span class="queued-msg-chip-icon"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3.5a.5.5 0 0 0-1 0V9a.5.5 0 0 0 .252.434l3.5 2a.5.5 0 0 0 .496-.868L8 8.71V3.5z"/><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16zm7-8A7 7 0 1 1 1 8a7 7 0 0 1 14 0z"/></svg></span>' +
             '<span class="queued-msg-chip-text">' + escapeHtml(it.text) + '</span>' +
-            '<span class="queued-msg-chip-remove" title="큐에서 제거" onclick="if (typeof davisRemoveQueuedMessage === \'function\') davisRemoveQueuedMessage(' + it.id + ');">&times;</span>' +
+            (it.delivered ? '<span class="queued-msg-chip-state">전달됨(반영 대기)</span>' : '') +
+            (it.sent ? '' : '<span class="queued-msg-chip-remove" title="큐에서 제거" onclick="if (typeof davisRemoveQueuedMessage === \'function\') davisRemoveQueuedMessage(' + it.id + ');">&times;</span>') +
             '</div>';
     }
     html += '<div class="queued-msg-hint">응답 완료 후 자동 전송</div>';
