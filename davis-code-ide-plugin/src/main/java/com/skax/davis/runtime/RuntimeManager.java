@@ -104,6 +104,8 @@ public class RuntimeManager {
     // 기본값: Dell 개발서버 (localhost:8001은 개발용)
     private static final String DEFAULT_ADMIN_API_URL = DavisPreferenceConstants.DEFAULT_ADMIN_BACKEND_URL + "/api/";
     private static final int DEFAULT_RUNTIME_PORT = 8000;
+    /** 런타임에 DAVIS_CONTROLLER 로 넘기고 인스턴스 기록의 controller 로 돌려받는 이 클라이언트의 값. */
+    private static final String CONTROLLER_ID = "eclipse";
     /** 현재 설치본·실행 중인 버전 외에 남겨 두는 옛 런타임 버전 개수 (CLI 와 동일). */
     private static final int KEEP_OLD_RUNTIME_VERSIONS = 2;
     /**
@@ -1210,7 +1212,7 @@ public class RuntimeManager {
             pb.environment().put("PYTHONIOENCODING", "utf-8");
 
             // Multi-instance 지원을 위한 환경 변수
-            pb.environment().put("DAVIS_CONTROLLER", "eclipse");
+            pb.environment().put("DAVIS_CONTROLLER", CONTROLLER_ID);
             pb.environment().put("DAVIS_INSTANCE_DIR", instanceDir.toString());
 
             // DC-436: Runtime의 ParentWatchdog가 Eclipse 생존을 감시할 수 있도록 IDE PID 전달
@@ -1401,7 +1403,8 @@ public class RuntimeManager {
     /**
      * Runtime 종료 (Thread-safe with synchronized)
      *
-     * @param force true이면 외부 Runtime도 강제 종료
+     * @param force true이면 핸들 없는 Runtime도 강제 종료 — 그 포트의 인스턴스 기록으로 이 Eclipse 의 런타임임이
+     *              확인된 경우에만 ({@link PortRuntimeStopGuard})
      */
     public synchronized void stop(boolean force) {
         // External Runtime 모드: IDE가 프로세스를 종료하지 않음
@@ -1422,28 +1425,11 @@ public class RuntimeManager {
         if (runtimeProcess == null && runtimePid == null) {
             if (!force) {
                 logLifecycle(stopContext, "No process reference, clearing state only");
-                isRunning = false;
-                startedByThisSession = false;
-                status = RuntimeStatus.STOPPED;
-                manuallyStopped = true;
+                markStoppedWithoutProcess();
                 return;
             }
-            // force=true이면 포트 기반으로 강제 종료
-            logLifecycle(stopContext, "Force stopping Runtime on port " + runtimePort + "...");
-            requestGracefulShutdown(stopContext);
-            try {
-                Thread.sleep(2000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            if (isPortInUse(runtimePort)) {
-                killProcessUsingPort(runtimePort);
-            }
-            isRunning = false;
-            startedByThisSession = false;
-            status = RuntimeStatus.STOPPED;
-            manuallyStopped = true;
-            logLifecycle(stopContext, "Runtime force stopped on port " + runtimePort);
+            forceStopByInstanceRecord(stopContext);
+            markStoppedWithoutProcess();
             return;
         }
 
@@ -1492,6 +1478,63 @@ public class RuntimeManager {
             status = RuntimeStatus.STOPPED;
             isRunning = false;
             startedByThisSession = false;
+        }
+    }
+
+    /** 프로세스 핸들 없는 정지 — 로컬 상태만 정지로 맞춘다. */
+    private void markStoppedWithoutProcess() {
+        isRunning = false;
+        startedByThisSession = false;
+        status = RuntimeStatus.STOPPED;
+        manuallyStopped = true;
+    }
+
+    /**
+     * 핸들 없이 포트로만 알고 있는 런타임을 강제 정지한다 — {@link PortRuntimeStopGuard}.
+     *
+     * <p>그 포트의 인스턴스 기록이 Eclipse 것이고 기록의 pid 가 포트를 잡고 있을 때만 종료 요청과 kill 을 한다.
+     * 확인되지 않으면 아무것도 보내지 않는다 — 같은 포트에 다른 클라이언트(VS Code·IntelliJ·CLI)의 런타임이
+     * 작업 중일 수 있다. kill 은 포트 점유자가 아니라 기록의 pid 에 하고, 직전에 다시 확인한다.</p>
+     */
+    private void forceStopByInstanceRecord(String stopContext) {
+        int port = runtimePort;
+        Map<String, Object> record = readInstanceRecord(port);
+        PortRuntimeStopGuard.Verdict verdict = PortRuntimeStopGuard.decide(record, CONTROLLER_ID,
+                (pid, rec) -> recordMatchesPortProcess(port, pid, rec));
+        if (verdict != PortRuntimeStopGuard.Verdict.ALLOWED) {
+            logLifecycle(stopContext, "Refusing to force stop runtime on port " + port + " (" + verdict
+                    + "): the process on that port is not identified as this Eclipse's runtime."
+                    + " No shutdown request or kill sent; clearing local state only");
+            return;
+        }
+        long pid = PortRuntimeStopGuard.recordPid(record);
+        logLifecycle(stopContext, "Force stopping Eclipse runtime pid=" + pid + " on port " + port + "...");
+        requestGracefulShutdown(stopContext, port);
+        try {
+            Thread.sleep(2000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (isPortInUse(port) && recordMatchesPortProcess(port, pid, record)) {
+            killProcess(String.valueOf(pid));
+        }
+        logLifecycle(stopContext, "Runtime force stopped on port " + port);
+    }
+
+    /** {@code instances/<port>/runtime.json} 을 읽는다. 없거나 못 읽으면 null. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readInstanceRecord(int port) {
+        Path recordPath = Paths.get(System.getProperty("user.home"), ".davis-code", "instances",
+                String.valueOf(port), "runtime.json");
+        if (!Files.isRegularFile(recordPath)) {
+            return null;
+        }
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readValue(
+                    Files.readString(recordPath), Map.class);
+        } catch (Exception e) {
+            logger.debug("Failed to read instance record " + recordPath + ": " + e.getMessage());
+            return null;
         }
     }
 
@@ -2021,40 +2064,6 @@ public class RuntimeManager {
     }
 
     /**
-     * 포트를 사용 중인 프로세스 종료
-     * @param port 포트 번호
-     * @return 종료 성공 여부
-     */
-    private boolean killProcessUsingPort(int port) {
-        String pid = findProcessUsingPort(port);
-        if (pid == null) {
-            logger.debug("No process found using port " + port);
-            return true;  // 이미 사용 중인 프로세스 없음
-        }
-
-        logger.debug("Found process " + pid + " using port " + port + ", attempting to kill...");
-        killProcess(pid);
-
-        // 종료 확인 (최대 5초 대기)
-        for (int i = 0; i < 10; i++) {
-            try {
-                Thread.sleep(500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-
-            if (!isPortInUse(port)) {
-                logger.debug("Port " + port + " is now available");
-                return true;
-            }
-        }
-
-        logger.warn("Failed to release port " + port + " after killing process " + pid);
-        return false;
-    }
-
-    /**
      * PID로 프로세스 종료
      *
      * macOS에서 SIGTERM이 pystray 이벤트 루프에 막혀 작동하지 않으므로,
@@ -2330,7 +2339,7 @@ public class RuntimeManager {
             logLifecycle(contextId, "Restarting Runtime (stop + start)...");
             status = RuntimeStatus.RESTARTING;
 
-            // 1. 강제 종료 (외부 Runtime 포함)
+            // 1. 강제 종료 — 핸들이 없으면 이 Eclipse 의 기록으로 확인된 런타임만 멈춘다
             stop(true);
             manuallyStopped = false;  // stop()이 true로 설정하므로 재시작 시 다시 해제
 
