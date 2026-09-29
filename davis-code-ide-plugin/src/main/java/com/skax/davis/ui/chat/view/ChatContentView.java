@@ -100,6 +100,8 @@ import com.skax.davis.ui.chat.message.NotifyMessage;
 import com.skax.davis.ui.chat.message.ToolMessage;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.ui.chat.protocol.AuthRejectedRequest;
+import com.skax.davis.ui.chat.protocol.AuthRejectionResendGate;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MidTurnInputPolicy;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
@@ -412,8 +414,8 @@ public class ChatContentView implements
 	private boolean workspaceSyncSentAfterAuth = false;
 	/** auth_required 자동 재인증 시도 카운터 (최대 3회, 신기능 2번) */
 	private AtomicInteger authRequiredRetryCount = new AtomicInteger(0);
-	/** Pending outbound message to resend after auth succeeds */
-	private String pendingResendMessage = null;
+	/** 인증 거부된 요청을 재인증 뒤 한 번만 다시 보내도록 관리 */
+	private final AuthRejectionResendGate authResendGate = new AuthRejectionResendGate();
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
 	/** 인증 실패 에피소드당 팝업+설정 자동 오픈 1회 제한 게이트 (큐 누적 재오픈 방지) */
@@ -2896,14 +2898,21 @@ public class ChatContentView implements
 			pendingImages.addAll(restoredImages);
 			updateImagePreviewInBrowser();
 		}
-		final String joinedText = joined.toString();
+		restoreTextToInput(joined.toString());
+	}
+
+	/** 텍스트를 입력창(HTML·SWT 모두) 앞에 되돌린다. 기존 입력은 줄을 바꿔 뒤에 남긴다. */
+	private void restoreTextToInput(String text) {
+		if (text == null || text.isEmpty()) {
+			return;
+		}
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("if (typeof restoreQueuedTextToInput === 'function') restoreQueuedTextToInput('"
-				+ StringEscapeUtil.escapeJavaScript(joinedText) + "');");
+				+ StringEscapeUtil.escapeJavaScript(text) + "');");
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
 				String existing = this.inputArea.getText();
 				this.inputArea.setText(existing == null || existing.trim().isEmpty()
-					? joinedText : joinedText + "\n" + existing);
+					? text : text + "\n" + existing);
 			}
 		}, this.inputArea);
 	}
@@ -5037,14 +5046,9 @@ public class ChatContentView implements
 				String workspaceState = chatResponse.getState();
 				logger.debug("🔍 workspace sync state : {}", workspaceState);
 
-				// Resend cached message after workspace sync completes.
-				// Must go through resendRawMessage — sendMessage() would wrap the
-				// raw JSON into a brand-new chat_request (sent as chat text).
-				if ("ready".equals(workspaceState) && pendingResendMessage != null) {
-					String messageToResend = pendingResendMessage;
-					pendingResendMessage = null;
-					logger.debug("Workspace ready, resending cached message after auth rejection");
-					this.websocketManager.resendRawMessage(messageToResend);
+				// 재인증 뒤 workspace 준비 완료 — 인증으로 거부됐던 요청을 한 번 다시 보낸다
+				if ("ready".equals(workspaceState)) {
+					resendHeldAuthRejectedRequest();
 				}
 
 				// chat_id는 isUseServerSession 여부와 무관하게 항상 서버에서 발급받아야 함.
@@ -5404,7 +5408,6 @@ public class ChatContentView implements
 		this.isChatSessionReady = false;
 		this.isChatSessionRequestPending = false;
 		this.workspaceSyncSentAfterAuth = false;
-		this.pendingResendMessage = null;
 		this.isProcessingMessage = false;
 		this.stateManager.clearCurrentStreamId();
 		this.stateManager.clearCurrentAiMessage();
@@ -5455,9 +5458,8 @@ public class ChatContentView implements
 		}
 
 		if (!isConnected) {
-			// 연결 끊김: workspace_sync 가드·보류 재전송 원문 리셋
+			// 연결 끊김: workspace_sync 가드 리셋
 			workspaceSyncSentAfterAuth = false;
-			pendingResendMessage = null;
 			// DC-1206: 연결 끊김 이벤트에서도 세션 요청 상태·타이머를 정리 (리소스 누수 방지)
 			resetChatSessionRequestState();
 			// Run & Send to AI 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
@@ -5494,6 +5496,9 @@ public class ChatContentView implements
 					}, this.browser);
 				}
 			}
+
+			// 재인증 뒤 보내려던 요청은 버린다 — 새 연결에서 다시 보내지 않고 알린 뒤 입력을 되돌린다
+			giveUpHeldAuthResend();
 
 			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
 			if (false && !isProcessingMessage) {
@@ -6890,17 +6895,7 @@ public class ChatContentView implements
 		} else {
 			// invalid: unauthenticated / auth failed -> send auth_request
 			// expired: JWT expired -> resend auth_request (reauthentication, protocol B-3)
-			// Try to recover the original request if this is a rejection
-			if (replyTo != null && !replyTo.isEmpty()) {
-				String cachedMessage = this.websocketManager.getOutboundResendMessage(replyTo);
-				if (cachedMessage != null) {
-					pendingResendMessage = cachedMessage;
-					// Reset workspace sync guard so that after re-auth, proceedAfterAuth will
-					// send workspace_sync again, triggering workspace_state(ready) → resend
-					workspaceSyncSentAfterAuth = false;
-					logger.debug("Cached original request for resend: reqId={}", replyTo);
-				}
-			}
+			handleAuthRejectedRequest(replyTo);
 			if (ChatResponse.AuthState.EXPIRED.equals(state)) {
 				logger.debug("Token expired, re-authenticating: {}", serverMessage != null ? serverMessage : "Session token expired.");
 			} else {
@@ -6913,10 +6908,114 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * 인증 거부된 요청을 처리한다. Runtime 은 인증 게이트에서 처리 전에 거부하므로, 채팅 요청·
+	 * 셸 명령·파일 변경은 재인증 뒤 한 번 다시 보낸다(턴 유지). 다시 보낼 수 없으면(두 번째 거부,
+	 * 에이전트 질문·승인 응답, 이미 다른 요청 보류 중) 보내지 못했다고 알리고 입력을 되돌린다.
+	 *
+	 * @param replyTo 인증 거부 응답의 replyTo (거부된 요청의 reqId)
+	 */
+	private void handleAuthRejectedRequest(String replyTo) {
+		if (replyTo == null || replyTo.isEmpty()) {
+			return;
+		}
+		String rawRequest = this.websocketManager.getOutboundRequest(replyTo);
+		if (rawRequest == null) {
+			return;
+		}
+		// 재인증 뒤 workspace_sync 부터 다시 진행해 세션 상태를 복구한다 (ready 에서 보류 요청 전송)
+		workspaceSyncSentAfterAuth = false;
+		AuthRejectedRequest rejected = AuthRejectedRequest.of(rawRequest);
+		AuthRejectionResendGate.Outcome outcome = authResendGate.onRejected(replyTo, rawRequest, rejected);
+		logger.warn("인증 거부된 요청: reqId={}, handling={}, outcome={}", replyTo, rejected.getHandling(), outcome);
+		switch (outcome) {
+			case NOT_SENT:
+				finishNotSentRequest(replyTo, rejected);
+				break;
+			case RETURN_TO_QUEUE:
+				// 대기열 항목을 로컬 대기로 되돌린다 — 응답 거부 ack 와 같은 처리
+				synchronized (queuedMessages) {
+					QueuedChatMessage.applyMidTurnAck(queuedMessages, replyTo, false);
+				}
+				renderQueuedChipsInBrowser();
+				break;
+			default:
+				// RESEND_AFTER_REAUTH: 턴을 유지하고 workspace ready 를 기다린다. IGNORE: 할 일 없음
+				break;
+		}
+	}
+
+	/** 재인증 뒤 workspace ready 에서 호출 — 보류한 거부 요청을 한 번만 다시 보낸다. */
+	private void resendHeldAuthRejectedRequest() {
+		AuthRejectionResendGate.Held held = authResendGate.takeForResend();
+		if (held == null) {
+			return;
+		}
+		logger.info("재인증 완료 — 인증 거부된 요청을 한 번 다시 보냄: reqId={}", held.getReqId());
+		if (!this.websocketManager.resendRawMessage(held.getRawMessage())) {
+			finishNotSentRequest(held.getReqId(), held.getRequest());
+		}
+	}
+
+	/** 재인증 실패·연결 끊김 — 보류한 거부 요청을 버리고 보내지 못했다고 알린다. */
+	private void giveUpHeldAuthResend() {
+		AuthRejectionResendGate.Held dropped = authResendGate.abandon();
+		if (dropped != null) {
+			logger.warn("재인증 전에 실패·연결 끊김 — 인증 거부된 요청을 보내지 않음: reqId={}", dropped.getReqId());
+			finishNotSentRequest(dropped.getReqId(), dropped.getRequest());
+		}
+	}
+
+	/** 보내지 못한 요청 마무리 — 채팅이면 턴을 끝내고 입력을 되돌리며, 모두 안내를 표시한다. */
+	private void finishNotSentRequest(String reqId, AuthRejectedRequest request) {
+		switch (request.getHandling()) {
+			case CHAT_TURN:
+				endChatTurnRejectedByAuth(reqId, request.getPromptText());
+				break;
+			case USER_ACTION:
+				completeRunAndSend(reqId);
+				break;
+			case HIL_RESPONSE:
+				break;
+			default:
+				return;
+		}
+		appendNotifyMessage(NotifyMessage.Type.WARNING, "요청을 보내지 못했습니다", AuthRejectedRequest.NOT_SENT_NOTICE);
+	}
+
+	/**
+	 * 인증 거부로 시작되지 못한 채팅 턴을 끝낸다. 응답이 오지 않으므로 여기서 처리 중 상태·스피너를
+	 * 정리하고, 대기열 입력과 보낸 입력 내용을 입력창에 되돌린다 (대기열 → 보낸 입력 순으로 앞에 붙어
+	 * 최종 순서는 보낸 입력, 대기열 입력, 기존 입력).
+	 *
+	 * <p>처리 중인 턴이 곧 거부된 요청이다 — 처리 중 새 입력은 대기열·즉시 전송으로 가므로 일반
+	 * 채팅 요청이 두 개 진행될 수 없다. reqId 로 대조하지 않는 이유는, 거부 응답이 전송 직후
+	 * currentReqId 가 확정되기 전에 도착할 수 있어서다.</p>
+	 */
+	private void endChatTurnRejectedByAuth(String rejectedReqId, String promptText) {
+		if (this.isProcessingMessage) {
+			this.isProcessingMessage = false;
+			this.stateManager.clearCurrentStreamId();
+			cancelButtonTimerCancel();
+			hideCancelButton();
+			final String aiMessageId = StringEscapeUtil.escapeJavaScript(rejectedReqId) + "_ai";
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute("window.davisSetMode('idle');");
+					this.browser.execute("markStreamInterrupted('" + aiMessageId + "');");
+				}
+			}, this.browser);
+			setInputEnabled(true);
+			restoreQueuedMessagesToInput();
+		}
+		restoreTextToInput(promptText);
+	}
+
+	/**
 	 * Handle AUTH_REQUIRED response: 미인증 세션에서 요청 시 자동 재인증 (신기능 2번)
 	 * 최대 3회 재시도, 초과 시 사용자에게 에러 표시
 	 */
 	private void handleAuthRequired(ChatResponse response) {
+		handleAuthRejectedRequest(response.getReplyTo());
 		if (authRequiredRetryCount.get() >= MAX_AUTH_REQUIRED_RETRIES) {
 			logger.warn("AUTH_REQUIRED retry limit reached ({}), showing failure", MAX_AUTH_REQUIRED_RETRIES);
 			authRequiredRetryCount.set(0);
@@ -6926,19 +7025,6 @@ public class ChatContentView implements
 		authRequiredRetryCount.incrementAndGet();
 		logger.debug("AUTH_REQUIRED received, auto re-authenticating (attempt {}/{})",
 			authRequiredRetryCount.get(), MAX_AUTH_REQUIRED_RETRIES);
-
-		// Try to recover the original request if this is a rejection
-		String replyTo = response.getReplyTo();
-		if (replyTo != null && !replyTo.isEmpty()) {
-			String cachedMessage = this.websocketManager.getOutboundResendMessage(replyTo);
-			if (cachedMessage != null) {
-				pendingResendMessage = cachedMessage;
-				// Reset workspace sync guard so that after re-auth, proceedAfterAuth will
-				// send workspace_sync again, triggering workspace_state(ready) → resend
-				workspaceSyncSentAfterAuth = false;
-				logger.debug("Cached original request for resend: reqId={}", replyTo);
-			}
-		}
 
 		// 백그라운드 재인증 (UI 표시 없음)
 		String licenseKey = DavisPreferenceUtil.getLicenseKey();
@@ -7248,6 +7334,8 @@ public class ChatContentView implements
 	private void handleAuthFailureByErrorCode(String errorCode, String message) {
 		// 인증 실패 플래그 설정 → RuntimeStatusPoller가 상태를 덮어쓰지 않도록 함
 		this.authFailed = true;
+		// 재인증 실패 — 보류한 거부 요청은 보내지 않는다
+		giveUpHeldAuthResend();
 
 		if (ChatResponse.AuthErrorCode.AUTH_SERVER_UNAVAILABLE.equals(errorCode)) {
 			// Backend 연결 불가 — 팝업 안내 + Runtime 설정 페이지 열기
@@ -7298,9 +7386,8 @@ public class ChatContentView implements
 	 * 상태 UI(AUTH_FAILED + settings 버튼)에 위임한다.
 	 */
 	private void showAuthFailureAndOpenSettings(String message) {
-		// 인증 최종 실패: 보류 중인 재전송 원문을 폐기 (다른 계정/세션으로의 유출 방지)
-		// 게이트와 무관하게 매 실패마다 수행한다.
-		pendingResendMessage = null;
+		// 인증 최종 실패(재시도 한도·키 없음 포함) — 보류한 거부 요청은 보내지 않는다. 게이트와 무관하게 매번 수행.
+		giveUpHeldAuthResend();
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
 				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
@@ -7388,6 +7475,8 @@ public class ChatContentView implements
 			return;
 		}
 		workspaceSyncSentAfterAuth = true;
+		// 재인증 성공 — 이어지는 workspace ready 에서 보류한 거부 요청을 보낼 수 있다
+		authResendGate.onReauthenticated();
 
 		logger.debug("🔓 Authentication successful, proceeding to workspace sync");
 
@@ -7418,8 +7507,6 @@ public class ChatContentView implements
 		// 세션에 project_id 가 없어 정책 검증에서 거부된다. 응답 수신·토큰 저장은 설정 화면과
 		// 무관하게 PersonalMcpOAuthRestoreService 가 플러그인 수명 동안 담당한다.
 		PersonalMcpOAuthRestoreService.restoreAfterAuth(this.websocketManager);
-
-		// If auth recovered a cached message, it will be resent after workspace sync completes
 	}
 
 	/**
