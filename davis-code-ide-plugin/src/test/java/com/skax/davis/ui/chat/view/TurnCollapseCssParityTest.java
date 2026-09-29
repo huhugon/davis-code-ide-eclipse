@@ -97,6 +97,21 @@ class TurnCollapseCssParityTest {
         }
     }
 
+    /**
+     * chatview.css 는 다크 테마 전용이라 라이트 테마에서는 로드되지 않고, body 에 theme-light 클래스를
+     * 붙이는 코드도 없다. 이 파일 안의 body.theme-light 접두사 규칙은 어느 테마에서도 적용되지 않으므로
+     * 라이트 테마 색은 chatview.light.css 에만 둔다.
+     */
+    @Test
+    void darkThemeCssHasNoLightThemePrefixedRules() throws IOException {
+        String css = load("chatview.css").replace("\r\n", "\n");
+        Matcher m = Pattern.compile("(?m)^.*body\\.theme-light.*$").matcher(css);
+        String offending = m.find() ? m.group().trim() : "";
+        assertTrue(offending.isEmpty(),
+                "chatview.css 는 다크 테마 전용 — body.theme-light 규칙은 적용되지 않는다. 라이트 색은 chatview.light.css 에 둘 것: "
+                        + offending);
+    }
+
     /** 줄 첫머리에서 selector 로 시작하는 규칙 블록의 선언부. 없으면 null. hover 등 파생 셀렉터는 매칭하지 않는다. */
     private static String ruleBlock(String css, String selector) {
         Matcher m = Pattern.compile("(?m)^" + Pattern.quote(selector) + "\\s*\\{([^}]*)\\}")

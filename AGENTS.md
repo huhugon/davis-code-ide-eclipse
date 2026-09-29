@@ -114,6 +114,7 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 - **증상**: 한쪽 테마에서만 스타일 누락·이중 렌더링 (다른 테마는 정상).
 - **원인**: `ChatViewHtmlLoader`가 테마 공유 `web/css/chatview.base.css` 뒤에 다크=`web/css/chatview.css`, 라이트=`web/css/chatview.light.css` 중 **테마당 한 파일만** 붙여 주입한다. 레이아웃·구분자 같은 구조 규칙을 테마 파일 한쪽에만 두면 반대 테마에서 조용히 빠진다.
 - **대응**: 색과 무관한 구조 규칙(`display`·`gap`·`cursor`·`::before` 구분자 등)은 `chatview.base.css`에 한 번만 정의하고, 테마 파일에는 색만 둔다. 턴 헤더·접힘 규칙은 `TurnCollapseCssParityTest`가 base 단일 정의와 테마 파일의 색 외 속성 부재를 검사한다. 색은 두 테마 파일을 함께 수정한다. 입력창은 `textarea#chat-input`(글자 transparent, 커서만 표시) 위에 `div#chat-input-highlight` 미러를 겹치는 2겹 구조라 특히 패리티에 민감. 빌드 없이 실 CSS 추출 + 로컬 HTTP 서버(Playwright는 file:// 차단) 스크린샷으로 두 테마를 빠르게 검증할 수 있다.
+- **`chatview.css` 는 다크 테마 전용이다.** 라이트 테마 색은 `chatview.light.css` 에만 쓴다. `chatview.css` 안의 `body.theme-light` 접두사 규칙은 적용되지 않는다 — 라이트에서는 파일 자체가 로드되지 않고, `body` 에 `theme-light` 클래스를 붙이는 코드도 없다. `TurnCollapseCssParityTest.darkThemeCssHasNoLightThemePrefixedRules` 가 재유입을 막는다.
 
 ### 8. CSS concat 주입 시 UTF-8 BOM
 - **증상**: `:root`에 정의한 디자인 토큰(`--panel-bg` 등)이 적용되지 않고 인라인 `var(--x, 폴백)`의 하드코딩 폴백만 렌더링.

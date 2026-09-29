@@ -5691,148 +5691,6 @@ kbd {
     opacity: 1;
 }
 
-/* ========== Light Theme: Thinking & Tool Status ========== */
-
-body.theme-light .thinking-spinner {
-    border-color: rgba(0, 0, 0, 0.15);
-    border-top-color: #666;
-}
-
-body.theme-light .thinking-indicator {
-    color: #666;
-}
-
-body.theme-light .tool-status.status-running,
-body.theme-light .tool-status.running {
-    border-color: #d97706;
-    background-color: rgba(217, 119, 6, 0.12);
-    color: #d97706;
-}
-
-body.theme-light .tool-status.status-success,
-body.theme-light .tool-status.success {
-    border-color: #16a34a;
-    background-color: rgba(22, 163, 74, 0.12);
-    color: #16a34a;
-}
-
-body.theme-light .tool-status.status-error,
-body.theme-light .tool-status.error {
-    border-color: #dc2626;
-    background-color: rgba(220, 38, 38, 0.12);
-    color: #dc2626;
-}
-
-/* 추론 블록: 색은 전부 --dc-text-muted / --dc-text 토큰을 타므로 라이트 테마 오버라이드가
-   따로 필요 없다. 도구 행과 같은 대비를 유지한다. */
-
-body.theme-light .taz-dot-running {
-    background-color: #b8860b;
-}
-
-body.theme-light .taz-tool-name {
-    color: #1f2937;
-}
-
-body.theme-light .taz-desc {
-    color: #6b7280;
-}
-
-body.theme-light .taz-time {
-    color: #9ca3af;
-}
-
-body.theme-light .taz-counter {
-    color: #6b7280;
-}
-
-body.theme-light .taz-counter:hover {
-    color: #374151;
-}
-
-body.theme-light .cc-turn--toggleable > .cc-turn-header:hover {
-    color: #374151;
-}
-
-/* ========== Light Theme: Welcome Cards ========== */
-
-body.theme-light .welcome-card {
-    background: #f6f8fa;
-    border-color: #d0d7de;
-    color: #57606a;
-}
-
-body.theme-light .welcome-card:hover {
-    background: #eaeef2;
-    border-color: #afb8c1;
-    color: #24292f;
-}
-
-body.theme-light .welcome-card:active {
-    background: #d8dee4;
-}
-
-body.theme-light .welcome-card-icon {
-    background: rgba(0, 0, 0, 0.06);
-    color: #57606a;
-}
-
-body.theme-light .welcome-card:hover .welcome-card-icon {
-    background: rgba(0, 0, 0, 0.1);
-    color: #24292f;
-}
-
-/* ========== Light Theme: Message Action Buttons ========== */
-
-body.theme-light .msg-action-btn {
-    background: rgba(255, 255, 255, 0.9);
-    border-color: #d0d7de;
-    color: #57606a;
-}
-
-body.theme-light .msg-action-btn:hover {
-    background: #eaeef2;
-    border-color: #afb8c1;
-    color: #24292f;
-}
-
-body.theme-light .msg-action-btn.regenerate-btn:hover {
-    border-color: rgba(9, 105, 218, 0.4);
-    color: #0969da;
-}
-
-/* ========== Light Theme: Connection Status ========== */
-
-body.theme-light .status-dot.status-connected { background-color: #1a7f37; }
-body.theme-light .status-dot.status-stopped { background-color: #8b949e; }
-body.theme-light .status-dot.status-in-progress { background-color: #0969da; }
-body.theme-light .status-dot.status-error { background-color: #cf222e; }
-body.theme-light .status-dot.status-disconnected { background-color: #cf222e; }
-body.theme-light .status-dot.status-connecting-blink { background-color: #9a6700; }
-
-body.theme-light .status-text.status-connected-text { color: #1a7f37; }
-body.theme-light .status-text.status-stopped-text { color: #57606a; }
-body.theme-light .status-text.status-in-progress-text { color: #0969da; }
-body.theme-light .status-text.status-error-text { color: #cf222e; }
-
-body.theme-light .status-error-snippet { color: #cf222e; }
-
-body.theme-light #runtime-status.status-green { color: #1a7f37; }
-body.theme-light #runtime-status.status-yellow { color: #9a6700; }
-body.theme-light #runtime-status.status-red { color: #cf222e; }
-
-body.theme-light #runtime-action-btn.start { background-color: #1a7f37; }
-body.theme-light #runtime-action-btn.start:hover { background-color: #2da44e; }
-body.theme-light #runtime-action-btn.install { background-color: #0969da; }
-body.theme-light #runtime-action-btn.install:hover { background-color: #218bff; }
-body.theme-light #runtime-action-btn.restart,
-body.theme-light #runtime-action-btn.retry { background-color: #0969da; }
-body.theme-light #runtime-action-btn.restart:hover,
-body.theme-light #runtime-action-btn.retry:hover { background-color: #218bff; }
-body.theme-light #runtime-action-btn.update { background-color: #9a6700; }
-body.theme-light #runtime-action-btn.update:hover { background-color: #bf8700; }
-body.theme-light #runtime-action-btn.settings { background-color: #6e7781; color: #fff; }
-body.theme-light #runtime-action-btn.settings:hover { background-color: #57606a; }
 
 /* --- Common expandable container styles (expand-header pattern) --- */
 .message.assistant .message-content .expand-header {
@@ -5899,10 +5757,6 @@ body.theme-light #runtime-action-btn.settings:hover { background-color: #57606a;
     100% { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
 }
 
-body.theme-light body.theme-light body.theme-light body.theme-light .code-content {
-    background-color: #f6f8fa;
-    color: #24292f;
-}
 
 @-webkit-keyframes flashHighlightLight {
     0% { background-color: rgba(212, 160, 23, 0.25); box-shadow: 0 0 0 2px #d4a017; }
@@ -5916,9 +5770,6 @@ body.theme-light body.theme-light body.theme-light body.theme-light .code-conten
     100% { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
 }
 
-body.theme-light .message.assistant .message-content .expand-icon {
-    color: #0969da !important;
-}
 
 /* ============================================================ */
 /* DC-631: HIL (Human-In-the-Loop) question widget              */
@@ -6093,68 +5944,6 @@ body.theme-light .message.assistant .message-content .expand-icon {
     opacity: 0.85;
 }
 
-/* 라이트 테마 */
-body.theme-light .hil-question-widget {
-    border-color: #d0d7de;
-    background: #ffffff;
-}
-
-body.theme-light .hil-header {
-    background: #f6f8fa;
-    border-bottom-color: #d0d7de;
-}
-
-body.theme-light .hil-header-title { color: #57606a; }
-body.theme-light .hil-question-text { color: #24292f; }
-
-body.theme-light .hil-option-button {
-    border-color: #d0d7de;
-    background: #ffffff;
-    color: #24292f;
-}
-
-body.theme-light .hil-option-button:hover {
-    background: #f3f4f6;
-    border-color: #0969da;
-}
-
-body.theme-light .hil-textarea {
-    border-top-color: #d0d7de;
-    background: #ffffff;
-    color: #24292f;
-}
-
-body.theme-light .hil-custom-box {
-    border-color: #d0d7de;
-    background: #ffffff;
-}
-
-body.theme-light .hil-custom-label {
-    color: #24292f;
-}
-
-body.theme-light .hil-custom-input {
-    border-color: #d0d7de;
-    color: #24292f;
-}
-
-body.theme-light .hil-custom-input:focus {
-    border-color: #0969da;
-}
-
-body.theme-light .hil-footer {
-    border-top-color: #d0d7de;
-}
-
-body.theme-light .hil-cancel-button {
-    border-color: #d0d7de;
-    color: #57606a;
-}
-
-body.theme-light .hil-cancel-button:hover {
-    background: #f3f4f6;
-    color: #24292f;
-}
 
 /* ========== Feedback Overlay (DC-650) ========== */
 
@@ -6444,47 +6233,6 @@ body.theme-light .hil-cancel-button:hover {
     background: rgba(224, 185, 106, 0.2);
 }
 
-/* Light theme overrides */
-body.theme-light .feedback-overlay-panel {
-    background: #f3f3f3;
-}
-body.theme-light .feedback-overlay-header {
-    background: #ececec;
-}
-body.theme-light .feedback-overlay-close,
-body.theme-light .feedback-btn-cancel,
-body.theme-light .feedback-type-btn,
-body.theme-light .feedback-file-btn {
-    color: #555;
-    border-color: rgba(0,0,0,0.15);
-}
-body.theme-light .feedback-overlay-close:hover,
-body.theme-light .feedback-btn-cancel:hover,
-body.theme-light .feedback-type-btn:hover,
-body.theme-light .feedback-file-btn:hover {
-    background: rgba(0,0,0,0.05);
-    color: #1e1e1e;
-}
-body.theme-light .feedback-type-btn.-active {
-    background: #0e639c;
-    color: #fff;
-    border-color: #0e639c;
-}
-body.theme-light .feedback-field textarea {
-    background: #ffffff;
-    color: #1e1e1e;
-    border-color: rgba(0,0,0,0.15);
-}
-body.theme-light .feedback-env-info {
-    background: rgba(0,0,0,0.04);
-    border-left-color: #aaa;
-    color: #555;
-}
-body.theme-light .feedback-env-info-label,
-body.theme-light .feedback-file-tag,
-body.theme-light .feedback-submit-error { color: #555; }
-body.theme-light .feedback-overlay-title { color: #1e1e1e; }
-body.theme-light .feedback-success { color: #1e1e1e; }
 
 /* ===== Tool Approval Card (DC-631) — 인라인 카드(.hil-question-widget 재사용, 오버레이 없음) ===== */
 .tool-approval-widget {
@@ -6523,11 +6271,6 @@ body.theme-light .feedback-success { color: #1e1e1e; }
     overflow-y: auto;
     white-space: pre;
 }
-body.theme-light .tool-approval-widget { border-color: #d0d7de; background: #ffffff; box-shadow: 0 8px 32px rgba(0,0,0,0.15); }
-body.theme-light .tool-approval-row { border-bottom-color: #eaecef; }
-body.theme-light .tool-approval-label { color: #656d76; }
-body.theme-light .tool-approval-value { color: #24292f; }
-body.theme-light .tool-approval-args { color: #24292f; background: #f6f8fa; border-color: #d0d7de; }
 .tool-approval-followup-group {
     display: flex;
     flex-direction: column;
@@ -6538,10 +6281,7 @@ body.theme-light .tool-approval-args { color: #24292f; background: #f6f8fa; bord
 .tool-approval-followup-row { display: flex; align-items: center; gap: 6px; }
 .tool-approval-followup-radio { margin: 0; cursor: pointer; accent-color: var(--accent-green, #3fb950); }
 .tool-approval-followup-label { font-size: 12px; color: var(--text-secondary, #8b949e); cursor: pointer; }
-body.theme-light .tool-approval-followup-group { border-bottom-color: #eaecef; }
-body.theme-light .tool-approval-followup-label { color: #57606a; }
 .tool-approval-followup-notice { font-size: 11px; color: var(--accent-yellow, #d29922); padding-left: 20px; }
-body.theme-light .tool-approval-followup-notice { color: #9a6700; }
 
 /* DC-976: Turn Review 파일 단위 undo 버튼 */
 /* 파일 행의 되돌리기 버튼은 항상 행 오른쪽 끝에 정렬한다 (margin-left:auto 로 남은 폭 흡수).
