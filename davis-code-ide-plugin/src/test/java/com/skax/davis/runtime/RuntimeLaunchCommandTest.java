@@ -1,6 +1,8 @@
 package com.skax.davis.runtime;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -73,5 +75,18 @@ class RuntimeLaunchCommandTest {
 
         assertEquals("--port", cmd.get(1));
         assertEquals("8042", cmd.get(2));
+    }
+
+    @Test
+    @DisplayName("새 세션 요청 — Runtime 이 읽는 변수 이름과 값 그대로 넣는다")
+    void requestsNewSessionWithRuntimeContract() {
+        Map<String, String> env = new HashMap<>();
+        env.put("PORT", "8000");
+
+        RuntimeLaunchCommand.requestNewSession(env);
+
+        // Runtime(run.py)이 정본이다 — 이름·값이 바뀌면 조용히 예전 동작(같은 그룹)으로 돌아간다
+        assertEquals("1", env.get("DAVIS_RUNTIME_NEW_SESSION"));
+        assertEquals("8000", env.get("PORT"));
     }
 }

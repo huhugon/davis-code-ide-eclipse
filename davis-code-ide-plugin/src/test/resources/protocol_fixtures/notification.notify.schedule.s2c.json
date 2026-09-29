@@ -1,0 +1,17 @@
+{
+  "action": "notify",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "attachments": [],
+    "detail": "## \ub9ac\ubdf0 \uacb0\uacfc\n\n- \ucee4\ubc0b 3\uac74\n- \ud14c\uc2a4\ud2b8 \ub204\ub77d 1\uac74: src/order.py:42",
+    "message": "order-service \uc758 \uc624\ub298 \ubcc0\uacbd \uc0ac\ud56d\uc744 \ub9ac\ubdf0\ud558\ub294 \uc608\uc57d \uc791\uc5c5\uc774 \uc2e4\ud589\ub410\uc2b5\ub2c8\ub2e4.",
+    "refId": "cron-0123456789ab",
+    "source": "schedule",
+    "status": "proactive",
+    "title": "\uc608\uc57d \uc791\uc5c5 \u00b7 order-service"
+  },
+  "kind": "notification",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

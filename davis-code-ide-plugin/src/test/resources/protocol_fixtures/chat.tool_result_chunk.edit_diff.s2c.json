@@ -1,0 +1,29 @@
+{
+  "action": "stream_chunk",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "additions": 1,
+    "artifact": null,
+    "deletions": 1,
+    "diff": "--- a/src/app.py\n+++ b/src/app.py\n@@ -1,2 +1,2 @@\n-def hello():\n+def hello_world():\n     pass\n",
+    "diffTruncated": false,
+    "duration": null,
+    "error": null,
+    "filePath": "src/app.py",
+    "message": "edit_file \uc644\ub8cc",
+    "messageType": "tool_result",
+    "result": {
+      "content": "\ucf54\ub4dc \ubcc0\uacbd \uc801\uc6a9\ub428"
+    },
+    "resultSize": null,
+    "streamRole": null,
+    "success": true,
+    "taskId": null,
+    "toolCallId": "call-fixture-0002",
+    "toolName": "edit_file"
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

@@ -46,7 +46,7 @@ import com.skax.davis.ui.chat.protocol.NotificationAction;
 import com.skax.davis.ui.chat.protocol.WorkspaceAction;
 import com.skax.davis.ui.notification.NotificationCenter;
 import com.skax.davis.worktree.WorkingDirStatusBroker;
-import com.skax.davis.ui.chat.protocol.OutboundResendCache;
+import com.skax.davis.ui.chat.protocol.OutboundRequestCache;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.protocol.WorktreeAction;
 import com.skax.davis.worktree.WorktreeStatusBroker;
@@ -88,6 +88,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // onClose 콜백이 onReconnectFailed로 흘러갈 때 listener 알림(ERROR 로그)을 스킵하기 위한 가드.
     // onReconnectFailed에서 항상 false로 리셋되므로 다음 비정상 종료는 정상적으로 ERROR 처리됨.
     private volatile boolean userInitiatedDisconnect = false;
+    private volatile boolean midTurnInputSupported = false;
 
     // DCI-676: WebSocket Heartbeat watchdog (ADR-007)
     // Runtime이 30s마다 보내는 system/ping을 감지하여 pong 응답 + 90s timeout watchdog 동작.
@@ -117,9 +118,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private static final long CHAT_EXPORT_TIMEOUT_MS = 60_000L;
     private final Map<String, CompletableFuture<Map<String, Object>>> chatExportPending = new ConcurrentHashMap<>();
 
-    // Message queuing for auto-reconnect
-    private String pendingMessage = null;
-    private boolean autoReconnectOnSend = true;
     private boolean isManualRetry = false;
 
     // DC-744: License Key 미설정 안내 다이얼로그 중첩 방지 가드.
@@ -160,8 +158,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	/** chat_history_load 요청 reqId — chat_history_load_complete replyTo 매칭용 */
 	private String pendingHistoryLoadReqId = null;
 
-	/** Cache for outbound messages by reqId (for auth rejection resend) */
-	private final OutboundResendCache outboundResendCache = new OutboundResendCache();
+	/** 보낸 요청 원문(reqId별) — 인증 거부된 요청이 무엇이었는지 확인하는 용도 */
+	private final OutboundRequestCache outboundRequestCache = new OutboundRequestCache();
 
     /**
      * Constructor for instance-based usage (recommended)
@@ -389,15 +387,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     	logger.debug("websocket is opened with CSID: {}", currentCsid);
                         isConnected = true;
                         reconnectAttempts = 0;
+                        refreshRuntimeFeaturesAsync();
                         // DCI-676: capability gating — 첫 ping 수신 시 자동 시작.
                         // (구버전 runtime 호환을 위해 onOpen에서 미리 시작하지 않음)
                         onConnectionEvent(true);
-                        // Send pending message if exists
-                        if (pendingMessage != null) {
-                            logger.debug("Sending pending message after reconnection: {}", pendingMessage);
-                            sendMessageDirect(pendingMessage);
-                            pendingMessage = null;
-                        }
                     }
 
                     @Override
@@ -410,6 +403,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onClose(int code, String reason, boolean remote) {
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
+                        midTurnInputSupported = false;
                         runtimeSessionId = "";
                         // DCI-676: 연결 종료 시 watchdog 정리
                         cancelPingWatchdog();
@@ -569,7 +563,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         //    propertyChange가 계속 호출되도록 유지. 리스너 해제는 close()에서만 수행.
 
         // 4. 캐시 정리
-        outboundResendCache.clear();
+        outboundRequestCache.clear();
 
         // 5. 기타 리소스 정리
         isConnected = false;
@@ -578,6 +572,26 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public boolean isConnected() {
         return isConnected;
+    }
+
+    /** 턴 도중 입력(ADR-071) 기능 협상 결과 — 연결 동안 캐시, 조회 실패·구버전은 false. */
+    public boolean isMidTurnInputSupported() {
+        return midTurnInputSupported;
+    }
+
+    /** 연결 직후 /info 를 조회해 기능 플래그를 캐시한다 (HTTP 이므로 별도 스레드). */
+    private void refreshRuntimeFeaturesAsync() {
+        Thread t = new Thread(() -> {
+            try {
+                midTurnInputSupported = RuntimeManager.getInstance().fetchMidTurnInputSupport();
+                logger.debug("Runtime feature midTurnInput={}", midTurnInputSupported);
+            } catch (Exception e) {
+                midTurnInputSupported = false;
+                logger.debug("Runtime feature negotiation failed: {}", e.getMessage());
+            }
+        }, "davis-runtime-features");
+        t.setDaemon(true);
+        t.start();
     }
 
     public void sendMessage(String message) {
@@ -674,6 +688,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, images, false);
+    }
+
+    /** midTurnInject=true 이면 진행 중인 턴에 입력을 실어 보낸다(ADR-071, data.midTurnInject). */
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
         // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
 
@@ -696,6 +715,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             logger.debug("Chat request created with {} images", images.size());
         } else {
             chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+        }
+
+        if (midTurnInject && chatRequest.getData() != null) {
+            chatRequest.getData().put("midTurnInject", true);
         }
 
         // Add mode to request data (quick/edit/agent)
@@ -1710,7 +1733,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private boolean sendMessageDirect(String rawMessage) {
         if (client != null && client.isOpen()) {
             logger.debug("[rawSendMessage >>>] {}", rawMessage);
-            outboundResendCache.remember(rawMessage);
+            outboundRequestCache.remember(rawMessage);
             client.send(rawMessage);
             return true;
         }
@@ -2078,7 +2101,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         int finalAttemptCount = reconnectAttempts;  // Save before reset
         reconnectAttempts = 0;
-        pendingMessage = null; // Clear pending message on final failure
 
         // Reset manual retry flag (의도/비정상 모두 동일하게 정리)
         isManualRetry = false;
@@ -2262,12 +2284,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                                 isConnected = true;
                                 reconnectAttempts = 0;
                                 onConnectionEvent(true);
-
-                                if (pendingMessage != null) {
-                                    logger.debug("Sending pending message after reconnection: {}", pendingMessage);
-                                    sendMessageDirect(pendingMessage);
-                                    pendingMessage = null;
-                                }
                             }
 
                             @Override
@@ -2364,12 +2380,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         isConnected = true;
                         reconnectAttempts = 0;
                         onConnectionEvent(true);
-
-                        if (pendingMessage != null) {
-                            logger.debug("Sending pending message after reconnection: {}", pendingMessage);
-                            sendMessageDirect(pendingMessage);
-                            pendingMessage = null;
-                        }
                     }
 
                     @Override
@@ -2439,7 +2449,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("Clearing session: chatSessionId={}, keeping persistent CSID={}", chatSessionId, csid);
         // Keep CSID persistent, but reset chatSessionId so a new chat truly starts a new server session
         chatSessionId = "";
-        pendingMessage = null; // Clear pending message when session is cleared
         pendingRequests.clear(); // Clear pending requests
         // DC-810: 대기 중 머지 판정 RPC future 는 세션이 끊기면 더 응답을 못 받으므로 실패 처리.
         if (!proposedDiffPending.isEmpty()) {
@@ -2466,19 +2475,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public boolean isSessionPersistenceEnabled() {
         return sessionPersistenceEnabled;
-    }
-
-    public void setAutoReconnectOnSend(boolean enabled) {
-        this.autoReconnectOnSend = enabled;
-        logger.debug("Auto-reconnect on send {}", enabled ? "enabled" : "disabled");
-    }
-
-    public boolean isAutoReconnectOnSend() {
-        return autoReconnectOnSend;
-    }
-
-    public String getPendingMessage() {
-        return pendingMessage;
     }
 
     public void resetReconnectAttempts() {
@@ -2745,28 +2741,26 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
-     * Retrieve cached outbound message by reqId (for auth rejection resend).
+     * 보낸 요청 원문을 reqId 로 찾는다 (인증 거부 응답의 replyTo 로 어떤 요청이었는지 확인).
      *
-     * @param reqId the request ID from replyTo field of auth failure response
-     * @return cached JSON string, or null if not found
+     * @return 원문 JSON, 없으면 null
      */
-    public String getOutboundResendMessage(String reqId) {
-        return outboundResendCache.get(reqId);
+    public String getOutboundRequest(String reqId) {
+        return outboundRequestCache.get(reqId);
     }
 
     /**
-     * Resend a previously cached raw message as-is (auth rejection recovery).
-     * Must NOT go through sendMessage()/sendChatMessage() — those wrap the given
-     * string into a brand-new chat_request, so the recovered JSON would be sent
-     * as chat text instead of replaying the original envelope.
+     * 인증 거부된 요청 원문을 그대로 다시 보낸다 (같은 reqId). 재인증 뒤 한 번만 쓰며, 호출 여부는
+     * {@code AuthRejectionResendGate} 가 정한다. sendMessage()/sendChatMessage() 를 쓰면 원문 JSON 이
+     * 새 chat_request 의 본문으로 감싸지므로 직접 보낸다.
      *
-     * @param rawMessage cached serialized JSON returned by getOutboundResendMessage
+     * @return 보냈으면 true, 소켓이 닫혀 보내지 못했으면 false
      */
-    public void resendRawMessage(String rawMessage) {
+    public boolean resendRawMessage(String rawMessage) {
         if (rawMessage == null || rawMessage.trim().isEmpty()) {
-            return;
+            return false;
         }
-        sendMessageDirect(rawMessage);
+        return sendMessageDirect(rawMessage);
     }
     
     

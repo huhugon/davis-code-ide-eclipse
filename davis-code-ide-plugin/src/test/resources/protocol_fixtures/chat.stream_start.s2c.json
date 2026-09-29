@@ -2,10 +2,9 @@
   "action": "stream_start",
   "chatId": "chat-fixture-0001",
   "data": {
-    "message": "Starting to generate solution...",
-    "messageType": "text",
-    "segmentId": null,
-    "semanticType": null,
+    "message": "stream started",
+    "messageType": null,
+    "origin": "schedule",
     "streamRole": null,
     "taskId": null
   },

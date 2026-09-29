@@ -104,6 +104,8 @@ public class RuntimeManager {
     // 기본값: Dell 개발서버 (localhost:8001은 개발용)
     private static final String DEFAULT_ADMIN_API_URL = DavisPreferenceConstants.DEFAULT_ADMIN_BACKEND_URL + "/api/";
     private static final int DEFAULT_RUNTIME_PORT = 8000;
+    /** 런타임에 DAVIS_CONTROLLER 로 넘기고 인스턴스 기록의 controller 로 돌려받는 이 클라이언트의 값. */
+    private static final String CONTROLLER_ID = "eclipse";
     /** 현재 설치본·실행 중인 버전 외에 남겨 두는 옛 런타임 버전 개수 (CLI 와 동일). */
     private static final int KEEP_OLD_RUNTIME_VERSIONS = 2;
     /**
@@ -113,6 +115,10 @@ public class RuntimeManager {
      * isAlive() 폴링이 한 주기(~1초) 안에 즉시 감지한다.
      */
     private static final int HEALTH_CHECK_TIMEOUT_SECONDS = 180;
+    /** 종료 경로에서 자기 연결이 Runtime 에서 빠지길 기다리는 전체 상한(ms) — 조회 1회는 fetchHealth 의 1초 타임아웃. */
+    private static final long EXIT_LOAD_BUDGET_MILLIS = 1500;
+    /** 종료 경로의 /health 재조회 간격(ms). */
+    private static final long EXIT_LOAD_INTERVAL_MILLIS = 200;
 
     private Process runtimeProcess;
     private final RuntimeLayout layout;  // 설치 위치 해석 (~/.davis-code/runtime-versions/<ver>, 폴백 ~/.davis-code/runtime)
@@ -121,13 +127,15 @@ public class RuntimeManager {
     private boolean isRunning = false;
     private String runtimePid = null;  // 외부에서 시작된 Runtime의 PID (트레이 아이콘 등)
     private RuntimeStatus status = RuntimeStatus.STOPPED;  // 현재 상태
-    // stopOnExit 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+    // stopOnExit 제거됨 - 종료 시 정지 여부는 RuntimeManager 가 다른 연결·작업 수로 판정한다 (ADR-063)
     private volatile boolean manuallyStopped = false;  // 사용자가 수동으로 중지했는지 여부
     private volatile boolean startedByThisSession = false;  // start()가 이번 세션에서 성공했는지
     private Integer projectId = null;  // 인증 후 설정되는 프로젝트 ID
 
     private final AtomicInteger startSequence = new AtomicInteger(0);
     private final AtomicInteger stopSequence = new AtomicInteger(0);
+    /** 종료 경로에서 판정을 마치고 종료 요청을 보냈는지 — JVM 종료 훅이 다시 판정하지 않게 한다. */
+    private volatile boolean exitShutdownRequested = false;
 
     /**
      * 싱글톤 인스턴스 반환
@@ -148,7 +156,7 @@ public class RuntimeManager {
         // 인스턴스별 디렉토리 설정 (~/.davis-code/instances/{port}/)
         this.instanceDir = Paths.get(userHome, ".davis-code", "instances", String.valueOf(runtimePort));
 
-        // stopOnExit preference 읽기 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+        // stopOnExit preference 읽기 제거됨 - 종료 시 정지 여부는 RuntimeManager 가 다른 연결·작업 수로 판정한다 (ADR-063)
 
         logger.debug("RuntimeManager initialized. DataPath: " + layout.getDataPath() + ", Port: " + runtimePort + ", InstanceDir: " + instanceDir);
 
@@ -278,6 +286,9 @@ public class RuntimeManager {
      * <p>종료 대상은 프로세스 핸들이 있는 런타임뿐이다. 핸들이 없는 런타임(다른 창·다른 IDE 가 띄워 채택한
      * 것)은 PID 파일이나 포트로 찾아 죽이지 않는다 — 다른 클라이언트가 쓰고 있을 수 있다. 붙은 연결이
      * 없는 런타임은 런타임의 연결 유휴 감시가 정리한다 (ADR-063 종료 계약).
+     *
+     * <p>핸들이 있어도 다른 클라이언트 연결이나 백그라운드 잡이 있으면 멈추지 않고 핸들만 놓는다
+     * ({@link SharedRuntimeStopPolicy}). 플러그인 정지가 이미 판정해 종료 요청을 보냈으면 다시 판정하지 않는다.
      */
     private void registerShutdownHook() {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -288,9 +299,17 @@ public class RuntimeManager {
                     + runtimePort + " untouched");
                 return;
             }
-            logger.debug("Shutdown hook: Stopping Eclipse-managed runtime process (pid=" + runtimeProcess.pid() + ")...");
             try {
-                stopProcess("[HOOK]", true);
+                if (exitShutdownRequested) {
+                    logger.debug("Shutdown hook: Stopping Eclipse-managed runtime process (pid=" + runtimeProcess.pid() + ")...");
+                    stopProcess("[HOOK]", true);
+                    return;
+                }
+                // 플러그인 정지를 거치지 않은 종료(신호 등) — 자기 연결이 아직 열려 있을 수 있으니 그 수를 빼고 판정한다
+                SharedRuntimeStopPolicy.runExit(this::fetchOwnRuntimeLoad, ownConnectedCount(),
+                    EXIT_LOAD_BUDGET_MILLIS, EXIT_LOAD_INTERVAL_MILLIS,
+                    () -> stopProcess("[HOOK]", true),
+                    load -> detachSharedRuntime("[HOOK]", load));
             } catch (Exception e) {
                 logger.error("Shutdown hook: Failed to stop Eclipse-managed runtime", e);
             }
@@ -298,7 +317,7 @@ public class RuntimeManager {
         logger.debug("JVM Shutdown Hook registered for Runtime cleanup");
     }
 
-    // setStopOnExit() 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+    // setStopOnExit() 제거됨 - 종료 시 정지 여부는 RuntimeManager 가 다른 연결·작업 수로 판정한다 (ADR-063)
 
     /**
      * Runtime 초기화 및 시작
@@ -580,6 +599,10 @@ public class RuntimeManager {
             // 5. 설치 — 설치 버전 디렉터리를 잡고 있는 다른 IDE 런타임의 종료 동의를 자기 런타임을 끄기 전에
             //    받는다. 메뉴의 업데이트(UpdateManager)와 같은 순서다. 거절하면 아무것도 멈추지 않는다.
             monitor.subTask("실행 중인 다른 Runtime 확인 중...");
+            if (isRunning && !confirmStopIfShared()) {
+                Files.deleteIfExists(downloadFile);
+                throw new ForeignRuntimeShutdownDeclined("다른 연결·진행 중인 작업이 있어 설치를 취소했습니다.");
+            }
             InstallSequence.run(
                 findForeignLiveInstances(manifest.version),
                 foreign -> com.skax.davis.runtime.update.UpdateManager.getInstance().confirmForeignShutdown(null, foreign),
@@ -964,6 +987,33 @@ public class RuntimeManager {
      * @return Runtime 버전 문자열, 조회 실패 시 null
      */
     public String getRuntimeVersionFromInfo() {
+        String json = readInfoBody();
+        if (json == null) {
+            return null;
+        }
+        // 간단한 JSON 파싱 ("version": "2.0.0")
+        int versionIdx = json.indexOf("\"version\"");
+        if (versionIdx >= 0) {
+            int colonIdx = json.indexOf(":", versionIdx);
+            int startQuote = json.indexOf("\"", colonIdx);
+            int endQuote = json.indexOf("\"", startQuote + 1);
+            if (startQuote >= 0 && endQuote > startQuote) {
+                return json.substring(startQuote + 1, endQuote);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Runtime /info 의 {@code features.midTurnInput} (턴 도중 입력, ADR-071) 지원 여부.
+     * 조회 실패·키 없음은 false — 구버전 Runtime 은 종전 동작을 유지한다. 네트워크 호출이므로 UI 스레드 금지.
+     */
+    public boolean fetchMidTurnInputSupport() {
+        return RuntimeFeatures.supportsMidTurnInput(readInfoBody());
+    }
+
+    /** /info 응답 본문(200 일 때만). 실패 시 null — 호출자는 예외를 받지 않는다. */
+    private String readInfoBody() {
         try {
             URL url = new URL(getRuntimeUrl() + "/info");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -979,21 +1029,11 @@ public class RuntimeManager {
                     while ((line = reader.readLine()) != null) {
                         response.append(line);
                     }
-                    // 간단한 JSON 파싱 ("version": "2.0.0")
-                    String json = response.toString();
-                    int versionIdx = json.indexOf("\"version\"");
-                    if (versionIdx >= 0) {
-                        int colonIdx = json.indexOf(":", versionIdx);
-                        int startQuote = json.indexOf("\"", colonIdx);
-                        int endQuote = json.indexOf("\"", startQuote + 1);
-                        if (startQuote >= 0 && endQuote > startQuote) {
-                            return json.substring(startQuote + 1, endQuote);
-                        }
-                    }
+                    return response.toString();
                 }
             }
         } catch (Exception e) {
-            logger.debug("Failed to get runtime version from /info: " + e.getMessage());
+            logger.debug("Failed to read runtime /info: " + e.getMessage());
         }
         return null;
     }
@@ -1193,11 +1233,14 @@ public class RuntimeManager {
             pb.environment().put("PYTHONIOENCODING", "utf-8");
 
             // Multi-instance 지원을 위한 환경 변수
-            pb.environment().put("DAVIS_CONTROLLER", "eclipse");
+            pb.environment().put("DAVIS_CONTROLLER", CONTROLLER_ID);
             pb.environment().put("DAVIS_INSTANCE_DIR", instanceDir.toString());
 
             // DC-436: Runtime의 ParentWatchdog가 Eclipse 생존을 감시할 수 있도록 IDE PID 전달
             pb.environment().put("DAVIS_PARENT_PID", String.valueOf(ProcessHandle.current().pid()));
+
+            // Eclipse 를 띄운 터미널의 Ctrl+C·닫기에 Runtime 이 함께 끝나지 않게 새 세션으로 옮기도록 요청한다
+            RuntimeLaunchCommand.requestNewSession(pb.environment());
 
             // Runtime 설정을 환경 변수로 전달 (Eclipse Preferences가 단일 소스)
             pb.environment().put("PORT", String.valueOf(runtimePort));
@@ -1384,7 +1427,8 @@ public class RuntimeManager {
     /**
      * Runtime 종료 (Thread-safe with synchronized)
      *
-     * @param force true이면 외부 Runtime도 강제 종료
+     * @param force true이면 핸들 없는 Runtime도 강제 종료 — 그 포트의 인스턴스 기록으로 이 Eclipse 의 런타임임이
+     *              확인된 경우에만 ({@link PortRuntimeStopGuard})
      */
     public synchronized void stop(boolean force) {
         // External Runtime 모드: IDE가 프로세스를 종료하지 않음
@@ -1405,28 +1449,11 @@ public class RuntimeManager {
         if (runtimeProcess == null && runtimePid == null) {
             if (!force) {
                 logLifecycle(stopContext, "No process reference, clearing state only");
-                isRunning = false;
-                startedByThisSession = false;
-                status = RuntimeStatus.STOPPED;
-                manuallyStopped = true;
+                markStoppedWithoutProcess();
                 return;
             }
-            // force=true이면 포트 기반으로 강제 종료
-            logLifecycle(stopContext, "Force stopping Runtime on port " + runtimePort + "...");
-            requestGracefulShutdown(stopContext);
-            try {
-                Thread.sleep(2000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            if (isPortInUse(runtimePort)) {
-                killProcessUsingPort(runtimePort);
-            }
-            isRunning = false;
-            startedByThisSession = false;
-            status = RuntimeStatus.STOPPED;
-            manuallyStopped = true;
-            logLifecycle(stopContext, "Runtime force stopped on port " + runtimePort);
+            forceStopByInstanceRecord(stopContext);
+            markStoppedWithoutProcess();
             return;
         }
 
@@ -1478,6 +1505,63 @@ public class RuntimeManager {
         }
     }
 
+    /** 프로세스 핸들 없는 정지 — 로컬 상태만 정지로 맞춘다. */
+    private void markStoppedWithoutProcess() {
+        isRunning = false;
+        startedByThisSession = false;
+        status = RuntimeStatus.STOPPED;
+        manuallyStopped = true;
+    }
+
+    /**
+     * 핸들 없이 포트로만 알고 있는 런타임을 강제 정지한다 — {@link PortRuntimeStopGuard}.
+     *
+     * <p>그 포트의 인스턴스 기록이 Eclipse 것이고 기록의 pid 가 포트를 잡고 있을 때만 종료 요청과 kill 을 한다.
+     * 확인되지 않으면 아무것도 보내지 않는다 — 같은 포트에 다른 클라이언트(VS Code·IntelliJ·CLI)의 런타임이
+     * 작업 중일 수 있다. kill 은 포트 점유자가 아니라 기록의 pid 에 하고, 직전에 다시 확인한다.</p>
+     */
+    private void forceStopByInstanceRecord(String stopContext) {
+        int port = runtimePort;
+        Map<String, Object> record = readInstanceRecord(port);
+        PortRuntimeStopGuard.Verdict verdict = PortRuntimeStopGuard.decide(record, CONTROLLER_ID,
+                (pid, rec) -> recordMatchesPortProcess(port, pid, rec));
+        if (verdict != PortRuntimeStopGuard.Verdict.ALLOWED) {
+            logLifecycle(stopContext, "Refusing to force stop runtime on port " + port + " (" + verdict
+                    + "): the process on that port is not identified as this Eclipse's runtime."
+                    + " No shutdown request or kill sent; clearing local state only");
+            return;
+        }
+        long pid = PortRuntimeStopGuard.recordPid(record);
+        logLifecycle(stopContext, "Force stopping Eclipse runtime pid=" + pid + " on port " + port + "...");
+        requestGracefulShutdown(stopContext, port);
+        try {
+            Thread.sleep(2000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (isPortInUse(port) && recordMatchesPortProcess(port, pid, record)) {
+            killProcess(String.valueOf(pid));
+        }
+        logLifecycle(stopContext, "Runtime force stopped on port " + port);
+    }
+
+    /** {@code instances/<port>/runtime.json} 을 읽는다. 없거나 못 읽으면 null. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readInstanceRecord(int port) {
+        Path recordPath = Paths.get(System.getProperty("user.home"), ".davis-code", "instances",
+                String.valueOf(port), "runtime.json");
+        if (!Files.isRegularFile(recordPath)) {
+            return null;
+        }
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readValue(
+                    Files.readString(recordPath), Map.class);
+        } catch (Exception e) {
+            logger.debug("Failed to read instance record " + recordPath + ": " + e.getMessage());
+            return null;
+        }
+    }
+
     /**
      * Runtime에게 graceful shutdown만 요청하고 즉시 리턴
      * Eclipse 종료 시 빠른 종료를 위해 사용
@@ -1500,10 +1584,72 @@ public class RuntimeManager {
             return;
         }
 
-        // HTTP API로 graceful shutdown 요청만 보내고 즉시 리턴
-        requestGracefulShutdown(context);
-        logLifecycle(context, "Graceful shutdown signal sent, Eclipse will exit immediately");
-        logLifecycle(context, "Shutdown Hook will handle actual process termination");
+        // 자기 WebSocket 은 호출자(DavisCodeUI.stop)가 먼저 닫았다. 다른 클라이언트가 쓰고 있으면 멈추지 않는다(ADR-063)
+        SharedRuntimeStopPolicy.runExit(this::fetchOwnRuntimeLoad, ownConnectedCount(),
+            EXIT_LOAD_BUDGET_MILLIS, EXIT_LOAD_INTERVAL_MILLIS,
+            () -> {
+                // HTTP API로 graceful shutdown 요청만 보내고 즉시 리턴
+                requestGracefulShutdown(context);
+                exitShutdownRequested = true;
+                logLifecycle(context, "Graceful shutdown signal sent, Eclipse will exit immediately");
+                logLifecycle(context, "Shutdown Hook will handle actual process termination");
+            },
+            load -> detachSharedRuntime(context, load));
+    }
+
+    /**
+     * 다른 클라이언트가 쓰는 런타임을 멈추지 않고 프로세스 핸들만 놓는다 — 종료 훅이 이 프로세스를 죽이지 않게 된다.
+     * 출력 읽기 스레드는 그대로 두어 Eclipse 가 끝날 때까지 파이프를 비운다(읽기를 멈추면 파이프가 차서 런타임
+     * 쓰기가 막힌다). 남은 정리는 런타임의 연결 유휴 종료가 맡는다.
+     */
+    private void detachSharedRuntime(String context, RuntimeLoad load) {
+        Process process = runtimeProcess;
+        logLifecycle(context, "Leaving runtime running (pid=" + (process != null ? process.pid() : "?")
+            + "): in use by other clients (" + load + ", own open connections=" + ownConnectedCount()
+            + "). Releasing process handle; runtime idle shutdown will clean up");
+        runtimeProcess = null;
+        isRunning = false;
+        status = RuntimeStatus.STOPPED;
+    }
+
+    /** 이 Eclipse 가 쓰는 포트의 /health load. 모르면 null. */
+    private RuntimeLoad fetchOwnRuntimeLoad() {
+        return RuntimeLoad.fromHealth(fetchHealth(runtimePort));
+    }
+
+    /** 이 Eclipse 가 지금 런타임에 붙어 있는 WebSocket 연결 수. 알 수 없으면 0. */
+    private int ownConnectedCount() {
+        try {
+            return com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry.getInstance().getConnectedCount();
+        } catch (Exception | LinkageError e) {
+            // 종료 중 레지스트리를 못 쓰면 0 으로 본다 — 자기 연결이 다른 연결로 세여 멈추지 않는 쪽으로 기운다
+            logger.debug("Failed to count own WebSocket connections: " + e.getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * 명시적 정지·재시작·업데이트 전 확인 (ADR-063). 다른 클라이언트 연결이나 진행 중인 작업이 있으면 그 수를
+     * 보여 주고 묻는다. load 를 모르면(옛 Runtime·무응답) 종전처럼 묻지 않는다.
+     *
+     * <p>UI 스레드 동기 대화상자이므로 이 객체의 락(synchronized 메서드)을 잡은 채 부르지 않는다.
+     *
+     * @return 계속하면 true, 취소하면 false (취소하면 호출자는 아무것도 멈추지 않는다)
+     */
+    public boolean confirmStopIfShared() {
+        if (DavisPreferenceUtil.isRuntimeExternal()) {
+            return true;
+        }
+        final String message = SharedRuntimeStopPolicy.confirmation(fetchOwnRuntimeLoad(), ownConnectedCount());
+        if (message == null) {
+            return true;
+        }
+        final boolean[] confirmed = new boolean[1];
+        org.eclipse.swt.widgets.Display.getDefault().syncExec(() ->
+            confirmed[0] = org.eclipse.jface.dialogs.MessageDialog.openQuestion(
+                org.eclipse.swt.widgets.Display.getDefault().getActiveShell(), "Runtime 정지 확인", message));
+        logger.info("Stop confirmation for shared runtime: " + message + " -> " + (confirmed[0] ? "continue" : "cancel"));
+        return confirmed[0];
     }
 
     /**
@@ -2004,40 +2150,6 @@ public class RuntimeManager {
     }
 
     /**
-     * 포트를 사용 중인 프로세스 종료
-     * @param port 포트 번호
-     * @return 종료 성공 여부
-     */
-    private boolean killProcessUsingPort(int port) {
-        String pid = findProcessUsingPort(port);
-        if (pid == null) {
-            logger.debug("No process found using port " + port);
-            return true;  // 이미 사용 중인 프로세스 없음
-        }
-
-        logger.debug("Found process " + pid + " using port " + port + ", attempting to kill...");
-        killProcess(pid);
-
-        // 종료 확인 (최대 5초 대기)
-        for (int i = 0; i < 10; i++) {
-            try {
-                Thread.sleep(500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-
-            if (!isPortInUse(port)) {
-                logger.debug("Port " + port + " is now available");
-                return true;
-            }
-        }
-
-        logger.warn("Failed to release port " + port + " after killing process " + pid);
-        return false;
-    }
-
-    /**
      * PID로 프로세스 종료
      *
      * macOS에서 SIGTERM이 pystray 이벤트 루프에 막혀 작동하지 않으므로,
@@ -2308,12 +2420,16 @@ public class RuntimeManager {
             logLifecycle(contextId, "Runtime not running, cannot request restart");
             return false;
         }
+        if (!confirmStopIfShared()) {
+            logLifecycle(contextId, "Restart cancelled: runtime is in use by other clients");
+            return false;
+        }
 
         try {
             logLifecycle(contextId, "Restarting Runtime (stop + start)...");
             status = RuntimeStatus.RESTARTING;
 
-            // 1. 강제 종료 (외부 Runtime 포함)
+            // 1. 강제 종료 — 핸들이 없으면 이 Eclipse 의 기록으로 확인된 런타임만 멈춘다
             stop(true);
             manuallyStopped = false;  // stop()이 true로 설정하므로 재시작 시 다시 해제
 

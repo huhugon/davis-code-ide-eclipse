@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
@@ -100,7 +101,10 @@ import com.skax.davis.ui.chat.message.NotifyMessage;
 import com.skax.davis.ui.chat.message.ToolMessage;
 import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.ui.chat.protocol.AuthRejectedRequest;
+import com.skax.davis.ui.chat.protocol.AuthRejectionResendGate;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
+import com.skax.davis.ui.chat.protocol.MidTurnInputPolicy;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
@@ -337,26 +341,22 @@ public class ChatContentView implements
 	private ChatTargetResourceRepository resourceRepository;
 
 	// Pending image attachments for next chat message
-	private final List<ImageAttachmentItem> pendingImages = new ArrayList<>();
+	/** UI 스레드와 WebSocket 리더 스레드(대기열 자동 전송·복원)가 함께 바꾼다 — 접근은 PendingImageList 가 락으로 보호한다. */
+	private final PendingImageList pendingImages = new PendingImageList();
 
 	// ===== 응답 중 입력 큐잉 =====
 	// 동작 스펙: vscode 레포 docs/convention-guides/chat-input-queueing/README.md.
 	// 응답 처리 중(isProcessingMessage) 전송 시도는 즉시 전송 대신 이 큐에 스냅샷으로 쌓이고,
 	// 정상 turn 완료(terminal STREAM_END, 취소 아님)에서만 FIFO 로 자동 전송(flush)된다.
 	// 취소/에러로 턴이 끝나면 자동 전송하지 않고 입력창으로 복원한다 (오발사 방지).
-	private static final class QueuedChatMessage {
-		final int id;
-		final String wire;
-		final List<ImageAttachmentItem> images;
-
-		QueuedChatMessage(int id, String wire, List<ImageAttachmentItem> images) {
-			this.id = id;
-			this.wire = wire;
-			this.images = images;
-		}
-	}
-
 	private final List<QueuedChatMessage> queuedMessages = new ArrayList<>();
+	/**
+	 * 자동 전송 중인 대기열 항목. JS 슬래시 판정(davisDispatchQueuedWire)을 거쳐 같은 id 로 전송이 돌아오면
+	 * 이 항목의 이미지로 보낸다 — 입력창 첨부 목록(pendingImages)은 다음 입력용이라 건드리지 않는다(DC-2388).
+	 */
+	private final AtomicReference<QueuedChatMessage> flushingQueued = new AtomicReference<>();
+	/** 일반 전송(대기열 자동 전송이 아님)의 대기열 항목 id. */
+	public static final int NO_QUEUED_ID = QueuedChatMessage.NO_QUEUED_ID;
 	private int queuedMessageIdSeq = 0;
 
 	// DC-607: 탭(ChatContentView)마다 unique csid 발급해 다중 창 환경에서 채팅 세션 분리.
@@ -422,8 +422,8 @@ public class ChatContentView implements
 	private boolean workspaceSyncSentAfterAuth = false;
 	/** auth_required 자동 재인증 시도 카운터 (최대 3회, 신기능 2번) */
 	private AtomicInteger authRequiredRetryCount = new AtomicInteger(0);
-	/** Pending outbound message to resend after auth succeeds */
-	private String pendingResendMessage = null;
+	/** 인증 거부된 요청을 재인증 뒤 한 번만 다시 보내도록 관리 */
+	private final AuthRejectionResendGate authResendGate = new AuthRejectionResendGate();
 	/** 인증 실패 플래그 — true이면 RuntimeStatusPoller가 상태를 덮어쓰지 않음 */
 	private volatile boolean authFailed = false;
 	/** 인증 실패 에피소드당 팝업+설정 자동 오픈 1회 제한 게이트 (큐 누적 재오픈 방지) */
@@ -1668,6 +1668,11 @@ public class ChatContentView implements
 							runtimeMgr.start();
 							break;
 						case "restart":
+							// 다른 클라이언트 연결·진행 중인 작업이 있으면 먼저 묻는다 — 락 밖에서 (ADR-063)
+							if (!runtimeMgr.confirmStopIfShared()) {
+								logger.info("Runtime restart cancelled by user: runtime is in use");
+								return Status.CANCEL_STATUS;
+							}
 							monitor.setTaskName("Runtime 리로드 중...");
 							runtimeMgr.restart();
 							break;
@@ -2194,12 +2199,22 @@ public class ChatContentView implements
 	}
 
 	public String handleSendMessage(String message) {
+		return handleSendMessage(message, NO_QUEUED_ID);
+	}
+
+	/**
+	 * @param queuedId 대기열 자동 전송이면 그 항목 id, 일반 전송이면 {@link #NO_QUEUED_ID}.
+	 *                 자동 전송은 항목의 이미지만 보내고 입력창 첨부 이미지는 남긴다.
+	 */
+	public String handleSendMessage(String message, int queuedId) {
+		final QueuedChatMessage flushed = QueuedChatMessage.claimFlushed(this.flushingQueued, queuedId);
 
 		if(message.trim().isEmpty()) return null;
 		if (!hasValidChatSession()) {
 			logger.warn("Chat send blocked: no valid chat session (ready={}, pending={}, chatId={})",
 				this.isChatSessionReady, this.isChatSessionRequestPending, this.chatSessionId);
 			setInputEnabled(false);
+			requeueBlockedFlush(flushed);
 			return null;
 		}
 
@@ -2209,7 +2224,13 @@ public class ChatContentView implements
 		// 비잠금) 이게 없으면 카드 대기 중 입력이 즉시 전송돼 턴 뮤텍스에 매달린다.
 		if (this.isProcessingMessage
 				|| (this.websocketManager != null && this.websocketManager.hasActiveInterrupts())) {
-			enqueueQueuedMessage(message.trim());
+			QueuedChatMessage queued = enqueueQueuedMessage(message.trim(), flushed);
+			// 턴 도중 입력(ADR-071): 기능이 있으면 대기열에 둔 채 즉시 전송한다. 없으면(구버전
+			// Runtime·슬래시 명령) 종전대로 로컬 대기열에서 턴 종료 뒤 전송.
+			if (MidTurnInputPolicy.shouldSendImmediately(
+					this.websocketManager != null && this.websocketManager.isMidTurnInputSupported(), queued.wire)) {
+				sendMidTurnInput(queued);
+			}
 			return null;
 		}
 
@@ -2264,17 +2285,19 @@ public class ChatContentView implements
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
 
-			// Capture and clear pending images before sending
-			List<ImageAttachmentItem> imagesToSend = null;
-			if (!pendingImages.isEmpty()) {
-				imagesToSend = new ArrayList<>(pendingImages);
-				// DC-949: 전송 버블에 첨부 이미지 썸네일 렌더 (clear 전에 수행)
+			// 보낼 이미지 — 일반 전송은 첨부 목록을 꺼내 비우고, 자동 전송은 대기열 항목의 이미지만 쓴다.
+			List<ImageAttachmentItem> imagesToSend = QueuedChatMessage.imagesToSend(flushed, pendingImages);
+			if (imagesToSend.isEmpty()) {
+				imagesToSend = null;
+			} else {
+				// DC-949: 전송 버블에 첨부 이미지 썸네일 렌더
 				appendUserMessageImagesFromItems(tempReqId, imagesToSend);
-				pendingImages.clear();
-				// Clear image preview in browser UI
-				SwtUtils.invokeOnDisplayThread(() -> {
-					executeJavaScript("clearImagePreviews();");
-				}, this.browser);
+				if (flushed == null) {
+					// 첨부 목록을 비웠으니 미리보기도 비운다 (자동 전송은 첨부 목록을 그대로 둔다)
+					SwtUtils.invokeOnDisplayThread(() -> {
+						executeJavaScript("clearImagePreviews();");
+					}, this.browser);
+				}
 				logger.debug("Sending message with {} attached images", imagesToSend.size());
 			}
 
@@ -2290,7 +2313,23 @@ public class ChatContentView implements
 			this.stateManager.setCurrentReqId(reqId);
 			return reqId;
 		}
+		requeueBlockedFlush(flushed);
 		return null;
+	}
+
+	/**
+	 * 자동 전송이 전송 직전에 막힌 항목을 대기열 맨 앞에 되돌리고 칩을 다시 그린 뒤 한 줄로 알린다 (DC-2388).
+	 * 일반 전송(항목 없음)이면 아무것도 하지 않는다.
+	 */
+	private void requeueBlockedFlush(QueuedChatMessage blocked) {
+		if (blocked == null) {
+			return;
+		}
+		QueuedChatMessage.requeueFront(this.queuedMessages, blocked);
+		renderQueuedChipsInBrowser();
+		final String js = "if (typeof showToast === 'function') showToast('"
+			+ StringEscapeUtil.escapeJavaScript(QueuedChatMessage.BLOCKED_NOTICE) + "', 3000);";
+		SwtUtils.invokeOnDisplayThread(() -> executeJavaScript(js), this.browser);
 	}
 
 	/**
@@ -2368,17 +2407,16 @@ public class ChatContentView implements
 	 * Removes a pending image by index and updates the browser preview.
 	 */
 	public void removePendingImage(int index) {
-		if (index >= 0 && index < pendingImages.size()) {
-			pendingImages.remove(index);
+		if (pendingImages.removeAt(index)) {
 			updateImagePreviewInBrowser();
 		}
 	}
 
 	/**
-	 * Returns the current list of pending images.
+	 * Returns a copy of the current pending images.
 	 */
 	public List<ImageAttachmentItem> getPendingImages() {
-		return pendingImages;
+		return pendingImages.snapshot();
 	}
 
 	/**
@@ -2386,13 +2424,14 @@ public class ChatContentView implements
 	 */
 	private void updateImagePreviewInBrowser() {
 		SwtUtils.invokeOnDisplayThread(() -> {
-			if (pendingImages.isEmpty()) {
+			List<ImageAttachmentItem> images = pendingImages.snapshot();
+			if (images.isEmpty()) {
 				executeJavaScript("clearImagePreviews();");
 			} else {
 				StringBuilder jsArray = new StringBuilder("[");
-				for (int i = 0; i < pendingImages.size(); i++) {
+				for (int i = 0; i < images.size(); i++) {
 					if (i > 0) jsArray.append(",");
-					ImageAttachmentItem img = pendingImages.get(i);
+					ImageAttachmentItem img = images.get(i);
 					jsArray.append("{")
 						.append("'name':'").append(StringEscapeUtil.escapeJavaScript(img.getDisplayName())).append("',")
 						.append("'dataUri':'").append(img.toDataUri()).append("'")
@@ -2409,19 +2448,144 @@ public class ChatContentView implements
 	/**
 	 * 응답 처리 중 전송 시도를 큐에 쌓는다. 입력 시점 상태(wire 텍스트 + 첨부 이미지)를
 	 * 스냅샷으로 보존하고, 입력창·이미지 프리뷰는 일반 전송과 동일하게 비운다.
+	 * 자동 전송 항목({@code flushed})이 다시 대기열로 가면 그 항목의 이미지를 쓰고 입력창은 건드리지 않는다.
 	 */
-	private void enqueueQueuedMessage(String wire) {
-		List<ImageAttachmentItem> imagesSnapshot = new ArrayList<>(pendingImages);
-		pendingImages.clear();
-		queuedMessages.add(new QueuedChatMessage(++queuedMessageIdSeq, wire, imagesSnapshot));
-		logger.debug("Chat message queued while processing (queue size={})", queuedMessages.size());
+	private QueuedChatMessage enqueueQueuedMessage(String wire, QueuedChatMessage flushed) {
+		List<ImageAttachmentItem> imagesSnapshot = QueuedChatMessage.imagesToSend(flushed, pendingImages);
+		QueuedChatMessage queued = new QueuedChatMessage(++queuedMessageIdSeq, wire, imagesSnapshot);
+		int queueSize;
+		synchronized (queuedMessages) {
+			queuedMessages.add(queued);
+			queueSize = queuedMessages.size();
+		}
+		logger.debug("Chat message queued while processing (queue size={})", queueSize);
 		renderQueuedChipsInBrowser();
+		if (flushed != null) {
+			return queued;
+		}
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("clearImagePreviews();");
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
 				this.inputArea.setText("");
 			}
 		}, this.inputArea);
+		return queued;
+	}
+
+	/**
+	 * 대기열 항목을 진행 중인 턴에 즉시 전송한다 (chat_request.data.midTurnInject=true).
+	 * 항목은 대기열에 남는다 — ack(queued:true)가 오면 "전달됨" 표시, user_message_injected 로
+	 * 반영되면 제거, 종단 turn 종료까지 미반영이면 maybeFlushQueuedMessage 가 플래그 없이 재전송한다.
+	 * 전송~요청 id 기록을 대기열 락으로 묶어, 빠른 ack 가 id 기록 전에 처리되는 경합을 막는다.
+	 */
+	private void sendMidTurnInput(QueuedChatMessage queued) {
+		boolean activeEditorEnabled = isActiveEditorEnabled();
+		IResource currentResource = activeEditorEnabled && this.resourceSelectionManager != null
+			? this.resourceSelectionManager.getCurrentSelectedResource() : null;
+		List<ImageAttachmentItem> images = queued.images.isEmpty() ? null : new ArrayList<>(queued.images);
+		this.websocketManager.setChatMode(this.currentMode);
+		this.websocketManager.setEditMode(this.editMode);
+		this.websocketManager.setSelectedModel(this.selectedModel);
+		synchronized (queuedMessages) {
+			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(
+				queued.wire, currentResource, activeEditorEnabled, resourceRepository, images, true);
+			int index = indexOfQueued(queued.id);
+			if (reqId != null && index >= 0) {
+				queuedMessages.set(index, queuedMessages.get(index).withMidTurnReqId(reqId));
+			}
+		}
+	}
+
+	/** 대기열에서 id 로 항목 위치 조회. 없으면 -1. 호출자가 queuedMessages 락을 잡는다. */
+	private int indexOfQueued(int id) {
+		for (int i = 0; i < queuedMessages.size(); i++) {
+			if (queuedMessages.get(i).id == id) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/** ack(queued:true/false) 처리 — 요청 id(replyTo)로 항목을 찾아 전달됨 표시, 거부면 로컬 대기로 되돌리고 안내. */
+	private void handleMidTurnQueueAck(ChatResponse ack) {
+		Map<String, Object> data = ack.getData();
+		boolean queued = data != null && Boolean.TRUE.equals(data.get("queued"));
+		synchronized (queuedMessages) {
+			QueuedChatMessage.applyMidTurnAck(queuedMessages, ack.getReplyTo(), queued);
+		}
+		renderQueuedChipsInBrowser();
+		if (queued) {
+			return;
+		}
+		// 거부: 항목은 로컬 대기로 돌아갔다(✕ 다시 표시) — 턴 종료 뒤 일반 요청으로 재전송한다.
+		String notice = MidTurnInputPolicy.rejectionNotice(data != null ? (String) data.get("reason") : null);
+		if (notice != null) {
+			final String js = "if (typeof showToast === 'function') showToast('"
+				+ StringEscapeUtil.escapeJavaScript(notice) + "', 3000);";
+			SwtUtils.invokeOnDisplayThread(() -> executeJavaScript(js), this.browser);
+		}
+	}
+
+	/** 확정 커서 이후의 미확정 답변 텍스트를 현재 답변 버블에 확정 렌더한다 (세그먼트 종료·반영 통지 공용). */
+	private void confirmPendingAiText() {
+		final String segReqId = this.stateManager.getCurrentReqId();
+		if (segReqId == null || this.stateManager.getCurrentAiMessage().length() <= this.lastConfirmedPosition) {
+			return;
+		}
+		final String segMsg = this.stateManager.getCurrentAiMessage().toString();
+		// 꼬리 시작 위치·segment 는 lastConfirmedPosition 갱신 전에 캡처.
+		final int segTailStart = Math.min(this.lastConfirmedPosition, segMsg.length());
+		final Integer segSegId = this.currentSegmentId;
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (USE_INCREMENTAL_RENDERING) {
+				// 꼬리를 풀 마크다운으로 확정 렌더 후 마감 (DC-822 중복 방지 finalizeLastSegment — stream_end 꼬리와 동일 경로).
+				String segTail = segMsg.substring(segTailStart);
+				if (!segTail.isEmpty()) {
+					String segTailHtml = FlexmarkParser.getInstance().parseToHtml(segTail);
+					this.browser.execute("finalizeLastSegment('" + segReqId + "_ai', " + (segSegId != null ? segSegId.toString() : "null") + ", '" + StringEscapeUtil.escapeJavaScript(segTailHtml) + "');");
+				} else {
+					this.browser.execute("completeParagraph('" + segReqId + "_ai');");
+				}
+			} else {
+				String htmlContent = FlexmarkParser.getInstance().parseToHtml(segMsg);
+				this.browser.execute("updateMessageContent('" + segReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
+			}
+		}, this.browser);
+		this.lastConfirmedPosition = segMsg.length();
+	}
+
+	/** 반영 통지 처리 — 대기열 항목을 빼고 대화에 사용자 메시지로 그린다. */
+	private void handleUserMessageInjected(ChatResponse injected) {
+		if (shouldDropStreamChunk(injected)) {
+			return;
+		}
+		Object requestId = injected.getData() != null ? injected.getData().get("requestId") : null;
+		QueuedChatMessage removed = null;
+		synchronized (queuedMessages) {
+			for (int i = 0; i < queuedMessages.size(); i++) {
+				QueuedChatMessage q = queuedMessages.get(i);
+				if (q.midTurnReqId != null && q.midTurnReqId.equals(requestId)) {
+					removed = queuedMessages.remove(i);
+					break;
+				}
+			}
+		}
+		renderQueuedChipsInBrowser();
+		final String messageId = requestId != null ? String.valueOf(requestId) : PluginUniqueId.createReqId();
+		final String text = injected.getMessage() != null ? injected.getMessage() : "";
+		final String html = escapeAndConvertUserMessage(text);
+		final List<ImageAttachmentItem> images = removed != null ? removed.images : null;
+		// 진행 중 답변을 그 자리에서 확정한 뒤 사용자 버블을 넣고, 이후 답변은 새 버블로 이어 쓴다.
+		confirmPendingAiText();
+		final String curReqId = this.stateManager.getCurrentReqId();
+		final String aiMessageId = curReqId != null ? curReqId + "_ai" : "";
+		SwtUtils.invokeOnDisplayThread(() -> {
+			this.browser.execute("davisInsertInjectedUserMessage('" + StringEscapeUtil.escapeJavaScript(messageId) + "', '"
+				+ StringEscapeUtil.escapeJavaScript(aiMessageId) + "');");
+			this.browser.execute("updateMessageContent('" + StringEscapeUtil.escapeJavaScript(messageId) + "', '"
+				+ StringEscapeUtil.escapeJavaScript(html) + "');");
+		}, this.browser);
+		appendUserMessageImagesFromItems(messageId, images);
 	}
 
 	/** 큐 칩 UI 갱신 — JS renderQueuedChips([{id, text}]) 호출. */
@@ -2458,6 +2622,29 @@ public class ChatContentView implements
 	private boolean isLoopStreamAllowed() {
 		return hasActiveLoopForCurrentChat()
 				|| (System.currentTimeMillis() - lastLoopActiveAtMs < LOOP_END_STREAM_GRACE_MS);
+	}
+
+	/**
+	 * 예약 작업 발화 스트림 허용 판정.
+	 *
+	 * 루프와 판정 재료가 다르다 — 루프는 "이 대화에 활성 루프가 있는가"(레지스트리 상태)로
+	 * 가리지만, 예약은 발화마다 <b>새 대화를 열어서</b> 어떤 레지스트리도 현재 대화와
+	 * 이어지지 않는다. 그래서 스트림 자신이 들고 온 origin 을 근거로 쓴다.
+	 *
+	 * chatId 대조가 필수다: 예약이 연 대화가 지금 보고 있는 대화가 아니면 렌더하면 안 된다
+	 * (남의 대화 내용이 현재 화면에 섞인다). 그 경우는 알림으로만 알리고, 사용자가 그
+	 * 대화를 열면 히스토리 재생으로 본다.
+	 */
+	private boolean isScheduledStreamAllowed(ChatResponse chatResponse) {
+		if (chatResponse == null || chatResponse.getData() == null) {
+			return false;
+		}
+		if (!"schedule".equals(chatResponse.getData().get("origin"))) {
+			return false;
+		}
+		String streamChatId = chatResponse.getChatId();
+		String currentChatId = this.chatSessionId != null ? this.chatSessionId : "";
+		return currentChatId.equals(streamChatId != null ? streamChatId : "");
 	}
 
 	/** 세션 루프 목록을 webview 패널로 push — {chatId, loops}. 대화 전환 시에도 호출한다. */
@@ -2660,11 +2847,18 @@ public class ChatContentView implements
 
 	private void renderQueuedChipsInBrowser() {
 		StringBuilder jsArray = new StringBuilder("[");
-		for (int i = 0; i < queuedMessages.size(); i++) {
-			if (i > 0) jsArray.append(",");
-			QueuedChatMessage q = queuedMessages.get(i);
-			jsArray.append("{'id':").append(q.id)
-				.append(",'text':'").append(StringEscapeUtil.escapeJavaScript(q.wire)).append("'}");
+		// DC-2376: WebSocket 리더 스레드(handleMidTurnQueueAck/handleUserMessageInjected)가
+		// synchronized(queuedMessages) 로 리스트를 바꾸는 동안 이 순회가 락 없이 끼어들면
+		// size()/get(i) 사이에 리스트가 줄어들어 IndexOutOfBoundsException 이 난다.
+		synchronized (queuedMessages) {
+			for (int i = 0; i < queuedMessages.size(); i++) {
+				if (i > 0) jsArray.append(",");
+				QueuedChatMessage q = queuedMessages.get(i);
+				jsArray.append("{'id':").append(q.id)
+					.append(",'text':'").append(StringEscapeUtil.escapeJavaScript(q.wire)).append("'")
+					.append(",'delivered':").append(q.delivered)
+					.append(",'sent':").append(q.isSentMidTurn()).append("}");
+			}
 		}
 		jsArray.append("]");
 		SwtUtils.invokeOnDisplayThread(() -> {
@@ -2674,7 +2868,11 @@ public class ChatContentView implements
 
 	/** 큐 칩 ✕ 클릭 — 해당 항목만 제거 (RemoveQueuedMessageFunction 진입점). */
 	public void removeQueuedMessageById(int id) {
-		boolean removed = queuedMessages.removeIf(q -> q.id == id);
+		boolean removed;
+		synchronized (queuedMessages) {
+			// 즉시 전송한 항목은 서버 큐에서 뺄 수 없다 — 로컬에서만 지우면 나중에 반영돼 지운 입력이 나타난다.
+			removed = queuedMessages.removeIf(q -> q.id == id && !q.isSentMidTurn());
+		}
 		if (removed) {
 			renderQueuedChipsInBrowser();
 		}
@@ -2690,9 +2888,8 @@ public class ChatContentView implements
 	 * flush 시점에 판정한다 (FlushQueuedNextFunction 과 연동).</p>
 	 */
 	public void maybeFlushQueuedMessage() {
-		if (queuedMessages.isEmpty()) {
-			return;
-		}
+		// 대기열이 비었는지는 아래 복원·꺼내기가 락 안에서 확인한다 — 여기서 락 없이 먼저 보면 확인과
+		// 꺼내기 사이에 UI 스레드의 칩 ✕ 가 마지막 항목을 지워 remove(0) 이 실패할 수 있다(DC-2383).
 		if (this.isProcessingMessage) {
 			return;
 		}
@@ -2706,15 +2903,17 @@ public class ChatContentView implements
 			restoreQueuedMessagesToInput();
 			return;
 		}
-		QueuedChatMessage next = queuedMessages.remove(0);
+		final QueuedChatMessage next = QueuedChatMessage.pollForFlush(queuedMessages);
+		if (next == null) {
+			return;
+		}
 		renderQueuedChipsInBrowser();
-		// 스냅샷 이미지를 pendingImages 로 복원 — 이어지는 handleSendMessage 가 소비한다.
-		pendingImages.clear();
-		pendingImages.addAll(next.images);
-		updateImagePreviewInBrowser();
+		// 항목의 이미지는 입력창 첨부 목록(pendingImages)을 거치지 않는다 — 첨부 목록은 사용자가 다음 입력용으로
+		// 둔 것이다. JS 슬래시 판정 뒤 같은 id 로 전송이 돌아오면 handleSendMessage 가 이 항목의 이미지를 싣는다.
+		this.flushingQueued.set(next);
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("if (typeof davisDispatchQueuedWire === 'function') davisDispatchQueuedWire('"
-				+ StringEscapeUtil.escapeJavaScript(next.wire) + "');");
+				+ StringEscapeUtil.escapeJavaScript(next.wire) + "', " + next.id + ");");
 		}, this.browser);
 	}
 
@@ -2723,40 +2922,54 @@ public class ChatContentView implements
 	 * 텍스트는 큐 순서대로 줄바꿈 join 해 기존 입력 앞에, 이미지는 pendingImages 로 병합.
 	 */
 	private void restoreQueuedMessagesToInput() {
-		if (queuedMessages.isEmpty()) {
-			return;
-		}
 		StringBuilder joined = new StringBuilder();
 		List<ImageAttachmentItem> restoredImages = new ArrayList<>();
-		for (QueuedChatMessage q : queuedMessages) {
-			if (joined.length() > 0) joined.append("\n");
-			joined.append(q.wire);
-			restoredImages.addAll(q.images);
+		// DC-2376: 읽기(순회)와 clear() 를 한 락 안에서 원자적으로 처리한다 — 따로 하면
+		// (1) 순회 중 리더 스레드가 리스트를 바꿔 예외가 나거나, (2) 순회 뒤·clear 전에 항목이
+		// 추가돼 joined 에 못 실린 채로 지워질 수 있다.
+		synchronized (queuedMessages) {
+			if (queuedMessages.isEmpty()) {
+				return;
+			}
+			for (QueuedChatMessage q : queuedMessages) {
+				if (joined.length() > 0) joined.append("\n");
+				joined.append(q.wire);
+				restoredImages.addAll(q.images);
+			}
+			queuedMessages.clear();
 		}
-		queuedMessages.clear();
 		renderQueuedChipsInBrowser();
 		if (!restoredImages.isEmpty()) {
 			pendingImages.addAll(restoredImages);
 			updateImagePreviewInBrowser();
 		}
-		final String joinedText = joined.toString();
+		restoreTextToInput(joined.toString());
+	}
+
+	/** 텍스트를 입력창(HTML·SWT 모두) 앞에 되돌린다. 기존 입력은 줄을 바꿔 뒤에 남긴다. */
+	private void restoreTextToInput(String text) {
+		if (text == null || text.isEmpty()) {
+			return;
+		}
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("if (typeof restoreQueuedTextToInput === 'function') restoreQueuedTextToInput('"
-				+ StringEscapeUtil.escapeJavaScript(joinedText) + "');");
+				+ StringEscapeUtil.escapeJavaScript(text) + "');");
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
 				String existing = this.inputArea.getText();
 				this.inputArea.setText(existing == null || existing.trim().isEmpty()
-					? joinedText : joinedText + "\n" + existing);
+					? text : text + "\n" + existing);
 			}
 		}, this.inputArea);
 	}
 
 	/** 새 채팅 전환·히스토리 로드 시 큐 폐기 — 이전 세션 맥락이 새 세션으로 새지 않게. */
 	public void clearQueuedMessages() {
-		if (queuedMessages.isEmpty()) {
-			return;
+		synchronized (queuedMessages) {
+			if (queuedMessages.isEmpty()) {
+				return;
+			}
+			queuedMessages.clear();
 		}
-		queuedMessages.clear();
 		renderQueuedChipsInBrowser();
 	}
 
@@ -3730,7 +3943,10 @@ public class ChatContentView implements
 				// 세션 루프 턴(종료 직후 유예 포함 — 종료 요약 턴)은 예외 — 런타임이 주입한
 				// 합성 턴의 스트림이라 사용자 요청이 아니다. 입력 잠금·전송 버튼 비활성 없이
 				// 정상 버블로만 렌더한다 (잠그면 루프가 도는 내내 입력이 잠긴다).
-				boolean isLoopTurn = !this.isHistoryLoading && !this.isProcessingMessage && isLoopStreamAllowed();
+				// 예약 발화 턴도 같은 처리를 받는다 — 런타임이 주입한 합성 턴이라
+				// 사용자 요청이 아니고, 잠그면 예약이 도는 동안 입력이 막힌다.
+				boolean isLoopTurn = !this.isHistoryLoading && !this.isProcessingMessage
+					&& (isLoopStreamAllowed() || isScheduledStreamAllowed(chatResponse));
 				if (!this.isHistoryLoading && this.isProcessingMessage) {
 					setProcessingInputState();
 				} else if (!isLoopTurn) {
@@ -3971,6 +4187,14 @@ public class ChatContentView implements
 				break;
 			}
 
+			case ChatResponse.Type.MIDTURN_QUEUE_ACK:
+				handleMidTurnQueueAck(chatResponse);
+				break;
+
+			case ChatResponse.Type.USER_MESSAGE_INJECTED:
+				handleUserMessageInjected(chatResponse);
+				break;
+
 			case ChatResponse.Type.TURN_START: {
 				// DC-823: 턴 시작 경계 — 현재 reqId 버블에 turn 메타 부착 + 헤더/티커 시작.
 				// 취소 후 늦게 도착한 프레임은 드롭(streamCancelled).
@@ -4196,22 +4420,7 @@ public class ChatContentView implements
 				// 세그먼트 종료(terminal=false) — HIL 승인 대기 등. 턴·서브에이전트·
 				// 취소버튼·입력 잠금을 유지하고 pending text 만 확정한다 (VS Code parity).
 				if (!streamTerminal) {
-					final String segReqId = this.stateManager.getCurrentReqId();
-					if (segReqId != null && this.stateManager.getCurrentAiMessage().length() > 0) {
-						final String segMsgSnapshot = this.stateManager.getCurrentAiMessage().toString();
-						final int segConfirmedPos = this.lastConfirmedPosition;
-						SwtUtils.invokeOnDisplayThread(() -> {
-							if (USE_INCREMENTAL_RENDERING) {
-								String newText = segMsgSnapshot.substring(segConfirmedPos);
-								if (!newText.isEmpty()) {
-									String htmlContent = FlexmarkParser.getInstance().parseStreamingToHtml(newText);
-									this.browser.execute("updateLastParagraph('" + segReqId + "_ai', '" + StringEscapeUtil.escapeJavaScript(htmlContent) + "');");
-									this.browser.execute("completeParagraph('" + segReqId + "_ai');");
-									this.lastConfirmedPosition = segMsgSnapshot.length();
-								}
-							}
-						}, this.browser);
-					}
+					confirmPendingAiText();
 					// 세그먼트 토큰은 턴 종료 전 per-message 라인을 띄우지 않는다.
 					firstTextChunk = true;
 					lastUpdateTime = 0;
@@ -4882,14 +5091,9 @@ public class ChatContentView implements
 				String workspaceState = chatResponse.getState();
 				logger.debug("🔍 workspace sync state : {}", workspaceState);
 
-				// Resend cached message after workspace sync completes.
-				// Must go through resendRawMessage — sendMessage() would wrap the
-				// raw JSON into a brand-new chat_request (sent as chat text).
-				if ("ready".equals(workspaceState) && pendingResendMessage != null) {
-					String messageToResend = pendingResendMessage;
-					pendingResendMessage = null;
-					logger.debug("Workspace ready, resending cached message after auth rejection");
-					this.websocketManager.resendRawMessage(messageToResend);
+				// 재인증 뒤 workspace 준비 완료 — 인증으로 거부됐던 요청을 한 번 다시 보낸다
+				if ("ready".equals(workspaceState)) {
+					resendHeldAuthRejectedRequest();
 				}
 
 				// chat_id는 isUseServerSession 여부와 무관하게 항상 서버에서 발급받아야 함.
@@ -5249,7 +5453,6 @@ public class ChatContentView implements
 		this.isChatSessionReady = false;
 		this.isChatSessionRequestPending = false;
 		this.workspaceSyncSentAfterAuth = false;
-		this.pendingResendMessage = null;
 		this.isProcessingMessage = false;
 		this.stateManager.clearCurrentStreamId();
 		this.stateManager.clearCurrentAiMessage();
@@ -5300,9 +5503,8 @@ public class ChatContentView implements
 		}
 
 		if (!isConnected) {
-			// 연결 끊김: workspace_sync 가드·보류 재전송 원문 리셋
+			// 연결 끊김: workspace_sync 가드 리셋
 			workspaceSyncSentAfterAuth = false;
-			pendingResendMessage = null;
 			// DC-1206: 연결 끊김 이벤트에서도 세션 요청 상태·타이머를 정리 (리소스 누수 방지)
 			resetChatSessionRequestState();
 			// Run & Send to AI 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
@@ -5339,6 +5541,9 @@ public class ChatContentView implements
 					}, this.browser);
 				}
 			}
+
+			// 재인증 뒤 보내려던 요청은 버린다 — 새 연결에서 다시 보내지 않고 알린 뒤 입력을 되돌린다
+			giveUpHeldAuthResend();
 
 			// 입력 비활성화 + 세션 리셋 (TODO: 테스트용 - 연결 끊김 시에도 입력 유지)
 			if (false && !isProcessingMessage) {
@@ -5989,6 +6194,18 @@ public class ChatContentView implements
 		if (browser != null && !browser.isDisposed()) {
 			browser.execute(script);
 		}
+	}
+
+	/**
+	 * 알림의 [대화 열기] — 대화 목록에서 항목을 누른 것과 같은 JS 경로
+	 * ({@code handleSessionClick})로 대화를 불러온다. 목록 팝업이 닫혀 있어도 동작한다.
+	 */
+	public void openChatSession(String chatId) {
+		if (chatId == null || chatId.isEmpty()) {
+			return;
+		}
+		String safe = chatId.replace("\\", "\\\\").replace("'", "\\'");
+		executeJavaScript("if (typeof handleSessionClick === 'function') { handleSessionClick('" + safe + "'); }");
 	}
 
 	// Input Management
@@ -6723,17 +6940,7 @@ public class ChatContentView implements
 		} else {
 			// invalid: unauthenticated / auth failed -> send auth_request
 			// expired: JWT expired -> resend auth_request (reauthentication, protocol B-3)
-			// Try to recover the original request if this is a rejection
-			if (replyTo != null && !replyTo.isEmpty()) {
-				String cachedMessage = this.websocketManager.getOutboundResendMessage(replyTo);
-				if (cachedMessage != null) {
-					pendingResendMessage = cachedMessage;
-					// Reset workspace sync guard so that after re-auth, proceedAfterAuth will
-					// send workspace_sync again, triggering workspace_state(ready) → resend
-					workspaceSyncSentAfterAuth = false;
-					logger.debug("Cached original request for resend: reqId={}", replyTo);
-				}
-			}
+			handleAuthRejectedRequest(replyTo);
 			if (ChatResponse.AuthState.EXPIRED.equals(state)) {
 				logger.debug("Token expired, re-authenticating: {}", serverMessage != null ? serverMessage : "Session token expired.");
 			} else {
@@ -6746,10 +6953,114 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * 인증 거부된 요청을 처리한다. Runtime 은 인증 게이트에서 처리 전에 거부하므로, 채팅 요청·
+	 * 셸 명령·파일 변경은 재인증 뒤 한 번 다시 보낸다(턴 유지). 다시 보낼 수 없으면(두 번째 거부,
+	 * 에이전트 질문·승인 응답, 이미 다른 요청 보류 중) 보내지 못했다고 알리고 입력을 되돌린다.
+	 *
+	 * @param replyTo 인증 거부 응답의 replyTo (거부된 요청의 reqId)
+	 */
+	private void handleAuthRejectedRequest(String replyTo) {
+		if (replyTo == null || replyTo.isEmpty()) {
+			return;
+		}
+		String rawRequest = this.websocketManager.getOutboundRequest(replyTo);
+		if (rawRequest == null) {
+			return;
+		}
+		// 재인증 뒤 workspace_sync 부터 다시 진행해 세션 상태를 복구한다 (ready 에서 보류 요청 전송)
+		workspaceSyncSentAfterAuth = false;
+		AuthRejectedRequest rejected = AuthRejectedRequest.of(rawRequest);
+		AuthRejectionResendGate.Outcome outcome = authResendGate.onRejected(replyTo, rawRequest, rejected);
+		logger.warn("인증 거부된 요청: reqId={}, handling={}, outcome={}", replyTo, rejected.getHandling(), outcome);
+		switch (outcome) {
+			case NOT_SENT:
+				finishNotSentRequest(replyTo, rejected);
+				break;
+			case RETURN_TO_QUEUE:
+				// 대기열 항목을 로컬 대기로 되돌린다 — 응답 거부 ack 와 같은 처리
+				synchronized (queuedMessages) {
+					QueuedChatMessage.applyMidTurnAck(queuedMessages, replyTo, false);
+				}
+				renderQueuedChipsInBrowser();
+				break;
+			default:
+				// RESEND_AFTER_REAUTH: 턴을 유지하고 workspace ready 를 기다린다. IGNORE: 할 일 없음
+				break;
+		}
+	}
+
+	/** 재인증 뒤 workspace ready 에서 호출 — 보류한 거부 요청을 한 번만 다시 보낸다. */
+	private void resendHeldAuthRejectedRequest() {
+		AuthRejectionResendGate.Held held = authResendGate.takeForResend();
+		if (held == null) {
+			return;
+		}
+		logger.info("재인증 완료 — 인증 거부된 요청을 한 번 다시 보냄: reqId={}", held.getReqId());
+		if (!this.websocketManager.resendRawMessage(held.getRawMessage())) {
+			finishNotSentRequest(held.getReqId(), held.getRequest());
+		}
+	}
+
+	/** 재인증 실패·연결 끊김 — 보류한 거부 요청을 버리고 보내지 못했다고 알린다. */
+	private void giveUpHeldAuthResend() {
+		AuthRejectionResendGate.Held dropped = authResendGate.abandon();
+		if (dropped != null) {
+			logger.warn("재인증 전에 실패·연결 끊김 — 인증 거부된 요청을 보내지 않음: reqId={}", dropped.getReqId());
+			finishNotSentRequest(dropped.getReqId(), dropped.getRequest());
+		}
+	}
+
+	/** 보내지 못한 요청 마무리 — 채팅이면 턴을 끝내고 입력을 되돌리며, 모두 안내를 표시한다. */
+	private void finishNotSentRequest(String reqId, AuthRejectedRequest request) {
+		switch (request.getHandling()) {
+			case CHAT_TURN:
+				endChatTurnRejectedByAuth(reqId, request.getPromptText());
+				break;
+			case USER_ACTION:
+				completeRunAndSend(reqId);
+				break;
+			case HIL_RESPONSE:
+				break;
+			default:
+				return;
+		}
+		appendNotifyMessage(NotifyMessage.Type.WARNING, "요청을 보내지 못했습니다", AuthRejectedRequest.NOT_SENT_NOTICE);
+	}
+
+	/**
+	 * 인증 거부로 시작되지 못한 채팅 턴을 끝낸다. 응답이 오지 않으므로 여기서 처리 중 상태·스피너를
+	 * 정리하고, 대기열 입력과 보낸 입력 내용을 입력창에 되돌린다 (대기열 → 보낸 입력 순으로 앞에 붙어
+	 * 최종 순서는 보낸 입력, 대기열 입력, 기존 입력).
+	 *
+	 * <p>처리 중인 턴이 곧 거부된 요청이다 — 처리 중 새 입력은 대기열·즉시 전송으로 가므로 일반
+	 * 채팅 요청이 두 개 진행될 수 없다. reqId 로 대조하지 않는 이유는, 거부 응답이 전송 직후
+	 * currentReqId 가 확정되기 전에 도착할 수 있어서다.</p>
+	 */
+	private void endChatTurnRejectedByAuth(String rejectedReqId, String promptText) {
+		if (this.isProcessingMessage) {
+			this.isProcessingMessage = false;
+			this.stateManager.clearCurrentStreamId();
+			cancelButtonTimerCancel();
+			hideCancelButton();
+			final String aiMessageId = StringEscapeUtil.escapeJavaScript(rejectedReqId) + "_ai";
+			SwtUtils.invokeOnDisplayThread(() -> {
+				if (this.browser != null && !this.browser.isDisposed()) {
+					this.browser.execute("window.davisSetMode('idle');");
+					this.browser.execute("markStreamInterrupted('" + aiMessageId + "');");
+				}
+			}, this.browser);
+			setInputEnabled(true);
+			restoreQueuedMessagesToInput();
+		}
+		restoreTextToInput(promptText);
+	}
+
+	/**
 	 * Handle AUTH_REQUIRED response: 미인증 세션에서 요청 시 자동 재인증 (신기능 2번)
 	 * 최대 3회 재시도, 초과 시 사용자에게 에러 표시
 	 */
 	private void handleAuthRequired(ChatResponse response) {
+		handleAuthRejectedRequest(response.getReplyTo());
 		if (authRequiredRetryCount.get() >= MAX_AUTH_REQUIRED_RETRIES) {
 			logger.warn("AUTH_REQUIRED retry limit reached ({}), showing failure", MAX_AUTH_REQUIRED_RETRIES);
 			authRequiredRetryCount.set(0);
@@ -6759,19 +7070,6 @@ public class ChatContentView implements
 		authRequiredRetryCount.incrementAndGet();
 		logger.debug("AUTH_REQUIRED received, auto re-authenticating (attempt {}/{})",
 			authRequiredRetryCount.get(), MAX_AUTH_REQUIRED_RETRIES);
-
-		// Try to recover the original request if this is a rejection
-		String replyTo = response.getReplyTo();
-		if (replyTo != null && !replyTo.isEmpty()) {
-			String cachedMessage = this.websocketManager.getOutboundResendMessage(replyTo);
-			if (cachedMessage != null) {
-				pendingResendMessage = cachedMessage;
-				// Reset workspace sync guard so that after re-auth, proceedAfterAuth will
-				// send workspace_sync again, triggering workspace_state(ready) → resend
-				workspaceSyncSentAfterAuth = false;
-				logger.debug("Cached original request for resend: reqId={}", replyTo);
-			}
-		}
 
 		// 백그라운드 재인증 (UI 표시 없음)
 		String licenseKey = DavisPreferenceUtil.getLicenseKey();
@@ -7081,6 +7379,8 @@ public class ChatContentView implements
 	private void handleAuthFailureByErrorCode(String errorCode, String message) {
 		// 인증 실패 플래그 설정 → RuntimeStatusPoller가 상태를 덮어쓰지 않도록 함
 		this.authFailed = true;
+		// 재인증 실패 — 보류한 거부 요청은 보내지 않는다
+		giveUpHeldAuthResend();
 
 		if (ChatResponse.AuthErrorCode.AUTH_SERVER_UNAVAILABLE.equals(errorCode)) {
 			// Backend 연결 불가 — 팝업 안내 + Runtime 설정 페이지 열기
@@ -7131,9 +7431,8 @@ public class ChatContentView implements
 	 * 상태 UI(AUTH_FAILED + settings 버튼)에 위임한다.
 	 */
 	private void showAuthFailureAndOpenSettings(String message) {
-		// 인증 최종 실패: 보류 중인 재전송 원문을 폐기 (다른 계정/세션으로의 유출 방지)
-		// 게이트와 무관하게 매 실패마다 수행한다.
-		pendingResendMessage = null;
+		// 인증 최종 실패(재시도 한도·키 없음 포함) — 보류한 거부 요청은 보내지 않는다. 게이트와 무관하게 매번 수행.
+		giveUpHeldAuthResend();
 		SwtUtils.invokeOnDisplayThread(() -> {
 			try {
 				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
@@ -7221,6 +7520,8 @@ public class ChatContentView implements
 			return;
 		}
 		workspaceSyncSentAfterAuth = true;
+		// 재인증 성공 — 이어지는 workspace ready 에서 보류한 거부 요청을 보낼 수 있다
+		authResendGate.onReauthenticated();
 
 		logger.debug("🔓 Authentication successful, proceeding to workspace sync");
 
@@ -7251,8 +7552,6 @@ public class ChatContentView implements
 		// 세션에 project_id 가 없어 정책 검증에서 거부된다. 응답 수신·토큰 저장은 설정 화면과
 		// 무관하게 PersonalMcpOAuthRestoreService 가 플러그인 수명 동안 담당한다.
 		PersonalMcpOAuthRestoreService.restoreAfterAuth(this.websocketManager);
-
-		// If auth recovered a cached message, it will be resent after workspace sync completes
 	}
 
 	/**

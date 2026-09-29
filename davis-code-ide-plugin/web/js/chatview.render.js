@@ -320,24 +320,67 @@ function formatToolName(name) {
     return sep > 0 ? name.substring(0, sep) + ' \u203a ' + name.substring(sep + 2) : (name || '');
 }
 
+/**
+ * 도구 인자에서 key 필드를 읽는다. 비어 있지 않은 문자열이면 앞뒤 공백을 떼어 돌려주고,
+ * 필드 자체가 없으면 null(호출 쪽이 정규식으로 폴백), 필드는 있지만 문자열이 아니거나(JSON
+ * null 등) 빈 문자열이면 ''(값 없음이 확정된 상태 — 폴백하지 않는다).
+ *
+ * Java 는 toolArgs 를 JSON 문자열로 넘기므로 파싱해서 필드를 읽는다. 정규식으로 뽑으면
+ * 값 안의 `"`·`,`·`}` 에서 끊긴다 — `python -c "print(1)"` 가 `python -c \`, grep 패턴
+ * `a{1,3}` 이 `a{1` 이 된다. null 이면 호출 쪽이 정규식으로 폴백한다.
+ * 필드가 JSON null(옵셔널 인자 미지정)이면, 정규식 폴백이 원본 텍스트의 리터럴 `null` 을
+ * 그대로 캡처해버린다(경로/패턴/명령이 문자열 "null" 로 표시되는 버그) — 그래서 "없음"과
+ * "있지만 문자열 아님"을 구분해 후자는 폴백시키지 않는다.
+ * VSCode buildToolDesc.ts extractToolArg 와 같은 이름·같은 동작이다.
+ */
+function extractToolArg(query, key) {
+    var args;
+    try {
+        args = JSON.parse(query);
+    } catch (e) {
+        return null; // JSON 아님 — 호출 쪽 폴백
+    }
+    if (!args || typeof args !== 'object') return null;
+    if (!(key in args)) return null;
+    var value = args[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : '';
+}
+
+/**
+ * run_command 인자에서 명령을 꺼낸다. 헤더와 IN 블록이 함께 쓴다 — 추출을 두 벌 두면
+ * 한쪽만 고쳐져 표시값이 달라진다. 못 찾으면 null.
+ */
+function extractRunCommand(query) {
+    var command = extractToolArg(query, 'command');
+    if (command !== null) return command;
+    var m = query.match(/command["\s:]*"?([^"}\n]+)/i);
+    return m ? m[1].trim() : null;
+}
+
 function buildToolDesc(toolName, query, fileNameOnly) {
     if (!query) return '';
     var lower = toolName.toLowerCase();
     var kind = getToolKind(lower);
     if (kind === 'read' || kind === 'edit') {
-        // Extract file_path from JSON-like query
-        var fp = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
-        if (!fp) return truncText(query, 80);
-        var path = fp[1].trim();
+        var path = extractToolArg(query, 'file_path');
+        if (path === null) {
+            var fp = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
+            if (!fp) return truncText(query, 80);
+            path = fp[1].trim();
+        }
         return fileNameOnly && kind === 'read' ? filePathBasename(path) : path;
     } else if (lower === 'glob_search' || lower === 'grep_search') {
-        var gp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
-        return gp ? 'pattern: "' + gp[1].trim() + '"' : truncText(query, 80);
+        var pattern = extractToolArg(query, 'pattern');
+        if (pattern === null) {
+            var gp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
+            if (!gp) return truncText(query, 80);
+            pattern = gp[1].trim();
+        }
+        return 'pattern: "' + pattern + '"';
     } else if (kind === 'run') {
         // 무엇을 실행하는지 헤더에서 바로 보이게 한다 — 도구 이름만 뜨면 펼치기 전엔
         // 알 수 없다. 전체 명령은 IN 블록이 그대로 보여준다 (VSCode 패리티).
-        var rc = query.match(/command["\s:]*"?([^"}\n]+)/i);
-        var cmdText = rc ? rc[1].trim() : '';
+        var cmdText = extractRunCommand(query);
         if (!cmdText) return '';
         return '"' + truncText(cmdText, 50) + '"';
     }
@@ -352,9 +395,8 @@ function buildToolInBlock(toolName, query) {
 
     // For run_command: show command
     if (getToolKind(toolName) === 'run') {
-        var cmd = query.match(/command["\s:]*"?([^"}\n]+)/i);
-        var cmdText = cmd ? cmd[1].trim() : query.replace(/\n/g, ' ').trim();
-        return cmdText;
+        var cmdText = extractRunCommand(query);
+        return cmdText !== null ? cmdText : query.replace(/\n/g, ' ').trim();
     }
 
     return null; // no IN block for simple tools

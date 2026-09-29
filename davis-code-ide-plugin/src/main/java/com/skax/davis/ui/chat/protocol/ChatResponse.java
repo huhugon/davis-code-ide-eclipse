@@ -422,6 +422,11 @@ public class ChatResponse {
         // start/end 프레임은 없다: 첫 청크가 블록을 열고, 다음 턴 노드가 붙으면 닫힌다.
         public static final String THINKING_CHUNK = "thinking_chunk";
 
+        // 턴 도중 입력(ADR-071) — 큐잉 결과 ack(chat/ack 의 data.queued)와
+        // 반영 통지(stream_chunk + messageType=user_message_injected)
+        public static final String MIDTURN_QUEUE_ACK = "midturn_queue_ack";
+        public static final String USER_MESSAGE_INJECTED = "user_message_injected";
+
         // workspace state
         public static final String WORKSPACE_STATE = "workspace_state";
         public static final String WORKSPACE_SYNC = "workspace_sync";

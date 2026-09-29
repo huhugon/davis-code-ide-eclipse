@@ -27,6 +27,8 @@ public final class NotificationPayload {
     public static final String SOURCE_JOB = "job";
     public static final String SOURCE_LLM = "llm";
     public static final String SOURCE_SKILL = "skill";
+    /** 예약 작업(Cron 기반 자동 실행) 발화 결과. */
+    public static final String SOURCE_SCHEDULE = "schedule";
 
     /** 사용자가 시작하지 않은 알림 — 나중 확인이 핵심 시나리오라 사라지지 않게 표시한다. */
     public static final String STATUS_PROACTIVE = "proactive";
@@ -37,6 +39,8 @@ public final class NotificationPayload {
     private String title;
     private List<String> attachments = Collections.emptyList();
     private String refId;
+    /** 전문 (선택) — 본문은 한 줄 요지, 긴 내용은 여기. 알림 센터 상세 창이 본문 아래에 보여 준다. */
+    private String detail;
 
     /** Jackson 역직렬화용 (알림 센터 저장본 복원). */
     public NotificationPayload() {
@@ -67,13 +71,15 @@ public final class NotificationPayload {
         if (message == null || message.trim().isEmpty()) {
             return null;
         }
-        return new NotificationPayload(
+        NotificationPayload payload = new NotificationPayload(
                 asString(data.get("source")),
                 asString(data.get("status")),
                 message,
                 asString(data.get("title")),
                 asStringList(data.get("attachments")),
                 asString(data.get("refId")));
+        payload.setDetail(asString(data.get("detail")));
+        return payload;
     }
 
     private static String asString(Object value) {
@@ -125,6 +131,15 @@ public final class NotificationPayload {
         this.title = title;
     }
 
+    /** 전문 — 없거나 공백뿐이면 null. */
+    public String getDetail() {
+        return detail != null && !detail.trim().isEmpty() ? detail : null;
+    }
+
+    public void setDetail(String detail) {
+        this.detail = detail;
+    }
+
     /** 표시용 첨부 절대경로 목록 (상대경로 계약 없음 — IDE는 해석하지 않는다). */
     public List<String> getAttachments() {
         return attachments != null ? attachments : Collections.emptyList();
@@ -174,6 +189,9 @@ public final class NotificationPayload {
         }
         if (SOURCE_SKILL.equals(source)) {
             return "스킬";
+        }
+        if (SOURCE_SCHEDULE.equals(source)) {
+            return "예약 작업";
         }
         return source != null ? source : "알림";
     }

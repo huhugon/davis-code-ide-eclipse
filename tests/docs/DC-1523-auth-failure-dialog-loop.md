@@ -32,7 +32,7 @@
 
 - 게이트 판정·마킹은 반드시 display thread 콜백 내부(모달 open 직전)에서 수행 — 백그라운드에서 미리 판정하면 이미 큐에 쌓인 핸들러를 못 막는다.
 - 두 오픈 경로(라이선스 키 설정 창 / Runtime 서버 설정 창)가 게이트 하나를 공유 — 한 에피소드에 두 종류가 번갈아 와도 총 1회만 열린다.
-- `pendingResendMessage` 폐기(다른 계정/세션으로의 재전송 유출 방지)는 게이트와 무관하게 매 실패마다 수행되어야 한다 (게이트가 스킵해도 폐기는 실행).
+- 재인증 뒤 한 번 다시 보내려고 보류한 거부 요청은 인증 실패 시 게이트와 무관하게 매번 버리고, 보내지 못했다는 안내와 함께 채팅 입력을 입력창에 되돌린다 (`AuthRejectionResendGate.abandon`).
 - 게이트 reset 지점 누락 주의: 인증 성공 2곳(auth_state VALID / auth_request VALID)과 폴러 핀 해제(런타임 부재로 authFailed=false) 중 하나라도 빠지면 다음 에피소드에서 팝업이 안 뜬다.
 - 기존 isPreferenceDialogAlreadyOpen() 검사는 유지 — 사용자가 직접 설정 창을 연 상태에서의 이중 오픈 방지는 게이트와 별개로 여전히 유효.
 - 상태 표시(AUTH_FAILED + settings 버튼)는 게이트와 무관하게 매 실패마다 갱신되어야 한다 (updateRuntimeStatusUI 경로는 게이트 앞단에서 그대로 유지).

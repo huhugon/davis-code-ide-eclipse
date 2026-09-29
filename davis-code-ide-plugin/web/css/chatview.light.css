@@ -563,11 +563,7 @@ body {
     content: none;
 }
 
-.cc-turn--toggleable > .cc-turn-header {
-    cursor: pointer;
-    transition: color 0.15s ease;
-}
-
+/* 턴 헤더 레이아웃·구분자·토글 규칙은 테마 공유 chatview.base.css 에 있다. 여기는 색만. */
 .cc-turn--toggleable > .cc-turn-header:hover {
     color: #343a40;
 }

@@ -85,15 +85,7 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		// 최근 수정 파일 트래커 중지
 		com.skax.davis.util.RecentFileTracker.getInstance().stop();
 
-		// Runtime 종료 (서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨)
-		try {
-			logger.debug("Stopping Runtime (subprocess mode - always stop on exit)");
-			stopRuntime();
-		} catch (Exception e) {
-			logger.error("❌ Failed to stop Runtime", e);
-		}
-
-		// Dispose all WebSocket managers
+		// 자기 WebSocket 연결을 먼저 닫는다 — Runtime 의 연결 수에서 이 Eclipse 가 빠진 뒤에 정지를 판정한다(ADR-063)
 		try {
 			if (this.websocketManagerRegistry != null) {
 				this.websocketManagerRegistry.disposeAll();
@@ -101,6 +93,13 @@ public class DavisCodeUI extends AbstractUIPlugin {
 			}
 		} catch (Exception e) {
 			logger.error("❌ Failed to dispose WebSocket managers", e);
+		}
+
+		// Runtime 종료 — 이 Eclipse 가 띄운 Runtime 이라도 다른 클라이언트 연결·백그라운드 잡이 있으면 멈추지 않는다
+		try {
+			stopRuntime();
+		} catch (Exception e) {
+			logger.error("❌ Failed to stop Runtime", e);
 		}
 
 		// 공지 게시판 loopback 프록시 종료 (DC-993, macOS ATS 우회용 — 미기동이면 no-op)
@@ -243,7 +242,8 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 	/**
 	 * Runtime 종료
-	 * Eclipse 종료 시에는 graceful shutdown만 요청하고 바로 리턴 (Shutdown Hook이 실제 종료 처리)
+	 * Eclipse 종료 시에는 graceful shutdown만 요청하고 바로 리턴 (Shutdown Hook이 실제 종료 처리).
+	 * 다른 클라이언트가 쓰는 Runtime 은 멈추지 않고 핸들만 놓는다 ({@link RuntimeManager#requestShutdown()}).
 	 */
 	private void stopRuntime() {
 		// External Runtime 모드: IDE가 프로세스를 종료하지 않음

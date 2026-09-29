@@ -6,13 +6,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-class OutboundResendCacheTest {
+class OutboundRequestCacheTest {
 
-	private OutboundResendCache cache;
+	private OutboundRequestCache cache;
 
 	@BeforeEach
 	void setUp() {
-		cache = new OutboundResendCache();
+		cache = new OutboundRequestCache();
 	}
 
 	@Test

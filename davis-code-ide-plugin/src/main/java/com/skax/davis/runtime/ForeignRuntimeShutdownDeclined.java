@@ -12,4 +12,9 @@ public class ForeignRuntimeShutdownDeclined extends Exception {
     public ForeignRuntimeShutdownDeclined() {
         super("다른 IDE의 Runtime 종료에 동의하지 않아 설치를 취소했습니다.");
     }
+
+    /** 다른 이유로 사용자가 정지를 취소했을 때 — 처리는 같은 취소다. */
+    public ForeignRuntimeShutdownDeclined(String message) {
+        super(message);
+    }
 }

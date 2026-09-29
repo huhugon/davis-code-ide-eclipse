@@ -353,6 +353,16 @@ public class AutocompleteManager {
 			loopCmd.put("topLevel", "true");
 			reg.add(loopCmd);
 			seen.add("command loop");
+			// builtin: /schedule — 같은 topLevel 커맨드. /loop 과 성격이 갈린다:
+			// 루프는 이 세션 안에서 반복하고, 예약은 세션·런타임을 넘어 살아남아
+			// 사용자가 없는 시각에 스스로 실행된다. 파싱은 Runtime 단일 정본.
+			Map<String, String> scheduleCmd = new LinkedHashMap<>();
+			scheduleCmd.put("name", "schedule");
+			scheduleCmd.put("description", "예약 실행 — /schedule <cron(예: 0 9 * * 1-5)|지연(예: 10m)> 지시 · list 목록 · delete <ID> 삭제");
+			scheduleCmd.put("type", "command");
+			scheduleCmd.put("topLevel", "true");
+			reg.add(scheduleCmd);
+			seen.add("command schedule");
 			for (AutocompleteItem b : builtinRegistryCommands()) {
 				addRegistryItem(reg, seen, b);
 			}

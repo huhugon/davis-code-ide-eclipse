@@ -1,0 +1,17 @@
+{
+  "action": "ack",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "activeReqId": "req-fixture-0001",
+    "message": "queued",
+    "messageType": null,
+    "queued": false,
+    "reason": "command_during_turn",
+    "streamRole": null,
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "fixture-req-midturn-0002",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

@@ -126,6 +126,13 @@ public class ChatWebSocketManagerRegistry {
 				.anyMatch(ChatWebSocketManager::isConnected);
 	}
 
+	/** 지금 Runtime 에 붙어 있는 이 Eclipse 의 WebSocket 연결 수 — 공유 Runtime 정지 판정에서 자기 연결을 뺄 때 쓴다. */
+	public int getConnectedCount() {
+		return (int) managers.values().stream()
+				.filter(ChatWebSocketManager::isConnected)
+				.count();
+	}
+
 	/**
 	 * Return any currently connected manager (DC-878: 설정 UI의 llm_config 송신용).
 	 * @return connected manager, or null if none
