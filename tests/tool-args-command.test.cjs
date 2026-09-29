@@ -58,3 +58,17 @@ test('쉼표·중괄호가 든 파일 경로가 헤더에 온전히 보인다 (�
   assert.equal(w.buildToolDesc('read_file', J({ file_path: 'tmp/a,b.txt' }), true), 'a,b.txt');
   assert.equal(w.buildToolDesc('create_file', J({ file_path: 'tmp/{a}.txt' })), 'tmp/{a}.txt');
 });
+
+// DC-2375: 필드가 JSON null(옵셔널 인자 미지정)이면 리터럴 "null" 이 표시되지 않는다.
+test('file_path 가 null 이면 경로 자리에 "null" 이 아니라 빈 문자열', () => {
+  const w = mount();
+  assert.equal(w.extractToolArg(J({ file_path: null }), 'file_path'), '');
+  assert.equal(w.buildToolDesc('read_file', J({ file_path: null })), '');
+});
+
+test('command 가 null 이면 IN 블록·헤더에 "null" 이 아니라 빈 문자열', () => {
+  const w = mount();
+  assert.equal(w.extractRunCommand(J({ command: null })), '');
+  assert.equal(w.buildToolDesc('run_command', J({ command: null })), '');
+  assert.equal(w.buildToolInBlock('run_command', J({ command: null })), '');
+});
