@@ -1239,6 +1239,9 @@ public class RuntimeManager {
             // DC-436: Runtime의 ParentWatchdog가 Eclipse 생존을 감시할 수 있도록 IDE PID 전달
             pb.environment().put("DAVIS_PARENT_PID", String.valueOf(ProcessHandle.current().pid()));
 
+            // Eclipse 를 띄운 터미널의 Ctrl+C·닫기에 Runtime 이 함께 끝나지 않게 새 세션으로 옮기도록 요청한다
+            RuntimeLaunchCommand.requestNewSession(pb.environment());
+
             // Runtime 설정을 환경 변수로 전달 (Eclipse Preferences가 단일 소스)
             pb.environment().put("PORT", String.valueOf(runtimePort));
             pb.environment().put("HOST", "127.0.0.1");

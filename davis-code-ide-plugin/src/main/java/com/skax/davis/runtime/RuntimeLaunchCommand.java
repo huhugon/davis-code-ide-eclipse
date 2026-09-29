@@ -2,6 +2,7 @@ package com.skax.davis.runtime;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Runtime 실행 프로세스의 명령 인자 배열을 조립하는 순수 로직.
@@ -19,7 +20,24 @@ import java.util.List;
  */
 public final class RuntimeLaunchCommand {
 
+    /** Runtime 에 새 세션으로 옮기라고 요청하는 환경 변수. 이름과 값의 정본은 Runtime(run.py)이다. */
+    static final String NEW_SESSION_ENV = "DAVIS_RUNTIME_NEW_SESSION";
+
     private RuntimeLaunchCommand() {
+    }
+
+    /**
+     * Runtime 이 기동 초기에 Eclipse 의 프로세스 그룹에서 빠지도록(POSIX setsid) 요청한다.
+     *
+     * <p>{@link ProcessBuilder} 는 자식의 프로세스 그룹을 정할 수 없어, 그대로 두면 Runtime 이 Eclipse 와
+     * 같은 그룹에 남는다. 그러면 Eclipse 를 띄운 터미널의 Ctrl+C·터미널 닫기가 Runtime 에도 가서, 다른
+     * 클라이언트가 쓰는 중이어도 함께 끝난다. 이 변수를 모르는 구버전 Runtime 은 무시하고 예전처럼 동작한다.
+     * Windows 는 Java 가 자식을 창 없는 자기 콘솔로 띄워 부모 콘솔의 Ctrl+C 가 가지 않으므로 해당하지 않는다.
+     *
+     * @param env 기동할 프로세스의 환경 변수({@link ProcessBuilder#environment()})
+     */
+    public static void requestNewSession(Map<String, String> env) {
+        env.put(NEW_SESSION_ENV, "1");
     }
 
     /**
