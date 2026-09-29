@@ -90,4 +90,29 @@ class QueuedChatMessageTest {
         assertFalse(queue.get(0).delivered);
         assertFalse(queue.get(1).isSentMidTurn());
     }
+
+    @Test
+    @DisplayName("DC-2383 자동 전송 직전에 다른 스레드가 마지막 항목을 지워 대기열이 비었으면 꺼낼 항목 없이 끝난다")
+    void pollOnEmptyQueueReturnsNull() {
+        // maybeFlushQueuedMessage 가 락 밖에서 비어 있지 않음을 확인한 뒤, 락을 잡기 전에
+        // UI 스레드의 칩 ✕ 가 마지막 항목을 지운 상태다.
+        List<QueuedChatMessage> queue = new ArrayList<>();
+
+        assertNull(QueuedChatMessage.pollForFlush(queue));
+    }
+
+    @Test
+    @DisplayName("DC-2383 자동 전송은 선두 항목을 꺼내고 남은 항목의 즉시 전송 상태를 초기화한다")
+    void pollRemovesHeadAndResetsState() {
+        List<QueuedChatMessage> queue = new ArrayList<>();
+        queue.add(item(1).withMidTurnReqId("r1").asDelivered());
+        queue.add(item(2).withMidTurnReqId("r2"));
+
+        QueuedChatMessage head = QueuedChatMessage.pollForFlush(queue);
+
+        assertEquals(1, head.id);
+        assertFalse(head.isSentMidTurn());
+        assertEquals(1, queue.size());
+        assertFalse(queue.get(0).isSentMidTurn());
+    }
 }

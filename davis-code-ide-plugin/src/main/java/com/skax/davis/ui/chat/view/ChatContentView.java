@@ -338,7 +338,8 @@ public class ChatContentView implements
 	private ChatTargetResourceRepository resourceRepository;
 
 	// Pending image attachments for next chat message
-	private final List<ImageAttachmentItem> pendingImages = new ArrayList<>();
+	/** UI 스레드와 WebSocket 리더 스레드(대기열 자동 전송·복원)가 함께 바꾼다 — 접근은 PendingImageList 가 락으로 보호한다. */
+	private final PendingImageList pendingImages = new PendingImageList();
 
 	// ===== 응답 중 입력 큐잉 =====
 	// 동작 스펙: vscode 레포 docs/convention-guides/chat-input-queueing/README.md.
@@ -2260,12 +2261,12 @@ public class ChatContentView implements
 			appendUserMessageSync(tempReqId, message);
 
 			// Capture and clear pending images before sending
-			List<ImageAttachmentItem> imagesToSend = null;
-			if (!pendingImages.isEmpty()) {
-				imagesToSend = new ArrayList<>(pendingImages);
-				// DC-949: 전송 버블에 첨부 이미지 썸네일 렌더 (clear 전에 수행)
+			List<ImageAttachmentItem> imagesToSend = pendingImages.takeAll();
+			if (imagesToSend.isEmpty()) {
+				imagesToSend = null;
+			} else {
+				// DC-949: 전송 버블에 첨부 이미지 썸네일 렌더
 				appendUserMessageImagesFromItems(tempReqId, imagesToSend);
-				pendingImages.clear();
 				// Clear image preview in browser UI
 				SwtUtils.invokeOnDisplayThread(() -> {
 					executeJavaScript("clearImagePreviews();");
@@ -2363,17 +2364,16 @@ public class ChatContentView implements
 	 * Removes a pending image by index and updates the browser preview.
 	 */
 	public void removePendingImage(int index) {
-		if (index >= 0 && index < pendingImages.size()) {
-			pendingImages.remove(index);
+		if (pendingImages.removeAt(index)) {
 			updateImagePreviewInBrowser();
 		}
 	}
 
 	/**
-	 * Returns the current list of pending images.
+	 * Returns a copy of the current pending images.
 	 */
 	public List<ImageAttachmentItem> getPendingImages() {
-		return pendingImages;
+		return pendingImages.snapshot();
 	}
 
 	/**
@@ -2381,13 +2381,14 @@ public class ChatContentView implements
 	 */
 	private void updateImagePreviewInBrowser() {
 		SwtUtils.invokeOnDisplayThread(() -> {
-			if (pendingImages.isEmpty()) {
+			List<ImageAttachmentItem> images = pendingImages.snapshot();
+			if (images.isEmpty()) {
 				executeJavaScript("clearImagePreviews();");
 			} else {
 				StringBuilder jsArray = new StringBuilder("[");
-				for (int i = 0; i < pendingImages.size(); i++) {
+				for (int i = 0; i < images.size(); i++) {
 					if (i > 0) jsArray.append(",");
-					ImageAttachmentItem img = pendingImages.get(i);
+					ImageAttachmentItem img = images.get(i);
 					jsArray.append("{")
 						.append("'name':'").append(StringEscapeUtil.escapeJavaScript(img.getDisplayName())).append("',")
 						.append("'dataUri':'").append(img.toDataUri()).append("'")
@@ -2406,13 +2407,14 @@ public class ChatContentView implements
 	 * 스냅샷으로 보존하고, 입력창·이미지 프리뷰는 일반 전송과 동일하게 비운다.
 	 */
 	private QueuedChatMessage enqueueQueuedMessage(String wire) {
-		List<ImageAttachmentItem> imagesSnapshot = new ArrayList<>(pendingImages);
-		pendingImages.clear();
+		List<ImageAttachmentItem> imagesSnapshot = pendingImages.takeAll();
 		QueuedChatMessage queued = new QueuedChatMessage(++queuedMessageIdSeq, wire, imagesSnapshot);
+		int queueSize;
 		synchronized (queuedMessages) {
 			queuedMessages.add(queued);
+			queueSize = queuedMessages.size();
 		}
-		logger.debug("Chat message queued while processing (queue size={})", queuedMessages.size());
+		logger.debug("Chat message queued while processing (queue size={})", queueSize);
 		renderQueuedChipsInBrowser();
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("clearImagePreviews();");
@@ -2839,9 +2841,8 @@ public class ChatContentView implements
 	 * flush 시점에 판정한다 (FlushQueuedNextFunction 과 연동).</p>
 	 */
 	public void maybeFlushQueuedMessage() {
-		if (queuedMessages.isEmpty()) {
-			return;
-		}
+		// 대기열이 비었는지는 아래 복원·꺼내기가 락 안에서 확인한다 — 여기서 락 없이 먼저 보면 확인과
+		// 꺼내기 사이에 UI 스레드의 칩 ✕ 가 마지막 항목을 지워 remove(0) 이 실패할 수 있다(DC-2383).
 		if (this.isProcessingMessage) {
 			return;
 		}
@@ -2855,17 +2856,13 @@ public class ChatContentView implements
 			restoreQueuedMessagesToInput();
 			return;
 		}
-		QueuedChatMessage next;
-		synchronized (queuedMessages) {
-			// 종단 턴 종료 — 서버는 큐를 버렸으므로 전체 항목의 즉시 전송·전달됨 상태를 초기화한다.
-			// (첫 항목만 재전송되고 남은 항목이 다음 턴 동안 "전달됨" 으로 잘못 표시되는 것을 막는다)
-			QueuedChatMessage.resetMidTurnState(queuedMessages);
-			next = queuedMessages.remove(0);
+		final QueuedChatMessage next = QueuedChatMessage.pollForFlush(queuedMessages);
+		if (next == null) {
+			return;
 		}
 		renderQueuedChipsInBrowser();
 		// 스냅샷 이미지를 pendingImages 로 복원 — 이어지는 handleSendMessage 가 소비한다.
-		pendingImages.clear();
-		pendingImages.addAll(next.images);
+		pendingImages.replaceWith(next.images);
 		updateImagePreviewInBrowser();
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("if (typeof davisDispatchQueuedWire === 'function') davisDispatchQueuedWire('"
@@ -2913,10 +2910,10 @@ public class ChatContentView implements
 
 	/** 새 채팅 전환·히스토리 로드 시 큐 폐기 — 이전 세션 맥락이 새 세션으로 새지 않게. */
 	public void clearQueuedMessages() {
-		if (queuedMessages.isEmpty()) {
-			return;
-		}
 		synchronized (queuedMessages) {
+			if (queuedMessages.isEmpty()) {
+				return;
+			}
 			queuedMessages.clear();
 		}
 		renderQueuedChipsInBrowser();

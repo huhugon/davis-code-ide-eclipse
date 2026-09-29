@@ -73,4 +73,19 @@ final class QueuedChatMessage {
 			}
 		}
 	}
+
+	/**
+	 * 턴 종료 자동 전송할 선두 항목을 꺼낸다. 비었으면 null. 대기열은 UI 스레드(칩 ✕)와 리더 스레드가 함께
+	 * 바꾸므로 비었는지를 꺼내기와 같은 락 안에서 확인한다. 서버 큐는 종단 턴 종료로 버려졌으므로 남은
+	 * 항목의 즉시 전송·전달됨 상태도 함께 초기화한다(첫 항목만 재전송되고 나머지가 "전달됨" 으로 남지 않게).
+	 */
+	static QueuedChatMessage pollForFlush(List<QueuedChatMessage> queue) {
+		synchronized (queue) {
+			if (queue.isEmpty()) {
+				return null;
+			}
+			resetMidTurnState(queue);
+			return queue.remove(0);
+		}
+	}
 }
