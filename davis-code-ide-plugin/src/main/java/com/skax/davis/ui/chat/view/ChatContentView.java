@@ -1668,6 +1668,11 @@ public class ChatContentView implements
 							runtimeMgr.start();
 							break;
 						case "restart":
+							// 다른 클라이언트 연결·진행 중인 작업이 있으면 먼저 묻는다 — 락 밖에서 (ADR-063)
+							if (!runtimeMgr.confirmStopIfShared()) {
+								logger.info("Runtime restart cancelled by user: runtime is in use");
+								return Status.CANCEL_STATUS;
+							}
 							monitor.setTaskName("Runtime 리로드 중...");
 							runtimeMgr.restart();
 							break;

@@ -17,7 +17,7 @@ public class DavisPreferenceConstants {
 	public static final String DAVIS_RUNTIME_PORT = "davis.runtime.port";
 	public static final String ADMIN_BACKEND_URL = "admin.backend.url";
 	public static final String DEFAULT_ADMIN_BACKEND_URL = "";  // 빈 값 = Standalone 모드
-	// STOP_RUNTIME_ON_EXIT 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+	// STOP_RUNTIME_ON_EXIT 제거됨 - 종료 시 정지 여부는 RuntimeManager 가 다른 연결·작업 수로 판정한다 (ADR-063)
 
 	// Runtime 업데이트 설정
 	public static final String RUNTIME_STABLE_ONLY = "davis.runtime.stable.only";

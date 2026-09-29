@@ -202,6 +202,14 @@ public class UpdateManager {
                 return Status.CANCEL_STATUS;
             }
 
+            // 다른 클라이언트 연결·진행 중인 작업이 있으면 자기 런타임을 끄기 전에 묻는다 (ADR-063)
+            if (runtimeManager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING
+                    && !runtimeManager.confirmStopIfShared()) {
+                logger.info("User cancelled update: runtime is in use by other clients");
+                Files.deleteIfExists(downloadFile);
+                return Status.CANCEL_STATUS;
+            }
+
             // 4. Runtime 종료
             monitor.subTask("Runtime 종료 중...");
             logger.info("Stopping Runtime for update...");

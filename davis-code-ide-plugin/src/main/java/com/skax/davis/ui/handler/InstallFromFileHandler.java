@@ -65,6 +65,10 @@ public class InstallFromFileHandler extends AbstractHandler {
 			protected IStatus run(IProgressMonitor monitor) {
 				try {
 					if (runtimeManager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING) {
+						// 다른 클라이언트 연결·진행 중인 작업이 있으면 멈추기 전에 묻는다 (ADR-063)
+						if (!runtimeManager.confirmStopIfShared()) {
+							return Status.CANCEL_STATUS;
+						}
 						monitor.subTask("Runtime 중지 중...");
 						runtimeManager.stop();
 					}

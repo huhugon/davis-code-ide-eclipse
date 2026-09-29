@@ -129,7 +129,7 @@ public class DavisPreferenceUtil {
 		return url.trim();
 	}
 
-	// isStopRuntimeOnExit() 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+	// isStopRuntimeOnExit() 제거됨 - 종료 시 정지 여부는 RuntimeManager 가 다른 연결·작업 수로 판정한다 (ADR-063)
 
 	/**
 	 * Check if only stable versions should be downloaded
