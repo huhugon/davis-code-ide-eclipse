@@ -2798,13 +2798,18 @@ public class ChatContentView implements
 
 	private void renderQueuedChipsInBrowser() {
 		StringBuilder jsArray = new StringBuilder("[");
-		for (int i = 0; i < queuedMessages.size(); i++) {
-			if (i > 0) jsArray.append(",");
-			QueuedChatMessage q = queuedMessages.get(i);
-			jsArray.append("{'id':").append(q.id)
-				.append(",'text':'").append(StringEscapeUtil.escapeJavaScript(q.wire)).append("'")
-				.append(",'delivered':").append(q.delivered)
-				.append(",'sent':").append(q.isSentMidTurn()).append("}");
+		// DC-2376: WebSocket 리더 스레드(handleMidTurnQueueAck/handleUserMessageInjected)가
+		// synchronized(queuedMessages) 로 리스트를 바꾸는 동안 이 순회가 락 없이 끼어들면
+		// size()/get(i) 사이에 리스트가 줄어들어 IndexOutOfBoundsException 이 난다.
+		synchronized (queuedMessages) {
+			for (int i = 0; i < queuedMessages.size(); i++) {
+				if (i > 0) jsArray.append(",");
+				QueuedChatMessage q = queuedMessages.get(i);
+				jsArray.append("{'id':").append(q.id)
+					.append(",'text':'").append(StringEscapeUtil.escapeJavaScript(q.wire)).append("'")
+					.append(",'delivered':").append(q.delivered)
+					.append(",'sent':").append(q.isSentMidTurn()).append("}");
+			}
 		}
 		jsArray.append("]");
 		SwtUtils.invokeOnDisplayThread(() -> {
@@ -2873,17 +2878,20 @@ public class ChatContentView implements
 	 * 텍스트는 큐 순서대로 줄바꿈 join 해 기존 입력 앞에, 이미지는 pendingImages 로 병합.
 	 */
 	private void restoreQueuedMessagesToInput() {
-		if (queuedMessages.isEmpty()) {
-			return;
-		}
 		StringBuilder joined = new StringBuilder();
 		List<ImageAttachmentItem> restoredImages = new ArrayList<>();
-		for (QueuedChatMessage q : queuedMessages) {
-			if (joined.length() > 0) joined.append("\n");
-			joined.append(q.wire);
-			restoredImages.addAll(q.images);
-		}
+		// DC-2376: 읽기(순회)와 clear() 를 한 락 안에서 원자적으로 처리한다 — 따로 하면
+		// (1) 순회 중 리더 스레드가 리스트를 바꿔 예외가 나거나, (2) 순회 뒤·clear 전에 항목이
+		// 추가돼 joined 에 못 실린 채로 지워질 수 있다.
 		synchronized (queuedMessages) {
+			if (queuedMessages.isEmpty()) {
+				return;
+			}
+			for (QueuedChatMessage q : queuedMessages) {
+				if (joined.length() > 0) joined.append("\n");
+				joined.append(q.wire);
+				restoredImages.addAll(q.images);
+			}
 			queuedMessages.clear();
 		}
 		renderQueuedChipsInBrowser();
