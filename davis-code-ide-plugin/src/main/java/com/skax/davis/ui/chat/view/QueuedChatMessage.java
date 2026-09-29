@@ -1,6 +1,8 @@
 package com.skax.davis.ui.chat.view;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 
@@ -86,6 +88,45 @@ final class QueuedChatMessage {
 			}
 			resetMidTurnState(queue);
 			return queue.remove(0);
+		}
+	}
+
+	/** 자동 전송이 아닌 일반 전송의 대기열 항목 id. */
+	static final int NO_QUEUED_ID = -1;
+
+	/**
+	 * 자동 전송 중인 항목을 id 로 가져가고 자리를 비운다. id 가 다르거나 자리가 비었으면 null — 일반 전송이거나
+	 * 이미 가져간 항목이다. 자동 전송은 JS 의 슬래시 판정을 거쳐 비동기로 돌아오므로 id 로 짝을 맞춘다.
+	 */
+	static QueuedChatMessage claimFlushed(AtomicReference<QueuedChatMessage> slot, int id) {
+		QueuedChatMessage current = slot.get();
+		if (current == null || current.id != id) {
+			return null;
+		}
+		return slot.compareAndSet(current, null) ? current : null;
+	}
+
+	/**
+	 * 이번 전송에 실을 이미지. 자동 전송이면 대기열 항목의 이미지(복사본)만 보내고 입력창 첨부 목록은 건드리지
+	 * 않는다 — 사용자가 다음 입력용으로 첨부해 둔 이미지다. 일반 전송이면 첨부 목록을 전부 꺼낸다.
+	 */
+	static List<ImageAttachmentItem> imagesToSend(QueuedChatMessage flushed, PendingImageList draft) {
+		if (flushed != null) {
+			return new ArrayList<>(flushed.images);
+		}
+		return draft.takeAll();
+	}
+
+	/** 자동 전송이 전송 직전에 막혀 항목을 대기열에 되돌렸을 때의 안내. */
+	static final String BLOCKED_NOTICE = "채팅 세션이 준비되지 않아 대기 중인 입력을 보내지 못했습니다. 대기열 맨 앞에 되돌렸습니다";
+
+	/**
+	 * 전송 직전에 막힌 자동 전송 항목을 대기열 맨 앞에 되돌린다 — 텍스트·이미지를 그대로 가진 항목이다.
+	 * 대기열은 리더 스레드도 바꾸므로 락 안에서 넣는다. 다음 자동 전송 조건이 오면 기존 규칙대로 다시 보낸다.
+	 */
+	static void requeueFront(List<QueuedChatMessage> queue, QueuedChatMessage blocked) {
+		synchronized (queue) {
+			queue.add(0, blocked);
 		}
 	}
 }

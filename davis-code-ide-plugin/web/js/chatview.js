@@ -4974,8 +4974,9 @@ function davisJobCancelClick(btn) {
  * flush 시점 디스패처 — Java maybeFlushQueuedMessage 가 큐 선두 wire 로 호출.
  * 슬래시 인터셉트(/clear·/rename·/model) 판정을 입력 시점이 아닌 이 시점에 수행한다.
  * 로컬 소비된 경우(전송 없음) davisFlushQueuedNext 로 Java 에 다음 항목 진행을 요청한다.
+ * queuedId 는 전송에 그대로 넘긴다 — Java 가 그 항목의 이미지만 싣고 입력창 첨부 이미지는 남긴다(DC-2388).
  */
-function davisDispatchQueuedWire(wire) {
+function davisDispatchQueuedWire(wire, queuedId) {
     if (!wire) return;
     if (wire === '/clear' && typeof davisClearChat === 'function') {
         davisClearChat();
@@ -4994,7 +4995,7 @@ function davisDispatchQueuedWire(wire) {
     }
     var mode = getCurrentMode();
     if (typeof davisHtmlSendMessage === 'function') {
-        davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
+        davisHtmlSendMessage(wire, mode.id, currentSelectedModel, queuedId);
     }
 }
 

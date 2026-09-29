@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
@@ -349,6 +350,13 @@ public class ChatContentView implements
 	// 정상 turn 완료(terminal STREAM_END, 취소 아님)에서만 FIFO 로 자동 전송(flush)된다.
 	// 취소/에러로 턴이 끝나면 자동 전송하지 않고 입력창으로 복원한다 (오발사 방지).
 	private final List<QueuedChatMessage> queuedMessages = new ArrayList<>();
+	/**
+	 * 자동 전송 중인 대기열 항목. JS 슬래시 판정(davisDispatchQueuedWire)을 거쳐 같은 id 로 전송이 돌아오면
+	 * 이 항목의 이미지로 보낸다 — 입력창 첨부 목록(pendingImages)은 다음 입력용이라 건드리지 않는다(DC-2388).
+	 */
+	private final AtomicReference<QueuedChatMessage> flushingQueued = new AtomicReference<>();
+	/** 일반 전송(대기열 자동 전송이 아님)의 대기열 항목 id. */
+	public static final int NO_QUEUED_ID = QueuedChatMessage.NO_QUEUED_ID;
 	private int queuedMessageIdSeq = 0;
 
 	// DC-607: 탭(ChatContentView)마다 unique csid 발급해 다중 창 환경에서 채팅 세션 분리.
@@ -2186,12 +2194,22 @@ public class ChatContentView implements
 	}
 
 	public String handleSendMessage(String message) {
+		return handleSendMessage(message, NO_QUEUED_ID);
+	}
+
+	/**
+	 * @param queuedId 대기열 자동 전송이면 그 항목 id, 일반 전송이면 {@link #NO_QUEUED_ID}.
+	 *                 자동 전송은 항목의 이미지만 보내고 입력창 첨부 이미지는 남긴다.
+	 */
+	public String handleSendMessage(String message, int queuedId) {
+		final QueuedChatMessage flushed = QueuedChatMessage.claimFlushed(this.flushingQueued, queuedId);
 
 		if(message.trim().isEmpty()) return null;
 		if (!hasValidChatSession()) {
 			logger.warn("Chat send blocked: no valid chat session (ready={}, pending={}, chatId={})",
 				this.isChatSessionReady, this.isChatSessionRequestPending, this.chatSessionId);
 			setInputEnabled(false);
+			requeueBlockedFlush(flushed);
 			return null;
 		}
 
@@ -2201,7 +2219,7 @@ public class ChatContentView implements
 		// 비잠금) 이게 없으면 카드 대기 중 입력이 즉시 전송돼 턴 뮤텍스에 매달린다.
 		if (this.isProcessingMessage
 				|| (this.websocketManager != null && this.websocketManager.hasActiveInterrupts())) {
-			QueuedChatMessage queued = enqueueQueuedMessage(message.trim());
+			QueuedChatMessage queued = enqueueQueuedMessage(message.trim(), flushed);
 			// 턴 도중 입력(ADR-071): 기능이 있으면 대기열에 둔 채 즉시 전송한다. 없으면(구버전
 			// Runtime·슬래시 명령) 종전대로 로컬 대기열에서 턴 종료 뒤 전송.
 			if (MidTurnInputPolicy.shouldSendImmediately(
@@ -2262,17 +2280,19 @@ public class ChatContentView implements
 			// Add user message immediately (synchronously) to ensure proper ordering
 			appendUserMessageSync(tempReqId, message);
 
-			// Capture and clear pending images before sending
-			List<ImageAttachmentItem> imagesToSend = pendingImages.takeAll();
+			// 보낼 이미지 — 일반 전송은 첨부 목록을 꺼내 비우고, 자동 전송은 대기열 항목의 이미지만 쓴다.
+			List<ImageAttachmentItem> imagesToSend = QueuedChatMessage.imagesToSend(flushed, pendingImages);
 			if (imagesToSend.isEmpty()) {
 				imagesToSend = null;
 			} else {
 				// DC-949: 전송 버블에 첨부 이미지 썸네일 렌더
 				appendUserMessageImagesFromItems(tempReqId, imagesToSend);
-				// Clear image preview in browser UI
-				SwtUtils.invokeOnDisplayThread(() -> {
-					executeJavaScript("clearImagePreviews();");
-				}, this.browser);
+				if (flushed == null) {
+					// 첨부 목록을 비웠으니 미리보기도 비운다 (자동 전송은 첨부 목록을 그대로 둔다)
+					SwtUtils.invokeOnDisplayThread(() -> {
+						executeJavaScript("clearImagePreviews();");
+					}, this.browser);
+				}
 				logger.debug("Sending message with {} attached images", imagesToSend.size());
 			}
 
@@ -2288,7 +2308,23 @@ public class ChatContentView implements
 			this.stateManager.setCurrentReqId(reqId);
 			return reqId;
 		}
+		requeueBlockedFlush(flushed);
 		return null;
+	}
+
+	/**
+	 * 자동 전송이 전송 직전에 막힌 항목을 대기열 맨 앞에 되돌리고 칩을 다시 그린 뒤 한 줄로 알린다 (DC-2388).
+	 * 일반 전송(항목 없음)이면 아무것도 하지 않는다.
+	 */
+	private void requeueBlockedFlush(QueuedChatMessage blocked) {
+		if (blocked == null) {
+			return;
+		}
+		QueuedChatMessage.requeueFront(this.queuedMessages, blocked);
+		renderQueuedChipsInBrowser();
+		final String js = "if (typeof showToast === 'function') showToast('"
+			+ StringEscapeUtil.escapeJavaScript(QueuedChatMessage.BLOCKED_NOTICE) + "', 3000);";
+		SwtUtils.invokeOnDisplayThread(() -> executeJavaScript(js), this.browser);
 	}
 
 	/**
@@ -2407,9 +2443,10 @@ public class ChatContentView implements
 	/**
 	 * 응답 처리 중 전송 시도를 큐에 쌓는다. 입력 시점 상태(wire 텍스트 + 첨부 이미지)를
 	 * 스냅샷으로 보존하고, 입력창·이미지 프리뷰는 일반 전송과 동일하게 비운다.
+	 * 자동 전송 항목({@code flushed})이 다시 대기열로 가면 그 항목의 이미지를 쓰고 입력창은 건드리지 않는다.
 	 */
-	private QueuedChatMessage enqueueQueuedMessage(String wire) {
-		List<ImageAttachmentItem> imagesSnapshot = pendingImages.takeAll();
+	private QueuedChatMessage enqueueQueuedMessage(String wire, QueuedChatMessage flushed) {
+		List<ImageAttachmentItem> imagesSnapshot = QueuedChatMessage.imagesToSend(flushed, pendingImages);
 		QueuedChatMessage queued = new QueuedChatMessage(++queuedMessageIdSeq, wire, imagesSnapshot);
 		int queueSize;
 		synchronized (queuedMessages) {
@@ -2418,6 +2455,9 @@ public class ChatContentView implements
 		}
 		logger.debug("Chat message queued while processing (queue size={})", queueSize);
 		renderQueuedChipsInBrowser();
+		if (flushed != null) {
+			return queued;
+		}
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("clearImagePreviews();");
 			if (this.inputArea != null && !this.inputArea.isDisposed()) {
@@ -2863,12 +2903,12 @@ public class ChatContentView implements
 			return;
 		}
 		renderQueuedChipsInBrowser();
-		// 스냅샷 이미지를 pendingImages 로 복원 — 이어지는 handleSendMessage 가 소비한다.
-		pendingImages.replaceWith(next.images);
-		updateImagePreviewInBrowser();
+		// 항목의 이미지는 입력창 첨부 목록(pendingImages)을 거치지 않는다 — 첨부 목록은 사용자가 다음 입력용으로
+		// 둔 것이다. JS 슬래시 판정 뒤 같은 id 로 전송이 돌아오면 handleSendMessage 가 이 항목의 이미지를 싣는다.
+		this.flushingQueued.set(next);
 		SwtUtils.invokeOnDisplayThread(() -> {
 			executeJavaScript("if (typeof davisDispatchQueuedWire === 'function') davisDispatchQueuedWire('"
-				+ StringEscapeUtil.escapeJavaScript(next.wire) + "');");
+				+ StringEscapeUtil.escapeJavaScript(next.wire) + "', " + next.id + ");");
 		}, this.browser);
 	}
 
