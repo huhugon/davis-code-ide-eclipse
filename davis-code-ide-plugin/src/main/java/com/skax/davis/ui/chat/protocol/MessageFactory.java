@@ -145,6 +145,10 @@ public class MessageFactory {
                 break;
             case "chat/stream_start":
                 response = new ChatResponse(ChatResponse.Type.STREAM_START, "");
+                // origin(턴 출처) 보존 — stream_end 의 terminal 과 같은 이유다.
+                // origin='schedule' 은 "사용자가 보내지 않았지만 버리면 안 되는 스트림"이라는
+                // 유일한 근거라, 여기서 떨어뜨리면 예약 발화가 화면에 영영 나타나지 않는다.
+                response.setData(message.getData());
                 break;
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");

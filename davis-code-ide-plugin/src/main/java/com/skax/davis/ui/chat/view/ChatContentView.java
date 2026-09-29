@@ -2575,6 +2575,29 @@ public class ChatContentView implements
 				|| (System.currentTimeMillis() - lastLoopActiveAtMs < LOOP_END_STREAM_GRACE_MS);
 	}
 
+	/**
+	 * 예약 작업 발화 스트림 허용 판정.
+	 *
+	 * 루프와 판정 재료가 다르다 — 루프는 "이 대화에 활성 루프가 있는가"(레지스트리 상태)로
+	 * 가리지만, 예약은 발화마다 <b>새 대화를 열어서</b> 어떤 레지스트리도 현재 대화와
+	 * 이어지지 않는다. 그래서 스트림 자신이 들고 온 origin 을 근거로 쓴다.
+	 *
+	 * chatId 대조가 필수다: 예약이 연 대화가 지금 보고 있는 대화가 아니면 렌더하면 안 된다
+	 * (남의 대화 내용이 현재 화면에 섞인다). 그 경우는 알림으로만 알리고, 사용자가 그
+	 * 대화를 열면 히스토리 재생으로 본다.
+	 */
+	private boolean isScheduledStreamAllowed(ChatResponse chatResponse) {
+		if (chatResponse == null || chatResponse.getData() == null) {
+			return false;
+		}
+		if (!"schedule".equals(chatResponse.getData().get("origin"))) {
+			return false;
+		}
+		String streamChatId = chatResponse.getChatId();
+		String currentChatId = this.chatSessionId != null ? this.chatSessionId : "";
+		return currentChatId.equals(streamChatId != null ? streamChatId : "");
+	}
+
 	/** 세션 루프 목록을 webview 패널로 push — {chatId, loops}. 대화 전환 시에도 호출한다. */
 	private void pushLoopStateToBrowser() {
 		try {
@@ -3861,7 +3884,10 @@ public class ChatContentView implements
 				// 세션 루프 턴(종료 직후 유예 포함 — 종료 요약 턴)은 예외 — 런타임이 주입한
 				// 합성 턴의 스트림이라 사용자 요청이 아니다. 입력 잠금·전송 버튼 비활성 없이
 				// 정상 버블로만 렌더한다 (잠그면 루프가 도는 내내 입력이 잠긴다).
-				boolean isLoopTurn = !this.isHistoryLoading && !this.isProcessingMessage && isLoopStreamAllowed();
+				// 예약 발화 턴도 같은 처리를 받는다 — 런타임이 주입한 합성 턴이라
+				// 사용자 요청이 아니고, 잠그면 예약이 도는 동안 입력이 막힌다.
+				boolean isLoopTurn = !this.isHistoryLoading && !this.isProcessingMessage
+					&& (isLoopStreamAllowed() || isScheduledStreamAllowed(chatResponse));
 				if (!this.isHistoryLoading && this.isProcessingMessage) {
 					setProcessingInputState();
 				} else if (!isLoopTurn) {
@@ -6113,6 +6139,18 @@ public class ChatContentView implements
 		if (browser != null && !browser.isDisposed()) {
 			browser.execute(script);
 		}
+	}
+
+	/**
+	 * 알림의 [대화 열기] — 대화 목록에서 항목을 누른 것과 같은 JS 경로
+	 * ({@code handleSessionClick})로 대화를 불러온다. 목록 팝업이 닫혀 있어도 동작한다.
+	 */
+	public void openChatSession(String chatId) {
+		if (chatId == null || chatId.isEmpty()) {
+			return;
+		}
+		String safe = chatId.replace("\\", "\\\\").replace("'", "\\'");
+		executeJavaScript("if (typeof handleSessionClick === 'function') { handleSessionClick('" + safe + "'); }");
 	}
 
 	// Input Management

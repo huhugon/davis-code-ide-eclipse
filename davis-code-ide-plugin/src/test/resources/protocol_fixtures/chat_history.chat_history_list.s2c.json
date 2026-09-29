@@ -7,6 +7,7 @@
         "chat_id": "chat-001",
         "created_at": "2026-01-01T10:00:00Z",
         "message_count": 3,
+        "origin": null,
         "status": "completed",
         "title": "Hello World Function",
         "updated_at": "2026-01-01T10:30:00Z"
@@ -15,9 +16,19 @@
         "chat_id": "chat-002",
         "created_at": "2026-01-01T11:00:00Z",
         "message_count": 2,
+        "origin": null,
         "status": "completed",
         "title": "Database Query Optimization",
         "updated_at": "2026-01-01T11:15:00Z"
+      },
+      {
+        "chat_id": "chat-003",
+        "created_at": "2026-01-01T09:00:00Z",
+        "message_count": 1,
+        "origin": "schedule",
+        "status": "completed",
+        "title": "Daily Runtime Review",
+        "updated_at": "2026-01-01T09:04:00Z"
       }
     ]
   },

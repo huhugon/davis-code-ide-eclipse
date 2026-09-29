@@ -65,6 +65,14 @@ public final class NotificationToast {
      * ({@link NotificationCenter}가 {@code Display.asyncExec}로 넘겨준다).
      */
     public static void show(NotificationPayload payload) {
+        show(payload, null);
+    }
+
+    /**
+     * 토스트 1건 표시 — 예약 작업 알림이고 chatId 가 있으면 [대화 열기] 링크를 붙인다.
+     * <b>UI 스레드에서 호출해야 한다.</b>
+     */
+    public static void show(NotificationPayload payload, String chatId) {
         if (payload == null) {
             return;
         }
@@ -79,7 +87,7 @@ public final class NotificationToast {
         }
 
         try {
-            Shell shell = build(display, payload);
+            Shell shell = build(display, payload, chatId);
             VISIBLE.add(shell);
             layoutStack(display);
             // open()이 아니라 setVisible() — 활성 편집기의 포커스를 빼앗지 않기 위해서다.
@@ -93,7 +101,7 @@ public final class NotificationToast {
         }
     }
 
-    private static Shell build(Display display, NotificationPayload payload) {
+    private static Shell build(Display display, NotificationPayload payload, String chatId) {
         boolean dark = isDarkTheme();
         Color background = dark ? new Color(display, 43, 45, 48) : new Color(display, 250, 250, 250);
         Color foreground = dark ? new Color(display, 220, 221, 222) : new Color(display, 32, 33, 36);
@@ -155,7 +163,26 @@ public final class NotificationToast {
                 + (attachmentCount > 0 ? "  ·  첨부 " + attachmentCount + "건" : "")
                 + "  ·  알림 센터";
         meta.setText(metaText);
-        meta.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
+        boolean canOpenChat = ScheduleChatOpener.canOpen(payload, chatId);
+        meta.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, canOpenChat ? 1 : 2, 1));
+
+        // 예약 작업 결과는 전용 대화에 있다 — 토스트에서 바로 그 대화로 간다.
+        Label openChat = null;
+        if (canOpenChat) {
+            openChat = new Label(body, SWT.NONE);
+            openChat.setBackground(background);
+            openChat.setForeground(display.getSystemColor(SWT.COLOR_LINK_FOREGROUND));
+            openChat.setText("대화 열기");
+            openChat.setCursor(display.getSystemCursor(SWT.CURSOR_HAND));
+            openChat.setLayoutData(new GridData(SWT.END, SWT.CENTER, false, false));
+            openChat.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseUp(MouseEvent e) {
+                    close(shell);
+                    ScheduleChatOpener.open(chatId);
+                }
+            });
+        }
 
         // 본문 어디를 눌러도 알림 센터로 — 닫기(✕)만 예외.
         MouseAdapter openCenter = new MouseAdapter() {

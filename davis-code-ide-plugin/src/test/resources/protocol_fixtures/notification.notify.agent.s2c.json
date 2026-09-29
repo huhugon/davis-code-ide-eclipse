@@ -5,6 +5,7 @@
     "attachments": [
       "/home/fixture/workspace/reports/coverage.html"
     ],
+    "detail": null,
     "message": "All 128 tests passed. Coverage 91%.",
     "refId": null,
     "source": "agent",

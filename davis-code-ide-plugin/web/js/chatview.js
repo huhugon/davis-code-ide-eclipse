@@ -5405,7 +5405,8 @@ function renderChatHistoryList(sessions) {
         var dateStr = formatDate(date);
         var fullDateTime = formatFullDateTime(date);
         // Resume badge: runtime sends snake_case message_count/status (lowercase status).
-        var badgeHtml = renderHistoryBadge(session.message_count, session.status);
+        // origin 은 사람이 열지 않은 대화에만 온다 — 사용자가 연 대화에는 키가 없다.
+        var badgeHtml = renderHistoryBadge(session.message_count, session.status, session.origin);
 
         return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
             '<div class="history-icon">' + SVG.chat + '</div>' +
@@ -5436,10 +5437,21 @@ function statusClass(status) {
     return 'history-badge-completed';
 }
 
-// Build the resume badge sub-line: "{n}턴 · {라벨}". Guards against null/undefined
+// 대화를 연 주체 → 목록 표식. 사용자가 연 대화(없음)와 모르는 값은 표식을 붙이지 않는다
+// — 런타임이 새 출처를 보내도 목록이 깨지지 않아야 한다.
+function originLabel(origin) {
+    if (origin === 'schedule') return '예약 작업';
+    return null;
+}
+
+// Build the resume badge sub-line: "{출처} · {n}턴 · {라벨}". Guards against null/undefined
 // message_count (older runtime) and unknown status (no label, neutral color).
-function renderHistoryBadge(messageCount, status) {
+function renderHistoryBadge(messageCount, status, origin) {
     var parts = [];
+    var origLabel = originLabel(origin);
+    if (origLabel) {
+        parts.push(origLabel);
+    }
     var hasCount = messageCount !== null && messageCount !== undefined && messageCount !== '';
     if (hasCount) {
         parts.push(messageCount + '턴');

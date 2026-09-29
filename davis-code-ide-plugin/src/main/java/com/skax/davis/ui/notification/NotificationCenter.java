@@ -112,7 +112,7 @@ public final class NotificationCenter {
         // normal도 토스트가 사라진 뒤 재확인할 수 있어야 한다.
         inbox.add(payload, chatId);
         broadcast();
-        uiAsync(() -> NotificationToast.show(payload));
+        uiAsync(() -> NotificationToast.show(payload, chatId));
         return true;
     }
 
