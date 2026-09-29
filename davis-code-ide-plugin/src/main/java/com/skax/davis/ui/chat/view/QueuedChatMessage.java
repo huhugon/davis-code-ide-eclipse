@@ -48,6 +48,22 @@ final class QueuedChatMessage {
 		return new QueuedChatMessage(id, wire, images, null, false);
 	}
 
+	/**
+	 * ack 결과를 요청 id(reqId)가 맞는 항목에 반영한다(항목은 새 인스턴스로 교체). 접수(queued=true)면
+	 * 전달됨으로 표시하고, 거부면 즉시 전송 상태를 풀어 로컬 대기로 되돌린다 — 서버 큐에 없으므로 ✕ 로
+	 * 지울 수 있어야 하고, 턴 종료 뒤 일반 요청으로 보낸다. 맞는 항목이 없으면 false.
+	 */
+	static boolean applyMidTurnAck(List<QueuedChatMessage> queue, String reqId, boolean queued) {
+		for (int i = 0; i < queue.size(); i++) {
+			QueuedChatMessage q = queue.get(i);
+			if (q.midTurnReqId != null && q.midTurnReqId.equals(reqId)) {
+				queue.set(i, queued ? q.asDelivered() : q.withoutMidTurnState());
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** 목록 전체의 즉시 전송·전달됨 상태를 제자리에서 초기화한다(항목은 새 인스턴스로 교체). */
 	static void resetMidTurnState(List<QueuedChatMessage> queue) {
 		for (int i = 0; i < queue.size(); i++) {

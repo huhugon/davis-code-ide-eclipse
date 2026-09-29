@@ -2457,24 +2457,18 @@ public class ChatContentView implements
 		return -1;
 	}
 
-	/** ack(queued:true/false) 처리 — 요청 id(replyTo)로 항목을 찾아 전달됨 표시 또는 안내 후 로컬 대기 유지. */
+	/** ack(queued:true/false) 처리 — 요청 id(replyTo)로 항목을 찾아 전달됨 표시, 거부면 로컬 대기로 되돌리고 안내. */
 	private void handleMidTurnQueueAck(ChatResponse ack) {
 		Map<String, Object> data = ack.getData();
 		boolean queued = data != null && Boolean.TRUE.equals(data.get("queued"));
+		synchronized (queuedMessages) {
+			QueuedChatMessage.applyMidTurnAck(queuedMessages, ack.getReplyTo(), queued);
+		}
+		renderQueuedChipsInBrowser();
 		if (queued) {
-			synchronized (queuedMessages) {
-				for (int i = 0; i < queuedMessages.size(); i++) {
-					QueuedChatMessage q = queuedMessages.get(i);
-					if (q.midTurnReqId != null && q.midTurnReqId.equals(ack.getReplyTo())) {
-						queuedMessages.set(i, q.asDelivered());
-						break;
-					}
-				}
-			}
-			renderQueuedChipsInBrowser();
 			return;
 		}
-		// 거부: 항목은 로컬 대기열에 그대로 두고(미전달), 턴 종료 뒤 재전송한다.
+		// 거부: 항목은 로컬 대기로 돌아갔다(✕ 다시 표시) — 턴 종료 뒤 일반 요청으로 재전송한다.
 		String notice = MidTurnInputPolicy.rejectionNotice(data != null ? (String) data.get("reason") : null);
 		if (notice != null) {
 			final String js = "if (typeof showToast === 'function') showToast('"
