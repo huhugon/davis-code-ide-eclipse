@@ -1,10 +1,11 @@
 {
-  "count": 135,
+  "count": 136,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
     "chat.chat_request.c2s.json",
     "chat.chat_request.midturn_inject.c2s.json",
+    "chat.chat_request.non_interactive.c2s.json",
     "chat.midturn_queue_rejected_ack.s2c.json",
     "chat.midturn_queued_ack.s2c.json",
     "chat.retry_status_exhausted_main.s2c.json",

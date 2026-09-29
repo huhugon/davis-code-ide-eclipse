@@ -20,6 +20,7 @@
     "midTurnInject": null,
     "model": null,
     "noTools": false,
+    "nonInteractive": false,
     "openEditors": [],
     "planApproved": true,
     "planComment": "Looks good, proceed",
