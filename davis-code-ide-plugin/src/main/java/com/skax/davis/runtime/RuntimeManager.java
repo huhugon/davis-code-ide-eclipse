@@ -570,55 +570,35 @@ public class RuntimeManager {
                 throw new IOException("플랫폼 " + platform + "에 대한 Runtime이 배포되지 않았습니다.");
             }
 
-            logger.debug("Downloading runtime for platform: " + platform);
-            logger.debug("Download URL from manifest: " + platformInfo.url);
-            logger.debug("File size: " + formatBytes(platformInfo.size));
-
-            // 3. 다운로드 URL 수정 (baseUrl로 교체)
-            String downloadUrl = fixDownloadUrl(platformInfo.url);
-            logger.debug("Corrected download URL: " + downloadUrl);
-
-            // 다운로드 파일 (형식은 나중에 감지) — 버전 디렉터리 상위에 둔다
+            // 3. 설치 — 설치할 버전이 이미 완전한 설치본이면 내려받지 않고 다른 클라이언트 런타임의 종료도 묻지 않는다.
+            //    아니면 내려받아 검증한 뒤, 설치 버전 디렉터리를 잡고 있는 다른 클라이언트 런타임의 종료 동의를 자기 런타임을
+            //    끄기 전에 받는다. 메뉴의 업데이트(UpdateManager)와 같은 순서다. 거절하면 아무것도 멈추지 않는다.
             Files.createDirectories(layout.getVersionsDir());
             Path downloadFile = layout.getVersionsDir().resolve("davis-runtime.download.eclipse");
-            monitor.subTask(String.format(
-                "Runtime 다운로드 중... (%s)",
-                formatBytes(platformInfo.size)
-            ));
-
-            getDownloader().download(
-                downloadUrl,
-                downloadFile,
-                platformInfo.size,
-                monitor
-            );
-
-            // 4. 파일 체크섬 검증
-            monitor.subTask("파일 무결성 확인 중...");
-            logger.debug("Verifying file checksum...");
-            boolean valid = getDownloader().verifyChecksum(downloadFile, platformInfo.sha256);
-            if (!valid) {
-                Files.deleteIfExists(downloadFile);
-                throw new IOException("다운로드한 파일의 체크섬이 일치하지 않습니다");
-            }
-            monitor.worked(10);
-            logger.debug("Checksum verification passed");
-
-            // 5. 설치 — 설치 버전 디렉터리를 잡고 있는 다른 IDE 런타임의 종료 동의를 자기 런타임을 끄기 전에
-            //    받는다. 메뉴의 업데이트(UpdateManager)와 같은 순서다. 거절하면 아무것도 멈추지 않는다.
-            monitor.subTask("실행 중인 다른 Runtime 확인 중...");
-            if (isRunning && !confirmStopIfShared()) {
-                Files.deleteIfExists(downloadFile);
-                throw new ForeignRuntimeShutdownDeclined("다른 연결·진행 중인 작업이 있어 설치를 취소했습니다.");
-            }
-            InstallSequence.run(
-                findForeignLiveInstances(manifest.version),
+            Path targetDir = layout.versionDir(manifest.version);
+            InstallSequence.runOrReuse(
+                () -> layout.isCompleteInstall(targetDir),
+                () -> downloadVerified(platform, platformInfo, downloadFile, monitor),
+                () -> {
+                    monitor.subTask("실행 중인 다른 Runtime 확인 중...");
+                    return findForeignLiveInstances(manifest.version);
+                },
                 foreign -> com.skax.davis.runtime.update.UpdateManager.getInstance().confirmForeignShutdown(null, foreign),
                 () -> Files.deleteIfExists(downloadFile),
-                this::stopForInstall,
+                () -> {
+                    if (isRunning && !confirmStopIfShared()) {
+                        Files.deleteIfExists(downloadFile);
+                        throw new ForeignRuntimeShutdownDeclined("다른 연결·진행 중인 작업이 있어 설치를 취소했습니다.");
+                    }
+                    stopForInstall();
+                },
                 instance -> shutdownForeignInstance(instance,
                     com.skax.davis.runtime.update.UpdateManager.FOREIGN_SHUTDOWN_TIMEOUT_SECONDS),
-                () -> installVerifiedDownload(downloadFile, manifest.version, monitor));
+                () -> installVerifiedDownload(downloadFile, manifest.version, monitor),
+                () -> {
+                    logger.info("Runtime " + manifest.version + " 이 이미 설치돼 있어 내려받지 않고 그 설치본을 씁니다");
+                    RuntimeVersionInstall.reuseExisting(layout, manifest.version, monitor::isCanceled);
+                });
 
             // .env 파일 생성은 Runtime이 자체적으로 처리 (run.py에서 .env.example 복사)
             // IDE는 환경변수로만 설정을 전달하고, Runtime은 settings.json으로 오버라이드 관리
@@ -637,6 +617,29 @@ public class RuntimeManager {
             logger.error("Runtime download failed", e);
             throw e;  // 원본 Exception을 그대로 throw
         }
+    }
+
+    /** 런타임을 내려받아 체크섬을 확인한다. 맞지 않으면 내려받은 파일을 지우고 실패한다. */
+    private void downloadVerified(String platform, RuntimeManifest.PlatformInfo platformInfo, Path downloadFile,
+            IProgressMonitor monitor) throws Exception {
+        logger.debug("Downloading runtime for platform: " + platform);
+        logger.debug("Download URL from manifest: " + platformInfo.url);
+        logger.debug("File size: " + formatBytes(platformInfo.size));
+
+        // 다운로드 URL 수정 (baseUrl로 교체)
+        String downloadUrl = fixDownloadUrl(platformInfo.url);
+        logger.debug("Corrected download URL: " + downloadUrl);
+        monitor.subTask(String.format("Runtime 다운로드 중... (%s)", formatBytes(platformInfo.size)));
+        getDownloader().download(downloadUrl, downloadFile, platformInfo.size, monitor);
+
+        monitor.subTask("파일 무결성 확인 중...");
+        logger.debug("Verifying file checksum...");
+        if (!getDownloader().verifyChecksum(downloadFile, platformInfo.sha256)) {
+            Files.deleteIfExists(downloadFile);
+            throw new IOException("다운로드한 파일의 체크섬이 일치하지 않습니다");
+        }
+        monitor.worked(10);
+        logger.debug("Checksum verification passed");
     }
 
     /** 설치 직전에 자기 런타임을 멈춘다 — 실행 중일 때만. 파일 잠금이 풀리도록 잠시 기다린다. */

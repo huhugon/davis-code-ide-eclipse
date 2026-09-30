@@ -98,6 +98,26 @@ public final class ForeignRuntimeScanner {
         return found;
     }
 
+    /**
+     * 다른 클라이언트 런타임의 종료 확인 창 본문.
+     *
+     * <p>실행 중인 파일이 잠기는 것은 Windows 뿐이다. macOS·Linux 에서는 잠기지 않지만, 실행 중인 설치본을 교체하면 그
+     * 런타임이 이미 열어 둔 파일과 새로 읽는 파일이 어긋나 깨질 수 있다.</p>
+     */
+    public static String shutdownPrompt(List<ForeignRuntimeInstance> instances, boolean windows) {
+        StringBuilder list = new StringBuilder();
+        for (ForeignRuntimeInstance instance : instances) {
+            list.append("  - ").append(instance.getDisplayName())
+                .append(" (포트 ").append(instance.getPort()).append(")\n");
+        }
+        String reason = windows
+            ? "아래 AXGentic Code Runtime이 설치할 버전의 실행 파일을 쓰고 있어 파일이 잠겨 있습니다:"
+            : "아래 AXGentic Code Runtime이 교체할 설치본으로 실행 중입니다. 실행 중에 설치본을 교체하면 그 Runtime이 깨질 수 있습니다:";
+        return reason + "\n\n" + list
+            + "\nRuntime을 교체하려면 이 Runtime을 종료해야 하며, 해당 클라이언트에서 진행 중인 작업이 중단됩니다.\n"
+            + "자동으로 다시 시작되지 않을 수 있으므로 필요하면 해당 클라이언트에서 Runtime을 다시 시작하세요.";
+    }
+
     /** 인스턴스 디렉토리 이름이 곧 포트다 (RuntimeManager 와 동일 규약). 숫자가 아니면 -1. */
     private static int parsePort(Path dir) {
         try {

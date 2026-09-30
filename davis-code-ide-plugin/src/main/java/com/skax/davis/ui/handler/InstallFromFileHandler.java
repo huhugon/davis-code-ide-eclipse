@@ -52,7 +52,7 @@ public class InstallFromFileHandler extends AbstractHandler {
 		boolean confirm = MessageDialog.openQuestion(shell, "Runtime 설치",
 			"선택한 파일에서 Runtime을 설치하시겠습니까?\n\n" +
 			"파일: " + archiveFile.getFileName() + "\n\n" +
-			"기존 Runtime이 있으면 덮어씁니다.");
+			"같은 버전이 이미 설치돼 있으면 새로 풀지 않고 그 설치본을 씁니다.");
 
 		if (!confirm) {
 			return null;
