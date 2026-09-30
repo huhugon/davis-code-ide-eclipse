@@ -202,6 +202,12 @@ public class ChatContentView implements
 	/** DC-1322: llm_config 응답 수신 리스너 (dispose 시 해제). */
 	private ChatWebSocketManager.LlmConfigListener llmConfigListener;
 
+	/** DC-2432: 자동 개인 LLM set 발신의 in-flight 상태 — 응답·거부·타임아웃 settle과 통지 1회 가드. */
+	private final PersonalLlmSyncGate personalLlmSyncGate = new PersonalLlmSyncGate();
+
+	/** DC-2432: 모델 스위처 상태 조회를 자동 set 이 in-flight라 보류한 상태. 게이트가 닫히면 보낸다. */
+	private volatile boolean llmStatusQueryDeferred = false;
+
 	/** DC-1322: 이 뷰가 자체적으로 보낸 llm_config_models(모델 스위처용) 응답 대기 중 여부. */
 	private volatile boolean modelSwitcherModelsPending = false;
 
@@ -3619,11 +3625,6 @@ public class ChatContentView implements
 	
 	private void initCommAfterConnected() {
 
-		// DC-1322: 로컬에 저장된 개인 LLM 설정을 Runtime에 즉시 동기화한다. 이게 없으면
-		// Runtime은 매 연결마다 "미설정(프로젝트 모드)" 상태로 시작해, 설정 화면에서 다시
-		// Apply를 눌러야만 개인 LLM이 인식되고 채팅 모델 스위처가 뜨는 버그가 있었다.
-		syncPersonalLlmConfigOnConnect();
-
 		// Diff Engine controller 초기화
 		initDiffController();
 
@@ -3652,6 +3653,11 @@ public class ChatContentView implements
 			logger.debug("Sent auth_state request, reqId: {}", authStateReqId);
 			return; // workspace_sync는 인증 후 진행
 		} else {
+			// DC-1322: 비인증(오프라인/스탠드얼론) 경로는 인증이 없으므로 연결 시점에 즉시
+			// 로컬에 저장된 개인 LLM 설정을 Runtime에 동기화한다. 인증 경로(online)는
+			// 미인증 세션의 set 을 Runtime이 거부하므로(신규 계약) proceedAfterAuth 가
+			// 인증 완료 후에 담당한다 (DC-2432).
+			syncPersonalLlmConfigOnConnect();
 			String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
 			// DC-777: 연결 시 현재 worktree 상태 동기화 (상태바)
@@ -6240,24 +6246,70 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * DC-1322: 연결/재연결 시 로컬(secure storage)에 저장된 개인 LLM 설정을 Runtime에
-	 * 반영(핫 리로드)한다. 유효한 설정이 없으면 아무 것도 하지 않는다 — Runtime은 기존처럼
+	 * DC-1322/DC-2432: 로컬(secure storage)에 저장된 개인 LLM 설정을 Runtime에 반영
+	 * (핫 리로드)한다. 유효한 설정이 없으면 아무 것도 하지 않는다 — Runtime은 기존처럼
 	 * 프로젝트 공용 LLM 모드로 남는다.
+	 *
+	 * <p>호출 지점은 두 곳 — 비인증 경로(오프라인/스탠드얼론)는 연결 시, 인증 경로
+	 * (online)는 {@link #proceedAfterAuth()} 의 인증 완료 시. online 에서 인증 전에
+	 * 보내면 Runtime 의 online+미인증 거부에 걸린다 (DC-2432). 거부 응답은
+	 * {@link #notifyPersonalLlmSyncRejected(String)} 로 한 번 통지한다.</p>
+	 *
+	 * <p>호출 스레드가 UI 스레드가 아닐 수 있다(proceedAfterAuth 는 WebSocket 수신
+	 * 스레드) — SWT 타이머는 반드시 asyncExec 로 UI 스레드에 넘겨 등록한다.</p>
+	 *
+	 * @return true 이면 set 을 실제로 발신했다 (응답 대기 개시).
 	 */
-	private void syncPersonalLlmConfigOnConnect() {
+	private boolean syncPersonalLlmConfigOnConnect() {
 		if (this.websocketManager == null) {
-			return;
+			return false;
 		}
 		com.skax.davis.ui.preference.PersonalLlmConfig config =
 			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
 		if (!config.isValid()) {
-			return;
+			return false;
 		}
+		// 발신 전에 개시 — 전송 자체가 실패하면 아래에서 바로 정리(응답은 오지 않으므로).
+		final int generation = personalLlmSyncGate.begin();
 		try {
 			this.websocketManager.sendLlmConfigSet(
 				config, com.skax.davis.ui.preference.PersonalLlmManager.getApiKey());
 		} catch (Exception e) {
-			logger.debug("Failed to sync personal LLM config on connect: {}", e.getMessage());
+			logger.debug("Failed to send personal LLM config: {}", e.getMessage());
+			personalLlmSyncGate.settleIfCurrent(generation);
+			return false;
+		}
+		// 응답(ack/error)이 오지 않으면(연결 끊김·Runtime 미응답) 20초 후 통지 없이 정리 —
+		// fetchPersonalModelsForModelSwitcher 의 20초 폴백과 같은 규칙. 세대 번호로 이번
+		// 발신의 타이머만 자신의 게이트를 정리하게 한다 (뒤이은 발신 건드리지 않음).
+		Display.getDefault().asyncExec(() -> Display.getDefault().timerExec(20000, () -> {
+			if (personalLlmSyncGate.settleIfCurrent(generation)) {
+				logger.debug("personal LLM set 응답 없음(20초) — 게이트 정리, 통지 없음");
+				maybeSendDeferredLlmStatusQuery();
+			}
+		}));
+		return true;
+	}
+
+	/**
+	 * DC-2432: 자동 개인 LLM set 이 Runtime에 거부됐을 때(online+미인증 등) 한 번 통지한다.
+	 * 응답 없이 끝나면(settle 시 pending 아님) 통지하지 않는다.
+	 */
+	private void notifyPersonalLlmSyncRejected(String message) {
+		if (!personalLlmSyncGate.settleIfPending()) {
+			return;
+		}
+		logger.warn("자동 개인 LLM 설정 적용이 Runtime에 거부됨: {}", message);
+		try {
+			Map<String, Object> notification = new HashMap<>();
+			notification.put("source", "llm");
+			notification.put("status", "normal");
+			notification.put("title", "개인 LLM 설정");
+			notification.put("message", "개인 LLM 설정을 적용하지 못했습니다. "
+				+ (message != null && !message.isBlank() ? message : "원인을 알 수 없습니다."));
+			com.skax.davis.ui.notification.NotificationCenter.getInstance().handlePush(notification, null);
+		} catch (Exception e) {
+			logger.debug("personal LLM rejection notice failed: {}", e.getMessage());
 		}
 	}
 
@@ -6293,6 +6345,25 @@ public class ChatContentView implements
 
 	/** 뷰가 열릴 때(재방문 포함) Runtime에 개인/프로젝트 LLM 상태를 조회한다. */
 	private void requestLlmConfigStatusForModelSwitcher() {
+		if (this.websocketManager == null || !this.websocketManager.isConnected()) {
+			return;
+		}
+		// DC-2432: 자동 개인 LLM set 이 in-flight 면 이 조회의 status 응답이 set 응답과
+		// 구별되지 못해(set 응답도 llm_config_status 로 옴) set 의 거부 통지가 놓칠 수
+		// 있다. 게이트가 닫히면 보류한 조회를 보낸다 (maybeSendDeferredLlmStatusQuery).
+		if (personalLlmSyncGate.isPending()) {
+			llmStatusQueryDeferred = true;
+			return;
+		}
+		this.websocketManager.sendLlmConfigStatus();
+	}
+
+	/** DC-2432: 게이트(settled·timeout)가 닫힌 뒤 보류한 모델 스위처 상태 조회를 보낸다. */
+	private void maybeSendDeferredLlmStatusQuery() {
+		if (!llmStatusQueryDeferred) {
+			return;
+		}
+		llmStatusQueryDeferred = false;
 		if (this.websocketManager != null && this.websocketManager.isConnected()) {
 			this.websocketManager.sendLlmConfigStatus();
 		}
@@ -6304,13 +6375,25 @@ public class ChatContentView implements
 				return;
 			}
 			if ("llm_config_status".equals(action)) {
+				// DC-2432: 자동 set 의 성공 응답 — 게이트 조용히 정리 (통지 없음).
+				personalLlmSyncGate.settleIfPending();
 				handleLlmConfigStatusForModelSwitcher(msg);
+				maybeSendDeferredLlmStatusQuery();
 			} else if ("ack".equals(action) && this.modelSwitcherModelsPending) {
 				this.modelSwitcherModelsPending = false;
 				pushPersonalModelsToJs(msg != null ? msg.models : null);
-			} else if ("error".equals(action) && this.modelSwitcherModelsPending) {
-				this.modelSwitcherModelsPending = false;
-				pushPersonalModelsToJs(null);
+			} else if ("error".equals(action)) {
+				if (this.modelSwitcherModelsPending) {
+					this.modelSwitcherModelsPending = false;
+					pushPersonalModelsToJs(null);
+				}
+				// DC-2432: 자동 set 이 거부됐으면(online+미인증 등) 통지 — 로그에 묻히지 않게.
+				// LlmConfigListener 가 reqId를 전달하지 못해, 자동 set 과 모델 목록 조회가
+				// 동시에 pending인 드문 경우 모델 조회 거부가 set 거부로 읽힐 수 있다.
+				if (personalLlmSyncGate.isPending()) {
+					notifyPersonalLlmSyncRejected(msg != null ? msg.message : null);
+				}
+				maybeSendDeferredLlmStatusQuery();
 			}
 		});
 		ChatWebSocketManager.addLlmConfigListener(this.llmConfigListener);
@@ -7568,6 +7651,16 @@ public class ChatContentView implements
 		// (workspace ready 직후 replyTo 없는 job_list push)과 별개로 IDE 측에서도 1회 요청한다.
 		// 뷰 재오픈(새 ChatContentView 가 기존 연결에 붙는 경우)의 패널 복원도 이 요청이 담당한다.
 		this.websocketManager.sendJobList();
+		// DC-1322/DC-2432: 인증 완료 후 로컬에 저장된 개인 LLM 설정을 Runtime에 1회 전송.
+		// 연결 직후(인증 전)에 보내면 online+미인증 세션 거부에 걸려 개인 LLM이 적용되지
+		// 않는다. workspaceSyncSentAfterAuth 게이트로 연결당 1회(재인증 재진입 차단).
+		// 이 메서드는 WebSocket 수신 스레드에서 실행된다 — 여기에서 예외가 나가면 아래
+		// 상태 조회·MCP 복구까지 멈추므로(채팅 "Agent 응답 처리 중 에러") 반드시 잡아 준다.
+		try {
+			syncPersonalLlmConfigOnConnect();
+		} catch (Exception e) {
+			logger.warn("personal LLM sync after auth failed: {}", e.getMessage(), e);
+		}
 		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
 		requestLlmConfigStatusForModelSwitcher();
 		// 개인 원격 MCP OAuth 세션 복구 — 인증 완료 후 연결당 1회. 연결 직후(인증 전)에 보내면
