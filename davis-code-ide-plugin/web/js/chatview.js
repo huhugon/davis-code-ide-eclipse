@@ -1763,6 +1763,10 @@ function clearChat() {
     if (typeof resetContextUsageGauge === 'function') {
         resetContextUsageGauge();
     }
+    // 턴 한도 안내는 채팅 단위 — 새 채팅·이력 전환에서 내린다 (판정 플래그는 Java 쪽이 되돌린다)
+    if (typeof clearTurnLimitNotice === 'function') {
+        clearTurnLimitNotice();
+    }
 
     // New chat (or license reset) ends the resumed state -> restore default
     // placeholder + rotation. Guarded: setResumedSession may run before the
@@ -2413,6 +2417,40 @@ function showContextDangerBanner() {
     setTimeout(function() {
         dismissContextDangerBanner();
     }, 5000);
+}
+
+// ===== 대화 턴 한도 안내 — 컨텍스트 경고 배너와 같은 자리·모양(헤더 아래 전용 줄) =====
+// 도달은 새 채팅 전까지 유지하므로 닫기 버튼·타이머가 없다. 띄우고 내리는 판정은 Java 쪽
+// TurnLimitNoticePolicy 가 하고, 여기서는 그리기만 한다.
+function showTurnLimitNotice(kind, text) {
+    var area = document.getElementById('turn-limit-notice-area');
+    if (!area) return;
+
+    var inner = document.createElement('div');
+    inner.className = 'context-danger-banner-content turn-limit-notice';
+    inner.setAttribute('data-kind', kind);
+    inner.setAttribute('role', 'status');
+    inner.innerHTML = '<span class="danger-icon">⚠️</span><span class="danger-message"></span>';
+    inner.querySelector('.danger-message').textContent = text;
+
+    area.innerHTML = '';
+    area.className = 'context-danger-banner-area';
+    area.appendChild(inner);
+
+    requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            inner.style.opacity = '1';
+            inner.style.transform = 'translateY(0)';
+        });
+    });
+}
+
+function clearTurnLimitNotice() {
+    var area = document.getElementById('turn-limit-notice-area');
+    if (area) {
+        area.innerHTML = '';
+        area.className = '';
+    }
 }
 
 function dismissContextDangerBanner() {

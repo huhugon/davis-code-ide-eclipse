@@ -99,6 +99,10 @@ public class ChatResponse {
     @JsonProperty("tokenUsage")
     private TokenUsage tokenUsage;
 
+    // 대화 턴 한도 사용량 (stream_end의 data.turnUsage에서 추출, 무제한이면 없음)
+    @JsonProperty("turnUsage")
+    private TurnUsage turnUsage;
+
     // data object (wildcard)
     @JsonProperty("data")
     private  Map<String, Object> data;
@@ -339,6 +343,14 @@ public class ChatResponse {
 
 	public void setTokenUsage(TokenUsage tokenUsage) {
 		this.tokenUsage = tokenUsage;
+	}
+
+	public TurnUsage getTurnUsage() {
+		return turnUsage;
+	}
+
+	public void setTurnUsage(TurnUsage turnUsage) {
+		this.turnUsage = turnUsage;
 	}
 
 	// DC-822: semantic message metadata getters/setters

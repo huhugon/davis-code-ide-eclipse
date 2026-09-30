@@ -105,6 +105,7 @@ import com.skax.davis.ui.chat.protocol.AuthRejectedRequest;
 import com.skax.davis.ui.chat.protocol.AuthRejectionResendGate;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MidTurnInputPolicy;
+import com.skax.davis.ui.chat.protocol.TurnUsage;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
@@ -4429,6 +4430,9 @@ public class ChatContentView implements
 
 				clearSubTaskStreamState();
 
+				// 대화 턴 한도 안내 — tokenUsage 와 독립이며 종단 stream_end 에서만 판정한다.
+				applyTurnLimitNotice(chatResponse.getTurnUsage());
+
 				// Cancel timer, clear streamId and hide cancel button
 				cancelButtonTimerCancel();
 				this.stateManager.clearCurrentStreamId();
@@ -5464,6 +5468,7 @@ public class ChatContentView implements
 		hideCancelButton();
 		cancelButtonTimerCancel();
 		this.lastUpdateTime = 0;
+		turnLimitNotice.reset();
 		try {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("resetChatForLicenseChange();");
@@ -6422,9 +6427,25 @@ public class ChatContentView implements
 		}, this.browser);
 	}
 
+	/** 대화 턴 한도 안내 — 채팅 단위 상태라 새 채팅·이력 열기·라이선스 변경에서 되돌린다. */
+	private final TurnLimitNoticePolicy turnLimitNotice = new TurnLimitNoticePolicy();
+
+	/** 헤더 아래 안내 줄에 턴 한도 안내를 띄우거나 내린다. 컨텍스트 경고 배너와 같은 자리·모양이다. */
+	private void applyTurnLimitNotice(TurnUsage usage) {
+		TurnLimitNoticePolicy.Notice notice = turnLimitNotice.apply(
+			usage != null ? usage.getTurnCount() : null,
+			usage != null ? usage.getMaxTurns() : null);
+		final String js = notice == null
+			? "if (typeof clearTurnLimitNotice === 'function') clearTurnLimitNotice();"
+			: "if (typeof showTurnLimitNotice === 'function') showTurnLimitNotice('" + notice.kindName() + "', '"
+				+ StringEscapeUtil.escapeJavaScript(notice.text()) + "');";
+		SwtUtils.invokeOnDisplayThread(() -> this.browser.execute(js), this.browser);
+	}
+
 	@Override
 	public void startNewChatSession() {
 		chatSessionGuard.reset();
+		turnLimitNotice.reset();
 		logger.debug("Starting new chat session: previous chatId={}", this.chatSessionId);
 
 		applyChatSessionId("");
@@ -6508,6 +6529,7 @@ public class ChatContentView implements
 		Display.getDefault().syncExec(() -> {
 			try {
 				setHistoryLoading(true);
+				turnLimitNotice.reset();
 				// 1. 화면 클리어
 				executeJavaScript("clearChat()");
 

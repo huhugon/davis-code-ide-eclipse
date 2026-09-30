@@ -155,6 +155,7 @@ public class MessageFactory {
                 response.setData(message.getData());
                 // DC-1019: extract tokenUsage from data if present
                 extractTokenUsage(response, message);
+                extractTurnUsage(response, message);
                 break;
             case "chat/stream_chunk":
                 response = convertStreamChunk(message);
@@ -668,6 +669,26 @@ public class MessageFactory {
             // tokenUsage는 선택 항목이라 stream_end 처리를 막지 않는다. 다만 조용히 버리면
             // 컨텍스트 사용량 표시가 이유 없이 사라지므로 경고는 남긴다.
             warn("tokenUsage 파싱 실패 — 컨텍스트 사용량 표시를 건너뛴다: "
+                + e.getClass().getSimpleName() + " - " + e.getMessage());
+        }
+    }
+
+    /**
+     * stream_end 의 turnUsage 를 ChatResponse 에 설정한다. tokenUsage 와 독립이다 —
+     * tokenUsage 가 없는 stream_end 에도 실릴 수 있다. 없으면 무시(무제한·구버전 런타임).
+     */
+    private static void extractTurnUsage(ChatResponse response, WebSocketMessage message) {
+        try {
+            Object raw = message.getDataValue("turnUsage");
+            if (raw == null) {
+                return;
+            }
+            TurnUsage turnUsage = objectMapper.convertValue(raw, TurnUsage.class);
+            if (turnUsage != null) {
+                response.setTurnUsage(turnUsage);
+            }
+        } catch (Exception e) {
+            warn("turnUsage 파싱 실패 — 턴 한도 안내를 건너뛴다: "
                 + e.getClass().getSimpleName() + " - " + e.getMessage());
         }
     }
