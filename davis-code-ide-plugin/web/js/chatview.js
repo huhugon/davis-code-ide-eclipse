@@ -1763,6 +1763,10 @@ function clearChat() {
     if (typeof resetContextUsageGauge === 'function') {
         resetContextUsageGauge();
     }
+    // 컨텍스트 위험 경고도 채팅 단위 — 떠 있던 배너를 내리고 1회 표시 플래그를 되돌린다
+    if (typeof resetContextDangerBanner === 'function') {
+        resetContextDangerBanner();
+    }
     // 턴 한도 안내는 채팅 단위 — 새 채팅·이력 전환에서 내린다 (판정 플래그는 Java 쪽이 되돌린다)
     if (typeof clearTurnLimitNotice === 'function') {
         clearTurnLimitNotice();
@@ -2384,10 +2388,21 @@ function _openPushModal() {
 }
 
 // ===== DC-1019: Context Danger Warning Banner =====
-var _contextDangerBannerShown = false; // Session-scoped: show once per session
+// 채팅당 한 번 — 닫힌 뒤 danger 가 이어져도 다시 띄우지 않는다. 새 채팅·이력 열기(clearChat)에서
+// resetContextDangerBanner() 가 되돌린다.
+var _contextDangerBannerShown = false;
+var CONTEXT_DANGER_NOTICE_TEXT = '컨텍스트 사용량이 위험 수준입니다. 대화를 정리하거나 새 채팅을 시작해주세요.';
+var CONTEXT_DANGER_NOTICE_DURATION_MS = 5000;
+var _contextDangerBannerTimer = null;      // 자동 소멸
+var _contextDangerBannerHideTimer = null;  // 닫힘 전환 뒤 DOM 정리
+
+function _clearContextDangerBannerTimers() {
+    if (_contextDangerBannerTimer) { clearTimeout(_contextDangerBannerTimer); _contextDangerBannerTimer = null; }
+    if (_contextDangerBannerHideTimer) { clearTimeout(_contextDangerBannerHideTimer); _contextDangerBannerHideTimer = null; }
+}
 
 function showContextDangerBanner() {
-    if (_contextDangerBannerShown) return; // Already shown in this session
+    if (_contextDangerBannerShown) return;
     _contextDangerBannerShown = true;
 
     var area = document.getElementById('context-danger-banner-area');
@@ -2396,11 +2411,17 @@ function showContextDangerBanner() {
     var inner = document.createElement('div');
     inner.id = 'context-danger-banner-inner';
     inner.className = 'context-danger-banner-content';
+    inner.setAttribute('role', 'alert');
     inner.innerHTML =
-        '<span class="danger-icon">🔴</span>' +
-        '<span class="danger-message">컨텍스트가 한계에 근접했습니다. 대화 정리 또는 새 채팅 시작을 권장합니다.</span>' +
+        '<span class="danger-icon">⚠️</span>' +
+        '<span class="danger-message"></span>' +
         '<button class="danger-dismiss-btn" onclick="dismissContextDangerBanner();" title="닫기">×</button>';
+    inner.querySelector('.danger-message').textContent = CONTEXT_DANGER_NOTICE_TEXT;
 
+    // 앞서 닫을 때 영역에 남긴 전환 스타일과 타이머를 걷어낸다 — 남아 있으면 새 배너가 보이지 않는다.
+    _clearContextDangerBannerTimers();
+    area.style.opacity = '';
+    area.style.transform = '';
     area.innerHTML = '';
     area.className = 'context-danger-banner-area';
     area.appendChild(inner);
@@ -2414,9 +2435,9 @@ function showContextDangerBanner() {
     });
 
     // DC-987: VSCode 파리티 — 5초 후 자동 소멸(수동 × 버튼은 그대로 유지)
-    setTimeout(function() {
+    _contextDangerBannerTimer = setTimeout(function() {
         dismissContextDangerBanner();
-    }, 5000);
+    }, CONTEXT_DANGER_NOTICE_DURATION_MS);
 }
 
 // ===== 대화 턴 한도 안내 — 컨텍스트 경고 배너와 같은 자리·모양(헤더 아래 전용 줄) =====
@@ -2454,13 +2475,31 @@ function clearTurnLimitNotice() {
 }
 
 function dismissContextDangerBanner() {
+    _clearContextDangerBannerTimers();
     var area = document.getElementById('context-danger-banner-area');
     if (area) {
         area.style.opacity = '0';
         area.style.transform = 'translateY(-12px)';
-        setTimeout(function() {
+        _contextDangerBannerHideTimer = setTimeout(function() {
+            _contextDangerBannerHideTimer = null;
             area.innerHTML = '';
+            area.className = '';
+            area.style.opacity = '';
+            area.style.transform = '';
         }, 200);
+    }
+}
+
+// 새 채팅·이력 열기 — 떠 있는 배너를 바로 내리고 다시 띄울 수 있게 되돌린다.
+function resetContextDangerBanner() {
+    _clearContextDangerBannerTimers();
+    _contextDangerBannerShown = false;
+    var area = document.getElementById('context-danger-banner-area');
+    if (area) {
+        area.innerHTML = '';
+        area.className = '';
+        area.style.opacity = '';
+        area.style.transform = '';
     }
 }
 
@@ -2584,7 +2623,7 @@ function updateContextUsageGauge(lastInputTokens, contextLength, contextBreakdow
         }
     }
 
-    // DC-1019/DC-987: 위험 수준 진입 시 배너 트리거 (세션당 1회, showContextDangerBanner 내부에서 가드)
+    // DC-1019/DC-987: 위험 수준 진입 시 배너 트리거 (채팅당 1회, showContextDangerBanner 내부에서 가드)
     if (usageWarningLevel === 'danger' && typeof showContextDangerBanner === 'function') {
         showContextDangerBanner();
     }
