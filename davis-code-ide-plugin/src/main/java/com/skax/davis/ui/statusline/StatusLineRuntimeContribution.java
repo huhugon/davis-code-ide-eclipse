@@ -181,7 +181,9 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		}
 
 		RuntimeManager manager = RuntimeManager.getInstance();
-		tooltip.append("Port: ").append(manager.getRuntimePort()).append("\n");
+		tooltip.append("Port: ").append(manager.getRuntimePort())
+				.append(com.skax.davis.ui.preference.DavisPreferenceUtil.isRuntimePortFixed() ? " (고정)" : " (자동)")
+				.append("\n");
 
 		// Runtime 버전 표시 (호환성 체크에서 가져온 버전 우선)
 		String version = runtimeVersion != null ? runtimeVersion : manager.getInstalledVersion();

@@ -10,6 +10,7 @@ import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -27,10 +28,13 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	private WorkspaceScopeFieldEditor workspaceScopeEditor;
 	private StringFieldEditor adminUrlEditor;
 	private StringFieldEditor portEditor;
+	/** 포트 고정 여부 — 모드는 DAVIS_RUNTIME_PORT_MODE 에 "auto"/"fixed" 로 저장한다(RuntimePortSetting). */
+	private Button portFixedCheck;
 	private IPropertyChangeListener portChangeListener;
 
 	private String originalAdminUrl;
 	private String originalPort;
+	private boolean originalPortFixed;
 
 	/** 사용자 지정 LLM 섹션 (DC-895: 단독 페이지 → 메인 페이지 통합) */
 	private PersonalLlmSection personalLlmSection;
@@ -172,7 +176,24 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			portChangeListener = null;
 		}
 
-		addDescription(parent, "Runtime 서버가 사용할 포트 (기본값: 8000)");
+		// 포트 고정 — 체크하면 위 포트만 쓰고, 사용 중이면 다른 포트로 바꾸지 않고 충돌을 알린다.
+		// 해제하면 8000 을 먼저 쓰고 사용 중이면 빈 포트를 자동으로 고른다(고른 포트는 저장하지 않는다).
+		portFixedCheck = new Button(parent, SWT.CHECK);
+		portFixedCheck.setText("포트 고정");
+		GridData fixedGd = new GridData();
+		fixedGd.horizontalSpan = 2;
+		portFixedCheck.setLayoutData(fixedGd);
+		portFixedCheck.setSelection(originalPortFixed);
+		// 포트를 직접 입력하면 고정으로 본다
+		portEditor.getTextControl(parent).addModifyListener(e -> {
+			if (portFixedCheck != null && !portFixedCheck.isDisposed()
+					&& !portEditor.getStringValue().trim().equals(originalPort)) {
+				portFixedCheck.setSelection(true);
+			}
+		});
+
+		addDescription(parent, "포트 고정을 체크하면 입력한 포트만 사용하고, 사용 중이면 시작하지 않고 알립니다. "
+				+ "해제하면 8000을 우선 사용하고 사용 중이면 빈 포트를 자동으로 고릅니다.");
 
 		addSpacing(parent);
 
@@ -209,6 +230,8 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			originalAdminUrl = getPreferenceStore().getString(DavisPreferenceConstants.ADMIN_BACKEND_URL);
 			originalPort = getPreferenceStore().getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
 		}
+		// 저장된 모드(모드 없는 이전 설정은 이관 판정 결과). -D·환경 변수 지정은 저장하지 않으므로 제외한다
+		originalPortFixed = DavisPreferenceUtil.isStoredRuntimePortFixed();
 	}
 
 	@Override
@@ -249,6 +272,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 		}
 		try {
 			fieldsOk = super.performOk();
+			if (fieldsOk && portFixedCheck != null && getPreferenceStore() != null) {
+				getPreferenceStore().setValue(DavisPreferenceConstants.DAVIS_RUNTIME_PORT_MODE,
+						portFixedCheck.getSelection() ? RuntimePortSetting.MODE_FIXED : RuntimePortSetting.MODE_AUTO);
+			}
 		} finally {
 			if (suppressLicenseReconnect) {
 				ChatWebSocketManager.setLicenseKeyReconnectSuppressed(false);
@@ -272,12 +299,15 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 			String newPort = getPreferenceStore().getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
 
 			boolean adminUrlChanged = originalAdminUrl != null && !originalAdminUrl.equals(newAdminUrl);
-			boolean portChanged = originalPort != null && !originalPort.equals(newPort);
+			boolean newPortFixed = portFixedCheck != null ? portFixedCheck.getSelection() : originalPortFixed;
+			boolean portChanged = (originalPort != null && !originalPort.equals(newPort))
+					|| newPortFixed != originalPortFixed;
 
 			if (adminUrlChanged || portChanged) {
 				// 원래 값 갱신 (Apply 후 OK 시 중복 질문 방지)
 				originalAdminUrl = newAdminUrl;
 				originalPort = newPort;
+				originalPortFixed = newPortFixed;
 
 				final boolean external = DavisPreferenceUtil.isRuntimeExternal();
 				final String dialogTitle = external ? "Runtime 재연결" : "Runtime 재시작";
@@ -310,6 +340,9 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	@Override
 	protected void performDefaults() {
 		super.performDefaults();
+		if (portFixedCheck != null) {
+			portFixedCheck.setSelection(false);
+		}
 		if (personalLlmSection != null) {
 			personalLlmSection.performDefaults();
 		}

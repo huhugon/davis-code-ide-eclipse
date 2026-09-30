@@ -28,6 +28,7 @@ import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
+import com.skax.davis.ui.preference.RuntimePortSetting;
 
 /**
  * DAVIS Runtime 생명주기 관리
@@ -63,8 +64,9 @@ public class RuntimeManager {
     }
 
     /**
-     * 포트 충돌 예외
-     * 다른 프로세스가 이미 해당 포트를 사용 중일 때 발생
+     * 포트 충돌 예외.
+     * 고정 포트를 다른 프로세스가 쓰고 있거나, 자동 모드에서 8000-8099 에 빈 포트가 없을 때 발생한다.
+     * 메시지는 사용자에게 그대로 보여 줄 안내문이다.
      */
     public static class PortConflictException extends Exception {
         private static final long serialVersionUID = 1L;
@@ -336,7 +338,13 @@ public class RuntimeManager {
 
         try {
             // 0. 좀비 Runtime 정리 및 기존 Runtime 재사용
+            // 고정 모드는 다른 포트의 인스턴스를 채택하지 않는다 — 그 포트의 재접속 여부는 start() 가 판정한다
             int reusablePort = cleanupStaleRuntimes();
+            RuntimePortSetting portSetting = DavisPreferenceUtil.getRuntimePortSetting();
+            if (reusablePort > 0 && portSetting.isFixed() && reusablePort != portSetting.getPort()) {
+                logger.info("Fixed port " + portSetting.getPort() + " — not adopting eclipse runtime on port " + reusablePort);
+                reusablePort = -1;
+            }
             if (reusablePort > 0) {
                 this.runtimePort = reusablePort;
                 this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(reusablePort));
@@ -1191,10 +1199,42 @@ public class RuntimeManager {
             }
 
             // STEP 1: Port conflict resolution (before any health check).
-            boolean portInUse = isPortInUse(runtimePort);
-            boolean noProcessHandle = (runtimeProcess == null && runtimePid == null);
+            // 자동 모드는 빈 포트를 고르고(고른 포트는 저장하지 않는다), 고정 모드는 그 포트만 쓴다 — StartPortDecision
+            boolean portFixed = DavisPreferenceUtil.isRuntimePortFixed();
+            boolean hasProcessHandle = (runtimeProcess != null || runtimePid != null);
+            final int configuredPort = runtimePort;
+            boolean portInUse = isPortInUse(configuredPort);
+            Map<String, Object> record = null;
+            StartPortDecision.Occupant occupant = null;
+            if (portFixed && portInUse && !hasProcessHandle) {
+                record = readInstanceRecord(configuredPort);
+                occupant = StartPortDecision.identify(record, CONTROLLER_ID, getInstalledVersion(),
+                        record != null && SharedRuntimeReusePolicy.launchMatches(readLaunch(record), expectedLaunch()),
+                        (pid, rec) -> recordMatchesPortProcess(configuredPort, pid, rec));
+            }
+            StartPortDecision.Action action = StartPortDecision.decide(portFixed, portInUse, hasProcessHandle, occupant);
 
-            if (portInUse && noProcessHandle) {
+            if (action == StartPortDecision.Action.ADOPT) {
+                logLifecycle(startContext, "Fixed port " + configuredPort
+                        + " is used by this Eclipse's compatible runtime (pid=" + PortRuntimeStopGuard.recordPid(record)
+                        + "), reconnecting without launching");
+                isRunning = true;
+                startedByThisSession = true;
+                status = RuntimeStatus.RUNNING;
+                return;
+            }
+            if (action == StartPortDecision.Action.CONFLICT) {
+                Object controller = record != null ? record.get("controller") : null;
+                logLifecycle(startContext, "Fixed port " + configuredPort + " is in use (" + occupant
+                        + ", controller=" + controller + "); not switching port, not killing the occupant");
+                status = RuntimeStatus.STOPPED;
+                throw new PortConflictException(
+                    StartPortDecision.conflictMessage(configuredPort, occupant,
+                            controller instanceof String ? (String) controller : null),
+                    configuredPort, null
+                );
+            }
+            if (action == StartPortDecision.Action.PICK_FREE_PORT) {
                 logLifecycle(startContext, "Port " + runtimePort + " is in use and no process handle, finding free port...");
                 int freePort = findFreePort();
                 if (freePort < 0) {
@@ -2324,10 +2364,11 @@ public class RuntimeManager {
 
     /**
      * When reconnecting/connecting: if configured port is in use by another process (e.g. other IDE),
-     * find a free port and start our runtime there so the IDE connects to its own instance.
+     * start() decides by port mode — auto picks a free port (not saved to preferences), fixed reconnects only to
+     * this Eclipse's compatible runtime on that port and otherwise throws {@link PortConflictException}.
      * Call this before connect when user clicks Reconnect (VS Code ensureOwnRuntimeBeforeConnect parity).
      *
-     * @return EnsureOwnResult with portChanged and newPort (preferences are updated by start() when port changes)
+     * @return EnsureOwnResult with portChanged and newPort
      */
     public synchronized EnsureOwnResult ensureOwnRuntimeBeforeConnect() throws Exception {
         // External Runtime 모드: 포트 변경/프로세스 시작 없이 설정 포트를 그대로 사용
@@ -2354,7 +2395,7 @@ public class RuntimeManager {
 
         // 포트가 사용 중이고 우리 프로세스가 없음 → 다른 IDE(VSCode 등)가 점유 중일 수 있음
         // isHealthy()만으로 "우리 것"이라 판단하면 다른 IDE Runtime에 연결되는 버그 발생
-        // start()가 포트 충돌을 감지하고 free port를 할당함
+        // start()가 포트 모드에 따라 판정한다 — 자동: 빈 포트 할당, 고정: 이 Eclipse 런타임이면 재접속, 아니면 충돌
         logger.info("Port {} in use but no process handle, starting own runtime...", configuredPort);
         start();
         return new EnsureOwnResult(this.runtimePort != configuredPort, this.runtimePort);

@@ -15,6 +15,11 @@ public class DavisPreferenceConstants {
 	public static final String DAVIS_DARK_THEME = "davis.dark.theme";
 
 	public static final String DAVIS_RUNTIME_PORT = "davis.runtime.port";
+	/**
+	 * 포트 모드 "auto" | "fixed" ({@link RuntimePortSetting}). 기본값을 두지 않는다 — 기본값과 같은 값은
+	 * 저장소에 남지 않아 "모드 없음(이전 설정)" 과 구분되지 않는다.
+	 */
+	public static final String DAVIS_RUNTIME_PORT_MODE = "davis.runtime.port.mode";
 	public static final String ADMIN_BACKEND_URL = "admin.backend.url";
 	public static final String DEFAULT_ADMIN_BACKEND_URL = "";  // 빈 값 = Standalone 모드
 	// STOP_RUNTIME_ON_EXIT 제거됨 - 종료 시 정지 여부는 RuntimeManager 가 다른 연결·작업 수로 판정한다 (ADR-063)
