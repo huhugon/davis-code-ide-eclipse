@@ -1,5 +1,5 @@
 {
-  "count": 137,
+  "count": 138,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -20,6 +20,7 @@
     "chat.stream_cancel.c2s.json",
     "chat.stream_chunk.s2c.json",
     "chat.stream_end.s2c.json",
+    "chat.stream_end.unlimited.s2c.json",
     "chat.stream_start.s2c.json",
     "chat.thinking_chunk.s2c.json",
     "chat.tool_call_chunk.s2c.json",

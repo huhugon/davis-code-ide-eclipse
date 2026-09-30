@@ -1,0 +1,41 @@
+{
+  "action": "stream_end",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "errorCode": null,
+    "failed": false,
+    "message": "stream end",
+    "messageType": null,
+    "streamRole": null,
+    "taskId": null,
+    "terminal": true,
+    "tokenUsage": {
+      "contextBreakdown": {
+        "agent": 300,
+        "conversation": 3000,
+        "memory": 200,
+        "skills": 100,
+        "systemPrompt": 800,
+        "toolResults": 600
+      },
+      "contextLength": 262144,
+      "contextUsageRatio": 0.019,
+      "effectiveWorkingWindow": 141000,
+      "inputTokens": 5000,
+      "lastInputTokens": 5000,
+      "lastOutputTokens": 1000,
+      "llmCallCount": 3,
+      "outputTokens": 1000,
+      "totalTokens": 6000,
+      "usageWarningLevel": "normal"
+    },
+    "turnUsage": {
+      "maxTurns": 0,
+      "turnCount": 12
+    }
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}
