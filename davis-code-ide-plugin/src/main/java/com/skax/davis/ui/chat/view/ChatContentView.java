@@ -4174,6 +4174,11 @@ public class ChatContentView implements
 				// 인터리브 스트림(외부 lane)의 정정 — DOM 은 아직 없으니(stream_end 일괄 렌더)
 				// lane 메타에 반영한다. 버리면 tool_summary→reply 정정이 유실되어 렌더된
 				// 세그먼트에 reply 도트(●)가 안 생긴다 (레일 마커는 semanticType CSS).
+				// 서브에이전트는 segmentId 를 따로 매기므로 서브 lane 정정을 메인 버블에 적용하면
+				// 같은 번호의 메인 답변 세그먼트 표시가 바뀐다. 서브 타임라인에는 정정 대상이 없다.
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					break;
+				}
 				if (StreamLaneUtil.isForeignChunk(chatResponse.getReplyTo(), this.stateManager.getCurrentReqId())) {
 					if (chatResponse.getSemanticType() != null) {
 						foreignSemanticTypes.put(chatResponse.getReplyTo(), chatResponse.getSemanticType());
