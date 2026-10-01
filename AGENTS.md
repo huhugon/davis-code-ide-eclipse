@@ -33,6 +33,14 @@ PR이 dev로 머지되려면 다음이 모두 통과해야 합니다.
 - **AI 도구 표식 금지**: 커밋/PR에 `Co-Authored-By: Claude ...` 또는 `Generated with ...` 절대 금지.
 - **staging 버그 수정**: dev가 아니라 staging 기반 `fix/*` 브랜치로 진행 — dev 미검증 기능 오염 방지.
 
+## 작업 완료 댓글 (필수)
+
+기능 개선·버그 수정 티켓은 변경이 dev 에 머지되면 그 Jira 티켓에 완료 댓글을 남긴다. 여러 레포에 걸치면 마지막 PR 이 머지된 뒤 한 번 남긴다. AI 에이전트가 작업했어도 같다.
+
+- 넣는 것: 변경 요약, 확인 방법(신규 기능은 사용법), 증적(실행한 테스트와 결과, 화면이 바뀌면 캡처 이미지), 영향·주의, 관련 PR.
+- 화면을 캡처할 수 없으면 사유를 적는다. 캡처가 없다고 댓글을 생략하지 않는다.
+- 형식·이미지 첨부 방법: [메타 레포 jira-authoring.md "작업 완료 댓글"](https://github.com/skccmygit/davis-code/blob/main/docs/conventions/jira-authoring.md#작업-완료-댓글-필수)
+
 ## 프로토콜 계약 게이트
 
 이 레포는 **IDE↔Runtime WebSocket 프로토콜의 골든 픽스처 계약 테스트**로 보호됩니다.
