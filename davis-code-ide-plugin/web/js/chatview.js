@@ -1771,6 +1771,8 @@ function clearChat() {
     if (typeof clearTurnLimitNotice === 'function') {
         clearTurnLimitNotice();
     }
+    // 서브에이전트 카드가 화면에서 사라졌으므로 잡 패널의 실행 중 개수를 다시 센다
+    renderLoopPanel();
 
     // New chat (or license reset) ends the resumed state -> restore default
     // placeholder + rotation. Guarded: setResumedSession may run before the
@@ -2067,7 +2069,7 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 function getToolStatusLabel(status) {
     if (status === 'success') return '완료';
     if (status === 'error') return '실패';
-    if (status === 'running') return '진행중';
+    if (status === 'running') return '진행 중';
     if (status === 'cancelled') return '취소됨';
     return status;
 }
@@ -4967,6 +4969,16 @@ function buildJobTaskCardHtml(job, nowMs) {
         '</div>';
 }
 
+/** 현재 채팅 화면에서 종료 신호도 취소 표시도 없는 서브에이전트 카드 수. */
+function countRunningSubAgents() {
+    var cards = document.querySelectorAll('#content .agent-task-container');
+    var count = 0;
+    for (var i = 0; i < cards.length; i++) {
+        if (isAgentTaskInProgress(cards[i])) count++;
+    }
+    return count;
+}
+
 function renderLoopPanel() {
     var area = document.getElementById('loop-panel');
     if (!area) return;
@@ -4997,7 +5009,8 @@ function renderLoopPanel() {
         loopPanelTimer = null;
     }
 
-    if (currentActive.length === 0 && otherActiveCount === 0) {
+    var subAgentCount = countRunningSubAgents();
+    if (currentActive.length === 0 && otherActiveCount === 0 && subAgentCount === 0) {
         area.innerHTML = '';
         area.style.display = 'none';
         return;
@@ -5015,6 +5028,9 @@ function renderLoopPanel() {
                 html += buildJobTaskCardHtml(task.job, nowMs);
                 break;
         }
+    }
+    if (subAgentCount > 0) {
+        html += '<div class="loop-panel-others">서브에이전트 ' + subAgentCount + '개 실행 중</div>';
     }
     if (otherActiveCount > 0) {
         html += '<div class="loop-panel-others">다른 대화에서 작업 ' + otherActiveCount + '개 실행 중</div>';
@@ -5166,6 +5182,7 @@ function cancelRunningTools(messageId) {
         var dot = entry.querySelector('.timeline-dot');
         if (dot) dot.className = 'timeline-dot is-cancelled';
     });
+    renderLoopPanel();
 }
 
 // Language to file extension mapping

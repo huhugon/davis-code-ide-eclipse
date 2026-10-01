@@ -1035,7 +1035,7 @@ function ensureAgentTaskContainer(messageId, taskId, agentName, message, taskDes
                 '<span class="task-accordion-icon" id="task-icon-' + taskId + '">&gt;</span>' +
             '</div>' +
             '<div class="agent-task-header-actions">' +
-                '<span class="task-status running">진행중</span>' +
+                '<span class="task-status running">진행 중</span>' +
             '</div>' +
         '</div>' +
         '<div class="agent-task-content collapsed" id="task-content-' + taskId + '">' +
@@ -1044,6 +1044,7 @@ function ensureAgentTaskContainer(messageId, taskId, agentName, message, taskDes
         '</div>';
 
     insertStreamOrderedElement(messageElement, container);
+    renderLoopPanel();
     return container;
 }
 
@@ -1120,6 +1121,7 @@ function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson
     }
 
     setAgentTaskExpanded(container, false);
+    renderLoopPanel();
 
     debouncedScroll();
     refreshAssistantRailForAgentTask(taskId);
