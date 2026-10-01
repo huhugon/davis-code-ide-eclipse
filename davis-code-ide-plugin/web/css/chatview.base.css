@@ -717,7 +717,8 @@ hr {
     white-space: nowrap;
     color: var(--text-secondary, #7d8590);
 }
-.loop-panel-cancel {
+.loop-panel-cancel,
+.loop-panel-action {
     flex: none;
     padding: 2px 8px;
     border: 1px solid rgba(128, 128, 128, 0.45);
@@ -727,8 +728,26 @@ hr {
     cursor: pointer;
     font-size: 11px;
 }
-.loop-panel-cancel:hover {
+.loop-panel-cancel:hover,
+.loop-panel-action:hover {
     background: rgba(128, 128, 128, 0.2);
+}
+.loop-panel-card-job {
+    flex-wrap: wrap;
+}
+/* 출력 끝부분 — 카드 아래 한 줄을 다 쓰는 고정폭 블록 */
+.job-output-tail {
+    flex: 1 0 100%;
+    margin: 2px 0 0;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(128, 128, 128, 0.12);
+    font-family: Menlo, Consolas, 'Courier New', monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: pre;
+    overflow-x: auto;
+    color: var(--text-secondary, #7d8590);
 }
 .loop-panel-others {
     padding: 2px 10px;

@@ -35,6 +35,7 @@ public class BrowserFunctionRegistry {
 		new FlushQueuedNextFunction(browser, "davisFlushQueuedNext", view);
 		new LoopCancelFunction(browser, "davisLoopCancel", view);
 		new JobCancelFunction(browser, "davisJobCancel", view);
+		new JobOutputOpenFunction(browser, "davisJobOpenOutput");
 
 		// Settings and navigation functions
 		new OpenSettingsFunction(browser, "davisOpenSettings");

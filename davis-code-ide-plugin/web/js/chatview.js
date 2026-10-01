@@ -4968,9 +4968,23 @@ function buildLoopTaskCardHtml(loop, nowMs) {
         '</div>';
 }
 
-/** 잡 작업 카드 HTML — task.type === 'job' 분기 전용. 표시값은 공통 뷰모델만 쓴다. */
-function buildJobTaskCardHtml(job, nowMs) {
+/** 출력 끝부분을 펼친 잡 id — 1초 재렌더(innerHTML 교체)를 넘어 펼침 상태를 유지한다. */
+var jobOutputExpanded = {};
+
+/**
+ * 잡 작업 카드 HTML — task.type === 'job' 분기 전용. 표시값은 공통 뷰모델만 쓴다.
+ * outputTail 이 있으면 [출력] 으로 마지막 줄들을 펼치고(기본 접힘), outputPath 가 있으면
+ * [출력 열기] 로 편집기에서 연다. 값이 없는 구버전 런타임 잡은 두 버튼을 그리지 않는다.
+ */
+function buildJobTaskCardHtml(job, nowMs, outputExpanded) {
+    var TAIL_LINES = 15;
     var m = window.AxgenticJobs.buildJobCardModel(job, nowMs);
+    var hasTail = typeof m.outputTail === 'string' && m.outputTail.trim() !== '';
+    var tailHtml = '';
+    if (hasTail && outputExpanded) {
+        var lines = m.outputTail.replace(/\s+$/, '').split(/\r?\n/).slice(-TAIL_LINES);
+        tailHtml = '<pre class="job-output-tail">' + escapeHtml(lines.join('\n')) + '</pre>';
+    }
     // 경과 · 출력 크기 (· 종결 결과 · 알림 조건). 끝의 · 는 제목과의 구분점 — loop 카드와 동일 표기
     var meta = [m.elapsedText, m.outputText, m.resultText, m.notifyText].filter(Boolean).join(' · ');
     if (meta) meta += ' ·';
@@ -4980,10 +4994,36 @@ function buildJobTaskCardHtml(job, nowMs) {
         // 제목은 명령 첫 줄(60자 상한) — 전문은 hover 로 확인
         '<span class="loop-panel-prompt" title="' + escapeHtml(m.command) + '">' + escapeHtml(m.title) + '</span>' +
         // 루프 카드와 같은 inline onclick 패턴 — 1초 재렌더(innerHTML 교체)로 리스너가 유실되므로
+        (hasTail
+            ? '<button type="button" class="loop-panel-action job-output-toggle" aria-expanded="' + (outputExpanded ? 'true' : 'false') + '" title="출력 마지막 줄 보기" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobOutputToggleClick(this)">출력 ' + (outputExpanded ? '▾' : '▸') + '</button>'
+            : '') +
+        (m.outputPath
+            ? '<button type="button" class="loop-panel-action job-output-open" title="' + escapeHtml(m.outputPath) + '" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobOutputOpenClick(this)">출력 열기</button>'
+            : '') +
         (m.canCancel
             ? '<button type="button" class="loop-panel-cancel" title="잡 중지" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobCancelClick(this)">중지</button>'
             : '') +
+        tailHtml +
         '</div>';
+}
+
+/** 잡 카드 [출력] 클릭 — 펼침 상태를 뒤집고 다시 그린다. */
+function davisJobOutputToggleClick(btn) {
+    var jobId = btn ? btn.getAttribute('data-job-id') : null;
+    if (!jobId) return;
+    jobOutputExpanded[jobId] = !jobOutputExpanded[jobId];
+    renderLoopPanel();
+}
+
+/** 잡 카드 [출력 열기] 클릭 — 경로는 store 의 런타임 값만 넘기고 Java 가 범위를 검사한 뒤 연다. */
+function davisJobOutputOpenClick(btn) {
+    var jobId = btn ? btn.getAttribute('data-job-id') : null;
+    var job = jobPanelStore.jobs.filter(function(j) { return j.jobId === jobId; })[0];
+    if (job && job.outputPath && typeof davisJobOpenOutput === 'function') {
+        davisJobOpenOutput(job.outputPath);
+    } else {
+        console.error('[job] open output failed: fnType=' + (typeof davisJobOpenOutput) + ' jobId=' + jobId);
+    }
 }
 
 /** 현재 채팅 화면에서 종료 신호도 취소 표시도 없는 서브에이전트 카드 수. */
@@ -5042,7 +5082,7 @@ function renderLoopPanel() {
                 html += buildLoopTaskCardHtml(task.loop, nowMs);
                 break;
             case 'job':
-                html += buildJobTaskCardHtml(task.job, nowMs);
+                html += buildJobTaskCardHtml(task.job, nowMs, !!jobOutputExpanded[task.job.jobId]);
                 break;
         }
     }
