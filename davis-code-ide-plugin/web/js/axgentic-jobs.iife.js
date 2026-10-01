@@ -177,6 +177,14 @@ var AxgenticJobs = (() => {
     if (parts.length === 0) return "\uBCC0\uACBD \uC5C6\uC74C";
     return parts.join(" \xB7 ") + (summary.truncated ? " \uC678" : "");
   }
+  var NOTIFY_PATTERN_SHOWN_CHARS = 40;
+  function formatJobNotify(job) {
+    const pattern = job.notifyPattern;
+    if (typeof pattern !== "string" || !pattern) return null;
+    const shown = pattern.length > NOTIFY_PATTERN_SHOWN_CHARS ? `${pattern.slice(0, NOTIFY_PATTERN_SHOWN_CHARS)}\u2026` : pattern;
+    const count = typeof job.notifyCount === "number" && job.notifyCount > 0 ? job.notifyCount : 0;
+    return `\uC54C\uB9BC: ${shown} (${count}\uD68C)`;
+  }
   var REASON_TEXT = {
     timeout: "\uC2DC\uAC04 \uCD08\uACFC",
     user_cancel: "\uC0AC\uC6A9\uC790 \uCDE8\uC18C",
@@ -225,6 +233,7 @@ var AxgenticJobs = (() => {
       outputText: bytes === null ? null : job.outputTruncated ? `${bytes} (\uC55E\uBD80\uBD84 \uC0DD\uB7B5)` : bytes,
       resultText: describeJobResult(job),
       changedText: formatChangedSummary(job.changedFilesSummary),
+      notifyText: formatJobNotify(job),
       changedFiles: Array.isArray(job.changedFiles) ? job.changedFiles : [],
       outputPath: job.outputPath || "",
       outputTail: (_a = job.outputTail) != null ? _a : null,

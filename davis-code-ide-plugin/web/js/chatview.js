@@ -4952,8 +4952,8 @@ function buildLoopTaskCardHtml(loop, nowMs) {
 /** 잡 작업 카드 HTML — task.type === 'job' 분기 전용. 표시값은 공통 뷰모델만 쓴다. */
 function buildJobTaskCardHtml(job, nowMs) {
     var m = window.AxgenticJobs.buildJobCardModel(job, nowMs);
-    // 경과 · 출력 크기 (· 종결 결과). 끝의 · 는 제목과의 구분점 — loop 카드와 동일 표기
-    var meta = [m.elapsedText, m.outputText, m.resultText].filter(Boolean).join(' · ');
+    // 경과 · 출력 크기 (· 종결 결과 · 알림 조건). 끝의 · 는 제목과의 구분점 — loop 카드와 동일 표기
+    var meta = [m.elapsedText, m.outputText, m.resultText, m.notifyText].filter(Boolean).join(' · ');
     if (meta) meta += ' ·';
     return '<div class="loop-panel-card loop-panel-card-job">' +
         '<span class="loop-panel-state ' + escapeHtml(m.stateClass) + '" title="잡 ' + escapeHtml(m.jobId) + '">' + escapeHtml(m.stateLabel) + '</span>' +
