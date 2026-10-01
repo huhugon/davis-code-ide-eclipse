@@ -283,6 +283,8 @@ public class ChatContentView implements
 	 */
 	private final StringBuilder pendingThinking = new StringBuilder();
 	private long lastThinkingFlushTime = 0;
+	/** 버퍼의 마지막 추론 델타 도착 시각 — 웹뷰가 소요 시간('Thought · 12s')을 재는 기준. */
+	private long lastThinkingArrivalTime = 0;
 	private static final long THINKING_FLUSH_INTERVAL = 100;
 
 	private static final long CANCEL_BUTTON_DELAY = 0; // 스트림 시작 즉시 취소 버튼 표시
@@ -4036,6 +4038,7 @@ public class ChatContentView implements
 				if (thinkingContent != null && !thinkingContent.isEmpty()) {
 					this.pendingThinking.append(thinkingContent);
 					long now = System.currentTimeMillis();
+					this.lastThinkingArrivalTime = now;
 					if (this.lastThinkingFlushTime == 0
 							|| now - this.lastThinkingFlushTime > THINKING_FLUSH_INTERVAL) {
 						flushPendingThinking();
@@ -8184,8 +8187,9 @@ public class ChatContentView implements
 			return;
 		}
 		final String escaped = StringEscapeUtil.escapeJavaScript(batch);
+		final long arrivedAt = this.lastThinkingArrivalTime;
 		Runnable append = () ->
-			this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escaped + "');");
+			this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escaped + "', " + arrivedAt + ");");
 		// 히스토리 재생은 syncExec — 뒤이어 동기 렌더되는 텍스트 노드보다 반드시 먼저 붙어야
 		// 추론 블록이 도착 순서대로 자리잡는다.
 		if (this.isHistoryLoading) {

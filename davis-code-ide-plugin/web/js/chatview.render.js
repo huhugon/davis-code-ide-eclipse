@@ -830,15 +830,73 @@ function collapseOpenTazGroups(container) {
 // 도구 그룹으로 오인되지 않도록 .taz-area--thinking 을 함께 붙인다(isTazToolGroup 참조).
 //
 // lifecycle 은 전용 start/end 프레임 없이 성립한다 — 확정 프로토콜에 그런 프레임이 없다.
-//   첫 델타      → 블록 생성(.is-thinking, 라벨 Thinking...)
-//   다음 턴 노드 → appendTurnNode 가 닫는다(라벨 Thought)
+//   첫 델타      → 블록 생성(.is-thinking, 라벨 'Thinking… 0s' + 한 줄 미리보기)
+//   다음 턴 노드 → appendTurnNode 가 닫는다(라벨 'Thought · 12s', 미리보기 제거)
 //   턴 확정      → finalizeTurn 이 닫는다(답변 없이 추론만 오고 끝난 턴 대비)
+//
+// 시간은 첫·마지막 추론 델타의 도착 시각으로 잰다(런타임은 시간을 주지 않는다). Java 가 100ms
+// 단위로 모아 보내므로 배치마다 마지막 델타의 도착 시각(arrivedAt)을 함께 넘긴다.
 //
 // 기본은 접힘 — 추론은 답변보다 훨씬 길어 펼친 채로 두면 답변이 화면 밖으로 밀린다.
 // ============================================================================
 
-var THINKING_LABEL = 'Thinking...';
+var THINKING_LABEL = 'Thinking…';
 var THINKING_DONE_LABEL = 'Thought';
+var THINKING_PREVIEW_INTERVAL_MS = 250;   // 미리보기 갱신 상한 초당 4회
+var THINKING_TICK_MS = 1000;              // 진행 중 경과 초 갱신
+
+/** 경과 시간 표기 — 60초 미만 '12s', 이상 '1m 12s'. */
+function formatThinkingDuration(ms) {
+    var sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    if (sec < 60) return sec + 's';
+    return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+}
+
+/**
+ * 미리보기 한 줄 — 추론 본문의 마지막 완성 문장(종결 부호 뒤에 공백·줄끝), 없으면 마지막 줄.
+ * 아직 쓰는 중인 문장은 고르지 않아 글자 단위로 깜빡이지 않는다.
+ */
+function thinkingPreviewLine(text) {
+    var body = String(text || '');
+    var re = /[.!?。！？]+(?=\s|$)/g, m, ends = [];
+    while ((m = re.exec(body)) !== null) ends.push(m.index + m[0].length);
+    for (var i = ends.length - 1; i >= 0; i--) {
+        var from = Math.max(i > 0 ? ends[i - 1] : 0, body.lastIndexOf('\n', ends[i] - 1) + 1);
+        var sentence = body.slice(from, ends[i]).replace(/\s+/g, ' ').trim();
+        if (/[^.!?。！？\s]/.test(sentence)) return sentence;
+    }
+    var lines = body.split('\n');
+    for (var j = lines.length - 1; j >= 0; j--) {
+        var line = lines[j].replace(/\s+/g, ' ').trim();
+        if (line) return line;
+    }
+    return '';
+}
+
+/** 라벨 갱신 — 진행 중 'Thinking… Ns'(지금까지), 완료 'Thought · Ns'(첫~마지막 델타). */
+function renderThinkingLabel(block, nowMs) {
+    var label = block.querySelector('.thinking-label');
+    if (!label) return;
+    var start = Number(block.getAttribute('data-thinking-start')) || 0;
+    if (block.classList.contains('is-thinking')) {
+        label.textContent = THINKING_LABEL + ' ' + formatThinkingDuration(nowMs - start);
+        return;
+    }
+    var spent = (Number(block.getAttribute('data-thinking-last')) || start) - start;
+    // 1초 미만(히스토리 재생처럼 한꺼번에 도착한 경우 포함)은 시간을 붙이지 않는다.
+    label.textContent = spent >= 1000
+        ? THINKING_DONE_LABEL + ' · ' + formatThinkingDuration(spent)
+        : THINKING_DONE_LABEL;
+}
+
+function renderThinkingPreview(block) {
+    block.__previewTimer = null;
+    var preview = block.querySelector('.thinking-preview');
+    var content = block.querySelector('.thinking-content');
+    if (!preview || !content) return;
+    var line = thinkingPreviewLine(content.textContent);
+    if (preview.textContent !== line) preview.textContent = line;
+}
 
 /** 아직 닫히지 않은 추론 블록. 없으면 null. */
 function getOpenThinkingBlock(container) {
@@ -846,32 +904,45 @@ function getOpenThinkingBlock(container) {
     return container.querySelector(':scope > .taz-area--thinking.is-thinking');
 }
 
-/** 열린 추론 블록을 닫는다 — 진행 표시를 떼고 라벨을 확정. 접힘 상태는 건드리지 않는다. */
+/** 열린 추론 블록을 닫는다 — 진행 표시·미리보기를 떼고 라벨을 확정. 접힘 상태는 건드리지 않는다. */
 function closeOpenThinkingBlock(container) {
     var block = getOpenThinkingBlock(container);
     if (!block) return;
     block.classList.remove('is-thinking');
-    var label = block.querySelector('.thinking-label');
-    if (label) label.textContent = THINKING_DONE_LABEL;
+    clearInterval(block.__tick);
+    clearTimeout(block.__previewTimer);
     var progress = block.querySelector('.thinking-progress');
     if (progress) progress.remove();
+    var preview = block.querySelector('.thinking-preview');
+    if (preview) preview.remove();
+    renderThinkingLabel(block, Date.now());
 }
 
-function createThinkingBlock(container) {
+function createThinkingBlock(container, startedAt) {
     var block = document.createElement('div');
     // thinking-block 은 "내용 있는 노드" 판정 셀렉터(removeEmptyAssistantMessage)와의 호환용.
     block.className = 'taz-area taz-area--single taz-area--thinking is-thinking thinking-block';
+    block.setAttribute('data-thinking-start', String(startedAt));
     block.innerHTML =
         '<div class="taz-current">' +
             '<div class="taz-item">' +
                 '<div class="taz-header" onclick="toggleThinkingBlock(this)" role="button" aria-expanded="false">' +
                     '<span class="taz-dot thinking-dot"></span>' +
-                    '<span class="taz-tool-name thinking-label">' + THINKING_LABEL + '</span>' +
+                    '<span class="taz-tool-name thinking-label"></span>' +
                     '<span class="thinking-progress" aria-hidden="true"></span>' +
                 '</div>' +
+                '<div class="thinking-preview"></div>' +
                 '<div class="taz-io-block thinking-content" style="display:none;"></div>' +
             '</div>' +
         '</div>';
+    renderThinkingLabel(block, Date.now());
+    block.__tick = setInterval(function() {
+        if (!block.isConnected || !block.classList.contains('is-thinking')) {
+            clearInterval(block.__tick);
+            return;
+        }
+        renderThinkingLabel(block, Date.now());
+    }, THINKING_TICK_MS);
     container.classList.remove('ai-message-empty');
     appendTurnNode(container, block);
     return block;
@@ -880,24 +951,31 @@ function createThinkingBlock(container) {
 /**
  * 추론 델타를 누적한다. Java 가 100ms 단위로 모아 보내므로 여기 오는 chunk 는 배치다.
  * 열린 블록이 없으면(= 추론 구간의 첫 배치) 새로 만든다.
+ * @param {number} [arrivedAt] 배치의 마지막 델타가 Java 에 도착한 시각(epoch ms). 없으면 지금.
  */
-function appendThinkingChunk(messageId, chunk) {
+function appendThinkingChunk(messageId, chunk, arrivedAt) {
     if (!chunk) return;
     var container = getTurnContainer(messageId);
     if (!container) return;
 
-    var block = getOpenThinkingBlock(container) || createThinkingBlock(container);
+    var at = Number(arrivedAt) || Date.now();
+    var block = getOpenThinkingBlock(container) || createThinkingBlock(container, at);
     var content = block.querySelector('.thinking-content');
     if (!content) return;
 
+    block.setAttribute('data-thinking-last', String(at));
     content.textContent += chunk;
+    if (!block.__previewTimer) {
+        block.__previewTimer = setTimeout(function() { renderThinkingPreview(block); },
+            THINKING_PREVIEW_INTERVAL_MS);
+    }
     scheduleAssistantRailRefresh(container);
     debouncedScroll();
 }
 
 function toggleThinkingBlock(headerEl) {
-    if (!headerEl) return;
-    var content = headerEl.nextElementSibling;
+    if (!headerEl || !headerEl.parentElement) return;
+    var content = headerEl.parentElement.querySelector('.thinking-content');
     if (!content) return;
     var expand = content.style.display === 'none';
     content.style.display = expand ? '' : 'none';

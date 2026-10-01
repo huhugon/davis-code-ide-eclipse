@@ -573,6 +573,23 @@ hr {
     flex-shrink: 0;
 }
 
+/* 생각 중 미리보기 — 라벨 열(마커 8px + 간격 8px)에 맞춘 흐린 한 줄, 넘치면 말줄임.
+   블록이 닫히면 JS 가 이 노드를 제거한다. */
+.taz-area--thinking .thinking-preview {
+    margin-left: 16px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--dc-text-muted);
+    opacity: 0.8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.taz-area--thinking .thinking-preview:empty {
+    display: none;
+}
+
 @keyframes thinking-pulse {
     0%, 100% { opacity: 0.25; }
     50% { opacity: 1; }
