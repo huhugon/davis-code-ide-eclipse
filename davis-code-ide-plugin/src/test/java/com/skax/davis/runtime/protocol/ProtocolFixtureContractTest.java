@@ -387,8 +387,9 @@ class ProtocolFixtureContractTest {
             JsonNode manifest = fixtures.get("manifest.json");
             if (manifest != null) {
                 int manifestCount = manifest.get("count").asInt();
-                long actualCount = fixtures.entrySet().stream()
-                    .filter(e -> !e.getKey().equals("manifest.json"))
+                // manifest 는 와이어 메시지만 센다. *.cases.json(계약 사례 표)은 manifest 에 없다.
+                long actualCount = fixtures.keySet().stream()
+                    .filter(this::isWireMessage)
                     .count();
                 assertEquals(manifestCount, actualCount,
                     "Fixture count should match manifest");

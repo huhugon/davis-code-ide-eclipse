@@ -9851,6 +9851,8 @@ function turnReviewBadgeText(review) {
  * 분류는 런타임 문구의 접두어·부분 문자열에 묶여 있다 — 런타임 문구(edit_turn_verification.py 의 사유,
  * diff_engine/rpc/handlers.py 의 VERIFICATION_UNJUDGED_REASON, "검증 기회가 없었습니다" 로 끝나는 강제 종료
  * 사유 7곳)가 바뀌면 함께 고친다. VS Code·IntelliJ·Desktop 의 같은 함수도 같이 고친다.
+ * 런타임 사유 사례(protocol 픽스처 checkpoint.verification_reasons.cases.json)로 시험한다 —
+ * 런타임 문구가 바뀌면 동기화 PR 에서 tests/turn-review-verification-reasons.test.cjs 가 깨진다.
  * 사유 문자열은 런타임 편집 턴 검증(edit_turn_verification·강제 종료 가드·turn_changes 발행)이 만든다.
  * "사유 미상"과 판정 전 발행("판정 미완료 …")은 사용자가 할 일이 없으므로 표시하지 않는다.
  */
