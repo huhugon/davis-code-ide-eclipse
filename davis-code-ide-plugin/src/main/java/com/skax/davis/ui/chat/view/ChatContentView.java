@@ -4534,6 +4534,11 @@ public class ChatContentView implements
 							if (wasCancelled && cancelledReqId != null) {
 								this.browser.execute("markStreamInterrupted('" + cancelledReqId + "_ai');");
 							} else if (cancelledReqId != null) {
+								// DC-2502: 정상 종료인데 서브에이전트 하위 작업의 종료 신호만 누락된 경우,
+								// 안 끝난 카드가 "진행 중"으로 영구히 남는다(cancelRunningTools 만이 그 상태를
+								// 턴 말미에 정리한다). interrupted 라벨은 붙이지 않는다 — 실제로 취소된 턴이
+								// 아니므로 cancelRunningTools 만 호출해 서브에이전트 상태만 정리한다.
+								this.browser.execute("cancelRunningTools('" + cancelledReqId + "_ai');");
 								// DC-823: 정상 종료 턴 — 최종 렌더 뒤 턴 컨테이너 확정(헤더 step수·fold·reply 분리).
 								this.browser.execute("finalizeTurn('" + cancelledReqId + "_ai');");
 							}
@@ -4573,6 +4578,9 @@ public class ChatContentView implements
 							if (wasCancelled && cancelledReqId != null) {
 								this.browser.execute("markStreamInterrupted('" + cancelledReqId + "_ai');");
 							} else if (cancelledReqId != null) {
+								// DC-2502: 정상 종료(tool-only 경로)에서도 서브에이전트 종료 신호 누락으로
+								// 안 끝난 카드가 남을 수 있어 정리한다 — interrupted 라벨은 붙이지 않는다.
+								this.browser.execute("cancelRunningTools('" + cancelledReqId + "_ai');");
 								// DC-823: 정상 종료 턴 (tool-only 등 본문 없는 경로) — 턴 컨테이너 확정.
 								this.browser.execute("finalizeTurn('" + cancelledReqId + "_ai');");
 							}
