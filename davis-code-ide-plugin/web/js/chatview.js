@@ -4497,12 +4497,29 @@ function detectLanguageFromPath(path) {
 var _toolRegistry = {};
 
 /**
+ * DC-2485: UTF-16 surrogate pair(이모지 등 BMP 밖 문자)를 반으로 쪼개지 않고 max 글자까지 자른다.
+ *
+ * str.substring(0, max) 는 code unit 단위로 잘라, 자르는 지점이 하필 surrogate pair 중간이면
+ * high surrogate 만 남는다 — 그 반쪽은 유효한 UTF-8로 표현할 수 없어 렌더링 시 깨짐 문자(�)가 된다.
+ */
+function truncateUtf16Safe(str, max) {
+    var cut = max;
+    if (cut > 0 && cut < str.length) {
+        var code = str.charCodeAt(cut - 1);
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            cut -= 1;
+        }
+    }
+    return str.substring(0, cut);
+}
+
+/**
  * Truncate text to max length
  */
 function truncText(text, max) {
     if (!text) return '';
     var t = text.replace(/\n/g, ' ').trim();
-    return t.length > max ? t.substring(0, max - 3) + '...' : t;
+    return t.length > max ? truncateUtf16Safe(t, max - 3) + '...' : t;
 }
 
 /**

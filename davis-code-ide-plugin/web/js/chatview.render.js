@@ -737,7 +737,7 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     // Store OUT result in details (hidden by default)
     var outBlock = document.getElementById('taz-out-' + toolCallId);
     if (outBlock && result) {
-        var resultText = result.length > 500 ? result.substring(0, 497) + '...' : result;
+        var resultText = result.length > 500 ? truncateUtf16Safe(result, 497) + '...' : result;
         outBlock.innerHTML = '<div class="taz-io-row">' +
             '<span class="taz-io-label">' + (success ? 'OUT' : 'ERR') + '</span>' +
             '<span class="taz-io-content' + (success ? '' : ' taz-io-error') + '">' +
@@ -1293,7 +1293,7 @@ function updateAgentTaskToolResult(messageId, taskId, toolCallId, result, succes
     var details = entry.querySelector('.timeline-tool-details');
     var outBlock = entry.querySelector('.timeline-tool-out');
     if (outBlock && result) {
-        var truncated = result.length > 800 ? result.substring(0, 797) + '...' : result;
+        var truncated = result.length > 800 ? truncateUtf16Safe(result, 797) + '...' : result;
         outBlock.innerHTML = '<span class="timeline-io-label">OUT</span>' +
             '<span class="timeline-io-content">' + escapeHtml(truncated) + '</span>';
         outBlock.classList.add('has-content');
