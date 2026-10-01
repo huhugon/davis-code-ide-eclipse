@@ -116,6 +116,7 @@ import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
 import com.skax.davis.runtime.status.AuthFailedStatusGate;
+import com.skax.davis.runtime.status.AuthServerRetry;
 import com.skax.davis.runtime.status.AuthFailureDialogGate;
 import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
 import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
@@ -179,6 +180,9 @@ public class ChatContentView implements
 		RunAndSendTracker.newDaemonExecutor("davis-run-and-send-timeout");
 	private final RunAndSendTracker runAndSendTracker = new RunAndSendTracker(
 		RunAndSendTracker.daemonScheduler(runAndSendScheduler), this::onRunAndSendTimeout);
+	/** 관리 서버 연결 실패 뒤 인증 재요청 — 예약 스레드는 경로 B 상한 타이머와 같이 쓴다. */
+	private final AuthServerRetry authServerRetry = new AuthServerRetry(
+		RunAndSendTracker.daemonScheduler(runAndSendScheduler), this::sendScheduledAuthRetry);
 
 	// Parent container reference
 	private ChatView parentView;
@@ -2231,6 +2235,13 @@ public class ChatContentView implements
 			requeueBlockedFlush(flushed);
 			return null;
 		}
+		if (authServerRetry.isWaiting()) {
+			// 보내도 런타임이 미인증으로 반려한다 — 입력은 지우지 않고 알린다
+			logger.warn("Chat send blocked: waiting for authentication");
+			showCommandWarning(AuthServerRetry.NOT_SENT_NOTICE);
+			requeueBlockedFlush(flushed);
+			return null;
+		}
 
 		// 응답 진행 중 전송 시도 → 즉시 전송 대신 큐잉 (입력 시점 이미지 스냅샷 포함).
 		// flush 는 정상 turn 완료(STREAM_END terminal) 경로의 maybeFlushQueuedMessage 가 수행.
@@ -3396,6 +3407,7 @@ public class ChatContentView implements
 
 		// 경로 B 상한 타이머 스레드 정리 — 예약이 남으면 뷰가 닫힌 뒤 알림이 뜬다
 		this.runAndSendTracker.clear();
+		clearAuthServerRetry();
 		this.runAndSendScheduler.shutdownNow();
 
 		// Dispose Diff Engine controller
@@ -5537,6 +5549,8 @@ public class ChatContentView implements
 		if (!isConnected) {
 			// 연결 끊김: workspace_sync 가드 리셋
 			workspaceSyncSentAfterAuth = false;
+			// 연결이 끊기면 인증 재요청도 멈춘다 — 재연결 뒤 인증은 처음부터 다시 진행된다
+			clearAuthServerRetry();
 			// DC-1206: 연결 끊김 이벤트에서도 세션 요청 상태·타이머를 정리 (리소스 누수 방지)
 			resetChatSessionRequestState();
 			// Run & Send to AI 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
@@ -5819,6 +5833,10 @@ public class ChatContentView implements
 
 	private void runAndSend(String command, ActiveProjectInfo projectInfo, boolean requiresRuntimeApproval,
 			String sourceMessageId) {
+		if (authServerRetry.isWaiting()) {
+			showCommandWarning(AuthServerRetry.NOT_SENT_NOTICE);
+			return;
+		}
 		String key = projectInfo.getName() + ":" + command;
 		if (!runAndSendTracker.tryBegin(key)) {
 			showCommandWarning("이미 실행 중인 명령입니다.");
@@ -7056,6 +7074,7 @@ public class ChatContentView implements
 			authRequiredRetryCount.set(0);
 			authFailed = false;
 			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
+			clearAuthServerRetry();
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -7064,6 +7083,11 @@ public class ChatContentView implements
 			logger.debug("Authentication already valid, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
+			if (!authServerRetry.shouldReauthenticateOnRejection()) {
+				// 관리 서버 연결 실패로 재요청을 예약해 둔 상태 — 여기서 또 보내면 예약한 요청과 겹친다
+				abandonRejectedWhileAuthWaiting(replyTo);
+				return;
+			}
 			// invalid: unauthenticated / auth failed -> send auth_request
 			// expired: JWT expired -> resend auth_request (reauthentication, protocol B-3)
 			handleAuthRejectedRequest(replyTo);
@@ -7186,6 +7210,11 @@ public class ChatContentView implements
 	 * 최대 3회 재시도, 초과 시 사용자에게 에러 표시
 	 */
 	private void handleAuthRequired(ChatResponse response) {
+		if (!authServerRetry.shouldReauthenticateOnRejection()) {
+			// 대기 전에 나간 요청의 반려 — 재요청은 예약해 둔 것이 맡고 시도 횟수에도 넣지 않는다
+			abandonRejectedWhileAuthWaiting(response.getReplyTo());
+			return;
+		}
 		handleAuthRejectedRequest(response.getReplyTo());
 		if (authRequiredRetryCount.get() >= MAX_AUTH_REQUIRED_RETRIES) {
 			logger.warn("AUTH_REQUIRED retry limit reached ({}), showing failure", MAX_AUTH_REQUIRED_RETRIES);
@@ -7223,6 +7252,7 @@ public class ChatContentView implements
 			authRequiredRetryCount.set(0);
 			authFailed = false;
 			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
+			clearAuthServerRetry();
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_request VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -7503,21 +7533,22 @@ public class ChatContentView implements
 	 * 인증 에러 코드별 분기 처리 (신기능 1번: Backend 에러 코드 분리)
 	 */
 	private void handleAuthFailureByErrorCode(String errorCode, String message) {
-		// 인증 실패 플래그 설정 → RuntimeStatusPoller가 상태를 덮어쓰지 않도록 함
-		this.authFailed = true;
 		// 재인증 실패 — 보류한 거부 요청은 보내지 않는다
 		giveUpHeldAuthResend();
 
 		if (ChatResponse.AuthErrorCode.AUTH_SERVER_UNAVAILABLE.equals(errorCode)) {
-			// Backend 연결 불가 — 팝업 안내 + Runtime 설정 페이지 열기
-			String displayMessage = "관리 서버에 연결할 수 없습니다.";
-			SwtUtils.invokeOnDisplayThread(() -> {
-				if (this.browser != null && !this.browser.isDisposed()) {
-					updateRuntimeStatusUI(RuntimeStatus.AUTH_FAILED, null, null, displayMessage);
-				}
-			}, this.browser);
-			showAuthFailureAndOpenRuntimeSettings(displayMessage);
+			// 관리 서버에 닿지 못한 일시 장애 — 연결을 유지한 채 인증을 다시 요청한다.
+			// 팝업·설정 창은 띄우지 않고 상태 표시만 "인증 대기"로 바꾼다(AUTH_FAILED 핀도 걸지 않는다).
+			long delayMs = authServerRetry.onServerUnavailable();
+			if (this.websocketManager != null) {
+				this.websocketManager.setAuthWaiting(true, raw -> showCommandWarning(AuthServerRetry.NOT_SENT_NOTICE));
+			}
+			logger.warn("관리 서버 연결 실패로 인증 안 됨 — {}초 뒤 인증 재요청", delayMs / 1000);
+			refreshRuntimeStatus();
 		} else {
+			// 인증 실패 플래그 설정 → RuntimeStatusPoller가 상태를 덮어쓰지 않도록 함
+			this.authFailed = true;
+			clearAuthServerRetry();
 			// AUTH_INVALID_KEY, AUTH_KEY_EXPIRED, AUTH_DEVICE_LIMIT — 설정 다이얼로그 자동 열기
 			String displayMessage;
 			if (ChatResponse.AuthErrorCode.AUTH_INVALID_KEY.equals(errorCode)) {
@@ -7535,6 +7566,38 @@ public class ChatContentView implements
 				}
 			}, this.browser);
 			showAuthFailureAndOpenSettings(displayMessage);
+		}
+	}
+
+	/** 예약 시각에 스케줄러 스레드에서 호출된다. 연결이 끊겼으면 보내지 않는다(끊김 처리가 예약을 정리한다). */
+	private void sendScheduledAuthRetry() {
+		if (this.websocketManager == null || !this.websocketManager.isConnected()) {
+			return;
+		}
+		this.websocketManager.sendAuthRequest(DavisPreferenceUtil.getLicenseKey());
+	}
+
+	/** 인증 대기를 끝낸다. 대기 중이었으면 상태 표시를 다시 그린다. */
+	private void clearAuthServerRetry() {
+		boolean wasWaiting = authServerRetry.clear();
+		if (this.websocketManager != null) {
+			this.websocketManager.setAuthWaiting(false, null);
+		}
+		if (wasWaiting) {
+			refreshRuntimeStatus();
+		}
+	}
+
+	/** 대기 중 도착한 인증 반려 — 반려된 요청은 다시 보내지 않고 알린다(입력 복원). */
+	private void abandonRejectedWhileAuthWaiting(String replyTo) {
+		handleAuthRejectedRequest(replyTo);
+		giveUpHeldAuthResend();
+	}
+
+	/** 상태 표시 갱신 — 폴러가 백그라운드에서 판정한 뒤 display thread 에서 그린다. */
+	private void refreshRuntimeStatus() {
+		if (runtimeStatusPoller != null) {
+			runtimeStatusPoller.forceUpdate();
 		}
 	}
 
@@ -7583,39 +7646,6 @@ public class ChatContentView implements
 				prefDialog.open();
 			} catch (Exception e) {
 				logger.error("Failed to open settings dialog after auth failure", e);
-			}
-		}, this.browser);
-	}
-
-	/**
-	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용).
-	 * 에피소드당 1회 제한은 showAuthFailureAndOpenSettings와 동일 게이트를 공유한다.
-	 */
-	private void showAuthFailureAndOpenRuntimeSettings(String message) {
-		SwtUtils.invokeOnDisplayThread(() -> {
-			try {
-				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
-				// 큐에 누적된 핸들러들이 스킵된다.
-				if (!authFailureDialogGate.shouldShowDialog()) {
-					return;
-				}
-				MessageDialog.openError(
-					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-					"인증 실패",
-					message + "\n\n설정에서 서버 주소를 확인해주세요.");
-
-				if (isPreferenceDialogAlreadyOpen()) {
-					return;
-				}
-
-				org.eclipse.jface.preference.PreferenceDialog prefDialog =
-					new org.eclipse.jface.preference.PreferenceDialog(
-						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-						PlatformUI.getWorkbench().getPreferenceManager());
-				prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
-				prefDialog.open();
-			} catch (Exception e) {
-				logger.error("Failed to open runtime settings dialog after auth failure", e);
 			}
 		}, this.browser);
 	}
@@ -8021,9 +8051,12 @@ public class ChatContentView implements
 
 		boolean wsConnected = websocketManager != null && websocketManager.isConnected();
 
+		// 관리 서버에 닿지 못해 인증을 다시 요청하며 기다리는 중 — 런타임과 연결은 살아 있다.
+		boolean authWaiting = status == RuntimeStatus.RUNNING && wsConnected && authServerRetry.isWaiting();
+
 		// Determine action based on status
 		String action;
-		String statusName = status.name();
+		String statusName = authWaiting ? "AUTH_WAITING" : status.name();
 
 		// Use the status from determineStatus() directly
 		// determineStatus() already handles external runtime detection
@@ -8041,7 +8074,7 @@ public class ChatContentView implements
 				action = "loading";
 				break;
 			case RUNNING:
-				action = wsConnected ? "none" : "loading";
+				action = wsConnected && !authWaiting ? "none" : "loading";
 				break;
 			case DEGRADED:
 			case ERROR:
@@ -8073,7 +8106,10 @@ public class ChatContentView implements
 		if (status == RuntimeStatus.RUNNING) {
 			if (wsConnected) {
 				browser.execute("hideConnectionCheckingMessage();");
-				if (!isProcessingMessage) {
+				if (authWaiting) {
+					// 보내도 런타임이 미인증으로 반려하므로 처리 중이어도 입력을 막는다(입력 내용은 그대로 남는다)
+					setInputEnabled(false);
+				} else if (!isProcessingMessage) {
 					setInputEnabled(true);
 					logger.debug("Input enabled - health=healthy (RUNNING + WebSocket connected)");
 				}

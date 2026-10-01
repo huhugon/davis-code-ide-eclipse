@@ -827,6 +827,19 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    /** 관리 서버 연결 실패로 인증 대기 중 — auth 외 요청을 보내지 않는다. 대기를 관리하는 화면이 켜고 끈다. */
+    private volatile boolean authWaiting = false;
+    private volatile java.util.function.Consumer<String> authWaitingBlockedHandler = null;
+
+    /**
+     * @param waiting   인증 대기 여부
+     * @param onBlocked 대기 중 막은 요청을 화면에 알리는 동작(원문을 받는다). 대기를 끝낼 때는 null
+     */
+    public void setAuthWaiting(boolean waiting, java.util.function.Consumer<String> onBlocked) {
+        this.authWaitingBlockedHandler = onBlocked;
+        this.authWaiting = waiting;
+    }
+
     /** @return 소켓이 열려 있어 실제로 나갔으면 true. */
     public boolean sendWebSocketMessage(WebSocketMessage message) {
         String rawMessage = MessageFactory.serialize(message);
@@ -1731,6 +1744,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      *     ({@link #invokeTool})는 이 값을 확인해야 오지 않을 응답을 상한까지 기다리지 않는다.
      */
     private boolean sendMessageDirect(String rawMessage) {
+        if (com.skax.davis.runtime.status.AuthServerRetry.blocksOutbound(authWaiting, rawMessage)) {
+            logger.warn("Not sent while waiting for authentication (management server unreachable)");
+            java.util.function.Consumer<String> handler = authWaitingBlockedHandler;
+            if (handler != null) {
+                handler.accept(rawMessage);
+            }
+            return false;
+        }
         if (client != null && client.isOpen()) {
             logger.debug("[rawSendMessage >>>] {}", rawMessage);
             outboundRequestCache.remember(rawMessage);

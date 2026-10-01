@@ -502,6 +502,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'CONFIGURING': '설정 중...',
         'INCOMPATIBLE': '업데이트 필요',
         'AUTH_FAILED': '인증 실패',
+        'AUTH_WAITING': '인증 대기(서버 연결 중)',
         'ERROR': '오류',
         'UNKNOWN': '확인 중...',
         'NOT_INSTALLED': '미설치'
@@ -518,20 +519,21 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'CONFIGURING': '🟡 설정 중 — 시스템을 구성하고 있습니다.',
         'INCOMPATIBLE': '🟣 업데이트 필요 — 런타임 버전이 호환되지 않습니다. 업데이트해주세요.',
         'AUTH_FAILED': '🔴 인증 실패 — 라이선스 키를 확인해주세요. (설정 > AXGentic Code)',
+        'AUTH_WAITING': '🟡 인증 대기 — 관리 서버에 연결할 수 없어 최대 30초 간격으로 인증을 다시 시도하고 있습니다. 연결되면 자동으로 인증합니다.',
         'ERROR': '🔴 오류 — 연결에 문제가 발생했습니다. 설정에서 포트와 런타임 상태를 확인하세요.',
         'UNKNOWN': '🟡 확인 중 — 런타임 상태를 확인하고 있습니다.',
         'NOT_INSTALLED': '⚪ 미설치 — 런타임이 설치되지 않았습니다. 설치를 진행해주세요.'
     };
 
     // In-progress states that need spinner
-    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
+    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN', 'AUTH_WAITING'];
     var isInProgress = inProgressStates.indexOf(status) !== -1;
 
     // Update status dot only (no text) with color category
     var statusText = statusTexts[status] || status;
     // Color categories: green(connected), yellow(connecting), red(disconnected)
     var connectedStates = ['RUNNING'];
-    var connectingStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
+    var connectingStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN', 'AUTH_WAITING'];
     var colorCategory;
     if (connectedStates.indexOf(status) !== -1) {
         colorCategory = 'status-green';
