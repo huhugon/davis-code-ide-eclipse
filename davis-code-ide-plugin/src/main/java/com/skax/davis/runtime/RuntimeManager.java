@@ -119,6 +119,8 @@ public class RuntimeManager {
     private static final int HEALTH_CHECK_TIMEOUT_SECONDS = 180;
     /** 종료 경로에서 자기 연결이 Runtime 에서 빠지길 기다리는 전체 상한(ms) — 조회 1회는 fetchHealth 의 1초 타임아웃. */
     private static final long EXIT_LOAD_BUDGET_MILLIS = 1500;
+    /** 고아 런타임을 끝낸 뒤 포트가 풀리기를 기다리는 상한. */
+    private static final long ORPHAN_RELEASE_WAIT_MILLIS = 10_000;
     /** 종료 경로의 /health 재조회 간격(ms). */
     private static final long EXIT_LOAD_INTERVAL_MILLIS = 200;
 
@@ -1216,6 +1218,11 @@ public class RuntimeManager {
                         (pid, rec) -> recordMatchesPortProcess(configuredPort, pid, rec));
             }
             StartPortDecision.Action action = StartPortDecision.decide(portFixed, portInUse, hasProcessHandle, occupant);
+            // 이전 Eclipse 가 띄운 런타임이 다른 버전·기동 설정으로 남아 있으면 이 Eclipse 의 것으로 보고 교체한다
+            if (action == StartPortDecision.Action.CONFLICT && occupant == StartPortDecision.Occupant.INCOMPATIBLE
+                    && isOrphanedOwnRuntime(configuredPort, record)) {
+                action = replaceOrphanedRuntime(startContext, configuredPort);
+            }
 
             if (action == StartPortDecision.Action.ADOPT) {
                 logLifecycle(startContext, "Fixed port " + configuredPort
@@ -1490,10 +1497,16 @@ public class RuntimeManager {
 
         // 프로세스 핸들이 없는 경우 (이전 세션에서 시작된 Runtime 등)
         if (runtimeProcess == null && runtimePid == null) {
-            if (!force) {
+            // 이전 Eclipse 가 띄우고 남긴 고아는 이 Eclipse 의 런타임으로 보고 종료한다 — 종료 확인(confirmStopIfShared)은 호출자가 한다
+            boolean orphan = !force && isOrphanedOwnRuntime(runtimePort, readInstanceRecord(runtimePort));
+            if (!OrphanRuntimePolicy.terminatesWithoutHandle(force, orphan)) {
                 logLifecycle(stopContext, "No process reference, clearing state only");
                 markStoppedWithoutProcess();
                 return;
+            }
+            if (orphan) {
+                logLifecycle(stopContext, "Runtime on port " + runtimePort
+                        + " was started by an Eclipse that has exited; stopping it as this Eclipse's runtime");
             }
             forceStopByInstanceRecord(stopContext);
             markStoppedWithoutProcess();
@@ -1564,6 +1577,14 @@ public class RuntimeManager {
      * 작업 중일 수 있다. kill 은 포트 점유자가 아니라 기록의 pid 에 하고, 직전에 다시 확인한다.</p>
      */
     private void forceStopByInstanceRecord(String stopContext) {
+        forceStopByInstanceRecord(stopContext, false);
+    }
+
+    /**
+     * @param recheckLoadBeforeKill 사용자 확인 없이 끝내는 경로 — kill 직전에 연결·작업을 다시 보고 생겼으면 kill 하지 않는다
+     *                              ({@link OrphanRuntimePolicy#killAllowedAfterRecheck})
+     */
+    private void forceStopByInstanceRecord(String stopContext, boolean recheckLoadBeforeKill) {
         int port = runtimePort;
         Map<String, Object> record = readInstanceRecord(port);
         PortRuntimeStopGuard.Verdict verdict = PortRuntimeStopGuard.decide(record, CONTROLLER_ID,
@@ -1583,9 +1604,53 @@ public class RuntimeManager {
             Thread.currentThread().interrupt();
         }
         if (isPortInUse(port) && recordMatchesPortProcess(port, pid, record)) {
+            RuntimeLoad load = recheckLoadBeforeKill ? RuntimeLoad.fromHealth(fetchHealth(port)) : null;
+            if (recheckLoadBeforeKill && !OrphanRuntimePolicy.killAllowedAfterRecheck(load)) {
+                logLifecycle(stopContext, "Not killing runtime pid=" + pid + " on port " + port
+                        + ": a client connected before termination (" + load + ")");
+                return;
+            }
             killProcess(String.valueOf(pid));
         }
         logLifecycle(stopContext, "Runtime force stopped on port " + port);
+    }
+
+    /**
+     * 그 포트의 런타임이 이 Eclipse 와 같은 종류 클라이언트가 띄웠고 부모가 끝난 고아인가 — 부모 생존({@link OrphanRuntimePolicy})과
+     * 기록의 pid 가 포트를 잡고 있는지({@link PortRuntimeStopGuard})를 함께 본다.
+     */
+    private boolean isOrphanedOwnRuntime(int port, Map<String, Object> record) {
+        return OrphanRuntimePolicy.isOrphan(record, CONTROLLER_ID, OrphanRuntimePolicy.LOCAL)
+                && PortRuntimeStopGuard.decide(record, CONTROLLER_ID,
+                        (pid, rec) -> recordMatchesPortProcess(port, pid, rec)) == PortRuntimeStopGuard.Verdict.ALLOWED;
+    }
+
+    /**
+     * 시작 시 고정 포트에서 찾은 고아 런타임(버전·기동 설정이 다른 이전 Eclipse 의 런타임)을 처리한다.
+     *
+     * <p>시작 경로에는 사용자 확인이 없다. 다른 연결이나 진행 중 작업이 있거나 그 여부를 모르면 끝내지 않고 재접속한다 —
+     * 재시작·업데이트가 확인을 받은 뒤 교체한다. 아무도 쓰지 않으면 끝내고 새로 띄운다.</p>
+     */
+    private StartPortDecision.Action replaceOrphanedRuntime(String context, int port) throws InterruptedException {
+        RuntimeLoad load = RuntimeLoad.fromHealth(fetchHealth(port));
+        if (OrphanRuntimePolicy.keepWithoutConsent(load)) {
+            logLifecycle(context, "Orphaned Eclipse runtime on port " + port + " is in use ("
+                    + (load != null ? load : "load unknown") + "); reconnecting instead of replacing it");
+            return StartPortDecision.Action.ADOPT;
+        }
+        logLifecycle(context, "Replacing orphaned Eclipse runtime on port " + port + " (no connections)");
+        // 연결 0 을 본 뒤 종료 사이에 다른 클라이언트가 붙을 수 있다 — kill 직전에 다시 본다
+        forceStopByInstanceRecord(context, true);
+        long deadline = System.currentTimeMillis() + ORPHAN_RELEASE_WAIT_MILLIS;
+        boolean released = !isPortInUse(port);
+        while (!released && System.currentTimeMillis() < deadline) {
+            Thread.sleep(500);
+            released = !isPortInUse(port);
+        }
+        StartPortDecision.Action action = OrphanRuntimePolicy.afterReplaceAttempt(released,
+                released ? null : RuntimeLoad.fromHealth(fetchHealth(port)));
+        logLifecycle(context, "Orphaned runtime on port " + port + (released ? " stopped" : " still running") + " -> " + action);
+        return action;
     }
 
     /** {@code instances/<port>/runtime.json} 을 읽는다. 없거나 못 읽으면 null. */
