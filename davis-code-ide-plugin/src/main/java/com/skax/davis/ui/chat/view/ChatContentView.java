@@ -323,10 +323,15 @@ public class ChatContentView implements
 	// DC-836: 서브 atask stream chunk — taskId demux → TAZ #task-content-{taskId}
 	private final java.util.Set<String> activeSubTaskIds =
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
-	private final java.util.Map<String, StringBuilder> subTaskTextBuffers = new java.util.HashMap<>();
+	// DC-2486: WS 리더 스레드(청크 수신)와 Display 스레드(clearChatKeepSession 등의
+	// clearSubTaskStreamState 호출)가 동시에 건드릴 수 있어 activeSubTaskIds 와 같이 동기화한다.
+	private final java.util.Map<String, StringBuilder> subTaskTextBuffers =
+		java.util.Collections.synchronizedMap(new java.util.HashMap<>());
 	/** 도구 호출 이후 현재 타임라인 TEXT 세그먼트 시작 오프셋 (버퍼 내). */
-	private final java.util.Map<String, Integer> subTaskTextSegmentStart = new java.util.HashMap<>();
-	private final java.util.Map<String, Integer> subTaskRenderedLength = new java.util.HashMap<>();
+	private final java.util.Map<String, Integer> subTaskTextSegmentStart =
+		java.util.Collections.synchronizedMap(new java.util.HashMap<>());
+	private final java.util.Map<String, Integer> subTaskRenderedLength =
+		java.util.Collections.synchronizedMap(new java.util.HashMap<>());
 	/** DC-836: VS Code parity — 동시 활성 streamId (HIL S1→S2, Stop fan-out) */
 	private final java.util.Set<String> activeStreamIds =
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
