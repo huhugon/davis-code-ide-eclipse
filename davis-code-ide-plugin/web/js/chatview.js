@@ -9409,7 +9409,7 @@ function deactivatePriorTurnReviewPanels(newPanelId) {
         var footer = p.querySelector('.diff-panel-footer');
         if (footer) {
             var statusAttr = p.getAttribute('data-status') || '';
-            var label = turnReviewStatusLabel(statusAttr, true);
+            var label = turnReviewStatusLabel(statusAttr);
             footer.innerHTML = '<span class="turn-review-result">' + label + '</span>';
         }
         var hint = p.querySelector('.turn-review-provisional-hint');
@@ -9448,8 +9448,10 @@ function updateTurnReviewStatus(reviewJson) {
         existing.setAttribute('data-finalized', review.isFinalized ? '1' : '0');
         var statusBadge = existing.querySelector('.turn-review-status');
         if (statusBadge) {
-            statusBadge.textContent = turnReviewStatusLabel(review.status, review.isFinalized);
+            var badgeText = turnReviewBadgeText(review);
+            statusBadge.textContent = badgeText;
             statusBadge.className = turnReviewStatusClass(review);
+            statusBadge.style.display = badgeText ? '' : 'none';
         }
         var footer = existing.querySelector('.diff-panel-footer');
         if (footer) {
@@ -9475,30 +9477,21 @@ function buildTurnReviewHtml(review) {
     var html = '<div class="diff-panel-header">';
     html += '<span class="diff-panel-title">변경 사항</span>';
 
-    // 배지들을 하나의 그룹으로 묶는다 — diff-panel-header가 flex space-between이라,
-    // 배지 개수가 가변(0~2개)이면 space-between이 각 배지를 title/info와 균등 간격으로
-    // 흩어놓아 그룹처럼 안 보인다. 그룹 span 하나면 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    // 배지 그룹 span 은 배지가 없어도 남긴다 — diff-panel-header 가 flex space-between 이라
+    // 그룹이 빠지면 통계가 제목 옆으로 붙는다. 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    // 상태 배지는 알릴 상태일 때만 보인다. 상태 갱신(updateTurnReviewStatus)이 같은 span 을 다시 쓰므로
+    // 비어 있어도 span 은 두고 숨긴다.
+    var badgeText = turnReviewBadgeText(review);
     html += '<span class="turn-review-badge-group">';
-
-    // ADR-037: verification 배지 (verified/unverified)
-    if (review.verification) {
-        var ver = review.verification;
-        if (ver.status === 'verified' || ver.status === 'unverified') {
-            var badgeClass = 'turn-review-verification-' + ver.status;
-            var badgeLabel = ver.status === 'verified' ? '검증됨' : '미검증';
-            var tooltip = '';
-            if (ver.status === 'verified' && ver.commands && ver.commands.length > 0) {
-                tooltip = ' title="' + escapeHtml(ver.commands.join('\n')) + '"';
-            } else if (ver.status === 'unverified') {
-                tooltip = ' title="' + (ver.reason ? escapeHtml(ver.reason) : '사유 미상') + '"';
-            }
-            html += '<span class="turn-review-verification ' + badgeClass + '"' + tooltip + '>' + badgeLabel + '</span>';
-        }
-    }
-
-    html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    html += '<span class="' + turnReviewStatusClass(review) + '"' + (badgeText ? '' : ' style="display:none"') + '>' + badgeText + '</span>';
     html += '</span>';
-    html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
+    // 검증은 배지가 아니라 요약 뒤 문구다 — 사유가 있는 미검증만 " · 사유" 로 붙는다.
+    var verificationNote = turnReviewVerificationNote(review.verification);
+    html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions;
+    if (verificationNote) {
+        html += '<span title="' + escapeHtml(review.verification.reason) + '"> · ' + verificationNote + '</span>';
+    }
+    html += '</span>';
     html += '</div>';
 
     for (var i = 0; i < files.length; i++) {
@@ -9518,8 +9511,11 @@ function buildTurnReviewHtml(review) {
 
 function buildTurnReviewFooterInner(review) {
     var turnId = review.turnId || '';
-    if (review.isReplay || review.status === 'REJECTED' || review.status === 'REJECTING' || review.status === 'IN_PROGRESS' || !(review.files || []).length) {
-        return '<span class="turn-review-result">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    if (review.isReplay) {
+        return '<span class="turn-review-result">과거 턴 기록 (읽기 전용)</span>';
+    }
+    if (review.status === 'REJECTED' || review.status === 'REJECTING' || review.status === 'IN_PROGRESS' || !(review.files || []).length) {
+        return '<span class="turn-review-result">' + turnReviewStatusLabel(review.status) + '</span>';
     }
     return '<button class="diff-btn diff-btn-cancel" data-turn-id="' + escapeHtml(turnId)
         + '" title="파일 변경만 되돌립니다. 대화는 유지됩니다."'
@@ -9718,7 +9714,8 @@ function davisChatRewound(chatId, targetTurnId) {
 
 
 function turnReviewStatusClass(review) {
-    var statusLower = (review && review.status || '').toLowerCase();
+    // 클래스 속성에 그대로 들어가므로 상태 값의 영문 소문자·밑줄만 남긴다.
+    var statusLower = (review && review.status || '').toLowerCase().replace(/[^a-z_]/g, '');
     var cls = 'turn-review-status turn-review-status-' + statusLower;
     return cls;
 }
@@ -9820,21 +9817,52 @@ document.addEventListener('click', function(e) {
     }
 });
 
-function turnReviewStatusLabel(status, isFinalized) {
-    var base;
+/**
+ * 상태 라벨. 변경이 이미 적용된 정상 상태(PENDING_DECISION·PENDING_USER_ACK·ACCEPTED·USER_ACKED)는
+ * 알릴 것이 없으므로 빈 문자열이다. 진행 중·되돌림·실패처럼 사용자가 알아야 하는 상태만 라벨을 낸다.
+ */
+function turnReviewStatusLabel(status) {
     switch (status) {
-        case 'IN_PROGRESS': base = '진행 중'; break;
-        case 'PENDING_DECISION': base = '변경됨'; break;
-        case 'PENDING_USER_ACK': base = '변경됨'; break;
-        case 'USER_ACKED': base = '변경됨'; break;
-        case 'ACCEPTING': base = '적용 중...'; break;
-        case 'ACCEPTED': base = '변경됨'; break;
-        case 'REJECTING': base = '되돌리는 중...'; break;
-        case 'REJECTED': base = '되돌림'; break;
-        case 'FAILED': base = '실패'; break;
-        default: base = status || ''; break;
+        case 'PENDING_DECISION':
+        case 'PENDING_USER_ACK':
+        case 'USER_ACKED':
+        case 'ACCEPTED': return '';
+        case 'IN_PROGRESS': return '진행 중';
+        case 'ACCEPTING': return '적용 중...';
+        case 'REJECTING': return '되돌리는 중...';
+        case 'REJECTED': return '되돌림';
+        case 'FAILED': return '실패';
+        default: return escapeHtml(status || '');
     }
-    return base;
+}
+
+/**
+ * 머리 상태 배지 글자. 다시 불러온 과거 턴도 같은 규칙이고, status 를 당시 값 그대로 싣고 오므로
+ * 진행형 상태만 추가로 숨긴다(되돌림·실패는 남긴다). 읽기 전용임은 footer 가 알린다.
+ */
+function turnReviewBadgeText(review) {
+    var status = review.status;
+    if (review.isReplay && (status === 'IN_PROGRESS' || status === 'ACCEPTING' || status === 'REJECTING')) return '';
+    return turnReviewStatusLabel(status);
+}
+
+/**
+ * 검증 사유를 머리 요약 뒤에 붙일 짧은 문구로 바꾼다. 붙일 것이 없으면 빈 문자열.
+ * 분류는 런타임 문구의 접두어·부분 문자열에 묶여 있다 — 런타임 문구(edit_turn_verification.py 의 사유,
+ * diff_engine/rpc/handlers.py 의 VERIFICATION_UNJUDGED_REASON, "검증 기회가 없었습니다" 로 끝나는 강제 종료
+ * 사유 7곳)가 바뀌면 함께 고친다. VS Code·IntelliJ·Desktop 의 같은 함수도 같이 고친다.
+ * 사유 문자열은 런타임 편집 턴 검증(edit_turn_verification·강제 종료 가드·turn_changes 발행)이 만든다.
+ * "사유 미상"과 판정 전 발행("판정 미완료 …")은 사용자가 할 일이 없으므로 표시하지 않는다.
+ */
+function turnReviewVerificationNote(verification) {
+    if (!verification || verification.status !== 'unverified') return '';
+    var reason = String(verification.reason || '').trim();
+    if (!reason || reason === '사유 미상' || reason.indexOf('판정 미완료') === 0) return '';
+    if (reason.indexOf('동일 검증 커맨드 반복 실패') === 0) return '검증 반복 실패';
+    if (reason.indexOf('검증 커맨드 실패') === 0) return '검증 실패';
+    if (reason.indexOf('검증 기회가 없었습니다') >= 0) return '검증 전 중단';
+    // 나머지는 모델이 선언한 검증 생략 사유다. 원문은 툴팁으로 남긴다.
+    return '검증 생략';
 }
 
 // Retry status affects rendering only; lifecycle and activity still belong to the existing spinner.
