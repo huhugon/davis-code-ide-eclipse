@@ -5,6 +5,10 @@ davis-code-ide-update/features/
 davis-code-ide-update/plugins/
 davis-code-ide-plugin/.settings/
 docs/
+# 루트 docs/ 는 AI 에이전트 함정 문서(docs/guides/)만 추적한다
+!/docs/
+/docs/*
+!/docs/guides/
 !tests/
 !tests/docs/
 !tests/docs/*.md
