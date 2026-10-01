@@ -141,4 +141,46 @@ class RuntimeInstallLockTest {
 		assertTrue(RuntimeInstallLock.isProcessAlive(ProcessHandle.current().pid()));
 		assertFalse(RuntimeInstallLock.isProcessAlive(Long.MAX_VALUE));
 	}
+
+	private static final long HEARTBEAT = 20L;
+
+	private long lockAgeMillis() throws IOException {
+		return System.currentTimeMillis() - Files.getLastModifiedTime(lockFile()).toMillis();
+	}
+
+	@Test
+	@Timeout(10)
+	void heldLockIsRefreshedSoItIsNotStalePastTenMinutes() throws Exception {
+		try (RuntimeInstallLock lock = RuntimeInstallLock.tryAcquire(lockFile(), ME, HEARTBEAT)) {
+			// 잠금 구간(지우기·옮기기·옛 버전 정리)이 10분을 넘겼다
+			writeLock(String.valueOf(ME), RuntimeInstallLock.MAX_AGE_MILLIS + 60_000L);
+
+			while (RuntimeInstallLock.isStale(lockFile(), System.currentTimeMillis(), pid -> true)) {
+				Thread.sleep(HEARTBEAT);
+			}
+
+			assertEquals(String.valueOf(ME), Files.readString(lockFile()), "시각만 옮기고 내용은 바꾸지 않는다");
+		}
+	}
+
+	@Test
+	void closingStopsTheRefresh() throws Exception {
+		RuntimeInstallLock.tryAcquire(lockFile(), ME, HEARTBEAT).close();
+		writeLock(String.valueOf(ME), 9 * 60_000L);
+
+		Thread.sleep(10 * HEARTBEAT);
+
+		assertTrue(lockAgeMillis() > 8 * 60_000L, "풀고 나면 같은 PID 의 잠금이라도 시각을 옮기지 않는다");
+	}
+
+	@Test
+	void lockTakenOverByAnotherProcessIsNotRefreshed() throws Exception {
+		try (RuntimeInstallLock lock = RuntimeInstallLock.tryAcquire(lockFile(), ME, HEARTBEAT)) {
+			writeLock(String.valueOf(OTHER), 9 * 60_000L);
+
+			Thread.sleep(10 * HEARTBEAT);
+
+			assertTrue(lockAgeMillis() > 8 * 60_000L, "남의 잠금을 살려 두면 죽은 소유자의 잠금이 나이 상한에 걸리지 않는다");
+		}
+	}
 }
