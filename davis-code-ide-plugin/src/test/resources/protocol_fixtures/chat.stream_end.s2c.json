@@ -4,6 +4,7 @@
   "data": {
     "errorCode": null,
     "failed": false,
+    "imageStripReason": null,
     "message": "stream end",
     "messageType": null,
     "streamRole": null,
