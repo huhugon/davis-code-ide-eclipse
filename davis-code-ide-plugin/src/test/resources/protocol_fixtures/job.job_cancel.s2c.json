@@ -11,6 +11,8 @@
       "endedAt": "2026-01-01T00:01:00Z",
       "exitCode": null,
       "jobId": "job-0123456789ab",
+      "notifyCount": 1,
+      "notifyPattern": "FAILED|BUILD SUCCESSFUL",
       "outputBytes": 4096,
       "outputPath": "/home/user/.davis-code/runtime/workspaces/ws-fixture/jobs/job-0123456789ab.out",
       "outputTail": "> Task :compileJava\n",
