@@ -4908,6 +4908,10 @@ function formatLoopRemaining(nextRunAt, nowMs) {
 // IIFE 는 ChatViewHtmlLoader 가 chatview.js 앞에 인라인한다. 미로드(로더 결함)면 잡 패널만
 // 비활성 — 루프 패널은 영향 없음.
 var jobPanelStore = (window.AxgenticJobs && window.AxgenticJobs.EMPTY_JOB_STORE) || { jobs: [] };
+// 최근 끝난 잡 카드 (DC-2520) — 접힘 상태(배지·제목 클릭)와 [닫기] 처리한 잡 id.
+// 카드 TTL(60초) 만료가 store 의 sticky 종결을 가려 내므로 추가 정리 로직은 필요 없다.
+var jobPanelFinishedExpanded = {};
+var jobPanelDismissedJobs = {};
 
 /** Java → JS 진입점 — kind=job envelope {kind, action, replyTo, data} JSON 원문. */
 function davisHandleJobMessage(json) {
@@ -5038,6 +5042,43 @@ function countRunningSubAgents() {
     return count;
 }
 
+/** 최근 끝난 잡 카드 HTML — 종결 결과·요구 시간을 접힌 1줄로 남기고( DC-2520 )
+ *  배지·제목 클릭으로 outputTail 접힘/펼침, [닫기] 로 TTL(60초) 전에 꺼낸다.
+ *  표시값은 활성 카드와 같은 공통 뷰모델(buildJobCardModel)만 쓴다. */
+function buildFinishedJobCardHtml(job, nowMs) {
+    var m = window.AxgenticJobs.buildJobCardModel(job, nowMs);
+    // 종결 결과·요구 시간 — 실패 원인이 바로 보이는 것이 유지 표시의 목적
+    var meta = [m.elapsedText, m.outputText, m.resultText].filter(Boolean).join(' · ');
+    if (meta) meta += ' ·';
+    var expanded = !!jobPanelFinishedExpanded[m.jobId];
+    var html = '<div class="loop-panel-card loop-panel-card-finished">' +
+        '<span class="loop-panel-state ' + escapeHtml(m.stateClass) + '" title="잡 ' + escapeHtml(m.jobId) + ' — 출력 보기" onclick="davisJobFinishedToggle(\'' + escapeHtml(m.jobId) + '\')">' + escapeHtml(m.stateLabel) + '</span>' +
+        '<span class="loop-panel-meta" title="' + escapeHtml(m.cwd) + '">' + escapeHtml(meta) + '</span>' +
+        '<span class="loop-panel-prompt" title="' + escapeHtml(m.command) + '" onclick="davisJobFinishedToggle(\'' + escapeHtml(m.jobId) + '\')">' + escapeHtml(m.title) + '</span>' +
+        '<button type="button" class="loop-panel-dismiss" title="닫기" onclick="davisJobFinishedDismiss(\'' + escapeHtml(m.jobId) + '\')">×</button>';
+    if (expanded && m.outputTail !== null && m.outputTail !== undefined) {
+        html += '<pre class="loop-panel-jobtail">' + escapeHtml(m.outputTail) + '</pre>';
+    }
+    return html + '</div>';
+}
+
+/** 최근 끝난 잡 카드 [펼침] 진입점 — inline onclick 패턴(1초 리렌더가 리스너를 유실함). */
+function davisJobFinishedToggle(jobId) {
+    if (!jobId) return;
+    if (jobPanelFinishedExpanded[jobId]) delete jobPanelFinishedExpanded[jobId];
+    else jobPanelFinishedExpanded[jobId] = true;
+    renderLoopPanel();
+}
+
+/** 최근 끝난 잡 카드 [닫기] 진입점 — 종결은 sticky 라 TTL 만료 전 store 에 계속 있으므로
+ *  id 로 거른다. 이번 세션 동안 같은 잡은 다시 안 보인다. */
+function davisJobFinishedDismiss(jobId) {
+    if (!jobId) return;
+    jobPanelDismissedJobs[jobId] = true;
+    delete jobPanelFinishedExpanded[jobId];
+    renderLoopPanel();
+}
+
 function renderLoopPanel() {
     var area = document.getElementById('loop-panel');
     if (!area) return;
@@ -5054,13 +5095,25 @@ function renderLoopPanel() {
         if (chatId && t.chatId === chatId) currentActive.push(t);
         else otherActiveCount++;
     }
+    // 최근 끝난 잡 카드( DC-2520 ) — 공통 판정(TTL 60초·최신 3개). 종결은 sticky 라
+    // TTL 만료 전 store 에 계속 있으므로 [닫기] 한 잡은 id 로 거른다
+    var currentFinished = [];
+    if (window.AxgenticJobs && window.AxgenticJobs.recentFinishedTasks) {
+        currentFinished = window.AxgenticJobs
+            .recentFinishedTasks(
+                tasks.filter(function(t) { return t.type === 'job'; }),
+                Date.now()
+            )
+            .filter(function(t) { return chatId && t.chatId === chatId && !jobPanelDismissedJobs[t.id]; });
+    }
 
     // 1초 틱 — 대기 중 루프의 카운트다운(nextRunAt 있음) 또는 실행 중 잡의 경과 시간이
-    // 있는 동안만 가동 (없으면 타이머 미가동)
+    // 있는 동안만 가동 (없으면 타이머 미가동). 최근 끝난 잡 카드는 60초 TTL 을
+    // 지탱하기 위해 그 시간 동안 틱이 필요하다
     var hasCountdown = currentActive.some(function(t) {
         if (t.type === 'loop') return t.loop.state === 'waiting' && !!t.loop.nextRunAt;
         return t.type === 'job' && t.active;
-    });
+    }) || currentFinished.length > 0;
     if (hasCountdown && !loopPanelTimer) {
         loopPanelTimer = window.setInterval(renderLoopPanel, 1000);
     } else if (!hasCountdown && loopPanelTimer) {
@@ -5069,7 +5122,8 @@ function renderLoopPanel() {
     }
 
     var subAgentCount = countRunningSubAgents();
-    if (currentActive.length === 0 && otherActiveCount === 0 && subAgentCount === 0) {
+    if (currentActive.length === 0 && otherActiveCount === 0 && subAgentCount === 0 &&
+        currentFinished.length === 0) {
         area.innerHTML = '';
         area.style.display = 'none';
         return;
@@ -5087,6 +5141,9 @@ function renderLoopPanel() {
                 html += buildJobTaskCardHtml(task.job, nowMs, !!jobOutputExpanded[task.job.jobId]);
                 break;
         }
+    }
+    for (var k = 0; k < currentFinished.length; k++) {
+        html += buildFinishedJobCardHtml(currentFinished[k].job, nowMs);
     }
     if (subAgentCount > 0) {
         html += '<div class="loop-panel-others">서브에이전트 ' + subAgentCount + '개 실행 중</div>';

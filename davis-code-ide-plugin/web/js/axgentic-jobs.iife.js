@@ -22,6 +22,8 @@ var AxgenticJobs = (() => {
   var index_exports = {};
   __export(index_exports, {
     EMPTY_JOB_STORE: () => EMPTY_JOB_STORE,
+    JOB_RECENT_MAX: () => JOB_RECENT_MAX,
+    JOB_RECENT_RETENTION_MS: () => JOB_RECENT_RETENTION_MS,
     JOB_STATES: () => JOB_STATES,
     JOB_STATE_CANCELLED: () => JOB_STATE_CANCELLED,
     JOB_STATE_COMPLETED: () => JOB_STATE_COMPLETED,
@@ -45,6 +47,7 @@ var AxgenticJobs = (() => {
     jobStateLabel: () => jobStateLabel,
     jobTitle: () => jobTitle,
     jobToBackgroundTask: () => jobToBackgroundTask,
+    recentFinishedTasks: () => recentFinishedTasks,
     replaceJobs: () => replaceJobs,
     upsertJob: () => upsertJob
   });
@@ -131,13 +134,24 @@ var AxgenticJobs = (() => {
     return (_a = store.jobs.find((j) => j.jobId === jobId)) != null ? _a : null;
   }
   function jobToBackgroundTask(job) {
+    const active = isJobActive(job);
     return {
       type: "job",
       id: job.jobId,
       chatId: job.chatId,
-      active: isJobActive(job),
+      active,
+      finishedAt: active ? null : toMs(job.endedAt),
       job
     };
+  }
+  var JOB_RECENT_RETENTION_MS = 6e4;
+  var JOB_RECENT_MAX = 3;
+  function recentFinishedTasks(tasks, nowMs) {
+    return tasks.filter((t) => {
+      if (t.active || t.finishedAt === null) return false;
+      const age = nowMs - t.finishedAt;
+      return age >= 0 && age <= JOB_RECENT_RETENTION_MS;
+    }).slice(0, JOB_RECENT_MAX);
   }
   function canCancelJob(job) {
     return job.state === JOB_STATE_RUNNING;

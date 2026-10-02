@@ -754,6 +754,45 @@ hr {
     font-size: 11px;
     color: var(--text-secondary, #7d8590);
 }
+/* 최근 끝난 잡 카드 (DC-2520) — 접힌 1줄 + 클릭으로 outputTail 펼침.
+   활성 카드보다 약한 톤으로 "지난 잡"임을 구분한다 */
+.loop-panel-card-finished {
+    flex-wrap: wrap;
+    opacity: 0.85;
+}
+.loop-panel-card-finished .loop-panel-state,
+.loop-panel-card-finished .loop-panel-prompt {
+    cursor: pointer;
+}
+/* outputTail — 카드 아래 전체 너비로 접혀 있던 꼬리 출력 */
+.loop-panel-jobtail {
+    flex: 1 1 100%;
+    max-height: 160px;
+    overflow: auto;
+    margin: 0;
+    padding: 6px 8px;
+    border-top: 1px solid rgba(128, 128, 128, 0.35);
+    background: rgba(128, 128, 128, 0.08);
+    font-family: monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-primary, inherit);
+}
+.loop-panel-dismiss {
+    flex: none;
+    padding: 2px 8px;
+    border: 1px solid rgba(128, 128, 128, 0.45);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary, #7d8590);
+    font-size: 11px;
+    cursor: pointer;
+}
+.loop-panel-dismiss:hover {
+    background: rgba(128, 128, 128, 0.2);
+    color: var(--text-primary, inherit);
+}
 
 /* 채팅 내보내기 드롭다운 — 레이아웃(테마 무관). 색상은 chatview.css / chatview.light.css 가 담당 */
 #header-actions {
