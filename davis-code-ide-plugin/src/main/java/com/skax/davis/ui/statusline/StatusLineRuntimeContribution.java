@@ -75,7 +75,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		statusLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
 
 		// Tooltip
-		String tooltip = "AXGentic Runtime Status";
+		String tooltip = "AXGentic Code Status";
 		container.setToolTipText(tooltip);
 		statusDot.setToolTipText(tooltip);
 		statusLabel.setToolTipText(tooltip);
@@ -152,7 +152,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 
 	private void updateTooltip() {
 		StringBuilder tooltip = new StringBuilder();
-		tooltip.append("AXGentic Runtime Status\n");
+		tooltip.append("AXGentic Code Status\n");
 		tooltip.append("─────────────────\n");
 		tooltip.append("Status: ").append(currentStatus.getDisplayText());
 		if (DavisPreferenceUtil.isRuntimeExternal()) {

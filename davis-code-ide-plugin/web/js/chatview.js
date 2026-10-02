@@ -517,7 +517,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'RESTARTING': '🟡 리로드 중 — 런타임을 재시작하고 있습니다.',
         'DEGRADED': '🟠 LLM 설정 필요 — 런타임은 동작하지만 LLM 연결 설정이 필요합니다.',
         'CONFIGURING': '🟡 설정 중 — 시스템을 구성하고 있습니다.',
-        'INCOMPATIBLE': '🟣 업데이트 필요 — 런타임 버전이 호환되지 않습니다. 업데이트해주세요.',
+        'INCOMPATIBLE': '🟣 업데이트 필요 — AXGentic Code 버전이 호환되지 않습니다. 업데이트해주세요.',
         'AUTH_FAILED': '🔴 인증 실패 — 라이선스 키를 확인해주세요. (설정 > AXGentic Code)',
         'AUTH_WAITING': '🟡 인증 대기 — 관리 서버에 연결할 수 없어 최대 30초 간격으로 인증을 다시 시도하고 있습니다. 연결되면 자동으로 인증합니다.',
         'ERROR': '🔴 오류 — 연결에 문제가 발생했습니다. 설정에서 포트와 런타임 상태를 확인하세요.',
@@ -6186,7 +6186,7 @@ function renderVersionInfo(data) {
 
     // Current version section
     html += '<div class="version-info-section" style="' + sectionStyle + '">';
-    html += '<div class="version-section-title" style="' + titleStyle + '">Runtime 버전</div>';
+    html += '<div class="version-section-title" style="' + titleStyle + '">AXGentic Code 버전</div>';
     html += '<div class="version-row" style="' + rowStyle + '">';
     html += '<span class="version-label" style="' + labelStyle + '">버전</span>';
     html += '<span class="version-value version-number" style="' + versionValueStyle + '">' + escapeHtml(data.version || 'Unknown') + '</span>';
@@ -6305,7 +6305,7 @@ function renderVersionInfoWithoutApi() {
 
     // Message based on status
     html += '<div class="version-info-section">';
-    html += '<div class="version-section-title">Runtime 버전</div>';
+    html += '<div class="version-section-title">AXGentic Code 버전</div>';
 
     var statusMessage = '';
     switch (currentRuntimeInfo.status) {
@@ -7282,7 +7282,7 @@ function showManualInstallGuide() {
         '<div class="version-section-title" style="' + titleStyle + '">수동 설치 필요</div>' +
         '<div class="manual-install-container" style="text-align: center; padding: 24px 16px;">' +
         '<div class="manual-install-icon" style="margin-bottom: 12px;">' + SVG.info + '</div>' +
-        '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 Runtime 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
+        '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 AXGentic Code 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
         '<div class="manual-install-hint" style="font-size: 12px; color: #a0aec0; line-height: 1.6;">다운로드된 파일은 ~/.davis-code/downloads 폴더에 있습니다.<br>수동으로 압축을 해제하고 Runtime을 교체해주세요.</div>' +
         '</div>' +
         '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
@@ -8113,6 +8113,18 @@ function buildFeedbackErrorMessage(data) {
     return raw || additional || title || data.message || '';
 }
 
+/**
+ * 피드백 창의 환경 정보 한 줄. 런타임은 사용자에게 AXGentic Code 이고, 플러그인은 따로 버전을 가진다.
+ */
+function formatFeedbackEnvInfo(env) {
+    var parts = [env.ideVersion || ''];
+    if (env.pluginVersion) parts.push('Eclipse 플러그인 ' + env.pluginVersion);
+    if (env.runtimeVersion) parts.push('AXGentic Code ' + env.runtimeVersion);
+    if (env.os) parts.push(env.os);
+    if (env.hostname) parts.push(env.hostname);
+    return parts.filter(Boolean).join(' / ');
+}
+
 function openFeedbackOverlay(source, opts) {
     _feedbackTriggerSource = source || 'menu';
     _feedbackErrorCode = (opts && extractFeedbackErrorCode(opts)) || null;
@@ -8141,13 +8153,7 @@ function openFeedbackOverlay(source, opts) {
     if (typeof davisGetFeedbackEnvInfo === 'function') {
         try {
             var envJson = davisGetFeedbackEnvInfo();
-            var env = JSON.parse(envJson);
-            var parts = [env.ideVersion || ''];
-            if (env.pluginVersion) parts.push('플러그인 ' + env.pluginVersion);
-            if (env.runtimeVersion) parts.push('런타임 ' + env.runtimeVersion);
-            if (env.os) parts.push(env.os);
-            if (env.hostname) parts.push(env.hostname);
-            document.getElementById('feedbackEnvInfo').textContent = parts.filter(Boolean).join(' / ');
+            document.getElementById('feedbackEnvInfo').textContent = formatFeedbackEnvInfo(JSON.parse(envJson));
         } catch (e) {
             document.getElementById('feedbackEnvInfo').textContent = '환경 정보 수집 실패';
         }

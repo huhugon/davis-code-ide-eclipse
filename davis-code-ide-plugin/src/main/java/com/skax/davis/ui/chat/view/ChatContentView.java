@@ -82,6 +82,7 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.runtime.update.VersionLabels;
 import com.skax.davis.commands.ActiveProjectInfo;
 import com.skax.davis.commands.ActiveProjectResolver;
 import com.skax.davis.commands.CommandApprovalText;
@@ -1713,7 +1714,7 @@ public class ChatContentView implements
 							runtimeMgr.restart();
 							break;
 						case "update":
-							monitor.setTaskName("Runtime 업데이트 중...");
+							monitor.setTaskName(VersionLabels.UPDATING_TASK + "...");
 							// 자기 런타임은 다른 IDE 런타임 종료 동의 뒤에 downloadOnly 안에서 멈춘다 —
 							// 여기서 먼저 멈추면 거절해도 이미 꺼진 뒤다
 							runtimeMgr.downloadOnly(monitor);

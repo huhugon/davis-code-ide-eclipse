@@ -24,6 +24,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 
 import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
+import com.skax.davis.runtime.update.VersionLabels;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
@@ -444,7 +445,7 @@ public class RuntimeManager {
 
         if (needsUpdate()) {
             logger.debug("Update available, attempting download...");
-            monitor.subTask("Runtime 업데이트 중...");
+            monitor.subTask(VersionLabels.UPDATING_TASK + "...");
 
             try {
                 // 기존 Runtime 종료는 downloadAndInstall 이 다른 IDE 런타임 동의 뒤에 한다
@@ -1071,18 +1072,14 @@ public class RuntimeManager {
             // 버전 조회 실패 - 일단 호환으로 처리 (구버전 Runtime일 수 있음)
             logger.warn("Could not retrieve Runtime version - assuming compatible");
             return new CompatibilityResult(true, "unknown", minRequired,
-                "Runtime 버전을 확인할 수 없습니다.");
+                VersionLabels.VERSION_UNKNOWN);
         }
 
         // 버전 비교
         int comparison = compareVersions(runtimeVersion, minRequired);
         if (comparison < 0) {
             // Runtime 버전이 최소 요구 버전보다 낮음
-            String message = String.format(
-                "Runtime %s 버전이 너무 오래되었습니다.\n" +
-                "최소 %s 이상이 필요합니다.\n\n" +
-                "StatusLine 메뉴에서 Runtime을 업데이트하세요.",
-                runtimeVersion, minRequired);
+            String message = VersionLabels.tooOld(runtimeVersion, minRequired);
             logger.warn("Runtime version " + runtimeVersion + " is below minimum required " + minRequired);
             return new CompatibilityResult(false, runtimeVersion, minRequired, message);
         }

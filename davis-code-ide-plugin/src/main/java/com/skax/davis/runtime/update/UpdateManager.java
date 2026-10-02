@@ -114,18 +114,13 @@ public class UpdateManager {
 
             if (!updateNeeded) {
                 MessageDialog.openInformation(shell, "업데이트 없음",
-                    "Runtime이 최신 버전입니다.\n\n" +
-                    "현재 버전: " + currentVersionStr);
+                    VersionLabels.upToDate(currentVersionStr));
                 return;
             }
 
             // 3. 사용자 확인
             boolean confirmed = MessageDialog.openQuestion(shell, "업데이트 가능",
-                "새 Runtime 버전이 있습니다.\n\n" +
-                "현재 버전: " + currentVersionStr + "\n" +
-                "새 버전: " + latestVersion.version + "\n\n" +
-                "지금 업데이트할까요?\n" +
-                "(진행 중인 세션이 중단됩니다)");
+                VersionLabels.updateAvailable(currentVersionStr, latestVersion.version));
 
             if (!confirmed) {
                 logger.info("User cancelled update");
@@ -147,7 +142,7 @@ public class UpdateManager {
             } catch (InvocationTargetException e) {
                 logger.error("Update failed", e.getCause());
                 MessageDialog.openError(shell, "업데이트 실패",
-                    "Runtime 업데이트에 실패했습니다:\n" + e.getCause().getMessage());
+                    VersionLabels.updateFailed(e.getCause().getMessage()));
             } catch (InterruptedException e) {
                 logger.info("Update cancelled by user");
                 Thread.currentThread().interrupt();
@@ -170,7 +165,7 @@ public class UpdateManager {
         RuntimeLayout layout = runtimeManager.getLayout();
 
         try {
-            monitor.beginTask("AXGentic Runtime 업데이트 중", 100);
+            monitor.beginTask(VersionLabels.UPDATING_TASK, 100);
 
             // 1~6. 설치할 버전이 이미 완전한 설치본이면 내려받지 않고 다른 클라이언트 런타임의 종료도 묻지 않는다 — 그
             //    디렉터리를 지우거나 덮어쓰지 않으므로 그 설치본으로 돌고 있는 런타임을 멈출 이유가 없다. 자기 런타임만 멈추고
@@ -239,7 +234,7 @@ public class UpdateManager {
             final String version = updateInfo.version;
             Display.getDefault().asyncExec(() -> {
                 MessageDialog.openInformation(shell, "업데이트 완료",
-                    "Runtime이 버전 " + version + " 으로 업데이트되었습니다.");
+                    VersionLabels.updateCompleted(version));
 
                 // ChatView 재연결 트리거
                 triggerChatViewReconnect();
@@ -263,7 +258,7 @@ public class UpdateManager {
 
     /** 런타임을 내려받아 체크섬을 확인한다. 맞지 않으면 내려받은 파일을 지우고 실패한다. */
     private void downloadVerified(VersionInfo updateInfo, Path downloadFile, IProgressMonitor monitor) throws IOException {
-        monitor.subTask("Runtime " + updateInfo.version + " 다운로드 중...");
+        monitor.subTask(VersionLabels.downloading(updateInfo.version));
         RuntimeDownloader downloader = RuntimeDownloader.getInstance(getAdminApiUrl());
         if (downloader == null) {
             throw new IOException("RuntimeDownloader를 사용할 수 없습니다 (standalone 모드)");

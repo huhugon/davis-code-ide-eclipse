@@ -19,6 +19,7 @@ import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.runtime.update.VersionLabels;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.view.ChatView;
 
@@ -141,7 +142,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				"Admin Backend URL:",
 				parent);
 		addField(adminUrlEditor);
-		addDescription(parent, "Runtime 배포 및 업데이트를 위한 Admin Backend 서버 URL");
+		addDescription(parent, VersionLabels.ADMIN_URL_DESCRIPTION);
 
 		addSpacing(parent);
 
@@ -216,7 +217,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				"시작 시 자동 업데이트 확인",
 				parent));
 
-		addDescription(parent, "Eclipse 시작 시 Runtime 업데이트를 자동으로 확인합니다.");
+		addDescription(parent, VersionLabels.AUTO_UPDATE_DESCRIPTION);
 
 		addSpacing(parent);
 
