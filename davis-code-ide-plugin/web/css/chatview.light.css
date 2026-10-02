@@ -4109,6 +4109,12 @@ kbd {
     color: #24292f !important;
 }
 
+#image-btn.image-btn-disabled,
+#image-btn.image-btn-disabled:hover {
+    background: transparent !important;
+    color: #57606a !important;
+}
+
 /* ========== Diff Engine Panel (Light Theme) ========== */
 .diff-engine-panel {
     margin: 10px 0;

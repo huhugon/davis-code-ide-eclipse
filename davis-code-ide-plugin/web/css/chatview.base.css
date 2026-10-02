@@ -914,3 +914,9 @@ hr {
     border-radius: 4px;
     transition: color 0.15s ease;
 }
+
+/* 이미지 미지원 모델 — 첨부 비활성 (aria-disabled 라 hover 툴팁은 유지). 색은 테마 파일에 둔다 */
+#image-btn.image-btn-disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}

@@ -5241,6 +5241,12 @@ kbd {
     color: #e2e8f0;
 }
 
+#image-btn.image-btn-disabled,
+#image-btn.image-btn-disabled:hover {
+    background: transparent;
+    color: #a0aec0;
+}
+
 /* ========== Diff Engine Panel ========== */
 .diff-engine-panel {
     margin: 10px 0;

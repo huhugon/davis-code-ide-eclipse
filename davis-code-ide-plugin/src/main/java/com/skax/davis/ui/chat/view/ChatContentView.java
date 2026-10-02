@@ -110,6 +110,8 @@ import com.skax.davis.ui.chat.protocol.TurnUsage;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.service.ImageSupportMemory;
+import com.skax.davis.ui.chat.service.ImageSupportRegistry;
 import com.skax.davis.ui.chat.service.DiffController;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
@@ -200,6 +202,14 @@ public class ChatContentView implements
 
 	/** DC-1322: 지금 설정된 실제 모델명(오버라이드 없을 때 적용되는 모델). llm_config_status 응답으로 갱신. */
 	private volatile String llmCurrentModel = null;
+
+	// 이미지 미지원 모델 학습 — llm_config_status 로 받은 현재 LLM (모델 키 = provider, model, base_url)
+	private volatile String llmProviderForImage = "";
+	private volatile String llmBaseUrlForImage = "";
+	/** 사용자 턴이 시작될 때(STREAM_START)의 모델 키 — 실패한 요청이 쓴 모델을 기억한다. */
+	private volatile String turnImageModelKey = null;
+	/** 이 뷰의 연결이 마지막으로 인증된 프로젝트 ID — 학습은 프로젝트(라이선스)별로 나뉜다. */
+	private volatile Integer authProjectIdForImage = null;
 
 	/** DC-1322: 모델 변경 안내선 비교 기준 — 직전에 렌더된 사용자 턴이 실제로 사용한 모델. */
 	private volatile String lastRenderedUserModel = null;
@@ -3983,6 +3993,8 @@ public class ChatContentView implements
 					&& (isLoopStreamAllowed() || isScheduledStreamAllowed(chatResponse));
 				if (!this.isHistoryLoading && this.isProcessingMessage) {
 					setProcessingInputState();
+					// 사용자 턴이 쓴 모델 — 이미지 미지원으로 실패하면 이 모델을 기억한다
+					this.turnImageModelKey = currentImageModelKey();
 				} else if (!isLoopTurn) {
 					setInputEnabled(false);
 				}
@@ -4352,6 +4364,13 @@ public class ChatContentView implements
 					if (terminalVal instanceof Boolean) {
 						streamTerminal = (Boolean) terminalVal;
 					}
+				}
+				// 이미지 미지원 — 채팅 모델 실패(errorCode)와 콘텐츠 필터 OCR 의 이미지 strip(imageStripReason).
+				// OCR strip 은 승인 대기로 끊긴 세그먼트에 실릴 수 있어 terminal 과 무관하게 본다.
+				// 히스토리 재생은 과거 기록이라 학습하지 않는다.
+				if (!this.isHistoryLoading && ImageSupportRegistry.isImageUnsupportedStreamEnd(
+						chatResponse.getErrorCode(), chatResponse.getData())) {
+					learnImageUnsupported();
 				}
 				if (!streamTerminal) {
 					if (this.stateManager.getCurrentReqId() != null
@@ -5549,6 +5568,9 @@ public class ChatContentView implements
 
 	@Override
 	public void onLicenseKeyChangeBeforeReconnect() {
+		// 라이선스가 바뀌면 프로젝트 모델 구성이 달라질 수 있다 — 이미지 미지원 학습을 잊는다
+		ImageSupportMemory.getInstance().clear();
+		pushImageSupportStateToJs();
 		resetChatSessionForLicenseChange();
 	}
 
@@ -6390,6 +6412,55 @@ public class ChatContentView implements
 		return this.llmCurrentModel;
 	}
 
+	// ── 이미지 미지원 모델 학습 ──────────────────────────────────────────
+
+	/** 지금 전송에 쓰이는 모델의 키 — selectedModel 은 전송 직전 웹뷰가 넘겨 준 값이다. */
+	private String currentImageModelKey() {
+		return ImageSupportRegistry.modelKey(
+			this.llmProviderForImage, resolveEffectiveModel(this.selectedModel), this.llmBaseUrlForImage);
+	}
+
+	private String imageSupportScope() {
+		return ImageSupportRegistry.scopeOf(this.authProjectIdForImage);
+	}
+
+	/** terminal stream_end 가 이미지 미지원 실패일 때 — 그 턴의 모델을 기억하고 웹뷰에 알린다. */
+	private void learnImageUnsupported() {
+		String key = this.turnImageModelKey != null ? this.turnImageModelKey : currentImageModelKey();
+		if (key == null) {
+			return;
+		}
+		ImageSupportMemory.getInstance().markUnsupported(imageSupportScope(), key);
+		logger.info("이미지 미지원 모델 학습: {}", key.replace('\n', ' '));
+		pushImageSupportStateToJs();
+	}
+
+	/**
+	 * 지금 LLM(provider, base_url)에서 이미지 미지원으로 학습된 모델 → 만료 시각을 웹뷰에 보낸다.
+	 * 모델 선택은 웹뷰 상태라 첨부 버튼 판정(선택 모델이 목록에 있는지)은 웹뷰가 한다.
+	 */
+	private void pushImageSupportStateToJs() {
+		Map<String, Long> models = ImageSupportMemory.getInstance()
+			.unsupportedModels(imageSupportScope(), this.llmProviderForImage, this.llmBaseUrlForImage);
+		StringBuilder js = new StringBuilder("{");
+		boolean first = true;
+		for (Map.Entry<String, Long> e : models.entrySet()) {
+			if (!first) {
+				js.append(',');
+			}
+			first = false;
+			js.append('\'').append(StringEscapeUtil.escapeJavaScript(e.getKey())).append("':").append(e.getValue());
+		}
+		js.append('}');
+		final String script = "if (typeof window.davisSetImageUnsupportedModels === 'function') window.davisSetImageUnsupportedModels("
+			+ js + ");";
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute(script);
+			}
+		}, this.browser);
+	}
+
 	/**
 	 * DC-1322: 직전에 렌더된 사용자 턴과 이번 턴의 실제 적용 모델이 다르면, 새 user 버블 앞에
 	 * "Model changed from A to B" 안내선을 삽입한다. 라이브 전송과 히스토리 복원 양쪽에서 호출된다.
@@ -6491,11 +6562,16 @@ public class ChatContentView implements
 
 		String currentModel = msg.model != null ? msg.model : "";
 		this.llmCurrentModel = currentModel.isBlank() ? null : currentModel;
+		// 이미지 미지원 학습의 모델 키 재료 — base_url 은 프로젝트 LLM 도 실제 호출 엔드포인트를 내린다(DC-1057)
+		boolean llmKnown = "personal".equals(msg.source) || "project".equals(msg.source);
+		this.llmProviderForImage = llmKnown && msg.providerType != null ? msg.providerType : "";
+		this.llmBaseUrlForImage = llmKnown && msg.baseUrl != null ? msg.baseUrl : "";
 		this.browser.execute(
 			"if (typeof window.davisOnLlmConfigStatus === 'function') window.davisOnLlmConfigStatus('"
 				+ StringEscapeUtil.escapeJavaScript(msg.source != null ? msg.source : "") + "', '"
 				+ StringEscapeUtil.escapeJavaScript(currentModel) + "', "
 				+ toJsStringArrayLiteral(allowedModels) + ");");
+		pushImageSupportStateToJs();
 
 		com.skax.davis.ui.preference.PersonalLlmConfig savedPersonal =
 			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
@@ -7733,6 +7809,8 @@ public class ChatContentView implements
 				if (pid instanceof Number) {
 					com.skax.davis.runtime.RuntimeManager.getInstance().setProjectId(((Number) pid).intValue());
 					logger.debug("project_id 저장: {}", pid);
+					this.authProjectIdForImage = ((Number) pid).intValue();
+					pushImageSupportStateToJs();
 				}
 			}
 		} catch (Exception e) {

@@ -3554,6 +3554,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // DC-947: 클립보드 이미지 붙여넣기 (Ctrl/Cmd+V) → base64|mimeType 를 Java(davisClipboardPaste)로 전달.
         chatInput.addEventListener('paste', function(e) {
+            // 이미지 미지원 모델이면 이미지를 받지 않는다 (텍스트 붙여넣기는 기본 동작 그대로)
+            if (_imageAttachBlockedReason) return;
             var clipboard = e.clipboardData || (e.originalEvent && e.originalEvent.clipboardData);
             if (!clipboard || !clipboard.items) return;
             var items = clipboard.items;
@@ -3907,6 +3909,8 @@ document.addEventListener('DOMContentLoaded', function() {
     var imageBtn = document.getElementById('image-btn');
     if (imageBtn) {
         imageBtn.onclick = function() {
+            // 이미지 미지원 모델 — 비활성 (사유는 툴팁)
+            if (_imageAttachBlockedReason) return;
             if (typeof davisAttachImage === 'function') {
                 davisAttachImage();
             } else {
@@ -7683,6 +7687,68 @@ document.addEventListener('click', function(e) {
     }
 });
 
+// ========== 이미지 미지원 모델 학습 ==========
+// Java(ChatContentView)가 지금 LLM(provider, base_url)에서 이미지 미지원으로 학습된 모델 → 만료 시각
+// (epoch ms)을 내려 준다. 선택 모델(오버라이드 또는 설정 모델)이 목록에 있으면 첨부 버튼을 막고
+// 사유를 툴팁으로 보인다. 모델 선택은 이 웹뷰 상태라 판정도 여기서 한다.
+
+var imageUnsupportedModels = {};       // 모델명 → 만료 시각(epoch ms)
+var _imageAttachBlockedReason = '';    // '' = 첨부 허용. 클릭·붙여넣기 가드가 본다
+var _imageAttachExpiryTimer = null;
+var IMAGE_ATTACH_DEFAULT_TITLE = '이미지 첨부';
+
+// 다음 요청에 실제로 쓰일 모델 — 버튼 라벨(updateModelSelectorButtonLabel)과 같은 기준.
+function effectiveModelForImage() {
+    var onlyOption = llmModelOptions.length === 1 ? llmModelOptions[0] : '';
+    return currentSelectedModel || llmCurrentModelForSwitcher || onlyOption || '';
+}
+
+function imageUnsupportedReasonFor(model, now) {
+    if (!model) return '';
+    var expiresAt = imageUnsupportedModels[model];
+    if (typeof expiresAt !== 'number' || expiresAt <= now) return '';
+    return '현재 모델(' + model + ')은 이미지를 지원하지 않습니다.\n이미지를 보내려면 모델을 바꿔 주세요.';
+}
+
+function refreshImageAttachState() {
+    var now = Date.now();
+    _imageAttachBlockedReason = imageUnsupportedReasonFor(effectiveModelForImage(), now);
+    var btn = document.getElementById('image-btn');
+    if (btn) {
+        if (_imageAttachBlockedReason) {
+            btn.classList.add('image-btn-disabled');
+            // disabled 대신 aria-disabled — disabled 버튼은 hover 툴팁(사유)이 뜨지 않는 환경이 있다
+            btn.setAttribute('aria-disabled', 'true');
+            btn.title = _imageAttachBlockedReason;
+        } else {
+            btn.classList.remove('image-btn-disabled');
+            btn.removeAttribute('aria-disabled');
+            btn.title = IMAGE_ATTACH_DEFAULT_TITLE;
+        }
+    }
+    // TTL 만료 시각에 다시 계산해 첨부를 풀어 준다
+    if (_imageAttachExpiryTimer) {
+        clearTimeout(_imageAttachExpiryTimer);
+        _imageAttachExpiryTimer = null;
+    }
+    var next = null;
+    for (var m in imageUnsupportedModels) {
+        var expiresAt = imageUnsupportedModels[m];
+        if (typeof expiresAt === 'number' && expiresAt > now && (next === null || expiresAt < next)) {
+            next = expiresAt;
+        }
+    }
+    if (next !== null) {
+        _imageAttachExpiryTimer = setTimeout(refreshImageAttachState, next - now + 50);
+    }
+}
+
+// Java(ChatContentView) → JS: 학습·초기화·LLM 변경 때마다 push
+window.davisSetImageUnsupportedModels = function(models) {
+    imageUnsupportedModels = (models && typeof models === 'object') ? models : {};
+    refreshImageAttachState();
+};
+
 // ========== DC-1322: Chat Model Selector ==========
 // 채팅 요청별 모델 오버라이드. 개인/프로젝트 LLM 경계는 넘지 않는다(ADR-045 §3-4) —
 // source=='personal'이면 제한 없이 개인 LLM 모델, source=='project'면 관리자가 정한
@@ -7762,6 +7828,7 @@ window.davisOnLlmConfigStatus = function(source, currentModel, allowedModelsArr)
     updateModelSelectorButtonVisibility();
     updateModelSelectorButtonLabel();
     renderModelSelectorPopup();
+    refreshImageAttachState();
 };
 
 // Runtime → Java(ChatContentView) → JS: llm_config_models 응답 push (personal 모드 전용)
@@ -7773,6 +7840,7 @@ window.davisOnPersonalLlmModels = function(modelsArr) {
     }
     updateModelSelectorButtonLabel();
     renderModelSelectorPopup();
+    refreshImageAttachState();
 };
 
 function buildModelOptionRow(model, label, icon, desc, isDefault) {
@@ -7850,6 +7918,8 @@ function selectModel(model) {
     }
 
     renderModelSelectorPopup();
+    // 모델을 바꾸면 이미지 첨부 가능 여부를 즉시 다시 계산한다
+    refreshImageAttachState();
 
     var popup = document.getElementById('modelSelectorPopup');
     if (popup) popup.style.display = 'none';

@@ -154,6 +154,11 @@ public class MessageFactory {
             case "chat/stream_end":
                 response = new ChatResponse(ChatResponse.Type.STREAM_END, "");
                 response.setData(message.getData());
+                // 실패로 끝난 턴의 분류 코드 (예: OPENAI_BADREQUEST_IMAGE_UNSUPPORTED). 정상 종료면 null.
+                String endErrorCode = message.getDataString("errorCode");
+                if (endErrorCode != null && !endErrorCode.isEmpty()) {
+                    response.setErrorCode(endErrorCode);
+                }
                 // DC-1019: extract tokenUsage from data if present
                 extractTokenUsage(response, message);
                 extractTurnUsage(response, message);
