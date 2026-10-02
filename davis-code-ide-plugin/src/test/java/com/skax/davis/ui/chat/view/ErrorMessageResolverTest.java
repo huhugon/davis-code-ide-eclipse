@@ -114,4 +114,14 @@ class ErrorMessageResolverTest {
 		assertEquals("runtime", runtime.source);
 		assertFalse(runtime.retryable);
 	}
+	@Test
+	@DisplayName("INTERRUPT_NOT_PENDING 은 이미 끝난 확인 요청 전용 문구 — 잘못된 요청·알 수 없는 오류가 아니다")
+	void interruptNotPending_hasDedicatedMessage() {
+		ErrorMessageResolver.ErrorInfo info = ErrorMessageResolver.resolve("INTERRUPT_NOT_PENDING");
+		assertEquals("이미 끝난 확인 요청", info.title);
+		assertEquals("응답 시간이 지나 자동으로 취소되었거나 이미 처리된 요청입니다.", info.message);
+		assertEquals("warning", info.severity);
+		assertEquals("runtime", info.source);
+		assertFalse(info.retryable);
+	}
 }

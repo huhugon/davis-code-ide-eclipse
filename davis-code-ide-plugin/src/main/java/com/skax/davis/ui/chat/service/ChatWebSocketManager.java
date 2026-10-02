@@ -1652,6 +1652,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         interruptManager.cancelPlanTimeout(planId);
     }
 
+    /** Runtime 이 응답 없이 끝낸 확인 요청 id 를 대기 목록에서 지운다 (응답은 보내지 않는다). */
+    public void expireInterrupts(java.util.Collection<String> ids) {
+        interruptManager.expireInterrupts(ids);
+    }
+
     /** HIL 응답 대기 중인지 (표시·대기 중 interrupt 존재 여부) — 중단 no-op 판정용. */
     public boolean hasActiveInterrupts() {
         return interruptManager.hasActiveInterrupts();

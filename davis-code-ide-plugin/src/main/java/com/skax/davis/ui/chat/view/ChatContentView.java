@@ -103,6 +103,7 @@ import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.AuthRejectedRequest;
 import com.skax.davis.ui.chat.protocol.AuthRejectionResendGate;
+import com.skax.davis.ui.chat.interrupt.ExpiredInterruptPolicy;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MidTurnInputPolicy;
 import com.skax.davis.ui.chat.protocol.TurnUsage;
@@ -452,6 +453,13 @@ public class ChatContentView implements
 	private boolean historyReplayFallbackTimerActive = false;
 	/** 구 runtime(chat_history_load_complete 미지원) 대비 fallback — VSCode ChatContext 10s와 동일 */
 	private static final int HISTORY_REPLAY_FALLBACK_MS = 10_000;
+	/**
+	 * Runtime 이 interrupt_expired 로 끝났다고 알린 확인 요청 id — 같은 id 의 INTERRUPT_NOT_PENDING 이
+	 * 오면 재개 스트림이 이어진다는 뜻이라 턴을 유지한다. 그 오류가 오면 꺼내 지운다.
+	 * ponytail: 오류가 오지 않은 id 는 세션 동안 남는다(만료 1건당 문자열 하나), 늘면 대화 전환 때 비운다.
+	 */
+	private final java.util.Set<String> runtimeExpiredInterruptIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
 	/** DC-822 G: 재생 중 STREAM_START는 있으나 STREAM_END 없는 스트림 추적 (interrupted 복원용) */
 	private final java.util.Map<String, String> historyReplayOpenStreams = new java.util.LinkedHashMap<>();
 
@@ -4621,7 +4629,7 @@ public class ChatContentView implements
 				break;
 			}
 
-			case ChatResponse.Type.ERROR:
+			case ChatResponse.Type.ERROR: {
 				// 경로 B 요청에 대한 에러면 추적을 푼다. 이게 없으면 tool_result 만 기다리다가
 				// 30초 상한까지 키가 잠긴 채로 남고, 그 사이 같은 명령을 재실행할 수 없다.
 				RunAndSendTracker.Completion failedRunAndSend = completeRunAndSend(chatResponse.getReplyTo());
@@ -4630,20 +4638,36 @@ public class ChatContentView implements
 						failedRunAndSend.getCommand(), chatResponse.getMessage());
 				}
 
-				// DC-714: 에러 발생 시 idle 모드로 복귀
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("window.davisSetMode('idle');");
-				}, this.browser);
-
-				// Re-enable input and finalize message
-				setInputEnabled(true);
-				this.isProcessingMessage = false;  // 메시지 처리 완료
-
-				// 에러로 끝난 턴 — 큐잉 메시지는 자동 전송하지 않고 입력창으로 복원 (오발사 방지)
-				restoreQueuedMessagesToInput();
-
 				// Extract error information
 				String errorCode = chatResponse.getErrorCode();
+				// 이미 끝난 확인 요청(INTERRUPT_NOT_PENDING)은 실패한 턴이 아니다. 그 요청의 카드가
+				// 남아 있으면 닫고, 같은 대화에 진행 중인 스트림도 남은 확인 창도 없을 때만 턴을
+				// 끝낸다 — 병렬 확인 중 하나만 만료됐으면 남은 창에 답해 턴이 이어진다.
+				// 시간 초과 직후 답했으면 오류가 안내·재개 스트림보다 먼저 온다 — Runtime 이 그 요청의
+				// 만료를 먼저 알렸으면(interrupt_expired) 재개 스트림이 이어지므로 턴을 유지한다.
+				String notPendingId = ExpiredInterruptPolicy.notPendingInterruptId(errorCode, chatResponse.getData());
+				boolean expiredByRuntime = notPendingId != null && runtimeExpiredInterruptIds.remove(notPendingId);
+				if (notPendingId != null) {
+					dismissExpiredInterrupts(java.util.Collections.singletonList(notPendingId), "");
+				}
+				final boolean errorEndsTurn = ExpiredInterruptPolicy.errorEndsTurn(errorCode,
+					!activeStreamIds.isEmpty(),
+					this.websocketManager != null && this.websocketManager.hasActiveInterrupts(),
+					expiredByRuntime);
+
+				if (errorEndsTurn) {
+					// DC-714: 에러 발생 시 idle 모드로 복귀
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("window.davisSetMode('idle');");
+					}, this.browser);
+
+					// Re-enable input and finalize message
+					setInputEnabled(true);
+					this.isProcessingMessage = false;  // 메시지 처리 완료
+
+					// 에러로 끝난 턴 — 큐잉 메시지는 자동 전송하지 않고 입력창으로 복원 (오발사 방지)
+					restoreQueuedMessagesToInput();
+				}
 				String errorMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "오류가 발생했습니다";
 				String additionalErrorMessage = chatResponse.getAdditionalErrorMessage();
 
@@ -4672,7 +4696,8 @@ public class ChatContentView implements
 				// "응답이 완전히 생성되지 못했습니다" 로 안내한다.
 				String errorSource = ErrorMessageResolver.getSource(errorCode);
 				boolean errorRetryable = ErrorMessageResolver.isRetryable(errorCode);
-				boolean partialResponse = this.stateManager.getCurrentAiMessage() != null
+				// 턴을 유지하는 안내(이미 끝난 확인 요청)에는 부분 응답 문구를 붙이지 않는다.
+				boolean partialResponse = errorEndsTurn && this.stateManager.getCurrentAiMessage() != null
 					&& !this.stateManager.getCurrentAiMessage().toString().trim().isEmpty();
 				NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
 					.type(notifyType)
@@ -4714,7 +4739,7 @@ public class ChatContentView implements
 				}
 
 				// External plugin response (spec §3.2, §6.1) — error
-				if (this.stateManager.getCurrentReqId() != null) {
+				if (errorEndsTurn && this.stateManager.getCurrentReqId() != null) {
 					String partial = this.stateManager.getCurrentAiMessage().toString();
 					com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
 						.notifyError(this.stateManager.getCurrentReqId(), errorMessage, partial);
@@ -4723,6 +4748,7 @@ public class ChatContentView implements
 				// Reset update time tracking
 				lastUpdateTime = 0;
 				break;
+			}
 
 			case ChatResponse.Type.TOOL_CALL:
 				if (shouldDropStreamChunk(chatResponse)) {
@@ -5308,6 +5334,10 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.PLAN_APPROVAL:
 				handlePlanApproval(chatResponse);
+				break;
+
+			case ChatResponse.Type.INTERRUPT_EXPIRED:
+				handleInterruptExpired(chatResponse);
 				break;
 
 			case ChatResponse.Type.PERMISSION_MODE_CHANGED:
@@ -7312,6 +7342,49 @@ public class ChatContentView implements
 	}
 
 	/**
+	 * chat/interrupt_expired — Runtime 이 응답 없이 끝낸 확인 요청(시간 초과 자동 거부, 새 입력이
+	 * 대기를 대체)의 카드·대기열 항목·대기 id 를 그 id 만 응답 없이 닫는다. 다른 id 의 카드는 둔다.
+	 * 히스토리 재생 중 프레임과 다른 대화의 프레임은 무시한다(다른 확인 요청 프레임과 같은 가드).
+	 */
+	private void handleInterruptExpired(ChatResponse response) {
+		if (!ExpiredInterruptPolicy.applies(isHistoryLoading, this.chatSessionId, response.getChatId())) {
+			return;
+		}
+		java.util.List<String> ids = ExpiredInterruptPolicy.interruptIds(response.getData());
+		if (ids.isEmpty()) {
+			return;
+		}
+		logger.info("interrupt_expired ids={} reason={} — 카드 응답 없이 닫음", ids,
+			response.getData() != null ? response.getData().get("reason") : null);
+		// 사용자가 이 알림 직전에 답했으면 Runtime 은 그 응답에 INTERRUPT_NOT_PENDING 을 보낸다 — 그때 턴을
+		// 끝내지 않도록 기억한다(ERROR 분기가 꺼내 쓴다).
+		runtimeExpiredInterruptIds.addAll(ids);
+		dismissExpiredInterrupts(ids, response.getChatId() != null ? response.getChatId() : "");
+	}
+
+	/** 끝난 확인 요청 id 를 대기 목록에서 지우고 웹뷰의 같은 id 카드·대기열 항목을 응답 없이 닫는다. */
+	private void dismissExpiredInterrupts(java.util.List<String> ids, String chatId) {
+		if (this.websocketManager != null) {
+			this.websocketManager.expireInterrupts(ids);
+		}
+		final String idsJson;
+		try {
+			idsJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(ids);
+		} catch (Exception e) {
+			logger.warn("interrupt_expired ids 직렬화 실패 — 카드 정리 건너뜀", e);
+			return;
+		}
+		final String safeIdsJson = StringEscapeUtil.escapeJavaScript(idsJson);
+		final String safeChatId = StringEscapeUtil.escapeJavaScript(chatId);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("if (typeof window.davisDismissExpiredHil === 'function') window.davisDismissExpiredHil(JSON.parse('"
+					+ safeIdsJson + "'), '" + safeChatId + "');");
+			}
+		}, this.browser);
+	}
+
+	/**
 	 * HIL user_question — injects showUserQuestion() into the browser.
 	 *
 	 * data map fields: questionId (String), question (String), options (List, nullable)
@@ -8515,6 +8588,7 @@ public class ChatContentView implements
 		    ChatResponse.Type.CHAT_HISTORY_TITLE.equals(type) ||
 		    ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE.equals(type) ||
 		    ChatResponse.Type.ERROR.equals(type) ||
+		    ChatResponse.Type.INTERRUPT_EXPIRED.equals(type) ||
 		    ChatResponse.Type.AUTH_STATE.equals(type) ||
 		    ChatResponse.Type.AUTH_REQUEST.equals(type) ||
 		    ChatResponse.Type.WORKSPACE_STATE.equals(type) ||

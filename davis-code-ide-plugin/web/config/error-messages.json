@@ -164,6 +164,13 @@
       "source": "auth",
       "retryable": false
     },
+    "INTERRUPT_NOT_PENDING": {
+      "title": "이미 끝난 확인 요청",
+      "message": "응답 시간이 지나 자동으로 취소되었거나 이미 처리된 요청입니다.",
+      "severity": "warning",
+      "source": "runtime",
+      "retryable": false
+    },
     "WORKSPACE_IN_USE": {
       "title": "작업 공간 사용 중",
       "message": "다른 세션에서 이미 이 프로젝트를 사용 중입니다.\n다른 세션을 종료하거나 잠시 후 다시 시도해주세요.",

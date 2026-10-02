@@ -466,6 +466,9 @@ public class ChatResponse {
         // DC-776 HIL — 계획 카드 사용자 승인 요청 (propose_plan)
         public static final String PLAN_APPROVAL = "plan_approval";
 
+        /** Runtime 이 응답 없이 끝낸 확인 요청 알림 (data.interruptIds, data.reason) */
+        public static final String INTERRUPT_EXPIRED = "interrupt_expired";
+
         // Permission mode changed (DC-654)
         public static final String PERMISSION_MODE_CHANGED = "permission_mode_changed";
 

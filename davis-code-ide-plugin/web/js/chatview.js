@@ -8934,6 +8934,35 @@ window.davisCancelPendingHilForStop = function() {
 // 구 이름 호환 (Java 구버전 경로)
 window.davisCancelPendingUserQuestionsForStop = window.davisCancelPendingHilForStop;
 
+/**
+ * Runtime 이 끝낸 확인 요청(chat/interrupt_expired 의 interruptIds, INTERRUPT_NOT_PENDING 의
+ * data.interruptId)과 일치하는 카드·대기열 항목만 응답 없이 닫는다. Runtime 은 이미 그 요청을
+ * 끝냈으므로 거부·취소를 보내지 않는다. 다른 id 의 카드(병렬 확인 중 남은 것)는 그대로 두고,
+ * 열린 카드가 닫혔으면 다음 대기열 카드를 띄운다 — 모두 비면 _maybeHilLeave 가 HIL 대기를 푼다.
+ * chatId 가 주어지면 카드의 chatId 와 다른 항목은 닫지 않는다. Java 가 호출한다.
+ */
+window.davisDismissExpiredHil = function(ids, chatId) {
+    if (!ids || ids.length === 0) return;
+    function expired(id, itemChatId) {
+        return ids.indexOf(id) >= 0 && (!chatId || !itemChatId || itemChatId === chatId);
+    }
+    var before = _userQuestionQueue.length + _toolApprovalQueue.length + _planApprovalQueue.length;
+    _userQuestionQueue = _userQuestionQueue.filter(function(q) { return !expired(q.questionId, q.chatId); });
+    _toolApprovalQueue = _toolApprovalQueue.filter(function(t) { return !expired(t.requestId, t.chatId); });
+    _planApprovalQueue = _planApprovalQueue.filter(function(p) { return !expired(p.planId, p.chatId); });
+    var changed = before !== _userQuestionQueue.length + _toolApprovalQueue.length + _planApprovalQueue.length;
+    var cards = [['hil-question-widget', 'data-question-id'], ['tool-approval-widget', 'data-request-id'],
+        ['plan-approval-widget', 'data-plan-id']];
+    for (var i = 0; i < cards.length; i++) {
+        var widget = document.getElementById(cards[i][0]);
+        if (widget && expired(widget.getAttribute(cards[i][1]), widget.getAttribute('data-chat-id'))) {
+            widget.parentNode.removeChild(widget);
+            changed = true;
+        }
+    }
+    if (changed) _drainAnyHilQueue();
+};
+
 function _makeHilCancelButton(questionId) {
     var btn = document.createElement('button');
     btn.className = 'hil-cancel-button';

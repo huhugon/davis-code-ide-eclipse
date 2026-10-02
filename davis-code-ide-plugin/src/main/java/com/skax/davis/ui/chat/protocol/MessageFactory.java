@@ -1,5 +1,6 @@
 package com.skax.davis.ui.chat.protocol;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -173,6 +174,12 @@ public class MessageFactory {
                 break;
             case "chat/user_question":
                 response = convertUserQuestion(message);
+                break;
+            case "chat/interrupt_expired":
+                // Runtime 이 응답 없이 끝낸 확인 요청 — 스트림에 속하지 않는다(streamId·replyTo 없음).
+                response = new ChatResponse(ChatResponse.Type.INTERRUPT_EXPIRED, "");
+                response.setChatId(message.getChatId());
+                response.setData(message.getData());
                 break;
             case "system/connected":
             case "system/disconnected":
@@ -639,6 +646,9 @@ public class MessageFactory {
             response.setErrorCode(errorCode);
         }
 
+        // 구조화 필드(INTERRUPT_NOT_PENDING 의 interruptId 등)를 판정에 쓰도록 data 를 그대로 넘긴다.
+        response.setData(message.getData());
+
         // Convert details to additionalErrorMessage
         Object details = message.getDataValue("details");
         if (details != null) {
@@ -887,6 +897,23 @@ public class MessageFactory {
      * @return WebSocketMessage for auth request
      */
     public static WebSocketMessage createAuthRequest(String licenseKey) {
+        return WebSocketMessage.builder()
+                .kind(MessageKind.AUTH)
+                .action(ChatAction.AUTH_REQUEST)
+                .reqId(PluginUniqueId.createReqId())
+                .data(authRequestData(licenseKey))
+                .build();
+    }
+
+    /**
+     * 연결 시 Runtime 에 선언하는 선택 기능. Runtime 은 선언한 세션에만 해당 메시지를 보낸다 —
+     * interrupt_expired: 응답 없이 끝난 확인 요청 id 알림(chat/interrupt_expired). 이 메시지를 모르는
+     * 배포본은 오류 카드로 바꿔 보여 주므로, 처리할 수 있는 클라이언트만 선언한다.
+     */
+    static final List<String> CLIENT_CAPABILITIES = Collections.singletonList("interrupt_expired");
+
+    /** auth_request 의 data — reqId 발급(PluginUniqueId)과 분리해 단위 시험할 수 있게 둔다. */
+    static Map<String, Object> authRequestData(String licenseKey) {
         Map<String, Object> credentials = new HashMap<>();
         credentials.put("licenseKey", licenseKey);
 
@@ -895,13 +922,8 @@ public class MessageFactory {
         data.put("credentials", credentials);
         data.put("ide_type", "eclipse");
         data.put("plugin_version", getPluginVersion());
-
-        return WebSocketMessage.builder()
-                .kind(MessageKind.AUTH)
-                .action(ChatAction.AUTH_REQUEST)
-                .reqId(PluginUniqueId.createReqId())
-                .data(data)
-                .build();
+        data.put("client_capabilities", CLIENT_CAPABILITIES);
+        return data;
     }
 
     /**
