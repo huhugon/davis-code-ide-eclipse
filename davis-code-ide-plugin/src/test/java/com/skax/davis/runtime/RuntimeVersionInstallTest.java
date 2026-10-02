@@ -59,6 +59,17 @@ class RuntimeVersionInstallTest {
 	}
 
 	@Test
+	void cliExecutableInTheArchiveIsInstalledAlongsideTheRuntime() throws Exception {
+		RuntimeLayout layout = layout();
+		Path source = unpacked(layout, "new");
+		Files.writeString(source.resolve("axg"), "cli");
+
+		RuntimeVersionInstall.commit(layout, "3.6.0", source, () -> false, () -> { });
+
+		assertTrue(Files.exists(layout.versionDir("3.6.0").resolve("axg")), "아카이브에 든 CLI 실행 파일도 함께 설치된다");
+	}
+
+	@Test
 	void completeInstallOfTheSameVersionIsKeptAndMarkedAsTheOneToUse() throws Exception {
 		RuntimeLayout layout = layout();
 		Path dir = Files.createDirectories(layout.versionDir("3.6.0"));
