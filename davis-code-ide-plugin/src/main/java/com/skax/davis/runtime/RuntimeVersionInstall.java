@@ -82,8 +82,7 @@ public final class RuntimeVersionInstall {
             Runnable afterInstall) throws IOException, InterruptedException {
         Path dir = layout.versionDir(version);
         try (RuntimeInstallLock lock = RuntimeInstallLock.acquire(layout.getDataPath(), cancelled)) {
-            if (layout.isCompleteInstall(dir)) {
-                Files.setLastModifiedTime(dir.resolve(RuntimeLayout.VERSION_FILE), FileTime.fromMillis(System.currentTimeMillis()));
+            if (keepIfComplete(layout, dir)) {
                 return Outcome.KEPT_EXISTING;
             }
             // 완료 표시가 없는 끊긴 설치의 잔재다 — 버전 디렉터리에는 설치 산출물만 있다
@@ -97,6 +96,31 @@ public final class RuntimeVersionInstall {
             afterInstall.run();
             return Outcome.INSTALLED;
         }
+    }
+
+    /**
+     * 설치할 버전의 완전한 설치본을 내려받지도 풀지도 않고 그대로 쓰게 한다 — 설치 잠금 안에서 {@code .version} 수정 시각만
+     * 지금으로 옮긴다. 그 디렉터리를 바꾸지 않으므로 그 설치본으로 돌고 있는 다른 클라이언트 런타임을 멈추지 않아도 된다.
+     *
+     * @throws IOException 잠금을 기다리는 사이 완전한 설치본이 아니게 됐을 때 — 다시 시도하면 내려받아 설치한다
+     */
+    public static void reuseExisting(RuntimeLayout layout, String version, BooleanSupplier cancelled)
+            throws IOException, InterruptedException {
+        Path dir = layout.versionDir(version);
+        try (RuntimeInstallLock lock = RuntimeInstallLock.acquire(layout.getDataPath(), cancelled)) {
+            if (!keepIfComplete(layout, dir)) {
+                throw new IOException("Runtime " + version + " 설치본이 바뀌었습니다. 다시 시도해 주세요.");
+            }
+        }
+    }
+
+    /** 완전한 설치본이면 지우지 않고 {@code .version} 수정 시각만 지금으로 옮긴다. 잠금 안에서 부른다. */
+    private static boolean keepIfComplete(RuntimeLayout layout, Path dir) throws IOException {
+        if (!layout.isCompleteInstall(dir)) {
+            return false;
+        }
+        Files.setLastModifiedTime(dir.resolve(RuntimeLayout.VERSION_FILE), FileTime.fromMillis(System.currentTimeMillis()));
+        return true;
     }
 
     /** 스테이징을 링크를 따라가지 않고 지운다. 실패는 삼킨다 — 다음 설치가 죽은 PID 로 판정해 치운다. */

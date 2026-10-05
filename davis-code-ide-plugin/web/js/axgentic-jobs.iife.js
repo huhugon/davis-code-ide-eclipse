@@ -22,6 +22,8 @@ var AxgenticJobs = (() => {
   var index_exports = {};
   __export(index_exports, {
     EMPTY_JOB_STORE: () => EMPTY_JOB_STORE,
+    JOB_RECENT_MAX: () => JOB_RECENT_MAX,
+    JOB_RECENT_RETENTION_MS: () => JOB_RECENT_RETENTION_MS,
     JOB_STATES: () => JOB_STATES,
     JOB_STATE_CANCELLED: () => JOB_STATE_CANCELLED,
     JOB_STATE_COMPLETED: () => JOB_STATE_COMPLETED,
@@ -45,6 +47,7 @@ var AxgenticJobs = (() => {
     jobStateLabel: () => jobStateLabel,
     jobTitle: () => jobTitle,
     jobToBackgroundTask: () => jobToBackgroundTask,
+    recentFinishedTasks: () => recentFinishedTasks,
     replaceJobs: () => replaceJobs,
     upsertJob: () => upsertJob
   });
@@ -131,13 +134,24 @@ var AxgenticJobs = (() => {
     return (_a = store.jobs.find((j) => j.jobId === jobId)) != null ? _a : null;
   }
   function jobToBackgroundTask(job) {
+    const active = isJobActive(job);
     return {
       type: "job",
       id: job.jobId,
       chatId: job.chatId,
-      active: isJobActive(job),
+      active,
+      finishedAt: active ? null : toMs(job.endedAt),
       job
     };
+  }
+  var JOB_RECENT_RETENTION_MS = 6e4;
+  var JOB_RECENT_MAX = 3;
+  function recentFinishedTasks(tasks, nowMs) {
+    return tasks.filter((t) => {
+      if (t.active || t.finishedAt === null) return false;
+      const age = nowMs - t.finishedAt;
+      return age >= 0 && age <= JOB_RECENT_RETENTION_MS;
+    }).slice(0, JOB_RECENT_MAX);
   }
   function canCancelJob(job) {
     return job.state === JOB_STATE_RUNNING;
@@ -176,6 +190,14 @@ var AxgenticJobs = (() => {
     if (summary.deleted > 0) parts.push(`\uC0AD\uC81C ${summary.deleted}`);
     if (parts.length === 0) return "\uBCC0\uACBD \uC5C6\uC74C";
     return parts.join(" \xB7 ") + (summary.truncated ? " \uC678" : "");
+  }
+  var NOTIFY_PATTERN_SHOWN_CHARS = 40;
+  function formatJobNotify(job) {
+    const pattern = job.notifyPattern;
+    if (typeof pattern !== "string" || !pattern) return null;
+    const shown = pattern.length > NOTIFY_PATTERN_SHOWN_CHARS ? `${pattern.slice(0, NOTIFY_PATTERN_SHOWN_CHARS)}\u2026` : pattern;
+    const count = typeof job.notifyCount === "number" && job.notifyCount > 0 ? job.notifyCount : 0;
+    return `\uC54C\uB9BC: ${shown} (${count}\uD68C)`;
   }
   var REASON_TEXT = {
     timeout: "\uC2DC\uAC04 \uCD08\uACFC",
@@ -225,6 +247,7 @@ var AxgenticJobs = (() => {
       outputText: bytes === null ? null : job.outputTruncated ? `${bytes} (\uC55E\uBD80\uBD84 \uC0DD\uB7B5)` : bytes,
       resultText: describeJobResult(job),
       changedText: formatChangedSummary(job.changedFilesSummary),
+      notifyText: formatJobNotify(job),
       changedFiles: Array.isArray(job.changedFiles) ? job.changedFiles : [],
       outputPath: job.outputPath || "",
       outputTail: (_a = job.outputTail) != null ? _a : null,

@@ -82,6 +82,7 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.runtime.update.VersionLabels;
 import com.skax.davis.commands.ActiveProjectInfo;
 import com.skax.davis.commands.ActiveProjectResolver;
 import com.skax.davis.commands.CommandApprovalText;
@@ -103,11 +104,15 @@ import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.AuthRejectedRequest;
 import com.skax.davis.ui.chat.protocol.AuthRejectionResendGate;
+import com.skax.davis.ui.chat.interrupt.ExpiredInterruptPolicy;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MidTurnInputPolicy;
+import com.skax.davis.ui.chat.protocol.TurnUsage;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository;
 import com.skax.davis.ui.chat.service.ChatTargetResourceRepository.ChatTargetResourceRepositoryListener;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
+import com.skax.davis.ui.chat.service.ImageSupportMemory;
+import com.skax.davis.ui.chat.service.ImageSupportRegistry;
 import com.skax.davis.ui.chat.service.DiffController;
 import com.skax.davis.ui.chat.state.ChatStateManager;
 import com.skax.davis.ui.chat.view.function.BrowserFunctionRegistry;
@@ -115,6 +120,7 @@ import com.skax.davis.ui.listener.ChatEventListener;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
 import com.skax.davis.runtime.status.AuthFailedStatusGate;
+import com.skax.davis.runtime.status.AuthServerRetry;
 import com.skax.davis.runtime.status.AuthFailureDialogGate;
 import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
 import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
@@ -178,6 +184,9 @@ public class ChatContentView implements
 		RunAndSendTracker.newDaemonExecutor("davis-run-and-send-timeout");
 	private final RunAndSendTracker runAndSendTracker = new RunAndSendTracker(
 		RunAndSendTracker.daemonScheduler(runAndSendScheduler), this::onRunAndSendTimeout);
+	/** 관리 서버 연결 실패 뒤 인증 재요청 — 예약 스레드는 경로 B 상한 타이머와 같이 쓴다. */
+	private final AuthServerRetry authServerRetry = new AuthServerRetry(
+		RunAndSendTracker.daemonScheduler(runAndSendScheduler), this::sendScheduledAuthRetry);
 
 	// Parent container reference
 	private ChatView parentView;
@@ -195,11 +204,25 @@ public class ChatContentView implements
 	/** DC-1322: 지금 설정된 실제 모델명(오버라이드 없을 때 적용되는 모델). llm_config_status 응답으로 갱신. */
 	private volatile String llmCurrentModel = null;
 
+	// 이미지 미지원 모델 학습 — llm_config_status 로 받은 현재 LLM (모델 키 = provider, model, base_url)
+	private volatile String llmProviderForImage = "";
+	private volatile String llmBaseUrlForImage = "";
+	/** 사용자 턴이 시작될 때(STREAM_START)의 모델 키 — 실패한 요청이 쓴 모델을 기억한다. */
+	private volatile String turnImageModelKey = null;
+	/** 이 뷰의 연결이 마지막으로 인증된 프로젝트 ID — 학습은 프로젝트(라이선스)별로 나뉜다. */
+	private volatile Integer authProjectIdForImage = null;
+
 	/** DC-1322: 모델 변경 안내선 비교 기준 — 직전에 렌더된 사용자 턴이 실제로 사용한 모델. */
 	private volatile String lastRenderedUserModel = null;
 
 	/** DC-1322: llm_config 응답 수신 리스너 (dispose 시 해제). */
 	private ChatWebSocketManager.LlmConfigListener llmConfigListener;
+
+	/** DC-2432: 자동 개인 LLM set 발신의 in-flight 상태 — 응답·거부·타임아웃 settle과 통지 1회 가드. */
+	private final PersonalLlmSyncGate personalLlmSyncGate = new PersonalLlmSyncGate();
+
+	/** DC-2432: 모델 스위처 상태 조회를 자동 set 이 in-flight라 보류한 상태. 게이트가 닫히면 보낸다. */
+	private volatile boolean llmStatusQueryDeferred = false;
 
 	/** DC-1322: 이 뷰가 자체적으로 보낸 llm_config_models(모델 스위처용) 응답 대기 중 여부. */
 	private volatile boolean modelSwitcherModelsPending = false;
@@ -276,6 +299,8 @@ public class ChatContentView implements
 	 */
 	private final StringBuilder pendingThinking = new StringBuilder();
 	private long lastThinkingFlushTime = 0;
+	/** 버퍼의 마지막 추론 델타 도착 시각 — 웹뷰가 소요 시간('Thought · 12s')을 재는 기준. */
+	private long lastThinkingArrivalTime = 0;
 	private static final long THINKING_FLUSH_INTERVAL = 100;
 
 	private static final long CANCEL_BUTTON_DELAY = 0; // 스트림 시작 즉시 취소 버튼 표시
@@ -316,10 +341,15 @@ public class ChatContentView implements
 	// DC-836: 서브 atask stream chunk — taskId demux → TAZ #task-content-{taskId}
 	private final java.util.Set<String> activeSubTaskIds =
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
-	private final java.util.Map<String, StringBuilder> subTaskTextBuffers = new java.util.HashMap<>();
+	// DC-2486: WS 리더 스레드(청크 수신)와 Display 스레드(clearChatKeepSession 등의
+	// clearSubTaskStreamState 호출)가 동시에 건드릴 수 있어 activeSubTaskIds 와 같이 동기화한다.
+	private final java.util.Map<String, StringBuilder> subTaskTextBuffers =
+		java.util.Collections.synchronizedMap(new java.util.HashMap<>());
 	/** 도구 호출 이후 현재 타임라인 TEXT 세그먼트 시작 오프셋 (버퍼 내). */
-	private final java.util.Map<String, Integer> subTaskTextSegmentStart = new java.util.HashMap<>();
-	private final java.util.Map<String, Integer> subTaskRenderedLength = new java.util.HashMap<>();
+	private final java.util.Map<String, Integer> subTaskTextSegmentStart =
+		java.util.Collections.synchronizedMap(new java.util.HashMap<>());
+	private final java.util.Map<String, Integer> subTaskRenderedLength =
+		java.util.Collections.synchronizedMap(new java.util.HashMap<>());
 	/** DC-836: VS Code parity — 동시 활성 streamId (HIL S1→S2, Stop fan-out) */
 	private final java.util.Set<String> activeStreamIds =
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
@@ -434,6 +464,13 @@ public class ChatContentView implements
 	private boolean historyReplayFallbackTimerActive = false;
 	/** 구 runtime(chat_history_load_complete 미지원) 대비 fallback — VSCode ChatContext 10s와 동일 */
 	private static final int HISTORY_REPLAY_FALLBACK_MS = 10_000;
+	/**
+	 * Runtime 이 interrupt_expired 로 끝났다고 알린 확인 요청 id — 같은 id 의 INTERRUPT_NOT_PENDING 이
+	 * 오면 재개 스트림이 이어진다는 뜻이라 턴을 유지한다. 그 오류가 오면 꺼내 지운다.
+	 * ponytail: 오류가 오지 않은 id 는 세션 동안 남는다(만료 1건당 문자열 하나), 늘면 대화 전환 때 비운다.
+	 */
+	private final java.util.Set<String> runtimeExpiredInterruptIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
 	/** DC-822 G: 재생 중 STREAM_START는 있으나 STREAM_END 없는 스트림 추적 (interrupted 복원용) */
 	private final java.util.Map<String, String> historyReplayOpenStreams = new java.util.LinkedHashMap<>();
 
@@ -1677,7 +1714,7 @@ public class ChatContentView implements
 							runtimeMgr.restart();
 							break;
 						case "update":
-							monitor.setTaskName("Runtime 업데이트 중...");
+							monitor.setTaskName(VersionLabels.UPDATING_TASK + "...");
 							// 자기 런타임은 다른 IDE 런타임 종료 동의 뒤에 downloadOnly 안에서 멈춘다 —
 							// 여기서 먼저 멈추면 거절해도 이미 꺼진 뒤다
 							runtimeMgr.downloadOnly(monitor);
@@ -2214,6 +2251,13 @@ public class ChatContentView implements
 			logger.warn("Chat send blocked: no valid chat session (ready={}, pending={}, chatId={})",
 				this.isChatSessionReady, this.isChatSessionRequestPending, this.chatSessionId);
 			setInputEnabled(false);
+			requeueBlockedFlush(flushed);
+			return null;
+		}
+		if (authServerRetry.isWaiting()) {
+			// 보내도 런타임이 미인증으로 반려한다 — 입력은 지우지 않고 알린다
+			logger.warn("Chat send blocked: waiting for authentication");
+			showCommandWarning(AuthServerRetry.NOT_SENT_NOTICE);
 			requeueBlockedFlush(flushed);
 			return null;
 		}
@@ -3382,6 +3426,7 @@ public class ChatContentView implements
 
 		// 경로 B 상한 타이머 스레드 정리 — 예약이 남으면 뷰가 닫힌 뒤 알림이 뜬다
 		this.runAndSendTracker.clear();
+		clearAuthServerRetry();
 		this.runAndSendScheduler.shutdownNow();
 
 		// Dispose Diff Engine controller
@@ -3618,11 +3663,6 @@ public class ChatContentView implements
 	
 	private void initCommAfterConnected() {
 
-		// DC-1322: 로컬에 저장된 개인 LLM 설정을 Runtime에 즉시 동기화한다. 이게 없으면
-		// Runtime은 매 연결마다 "미설정(프로젝트 모드)" 상태로 시작해, 설정 화면에서 다시
-		// Apply를 눌러야만 개인 LLM이 인식되고 채팅 모델 스위처가 뜨는 버그가 있었다.
-		syncPersonalLlmConfigOnConnect();
-
 		// Diff Engine controller 초기화
 		initDiffController();
 
@@ -3651,6 +3691,11 @@ public class ChatContentView implements
 			logger.debug("Sent auth_state request, reqId: {}", authStateReqId);
 			return; // workspace_sync는 인증 후 진행
 		} else {
+			// DC-1322: 비인증(오프라인/스탠드얼론) 경로는 인증이 없으므로 연결 시점에 즉시
+			// 로컬에 저장된 개인 LLM 설정을 Runtime에 동기화한다. 인증 경로(online)는
+			// 미인증 세션의 set 을 Runtime이 거부하므로(신규 계약) proceedAfterAuth 가
+			// 인증 완료 후에 담당한다 (DC-2432).
+			syncPersonalLlmConfigOnConnect();
 			String workspaceSyncReqId = this.websocketManager.sendWorkspaceSync();
 			logger.debug("Sent workspace sync with reqId: {}", workspaceSyncReqId);
 			// DC-777: 연결 시 현재 worktree 상태 동기화 (상태바)
@@ -3949,6 +3994,8 @@ public class ChatContentView implements
 					&& (isLoopStreamAllowed() || isScheduledStreamAllowed(chatResponse));
 				if (!this.isHistoryLoading && this.isProcessingMessage) {
 					setProcessingInputState();
+					// 사용자 턴이 쓴 모델 — 이미지 미지원으로 실패하면 이 모델을 기억한다
+					this.turnImageModelKey = currentImageModelKey();
 				} else if (!isLoopTurn) {
 					setInputEnabled(false);
 				}
@@ -4024,6 +4071,7 @@ public class ChatContentView implements
 				if (thinkingContent != null && !thinkingContent.isEmpty()) {
 					this.pendingThinking.append(thinkingContent);
 					long now = System.currentTimeMillis();
+					this.lastThinkingArrivalTime = now;
 					if (this.lastThinkingFlushTime == 0
 							|| now - this.lastThinkingFlushTime > THINKING_FLUSH_INTERVAL) {
 						flushPendingThinking();
@@ -4167,6 +4215,11 @@ public class ChatContentView implements
 				// 인터리브 스트림(외부 lane)의 정정 — DOM 은 아직 없으니(stream_end 일괄 렌더)
 				// lane 메타에 반영한다. 버리면 tool_summary→reply 정정이 유실되어 렌더된
 				// 세그먼트에 reply 도트(●)가 안 생긴다 (레일 마커는 semanticType CSS).
+				// 서브에이전트는 segmentId 를 따로 매기므로 서브 lane 정정을 메인 버블에 적용하면
+				// 같은 번호의 메인 답변 세그먼트 표시가 바뀐다. 서브 타임라인에는 정정 대상이 없다.
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					break;
+				}
 				if (StreamLaneUtil.isForeignChunk(chatResponse.getReplyTo(), this.stateManager.getCurrentReqId())) {
 					if (chatResponse.getSemanticType() != null) {
 						foreignSemanticTypes.put(chatResponse.getReplyTo(), chatResponse.getSemanticType());
@@ -4313,6 +4366,13 @@ public class ChatContentView implements
 						streamTerminal = (Boolean) terminalVal;
 					}
 				}
+				// 이미지 미지원 — 채팅 모델 실패(errorCode)와 콘텐츠 필터 OCR 의 이미지 strip(imageStripReason).
+				// OCR strip 은 승인 대기로 끊긴 세그먼트에 실릴 수 있어 terminal 과 무관하게 본다.
+				// 히스토리 재생은 과거 기록이라 학습하지 않는다.
+				if (!this.isHistoryLoading && ImageSupportRegistry.isImageUnsupportedStreamEnd(
+						chatResponse.getErrorCode(), chatResponse.getData())) {
+					learnImageUnsupported();
+				}
 				if (!streamTerminal) {
 					if (this.stateManager.getCurrentReqId() != null
 							&& this.stateManager.getCurrentAiMessage().length() > this.lastConfirmedPosition) {
@@ -4429,6 +4489,9 @@ public class ChatContentView implements
 
 				clearSubTaskStreamState();
 
+				// 대화 턴 한도 안내 — tokenUsage 와 독립이며 종단 stream_end 에서만 판정한다.
+				applyTurnLimitNotice(chatResponse.getTurnUsage());
+
 				// Cancel timer, clear streamId and hide cancel button
 				cancelButtonTimerCancel();
 				this.stateManager.clearCurrentStreamId();
@@ -4514,6 +4577,11 @@ public class ChatContentView implements
 							if (wasCancelled && cancelledReqId != null) {
 								this.browser.execute("markStreamInterrupted('" + cancelledReqId + "_ai');");
 							} else if (cancelledReqId != null) {
+								// DC-2502: 정상 종료인데 서브에이전트 하위 작업의 종료 신호만 누락된 경우,
+								// 안 끝난 카드가 "진행 중"으로 영구히 남는다(cancelRunningTools 만이 그 상태를
+								// 턴 말미에 정리한다). interrupted 라벨은 붙이지 않는다 — 실제로 취소된 턴이
+								// 아니므로 cancelRunningTools 만 호출해 서브에이전트 상태만 정리한다.
+								this.browser.execute("cancelRunningTools('" + cancelledReqId + "_ai');");
 								// DC-823: 정상 종료 턴 — 최종 렌더 뒤 턴 컨테이너 확정(헤더 step수·fold·reply 분리).
 								this.browser.execute("finalizeTurn('" + cancelledReqId + "_ai');");
 							}
@@ -4553,6 +4621,9 @@ public class ChatContentView implements
 							if (wasCancelled && cancelledReqId != null) {
 								this.browser.execute("markStreamInterrupted('" + cancelledReqId + "_ai');");
 							} else if (cancelledReqId != null) {
+								// DC-2502: 정상 종료(tool-only 경로)에서도 서브에이전트 종료 신호 누락으로
+								// 안 끝난 카드가 남을 수 있어 정리한다 — interrupted 라벨은 붙이지 않는다.
+								this.browser.execute("cancelRunningTools('" + cancelledReqId + "_ai');");
 								// DC-823: 정상 종료 턴 (tool-only 등 본문 없는 경로) — 턴 컨테이너 확정.
 								this.browser.execute("finalizeTurn('" + cancelledReqId + "_ai');");
 							}
@@ -4578,7 +4649,7 @@ public class ChatContentView implements
 				break;
 			}
 
-			case ChatResponse.Type.ERROR:
+			case ChatResponse.Type.ERROR: {
 				// 경로 B 요청에 대한 에러면 추적을 푼다. 이게 없으면 tool_result 만 기다리다가
 				// 30초 상한까지 키가 잠긴 채로 남고, 그 사이 같은 명령을 재실행할 수 없다.
 				RunAndSendTracker.Completion failedRunAndSend = completeRunAndSend(chatResponse.getReplyTo());
@@ -4587,20 +4658,36 @@ public class ChatContentView implements
 						failedRunAndSend.getCommand(), chatResponse.getMessage());
 				}
 
-				// DC-714: 에러 발생 시 idle 모드로 복귀
-				SwtUtils.invokeOnDisplayThread(() -> {
-					this.browser.execute("window.davisSetMode('idle');");
-				}, this.browser);
-
-				// Re-enable input and finalize message
-				setInputEnabled(true);
-				this.isProcessingMessage = false;  // 메시지 처리 완료
-
-				// 에러로 끝난 턴 — 큐잉 메시지는 자동 전송하지 않고 입력창으로 복원 (오발사 방지)
-				restoreQueuedMessagesToInput();
-
 				// Extract error information
 				String errorCode = chatResponse.getErrorCode();
+				// 이미 끝난 확인 요청(INTERRUPT_NOT_PENDING)은 실패한 턴이 아니다. 그 요청의 카드가
+				// 남아 있으면 닫고, 같은 대화에 진행 중인 스트림도 남은 확인 창도 없을 때만 턴을
+				// 끝낸다 — 병렬 확인 중 하나만 만료됐으면 남은 창에 답해 턴이 이어진다.
+				// 시간 초과 직후 답했으면 오류가 안내·재개 스트림보다 먼저 온다 — Runtime 이 그 요청의
+				// 만료를 먼저 알렸으면(interrupt_expired) 재개 스트림이 이어지므로 턴을 유지한다.
+				String notPendingId = ExpiredInterruptPolicy.notPendingInterruptId(errorCode, chatResponse.getData());
+				boolean expiredByRuntime = notPendingId != null && runtimeExpiredInterruptIds.remove(notPendingId);
+				if (notPendingId != null) {
+					dismissExpiredInterrupts(java.util.Collections.singletonList(notPendingId), "");
+				}
+				final boolean errorEndsTurn = ExpiredInterruptPolicy.errorEndsTurn(errorCode,
+					!activeStreamIds.isEmpty(),
+					this.websocketManager != null && this.websocketManager.hasActiveInterrupts(),
+					expiredByRuntime);
+
+				if (errorEndsTurn) {
+					// DC-714: 에러 발생 시 idle 모드로 복귀
+					SwtUtils.invokeOnDisplayThread(() -> {
+						this.browser.execute("window.davisSetMode('idle');");
+					}, this.browser);
+
+					// Re-enable input and finalize message
+					setInputEnabled(true);
+					this.isProcessingMessage = false;  // 메시지 처리 완료
+
+					// 에러로 끝난 턴 — 큐잉 메시지는 자동 전송하지 않고 입력창으로 복원 (오발사 방지)
+					restoreQueuedMessagesToInput();
+				}
 				String errorMessage = chatResponse.getMessage() != null ? chatResponse.getMessage() : "오류가 발생했습니다";
 				String additionalErrorMessage = chatResponse.getAdditionalErrorMessage();
 
@@ -4629,7 +4716,8 @@ public class ChatContentView implements
 				// "응답이 완전히 생성되지 못했습니다" 로 안내한다.
 				String errorSource = ErrorMessageResolver.getSource(errorCode);
 				boolean errorRetryable = ErrorMessageResolver.isRetryable(errorCode);
-				boolean partialResponse = this.stateManager.getCurrentAiMessage() != null
+				// 턴을 유지하는 안내(이미 끝난 확인 요청)에는 부분 응답 문구를 붙이지 않는다.
+				boolean partialResponse = errorEndsTurn && this.stateManager.getCurrentAiMessage() != null
 					&& !this.stateManager.getCurrentAiMessage().toString().trim().isEmpty();
 				NotifyMessage.Builder notifyBuilder = NotifyMessage.builder()
 					.type(notifyType)
@@ -4671,7 +4759,7 @@ public class ChatContentView implements
 				}
 
 				// External plugin response (spec §3.2, §6.1) — error
-				if (this.stateManager.getCurrentReqId() != null) {
+				if (errorEndsTurn && this.stateManager.getCurrentReqId() != null) {
 					String partial = this.stateManager.getCurrentAiMessage().toString();
 					com.skax.davis.ui.chat.bridge.ExternalChatBridge.getInstance()
 						.notifyError(this.stateManager.getCurrentReqId(), errorMessage, partial);
@@ -4680,6 +4768,7 @@ public class ChatContentView implements
 				// Reset update time tracking
 				lastUpdateTime = 0;
 				break;
+			}
 
 			case ChatResponse.Type.TOOL_CALL:
 				if (shouldDropStreamChunk(chatResponse)) {
@@ -5267,6 +5356,10 @@ public class ChatContentView implements
 				handlePlanApproval(chatResponse);
 				break;
 
+			case ChatResponse.Type.INTERRUPT_EXPIRED:
+				handleInterruptExpired(chatResponse);
+				break;
+
 			case ChatResponse.Type.PERMISSION_MODE_CHANGED:
 				handlePermissionModeChanged(chatResponse);
 				break;
@@ -5464,6 +5557,7 @@ public class ChatContentView implements
 		hideCancelButton();
 		cancelButtonTimerCancel();
 		this.lastUpdateTime = 0;
+		turnLimitNotice.reset();
 		try {
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("resetChatForLicenseChange();");
@@ -5475,6 +5569,9 @@ public class ChatContentView implements
 
 	@Override
 	public void onLicenseKeyChangeBeforeReconnect() {
+		// 라이선스가 바뀌면 프로젝트 모델 구성이 달라질 수 있다 — 이미지 미지원 학습을 잊는다
+		ImageSupportMemory.getInstance().clear();
+		pushImageSupportStateToJs();
 		resetChatSessionForLicenseChange();
 	}
 
@@ -5505,6 +5602,8 @@ public class ChatContentView implements
 		if (!isConnected) {
 			// 연결 끊김: workspace_sync 가드 리셋
 			workspaceSyncSentAfterAuth = false;
+			// 연결이 끊기면 인증 재요청도 멈춘다 — 재연결 뒤 인증은 처음부터 다시 진행된다
+			clearAuthServerRetry();
 			// DC-1206: 연결 끊김 이벤트에서도 세션 요청 상태·타이머를 정리 (리소스 누수 방지)
 			resetChatSessionRequestState();
 			// Run & Send to AI 상태 정리 — 단절 시 TOOL_RESULT가 도착하지 않으므로
@@ -5787,6 +5886,10 @@ public class ChatContentView implements
 
 	private void runAndSend(String command, ActiveProjectInfo projectInfo, boolean requiresRuntimeApproval,
 			String sourceMessageId) {
+		if (authServerRetry.isWaiting()) {
+			showCommandWarning(AuthServerRetry.NOT_SENT_NOTICE);
+			return;
+		}
 		String key = projectInfo.getName() + ":" + command;
 		if (!runAndSendTracker.tryBegin(key)) {
 			showCommandWarning("이미 실행 중인 명령입니다.");
@@ -6235,24 +6338,70 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * DC-1322: 연결/재연결 시 로컬(secure storage)에 저장된 개인 LLM 설정을 Runtime에
-	 * 반영(핫 리로드)한다. 유효한 설정이 없으면 아무 것도 하지 않는다 — Runtime은 기존처럼
+	 * DC-1322/DC-2432: 로컬(secure storage)에 저장된 개인 LLM 설정을 Runtime에 반영
+	 * (핫 리로드)한다. 유효한 설정이 없으면 아무 것도 하지 않는다 — Runtime은 기존처럼
 	 * 프로젝트 공용 LLM 모드로 남는다.
+	 *
+	 * <p>호출 지점은 두 곳 — 비인증 경로(오프라인/스탠드얼론)는 연결 시, 인증 경로
+	 * (online)는 {@link #proceedAfterAuth()} 의 인증 완료 시. online 에서 인증 전에
+	 * 보내면 Runtime 의 online+미인증 거부에 걸린다 (DC-2432). 거부 응답은
+	 * {@link #notifyPersonalLlmSyncRejected(String)} 로 한 번 통지한다.</p>
+	 *
+	 * <p>호출 스레드가 UI 스레드가 아닐 수 있다(proceedAfterAuth 는 WebSocket 수신
+	 * 스레드) — SWT 타이머는 반드시 asyncExec 로 UI 스레드에 넘겨 등록한다.</p>
+	 *
+	 * @return true 이면 set 을 실제로 발신했다 (응답 대기 개시).
 	 */
-	private void syncPersonalLlmConfigOnConnect() {
+	private boolean syncPersonalLlmConfigOnConnect() {
 		if (this.websocketManager == null) {
-			return;
+			return false;
 		}
 		com.skax.davis.ui.preference.PersonalLlmConfig config =
 			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
 		if (!config.isValid()) {
-			return;
+			return false;
 		}
+		// 발신 전에 개시 — 전송 자체가 실패하면 아래에서 바로 정리(응답은 오지 않으므로).
+		final int generation = personalLlmSyncGate.begin();
 		try {
 			this.websocketManager.sendLlmConfigSet(
 				config, com.skax.davis.ui.preference.PersonalLlmManager.getApiKey());
 		} catch (Exception e) {
-			logger.debug("Failed to sync personal LLM config on connect: {}", e.getMessage());
+			logger.debug("Failed to send personal LLM config: {}", e.getMessage());
+			personalLlmSyncGate.settleIfCurrent(generation);
+			return false;
+		}
+		// 응답(ack/error)이 오지 않으면(연결 끊김·Runtime 미응답) 20초 후 통지 없이 정리 —
+		// fetchPersonalModelsForModelSwitcher 의 20초 폴백과 같은 규칙. 세대 번호로 이번
+		// 발신의 타이머만 자신의 게이트를 정리하게 한다 (뒤이은 발신 건드리지 않음).
+		Display.getDefault().asyncExec(() -> Display.getDefault().timerExec(20000, () -> {
+			if (personalLlmSyncGate.settleIfCurrent(generation)) {
+				logger.debug("personal LLM set 응답 없음(20초) — 게이트 정리, 통지 없음");
+				maybeSendDeferredLlmStatusQuery();
+			}
+		}));
+		return true;
+	}
+
+	/**
+	 * DC-2432: 자동 개인 LLM set 이 Runtime에 거부됐을 때(online+미인증 등) 한 번 통지한다.
+	 * 응답 없이 끝나면(settle 시 pending 아님) 통지하지 않는다.
+	 */
+	private void notifyPersonalLlmSyncRejected(String message) {
+		if (!personalLlmSyncGate.settleIfPending()) {
+			return;
+		}
+		logger.warn("자동 개인 LLM 설정 적용이 Runtime에 거부됨: {}", message);
+		try {
+			Map<String, Object> notification = new HashMap<>();
+			notification.put("source", "llm");
+			notification.put("status", "normal");
+			notification.put("title", "개인 LLM 설정");
+			notification.put("message", "개인 LLM 설정을 적용하지 못했습니다. "
+				+ (message != null && !message.isBlank() ? message : "원인을 알 수 없습니다."));
+			com.skax.davis.ui.notification.NotificationCenter.getInstance().handlePush(notification, null);
+		} catch (Exception e) {
+			logger.debug("personal LLM rejection notice failed: {}", e.getMessage());
 		}
 	}
 
@@ -6262,6 +6411,55 @@ public class ChatContentView implements
 			return requestModel.trim();
 		}
 		return this.llmCurrentModel;
+	}
+
+	// ── 이미지 미지원 모델 학습 ──────────────────────────────────────────
+
+	/** 지금 전송에 쓰이는 모델의 키 — selectedModel 은 전송 직전 웹뷰가 넘겨 준 값이다. */
+	private String currentImageModelKey() {
+		return ImageSupportRegistry.modelKey(
+			this.llmProviderForImage, resolveEffectiveModel(this.selectedModel), this.llmBaseUrlForImage);
+	}
+
+	private String imageSupportScope() {
+		return ImageSupportRegistry.scopeOf(this.authProjectIdForImage);
+	}
+
+	/** terminal stream_end 가 이미지 미지원 실패일 때 — 그 턴의 모델을 기억하고 웹뷰에 알린다. */
+	private void learnImageUnsupported() {
+		String key = this.turnImageModelKey != null ? this.turnImageModelKey : currentImageModelKey();
+		if (key == null) {
+			return;
+		}
+		ImageSupportMemory.getInstance().markUnsupported(imageSupportScope(), key);
+		logger.info("이미지 미지원 모델 학습: {}", key.replace('\n', ' '));
+		pushImageSupportStateToJs();
+	}
+
+	/**
+	 * 지금 LLM(provider, base_url)에서 이미지 미지원으로 학습된 모델 → 만료 시각을 웹뷰에 보낸다.
+	 * 모델 선택은 웹뷰 상태라 첨부 버튼 판정(선택 모델이 목록에 있는지)은 웹뷰가 한다.
+	 */
+	private void pushImageSupportStateToJs() {
+		Map<String, Long> models = ImageSupportMemory.getInstance()
+			.unsupportedModels(imageSupportScope(), this.llmProviderForImage, this.llmBaseUrlForImage);
+		StringBuilder js = new StringBuilder("{");
+		boolean first = true;
+		for (Map.Entry<String, Long> e : models.entrySet()) {
+			if (!first) {
+				js.append(',');
+			}
+			first = false;
+			js.append('\'').append(StringEscapeUtil.escapeJavaScript(e.getKey())).append("':").append(e.getValue());
+		}
+		js.append('}');
+		final String script = "if (typeof window.davisSetImageUnsupportedModels === 'function') window.davisSetImageUnsupportedModels("
+			+ js + ");";
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute(script);
+			}
+		}, this.browser);
 	}
 
 	/**
@@ -6288,6 +6486,25 @@ public class ChatContentView implements
 
 	/** 뷰가 열릴 때(재방문 포함) Runtime에 개인/프로젝트 LLM 상태를 조회한다. */
 	private void requestLlmConfigStatusForModelSwitcher() {
+		if (this.websocketManager == null || !this.websocketManager.isConnected()) {
+			return;
+		}
+		// DC-2432: 자동 개인 LLM set 이 in-flight 면 이 조회의 status 응답이 set 응답과
+		// 구별되지 못해(set 응답도 llm_config_status 로 옴) set 의 거부 통지가 놓칠 수
+		// 있다. 게이트가 닫히면 보류한 조회를 보낸다 (maybeSendDeferredLlmStatusQuery).
+		if (personalLlmSyncGate.isPending()) {
+			llmStatusQueryDeferred = true;
+			return;
+		}
+		this.websocketManager.sendLlmConfigStatus();
+	}
+
+	/** DC-2432: 게이트(settled·timeout)가 닫힌 뒤 보류한 모델 스위처 상태 조회를 보낸다. */
+	private void maybeSendDeferredLlmStatusQuery() {
+		if (!llmStatusQueryDeferred) {
+			return;
+		}
+		llmStatusQueryDeferred = false;
 		if (this.websocketManager != null && this.websocketManager.isConnected()) {
 			this.websocketManager.sendLlmConfigStatus();
 		}
@@ -6299,13 +6516,25 @@ public class ChatContentView implements
 				return;
 			}
 			if ("llm_config_status".equals(action)) {
+				// DC-2432: 자동 set 의 성공 응답 — 게이트 조용히 정리 (통지 없음).
+				personalLlmSyncGate.settleIfPending();
 				handleLlmConfigStatusForModelSwitcher(msg);
+				maybeSendDeferredLlmStatusQuery();
 			} else if ("ack".equals(action) && this.modelSwitcherModelsPending) {
 				this.modelSwitcherModelsPending = false;
 				pushPersonalModelsToJs(msg != null ? msg.models : null);
-			} else if ("error".equals(action) && this.modelSwitcherModelsPending) {
-				this.modelSwitcherModelsPending = false;
-				pushPersonalModelsToJs(null);
+			} else if ("error".equals(action)) {
+				if (this.modelSwitcherModelsPending) {
+					this.modelSwitcherModelsPending = false;
+					pushPersonalModelsToJs(null);
+				}
+				// DC-2432: 자동 set 이 거부됐으면(online+미인증 등) 통지 — 로그에 묻히지 않게.
+				// LlmConfigListener 가 reqId를 전달하지 못해, 자동 set 과 모델 목록 조회가
+				// 동시에 pending인 드문 경우 모델 조회 거부가 set 거부로 읽힐 수 있다.
+				if (personalLlmSyncGate.isPending()) {
+					notifyPersonalLlmSyncRejected(msg != null ? msg.message : null);
+				}
+				maybeSendDeferredLlmStatusQuery();
 			}
 		});
 		ChatWebSocketManager.addLlmConfigListener(this.llmConfigListener);
@@ -6334,11 +6563,16 @@ public class ChatContentView implements
 
 		String currentModel = msg.model != null ? msg.model : "";
 		this.llmCurrentModel = currentModel.isBlank() ? null : currentModel;
+		// 이미지 미지원 학습의 모델 키 재료 — base_url 은 프로젝트 LLM 도 실제 호출 엔드포인트를 내린다(DC-1057)
+		boolean llmKnown = "personal".equals(msg.source) || "project".equals(msg.source);
+		this.llmProviderForImage = llmKnown && msg.providerType != null ? msg.providerType : "";
+		this.llmBaseUrlForImage = llmKnown && msg.baseUrl != null ? msg.baseUrl : "";
 		this.browser.execute(
 			"if (typeof window.davisOnLlmConfigStatus === 'function') window.davisOnLlmConfigStatus('"
 				+ StringEscapeUtil.escapeJavaScript(msg.source != null ? msg.source : "") + "', '"
 				+ StringEscapeUtil.escapeJavaScript(currentModel) + "', "
 				+ toJsStringArrayLiteral(allowedModels) + ");");
+		pushImageSupportStateToJs();
 
 		com.skax.davis.ui.preference.PersonalLlmConfig savedPersonal =
 			com.skax.davis.ui.preference.PersonalLlmManager.loadConfig();
@@ -6422,9 +6656,25 @@ public class ChatContentView implements
 		}, this.browser);
 	}
 
+	/** 대화 턴 한도 안내 — 채팅 단위 상태라 새 채팅·이력 열기·라이선스 변경에서 되돌린다. */
+	private final TurnLimitNoticePolicy turnLimitNotice = new TurnLimitNoticePolicy();
+
+	/** 헤더 아래 안내 줄에 턴 한도 안내를 띄우거나 내린다. 컨텍스트 경고 배너와 같은 자리·모양이다. */
+	private void applyTurnLimitNotice(TurnUsage usage) {
+		TurnLimitNoticePolicy.Notice notice = turnLimitNotice.apply(
+			usage != null ? usage.getTurnCount() : null,
+			usage != null ? usage.getMaxTurns() : null);
+		final String js = notice == null
+			? "if (typeof clearTurnLimitNotice === 'function') clearTurnLimitNotice();"
+			: "if (typeof showTurnLimitNotice === 'function') showTurnLimitNotice('" + notice.kindName() + "', '"
+				+ StringEscapeUtil.escapeJavaScript(notice.text()) + "');";
+		SwtUtils.invokeOnDisplayThread(() -> this.browser.execute(js), this.browser);
+	}
+
 	@Override
 	public void startNewChatSession() {
 		chatSessionGuard.reset();
+		turnLimitNotice.reset();
 		logger.debug("Starting new chat session: previous chatId={}", this.chatSessionId);
 
 		applyChatSessionId("");
@@ -6508,6 +6758,7 @@ public class ChatContentView implements
 		Display.getDefault().syncExec(() -> {
 			try {
 				setHistoryLoading(true);
+				turnLimitNotice.reset();
 				// 1. 화면 클리어
 				executeJavaScript("clearChat()");
 
@@ -6930,6 +7181,7 @@ public class ChatContentView implements
 			authRequiredRetryCount.set(0);
 			authFailed = false;
 			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
+			clearAuthServerRetry();
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_state VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -6938,6 +7190,11 @@ public class ChatContentView implements
 			logger.debug("Authentication already valid, proceeding to workspace sync");
 			proceedAfterAuth();
 		} else {
+			if (!authServerRetry.shouldReauthenticateOnRejection()) {
+				// 관리 서버 연결 실패로 재요청을 예약해 둔 상태 — 여기서 또 보내면 예약한 요청과 겹친다
+				abandonRejectedWhileAuthWaiting(replyTo);
+				return;
+			}
 			// invalid: unauthenticated / auth failed -> send auth_request
 			// expired: JWT expired -> resend auth_request (reauthentication, protocol B-3)
 			handleAuthRejectedRequest(replyTo);
@@ -7060,6 +7317,11 @@ public class ChatContentView implements
 	 * 최대 3회 재시도, 초과 시 사용자에게 에러 표시
 	 */
 	private void handleAuthRequired(ChatResponse response) {
+		if (!authServerRetry.shouldReauthenticateOnRejection()) {
+			// 대기 전에 나간 요청의 반려 — 재요청은 예약해 둔 것이 맡고 시도 횟수에도 넣지 않는다
+			abandonRejectedWhileAuthWaiting(response.getReplyTo());
+			return;
+		}
 		handleAuthRejectedRequest(response.getReplyTo());
 		if (authRequiredRetryCount.get() >= MAX_AUTH_REQUIRED_RETRIES) {
 			logger.warn("AUTH_REQUIRED retry limit reached ({}), showing failure", MAX_AUTH_REQUIRED_RETRIES);
@@ -7097,6 +7359,7 @@ public class ChatContentView implements
 			authRequiredRetryCount.set(0);
 			authFailed = false;
 			authFailureDialogGate.reset();  // 에피소드 종료 — 다음 실패 시 다이얼로그 1회 재허용
+			clearAuthServerRetry();
 			extractAndStoreProjectId(response.getData());
 			// Only proceed once per connection; server may send auth_request VALID multiple times
 			if (workspaceSyncSentAfterAuth) {
@@ -7153,6 +7416,49 @@ public class ChatContentView implements
 			getWebSocketManager().cancelPlanTimeout(planId);
 			getWebSocketManager().sendPlanApprovalResponse(planId, false, "표시할 수 없어 자동 취소됨", chatId, turnReqId);
 		}
+	}
+
+	/**
+	 * chat/interrupt_expired — Runtime 이 응답 없이 끝낸 확인 요청(시간 초과 자동 거부, 새 입력이
+	 * 대기를 대체)의 카드·대기열 항목·대기 id 를 그 id 만 응답 없이 닫는다. 다른 id 의 카드는 둔다.
+	 * 히스토리 재생 중 프레임과 다른 대화의 프레임은 무시한다(다른 확인 요청 프레임과 같은 가드).
+	 */
+	private void handleInterruptExpired(ChatResponse response) {
+		if (!ExpiredInterruptPolicy.applies(isHistoryLoading, this.chatSessionId, response.getChatId())) {
+			return;
+		}
+		java.util.List<String> ids = ExpiredInterruptPolicy.interruptIds(response.getData());
+		if (ids.isEmpty()) {
+			return;
+		}
+		logger.info("interrupt_expired ids={} reason={} — 카드 응답 없이 닫음", ids,
+			response.getData() != null ? response.getData().get("reason") : null);
+		// 사용자가 이 알림 직전에 답했으면 Runtime 은 그 응답에 INTERRUPT_NOT_PENDING 을 보낸다 — 그때 턴을
+		// 끝내지 않도록 기억한다(ERROR 분기가 꺼내 쓴다).
+		runtimeExpiredInterruptIds.addAll(ids);
+		dismissExpiredInterrupts(ids, response.getChatId() != null ? response.getChatId() : "");
+	}
+
+	/** 끝난 확인 요청 id 를 대기 목록에서 지우고 웹뷰의 같은 id 카드·대기열 항목을 응답 없이 닫는다. */
+	private void dismissExpiredInterrupts(java.util.List<String> ids, String chatId) {
+		if (this.websocketManager != null) {
+			this.websocketManager.expireInterrupts(ids);
+		}
+		final String idsJson;
+		try {
+			idsJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(ids);
+		} catch (Exception e) {
+			logger.warn("interrupt_expired ids 직렬화 실패 — 카드 정리 건너뜀", e);
+			return;
+		}
+		final String safeIdsJson = StringEscapeUtil.escapeJavaScript(idsJson);
+		final String safeChatId = StringEscapeUtil.escapeJavaScript(chatId);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (this.browser != null && !this.browser.isDisposed()) {
+				this.browser.execute("if (typeof window.davisDismissExpiredHil === 'function') window.davisDismissExpiredHil(JSON.parse('"
+					+ safeIdsJson + "'), '" + safeChatId + "');");
+			}
+		}, this.browser);
 	}
 
 	/**
@@ -7377,21 +7683,22 @@ public class ChatContentView implements
 	 * 인증 에러 코드별 분기 처리 (신기능 1번: Backend 에러 코드 분리)
 	 */
 	private void handleAuthFailureByErrorCode(String errorCode, String message) {
-		// 인증 실패 플래그 설정 → RuntimeStatusPoller가 상태를 덮어쓰지 않도록 함
-		this.authFailed = true;
 		// 재인증 실패 — 보류한 거부 요청은 보내지 않는다
 		giveUpHeldAuthResend();
 
 		if (ChatResponse.AuthErrorCode.AUTH_SERVER_UNAVAILABLE.equals(errorCode)) {
-			// Backend 연결 불가 — 팝업 안내 + Runtime 설정 페이지 열기
-			String displayMessage = "관리 서버에 연결할 수 없습니다.";
-			SwtUtils.invokeOnDisplayThread(() -> {
-				if (this.browser != null && !this.browser.isDisposed()) {
-					updateRuntimeStatusUI(RuntimeStatus.AUTH_FAILED, null, null, displayMessage);
-				}
-			}, this.browser);
-			showAuthFailureAndOpenRuntimeSettings(displayMessage);
+			// 관리 서버에 닿지 못한 일시 장애 — 연결을 유지한 채 인증을 다시 요청한다.
+			// 팝업·설정 창은 띄우지 않고 상태 표시만 "인증 대기"로 바꾼다(AUTH_FAILED 핀도 걸지 않는다).
+			long delayMs = authServerRetry.onServerUnavailable();
+			if (this.websocketManager != null) {
+				this.websocketManager.setAuthWaiting(true, raw -> showCommandWarning(AuthServerRetry.NOT_SENT_NOTICE));
+			}
+			logger.warn("관리 서버 연결 실패로 인증 안 됨 — {}초 뒤 인증 재요청", delayMs / 1000);
+			refreshRuntimeStatus();
 		} else {
+			// 인증 실패 플래그 설정 → RuntimeStatusPoller가 상태를 덮어쓰지 않도록 함
+			this.authFailed = true;
+			clearAuthServerRetry();
 			// AUTH_INVALID_KEY, AUTH_KEY_EXPIRED, AUTH_DEVICE_LIMIT — 설정 다이얼로그 자동 열기
 			String displayMessage;
 			if (ChatResponse.AuthErrorCode.AUTH_INVALID_KEY.equals(errorCode)) {
@@ -7409,6 +7716,38 @@ public class ChatContentView implements
 				}
 			}, this.browser);
 			showAuthFailureAndOpenSettings(displayMessage);
+		}
+	}
+
+	/** 예약 시각에 스케줄러 스레드에서 호출된다. 연결이 끊겼으면 보내지 않는다(끊김 처리가 예약을 정리한다). */
+	private void sendScheduledAuthRetry() {
+		if (this.websocketManager == null || !this.websocketManager.isConnected()) {
+			return;
+		}
+		this.websocketManager.sendAuthRequest(DavisPreferenceUtil.getLicenseKey());
+	}
+
+	/** 인증 대기를 끝낸다. 대기 중이었으면 상태 표시를 다시 그린다. */
+	private void clearAuthServerRetry() {
+		boolean wasWaiting = authServerRetry.clear();
+		if (this.websocketManager != null) {
+			this.websocketManager.setAuthWaiting(false, null);
+		}
+		if (wasWaiting) {
+			refreshRuntimeStatus();
+		}
+	}
+
+	/** 대기 중 도착한 인증 반려 — 반려된 요청은 다시 보내지 않고 알린다(입력 복원). */
+	private void abandonRejectedWhileAuthWaiting(String replyTo) {
+		handleAuthRejectedRequest(replyTo);
+		giveUpHeldAuthResend();
+	}
+
+	/** 상태 표시 갱신 — 폴러가 백그라운드에서 판정한 뒤 display thread 에서 그린다. */
+	private void refreshRuntimeStatus() {
+		if (runtimeStatusPoller != null) {
+			runtimeStatusPoller.forceUpdate();
 		}
 	}
 
@@ -7461,39 +7800,6 @@ public class ChatContentView implements
 		}, this.browser);
 	}
 
-	/**
-	 * 인증 실패 메시지 표시 + Runtime 설정 다이얼로그 자동 열기 (Admin Backend URL 확인용).
-	 * 에피소드당 1회 제한은 showAuthFailureAndOpenSettings와 동일 게이트를 공유한다.
-	 */
-	private void showAuthFailureAndOpenRuntimeSettings(String message) {
-		SwtUtils.invokeOnDisplayThread(() -> {
-			try {
-				// 판정·마킹은 display thread 실행 시점(모달 open 직전)에 해야
-				// 큐에 누적된 핸들러들이 스킵된다.
-				if (!authFailureDialogGate.shouldShowDialog()) {
-					return;
-				}
-				MessageDialog.openError(
-					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-					"인증 실패",
-					message + "\n\n설정에서 서버 주소를 확인해주세요.");
-
-				if (isPreferenceDialogAlreadyOpen()) {
-					return;
-				}
-
-				org.eclipse.jface.preference.PreferenceDialog prefDialog =
-					new org.eclipse.jface.preference.PreferenceDialog(
-						PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-						PlatformUI.getWorkbench().getPreferenceManager());
-				prefDialog.setSelectedNode("com.skax.davis.ui.preference.DavisPreferencePage");
-				prefDialog.open();
-			} catch (Exception e) {
-				logger.error("Failed to open runtime settings dialog after auth failure", e);
-			}
-		}, this.browser);
-	}
-
 	@SuppressWarnings("unchecked")
 	private void extractAndStoreProjectId(java.util.Map<String, Object> data) {
 		try {
@@ -7504,6 +7810,8 @@ public class ChatContentView implements
 				if (pid instanceof Number) {
 					com.skax.davis.runtime.RuntimeManager.getInstance().setProjectId(((Number) pid).intValue());
 					logger.debug("project_id 저장: {}", pid);
+					this.authProjectIdForImage = ((Number) pid).intValue();
+					pushImageSupportStateToJs();
 				}
 			}
 		} catch (Exception e) {
@@ -7546,6 +7854,16 @@ public class ChatContentView implements
 		// (workspace ready 직후 replyTo 없는 job_list push)과 별개로 IDE 측에서도 1회 요청한다.
 		// 뷰 재오픈(새 ChatContentView 가 기존 연결에 붙는 경우)의 패널 복원도 이 요청이 담당한다.
 		this.websocketManager.sendJobList();
+		// DC-1322/DC-2432: 인증 완료 후 로컬에 저장된 개인 LLM 설정을 Runtime에 1회 전송.
+		// 연결 직후(인증 전)에 보내면 online+미인증 세션 거부에 걸려 개인 LLM이 적용되지
+		// 않는다. workspaceSyncSentAfterAuth 게이트로 연결당 1회(재인증 재진입 차단).
+		// 이 메서드는 WebSocket 수신 스레드에서 실행된다 — 여기에서 예외가 나가면 아래
+		// 상태 조회·MCP 복구까지 멈추므로(채팅 "Agent 응답 처리 중 에러") 반드시 잡아 준다.
+		try {
+			syncPersonalLlmConfigOnConnect();
+		} catch (Exception e) {
+			logger.warn("personal LLM sync after auth failed: {}", e.getMessage(), e);
+		}
 		// DC-1322: 인증 후 채팅 모델 스위처 소스(개인/프로젝트)·허용 목록 최신화
 		requestLlmConfigStatusForModelSwitcher();
 		// 개인 원격 MCP OAuth 세션 복구 — 인증 완료 후 연결당 1회. 연결 직후(인증 전)에 보내면
@@ -7885,9 +8203,12 @@ public class ChatContentView implements
 
 		boolean wsConnected = websocketManager != null && websocketManager.isConnected();
 
+		// 관리 서버에 닿지 못해 인증을 다시 요청하며 기다리는 중 — 런타임과 연결은 살아 있다.
+		boolean authWaiting = status == RuntimeStatus.RUNNING && wsConnected && authServerRetry.isWaiting();
+
 		// Determine action based on status
 		String action;
-		String statusName = status.name();
+		String statusName = authWaiting ? "AUTH_WAITING" : status.name();
 
 		// Use the status from determineStatus() directly
 		// determineStatus() already handles external runtime detection
@@ -7905,7 +8226,7 @@ public class ChatContentView implements
 				action = "loading";
 				break;
 			case RUNNING:
-				action = wsConnected ? "none" : "loading";
+				action = wsConnected && !authWaiting ? "none" : "loading";
 				break;
 			case DEGRADED:
 			case ERROR:
@@ -7937,7 +8258,10 @@ public class ChatContentView implements
 		if (status == RuntimeStatus.RUNNING) {
 			if (wsConnected) {
 				browser.execute("hideConnectionCheckingMessage();");
-				if (!isProcessingMessage) {
+				if (authWaiting) {
+					// 보내도 런타임이 미인증으로 반려하므로 처리 중이어도 입력을 막는다(입력 내용은 그대로 남는다)
+					setInputEnabled(false);
+				} else if (!isProcessingMessage) {
 					setInputEnabled(true);
 					logger.debug("Input enabled - health=healthy (RUNNING + WebSocket connected)");
 				}
@@ -8051,8 +8375,9 @@ public class ChatContentView implements
 			return;
 		}
 		final String escaped = StringEscapeUtil.escapeJavaScript(batch);
+		final long arrivedAt = this.lastThinkingArrivalTime;
 		Runnable append = () ->
-			this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escaped + "');");
+			this.browser.execute("appendThinkingChunk('" + thinkingReqId + "_ai', '" + escaped + "', " + arrivedAt + ");");
 		// 히스토리 재생은 syncExec — 뒤이어 동기 렌더되는 텍스트 노드보다 반드시 먼저 붙어야
 		// 추론 블록이 도착 순서대로 자리잡는다.
 		if (this.isHistoryLoading) {
@@ -8342,6 +8667,7 @@ public class ChatContentView implements
 		    ChatResponse.Type.CHAT_HISTORY_TITLE.equals(type) ||
 		    ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE.equals(type) ||
 		    ChatResponse.Type.ERROR.equals(type) ||
+		    ChatResponse.Type.INTERRUPT_EXPIRED.equals(type) ||
 		    ChatResponse.Type.AUTH_STATE.equals(type) ||
 		    ChatResponse.Type.AUTH_REQUEST.equals(type) ||
 		    ChatResponse.Type.WORKSPACE_STATE.equals(type) ||

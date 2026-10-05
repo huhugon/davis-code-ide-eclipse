@@ -7,6 +7,7 @@
       "field": "query",
       "reason": "Empty query not allowed"
     },
+    "interruptId": null,
     "message": "Invalid chat data",
     "reason": null
   },

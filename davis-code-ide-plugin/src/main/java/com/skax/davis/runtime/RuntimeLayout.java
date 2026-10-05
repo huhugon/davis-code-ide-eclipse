@@ -43,7 +43,7 @@ public final class RuntimeLayout {
      * 있다. 예전 레이아웃에서 데이터 경로가 링크를 따라 버전 디렉터리로 들어간 설치본이 실제로 있다.
      */
     static final List<String> INSTALL_ARTIFACTS =
-            List.of(EXECUTABLE_POSIX, EXECUTABLE_WIN32, "_internal", LEGACY_SUBDIR, VERSION_FILE);
+            List.of(EXECUTABLE_POSIX, EXECUTABLE_WIN32, "_internal", LEGACY_SUBDIR, VERSION_FILE, "axg", "axg.exe");
 
     /** 남아 있어도 빈 디렉터리로 보는 잔재. 잠금 파일은 설치가, {@code .DS_Store} 는 Finder 가 만든다. */
     static final Set<String> IGNORABLE_LEFTOVERS = Set.of(".lock", ".DS_Store");

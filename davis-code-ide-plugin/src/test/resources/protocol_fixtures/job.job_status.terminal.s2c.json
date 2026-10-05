@@ -19,6 +19,8 @@
       "endedAt": "2026-01-01T00:03:00Z",
       "exitCode": 0,
       "jobId": "job-0123456789ab",
+      "notifyCount": 1,
+      "notifyPattern": "FAILED|BUILD SUCCESSFUL",
       "outputBytes": 20480,
       "outputPath": "/home/user/.davis-code/runtime/workspaces/ws-fixture/jobs/job-0123456789ab.out",
       "outputTail": "BUILD SUCCESSFUL in 2m 58s\n",

@@ -573,6 +573,23 @@ hr {
     flex-shrink: 0;
 }
 
+/* 생각 중 미리보기 — 라벨 열(마커 8px + 간격 8px)에 맞춘 흐린 한 줄, 넘치면 말줄임.
+   블록이 닫히면 JS 가 이 노드를 제거한다. */
+.taz-area--thinking .thinking-preview {
+    margin-left: 16px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--dc-text-muted);
+    opacity: 0.8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.taz-area--thinking .thinking-preview:empty {
+    display: none;
+}
+
 @keyframes thinking-pulse {
     0%, 100% { opacity: 0.25; }
     50% { opacity: 1; }
@@ -700,7 +717,8 @@ hr {
     white-space: nowrap;
     color: var(--text-secondary, #7d8590);
 }
-.loop-panel-cancel {
+.loop-panel-cancel,
+.loop-panel-action {
     flex: none;
     padding: 2px 8px;
     border: 1px solid rgba(128, 128, 128, 0.45);
@@ -710,13 +728,70 @@ hr {
     cursor: pointer;
     font-size: 11px;
 }
-.loop-panel-cancel:hover {
+.loop-panel-cancel:hover,
+.loop-panel-action:hover {
     background: rgba(128, 128, 128, 0.2);
+}
+.loop-panel-card-job {
+    flex-wrap: wrap;
+}
+/* 출력 끝부분 — 카드 아래 한 줄을 다 쓰는 고정폭 블록 */
+.job-output-tail {
+    flex: 1 0 100%;
+    margin: 2px 0 0;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(128, 128, 128, 0.12);
+    font-family: Menlo, Consolas, 'Courier New', monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: pre;
+    overflow-x: auto;
+    color: var(--text-secondary, #7d8590);
 }
 .loop-panel-others {
     padding: 2px 10px;
     font-size: 11px;
     color: var(--text-secondary, #7d8590);
+}
+/* 최근 끝난 잡 카드 (DC-2520) — 접힌 1줄 + 클릭으로 outputTail 펼침.
+   활성 카드보다 약한 톤으로 "지난 잡"임을 구분한다 */
+.loop-panel-card-finished {
+    flex-wrap: wrap;
+    opacity: 0.85;
+}
+.loop-panel-card-finished .loop-panel-state,
+.loop-panel-card-finished .loop-panel-prompt {
+    cursor: pointer;
+}
+/* outputTail — 카드 아래 전체 너비로 접혀 있던 꼬리 출력 */
+.loop-panel-jobtail {
+    flex: 1 1 100%;
+    max-height: 160px;
+    overflow: auto;
+    margin: 0;
+    padding: 6px 8px;
+    border-top: 1px solid rgba(128, 128, 128, 0.35);
+    background: rgba(128, 128, 128, 0.08);
+    font-family: monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-primary, inherit);
+}
+.loop-panel-dismiss {
+    flex: none;
+    padding: 2px 8px;
+    border: 1px solid rgba(128, 128, 128, 0.45);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary, #7d8590);
+    font-size: 11px;
+    cursor: pointer;
+}
+.loop-panel-dismiss:hover {
+    background: rgba(128, 128, 128, 0.2);
+    color: var(--text-primary, inherit);
 }
 
 /* 채팅 내보내기 드롭다운 — 레이아웃(테마 무관). 색상은 chatview.css / chatview.light.css 가 담당 */
@@ -791,4 +866,57 @@ hr {
 
 .config-status-item .config-status-label {
     font-weight: 500;
+}
+
+/* ========================================================================
+ * 헤더 아래 안내 배너(컨텍스트 위험 경고·턴 한도 안내) — 구조. 색은 테마 파일에 둔다.
+ * 비모달이고 레이아웃을 밀어내 입력창과 겹치지 않는다.
+ * ====================================================================== */
+.context-danger-banner-area {
+    margin: 0 8px 6px;
+    padding: 0;
+}
+
+.context-danger-banner-content {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    opacity: 0;
+    transform: translateY(-12px);
+    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.18s ease;
+    line-height: 1.4;
+}
+
+.context-danger-banner-content .danger-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 16px;
+}
+
+.context-danger-banner-content .danger-message {
+    flex: 1;
+    font-weight: 500;
+}
+
+.context-danger-banner-content .danger-dismiss-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    padding: 0 4px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    transition: color 0.15s ease;
+}
+
+/* 이미지 미지원 모델 — 첨부 비활성 (aria-disabled 라 hover 툴팁은 유지). 색은 테마 파일에 둔다 */
+#image-btn.image-btn-disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
 }

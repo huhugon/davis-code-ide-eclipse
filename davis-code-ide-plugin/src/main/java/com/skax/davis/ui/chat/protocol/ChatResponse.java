@@ -99,6 +99,10 @@ public class ChatResponse {
     @JsonProperty("tokenUsage")
     private TokenUsage tokenUsage;
 
+    // 대화 턴 한도 사용량 (stream_end의 data.turnUsage에서 추출, 무제한이면 없음)
+    @JsonProperty("turnUsage")
+    private TurnUsage turnUsage;
+
     // data object (wildcard)
     @JsonProperty("data")
     private  Map<String, Object> data;
@@ -341,6 +345,14 @@ public class ChatResponse {
 		this.tokenUsage = tokenUsage;
 	}
 
+	public TurnUsage getTurnUsage() {
+		return turnUsage;
+	}
+
+	public void setTurnUsage(TurnUsage turnUsage) {
+		this.turnUsage = turnUsage;
+	}
+
 	// DC-822: semantic message metadata getters/setters
 	public String getSemanticType() {
 		return semanticType;
@@ -453,6 +465,9 @@ public class ChatResponse {
 
         // DC-776 HIL — 계획 카드 사용자 승인 요청 (propose_plan)
         public static final String PLAN_APPROVAL = "plan_approval";
+
+        /** Runtime 이 응답 없이 끝낸 확인 요청 알림 (data.interruptIds, data.reason) */
+        public static final String INTERRUPT_EXPIRED = "interrupt_expired";
 
         // Permission mode changed (DC-654)
         public static final String PERMISSION_MODE_CHANGED = "permission_mode_changed";

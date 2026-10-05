@@ -85,8 +85,9 @@ public final class ForeignRuntimeInstance {
     }
 
     /**
-     * 사용자에게 보여줄 IDE 이름. 모르는 controller 는 원시 값을 그대로 쓰고,
-     * 값이 없으면 소유자를 단정하지 않는다.
+     * 사용자에게 보여줄 클라이언트 이름. controller 는 각 클라이언트가 런타임에 넘기는 {@code DAVIS_CONTROLLER} 값이다
+     * (CLI 는 {@code axgentic-app}, 데스크톱 앱은 {@code desktop}). 런타임은 값이 없으면 {@code unknown} 을 기록한다.
+     * 모르는 controller 는 원시 값을 그대로 쓰고, 값이 없으면 소유자를 단정하지 않는다.
      */
     public String getDisplayName() {
         switch (controller) {
@@ -96,8 +97,13 @@ public final class ForeignRuntimeInstance {
                 return "Eclipse";
             case "intellij":
                 return "IntelliJ";
+            case "axgentic-app":
+                return "AXGentic Code CLI";
+            case "desktop":
+                return "AXGentic Code 데스크톱 앱";
             case "":
-                return "알 수 없는 IDE";
+            case "unknown":
+                return "알 수 없는 클라이언트";
             default:
                 return controller;
         }

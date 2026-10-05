@@ -75,7 +75,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		statusLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, false, false));
 
 		// Tooltip
-		String tooltip = "AXGentic Runtime Status";
+		String tooltip = "AXGentic Code Status";
 		container.setToolTipText(tooltip);
 		statusDot.setToolTipText(tooltip);
 		statusLabel.setToolTipText(tooltip);
@@ -152,7 +152,7 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 
 	private void updateTooltip() {
 		StringBuilder tooltip = new StringBuilder();
-		tooltip.append("AXGentic Runtime Status\n");
+		tooltip.append("AXGentic Code Status\n");
 		tooltip.append("─────────────────\n");
 		tooltip.append("Status: ").append(currentStatus.getDisplayText());
 		if (DavisPreferenceUtil.isRuntimeExternal()) {
@@ -181,7 +181,9 @@ public class StatusLineRuntimeContribution extends ContributionItem {
 		}
 
 		RuntimeManager manager = RuntimeManager.getInstance();
-		tooltip.append("Port: ").append(manager.getRuntimePort()).append("\n");
+		tooltip.append("Port: ").append(manager.getRuntimePort())
+				.append(com.skax.davis.ui.preference.DavisPreferenceUtil.isRuntimePortFixed() ? " (고정)" : " (자동)")
+				.append("\n");
 
 		// Runtime 버전 표시 (호환성 체크에서 가져온 버전 우선)
 		String version = runtimeVersion != null ? runtimeVersion : manager.getInstalledVersion();

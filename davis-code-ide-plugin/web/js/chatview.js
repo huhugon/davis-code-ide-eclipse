@@ -502,6 +502,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'CONFIGURING': '설정 중...',
         'INCOMPATIBLE': '업데이트 필요',
         'AUTH_FAILED': '인증 실패',
+        'AUTH_WAITING': '인증 대기(서버 연결 중)',
         'ERROR': '오류',
         'UNKNOWN': '확인 중...',
         'NOT_INSTALLED': '미설치'
@@ -516,22 +517,23 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'RESTARTING': '🟡 리로드 중 — 런타임을 재시작하고 있습니다.',
         'DEGRADED': '🟠 LLM 설정 필요 — 런타임은 동작하지만 LLM 연결 설정이 필요합니다.',
         'CONFIGURING': '🟡 설정 중 — 시스템을 구성하고 있습니다.',
-        'INCOMPATIBLE': '🟣 업데이트 필요 — 런타임 버전이 호환되지 않습니다. 업데이트해주세요.',
+        'INCOMPATIBLE': '🟣 업데이트 필요 — AXGentic Code 버전이 호환되지 않습니다. 업데이트해주세요.',
         'AUTH_FAILED': '🔴 인증 실패 — 라이선스 키를 확인해주세요. (설정 > AXGentic Code)',
+        'AUTH_WAITING': '🟡 인증 대기 — 관리 서버에 연결할 수 없어 최대 30초 간격으로 인증을 다시 시도하고 있습니다. 연결되면 자동으로 인증합니다.',
         'ERROR': '🔴 오류 — 연결에 문제가 발생했습니다. 설정에서 포트와 런타임 상태를 확인하세요.',
         'UNKNOWN': '🟡 확인 중 — 런타임 상태를 확인하고 있습니다.',
         'NOT_INSTALLED': '⚪ 미설치 — 런타임이 설치되지 않았습니다. 설치를 진행해주세요.'
     };
 
     // In-progress states that need spinner
-    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
+    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN', 'AUTH_WAITING'];
     var isInProgress = inProgressStates.indexOf(status) !== -1;
 
     // Update status dot only (no text) with color category
     var statusText = statusTexts[status] || status;
     // Color categories: green(connected), yellow(connecting), red(disconnected)
     var connectedStates = ['RUNNING'];
-    var connectingStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
+    var connectingStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN', 'AUTH_WAITING'];
     var colorCategory;
     if (connectedStates.indexOf(status) !== -1) {
         colorCategory = 'status-green';
@@ -1763,6 +1765,16 @@ function clearChat() {
     if (typeof resetContextUsageGauge === 'function') {
         resetContextUsageGauge();
     }
+    // 컨텍스트 위험 경고도 채팅 단위 — 떠 있던 배너를 내리고 1회 표시 플래그를 되돌린다
+    if (typeof resetContextDangerBanner === 'function') {
+        resetContextDangerBanner();
+    }
+    // 턴 한도 안내는 채팅 단위 — 새 채팅·이력 전환에서 내린다 (판정 플래그는 Java 쪽이 되돌린다)
+    if (typeof clearTurnLimitNotice === 'function') {
+        clearTurnLimitNotice();
+    }
+    // 서브에이전트 카드가 화면에서 사라졌으므로 잡 패널의 실행 중 개수를 다시 센다
+    renderLoopPanel();
 
     // New chat (or license reset) ends the resumed state -> restore default
     // placeholder + rotation. Guarded: setResumedSession may run before the
@@ -2059,7 +2071,7 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 function getToolStatusLabel(status) {
     if (status === 'success') return '완료';
     if (status === 'error') return '실패';
-    if (status === 'running') return '진행중';
+    if (status === 'running') return '진행 중';
     if (status === 'cancelled') return '취소됨';
     return status;
 }
@@ -2380,10 +2392,21 @@ function _openPushModal() {
 }
 
 // ===== DC-1019: Context Danger Warning Banner =====
-var _contextDangerBannerShown = false; // Session-scoped: show once per session
+// 채팅당 한 번 — 닫힌 뒤 danger 가 이어져도 다시 띄우지 않는다. 새 채팅·이력 열기(clearChat)에서
+// resetContextDangerBanner() 가 되돌린다.
+var _contextDangerBannerShown = false;
+var CONTEXT_DANGER_NOTICE_TEXT = '컨텍스트 사용량이 위험 수준입니다. 대화를 정리하거나 새 채팅을 시작해주세요.';
+var CONTEXT_DANGER_NOTICE_DURATION_MS = 5000;
+var _contextDangerBannerTimer = null;      // 자동 소멸
+var _contextDangerBannerHideTimer = null;  // 닫힘 전환 뒤 DOM 정리
+
+function _clearContextDangerBannerTimers() {
+    if (_contextDangerBannerTimer) { clearTimeout(_contextDangerBannerTimer); _contextDangerBannerTimer = null; }
+    if (_contextDangerBannerHideTimer) { clearTimeout(_contextDangerBannerHideTimer); _contextDangerBannerHideTimer = null; }
+}
 
 function showContextDangerBanner() {
-    if (_contextDangerBannerShown) return; // Already shown in this session
+    if (_contextDangerBannerShown) return;
     _contextDangerBannerShown = true;
 
     var area = document.getElementById('context-danger-banner-area');
@@ -2392,11 +2415,17 @@ function showContextDangerBanner() {
     var inner = document.createElement('div');
     inner.id = 'context-danger-banner-inner';
     inner.className = 'context-danger-banner-content';
+    inner.setAttribute('role', 'alert');
     inner.innerHTML =
-        '<span class="danger-icon">🔴</span>' +
-        '<span class="danger-message">컨텍스트가 한계에 근접했습니다. 대화 정리 또는 새 채팅 시작을 권장합니다.</span>' +
+        '<span class="danger-icon">⚠️</span>' +
+        '<span class="danger-message"></span>' +
         '<button class="danger-dismiss-btn" onclick="dismissContextDangerBanner();" title="닫기">×</button>';
+    inner.querySelector('.danger-message').textContent = CONTEXT_DANGER_NOTICE_TEXT;
 
+    // 앞서 닫을 때 영역에 남긴 전환 스타일과 타이머를 걷어낸다 — 남아 있으면 새 배너가 보이지 않는다.
+    _clearContextDangerBannerTimers();
+    area.style.opacity = '';
+    area.style.transform = '';
     area.innerHTML = '';
     area.className = 'context-danger-banner-area';
     area.appendChild(inner);
@@ -2410,19 +2439,71 @@ function showContextDangerBanner() {
     });
 
     // DC-987: VSCode 파리티 — 5초 후 자동 소멸(수동 × 버튼은 그대로 유지)
-    setTimeout(function() {
+    _contextDangerBannerTimer = setTimeout(function() {
         dismissContextDangerBanner();
-    }, 5000);
+    }, CONTEXT_DANGER_NOTICE_DURATION_MS);
+}
+
+// ===== 대화 턴 한도 안내 — 컨텍스트 경고 배너와 같은 자리·모양(헤더 아래 전용 줄) =====
+// 도달은 새 채팅 전까지 유지하므로 닫기 버튼·타이머가 없다. 띄우고 내리는 판정은 Java 쪽
+// TurnLimitNoticePolicy 가 하고, 여기서는 그리기만 한다.
+function showTurnLimitNotice(kind, text) {
+    var area = document.getElementById('turn-limit-notice-area');
+    if (!area) return;
+
+    var inner = document.createElement('div');
+    inner.className = 'context-danger-banner-content turn-limit-notice';
+    inner.setAttribute('data-kind', kind);
+    inner.setAttribute('role', 'status');
+    inner.innerHTML = '<span class="danger-icon">⚠️</span><span class="danger-message"></span>';
+    inner.querySelector('.danger-message').textContent = text;
+
+    area.innerHTML = '';
+    area.className = 'context-danger-banner-area';
+    area.appendChild(inner);
+
+    requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            inner.style.opacity = '1';
+            inner.style.transform = 'translateY(0)';
+        });
+    });
+}
+
+function clearTurnLimitNotice() {
+    var area = document.getElementById('turn-limit-notice-area');
+    if (area) {
+        area.innerHTML = '';
+        area.className = '';
+    }
 }
 
 function dismissContextDangerBanner() {
+    _clearContextDangerBannerTimers();
     var area = document.getElementById('context-danger-banner-area');
     if (area) {
         area.style.opacity = '0';
         area.style.transform = 'translateY(-12px)';
-        setTimeout(function() {
+        _contextDangerBannerHideTimer = setTimeout(function() {
+            _contextDangerBannerHideTimer = null;
             area.innerHTML = '';
+            area.className = '';
+            area.style.opacity = '';
+            area.style.transform = '';
         }, 200);
+    }
+}
+
+// 새 채팅·이력 열기 — 떠 있는 배너를 바로 내리고 다시 띄울 수 있게 되돌린다.
+function resetContextDangerBanner() {
+    _clearContextDangerBannerTimers();
+    _contextDangerBannerShown = false;
+    var area = document.getElementById('context-danger-banner-area');
+    if (area) {
+        area.innerHTML = '';
+        area.className = '';
+        area.style.opacity = '';
+        area.style.transform = '';
     }
 }
 
@@ -2546,7 +2627,7 @@ function updateContextUsageGauge(lastInputTokens, contextLength, contextBreakdow
         }
     }
 
-    // DC-1019/DC-987: 위험 수준 진입 시 배너 트리거 (세션당 1회, showContextDangerBanner 내부에서 가드)
+    // DC-1019/DC-987: 위험 수준 진입 시 배너 트리거 (채팅당 1회, showContextDangerBanner 내부에서 가드)
     if (usageWarningLevel === 'danger' && typeof showContextDangerBanner === 'function') {
         showContextDangerBanner();
     }
@@ -3473,6 +3554,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // DC-947: 클립보드 이미지 붙여넣기 (Ctrl/Cmd+V) → base64|mimeType 를 Java(davisClipboardPaste)로 전달.
         chatInput.addEventListener('paste', function(e) {
+            // 이미지 미지원 모델이면 이미지를 받지 않는다 (텍스트 붙여넣기는 기본 동작 그대로)
+            if (_imageAttachBlockedReason) return;
             var clipboard = e.clipboardData || (e.originalEvent && e.originalEvent.clipboardData);
             if (!clipboard || !clipboard.items) return;
             var items = clipboard.items;
@@ -3826,6 +3909,8 @@ document.addEventListener('DOMContentLoaded', function() {
     var imageBtn = document.getElementById('image-btn');
     if (imageBtn) {
         imageBtn.onclick = function() {
+            // 이미지 미지원 모델 — 비활성 (사유는 툴팁)
+            if (_imageAttachBlockedReason) return;
             if (typeof davisAttachImage === 'function') {
                 davisAttachImage();
             } else {
@@ -4418,12 +4503,29 @@ function detectLanguageFromPath(path) {
 var _toolRegistry = {};
 
 /**
+ * DC-2485: UTF-16 surrogate pair(이모지 등 BMP 밖 문자)를 반으로 쪼개지 않고 max 글자까지 자른다.
+ *
+ * str.substring(0, max) 는 code unit 단위로 잘라, 자르는 지점이 하필 surrogate pair 중간이면
+ * high surrogate 만 남는다 — 그 반쪽은 유효한 UTF-8로 표현할 수 없어 렌더링 시 깨짐 문자(�)가 된다.
+ */
+function truncateUtf16Safe(str, max) {
+    var cut = max;
+    if (cut > 0 && cut < str.length) {
+        var code = str.charCodeAt(cut - 1);
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            cut -= 1;
+        }
+    }
+    return str.substring(0, cut);
+}
+
+/**
  * Truncate text to max length
  */
 function truncText(text, max) {
     if (!text) return '';
     var t = text.replace(/\n/g, ' ').trim();
-    return t.length > max ? t.substring(0, max - 3) + '...' : t;
+    return t.length > max ? truncateUtf16Safe(t, max - 3) + '...' : t;
 }
 
 /**
@@ -4810,6 +4912,10 @@ function formatLoopRemaining(nextRunAt, nowMs) {
 // IIFE 는 ChatViewHtmlLoader 가 chatview.js 앞에 인라인한다. 미로드(로더 결함)면 잡 패널만
 // 비활성 — 루프 패널은 영향 없음.
 var jobPanelStore = (window.AxgenticJobs && window.AxgenticJobs.EMPTY_JOB_STORE) || { jobs: [] };
+// 최근 끝난 잡 카드 (DC-2520) — 접힘 상태(배지·제목 클릭)와 [닫기] 처리한 잡 id.
+// 카드 TTL(60초) 만료가 store 의 sticky 종결을 가려 내므로 추가 정리 로직은 필요 없다.
+var jobPanelFinishedExpanded = {};
+var jobPanelDismissedJobs = {};
 
 /** Java → JS 진입점 — kind=job envelope {kind, action, replyTo, data} JSON 원문. */
 function davisHandleJobMessage(json) {
@@ -4872,11 +4978,25 @@ function buildLoopTaskCardHtml(loop, nowMs) {
         '</div>';
 }
 
-/** 잡 작업 카드 HTML — task.type === 'job' 분기 전용. 표시값은 공통 뷰모델만 쓴다. */
-function buildJobTaskCardHtml(job, nowMs) {
+/** 출력 끝부분을 펼친 잡 id — 1초 재렌더(innerHTML 교체)를 넘어 펼침 상태를 유지한다. */
+var jobOutputExpanded = {};
+
+/**
+ * 잡 작업 카드 HTML — task.type === 'job' 분기 전용. 표시값은 공통 뷰모델만 쓴다.
+ * outputTail 이 있으면 [출력] 으로 마지막 줄들을 펼치고(기본 접힘), outputPath 가 있으면
+ * [출력 열기] 로 편집기에서 연다. 값이 없는 구버전 런타임 잡은 두 버튼을 그리지 않는다.
+ */
+function buildJobTaskCardHtml(job, nowMs, outputExpanded) {
+    var TAIL_LINES = 15;
     var m = window.AxgenticJobs.buildJobCardModel(job, nowMs);
-    // 경과 · 출력 크기 (· 종결 결과). 끝의 · 는 제목과의 구분점 — loop 카드와 동일 표기
-    var meta = [m.elapsedText, m.outputText, m.resultText].filter(Boolean).join(' · ');
+    var hasTail = typeof m.outputTail === 'string' && m.outputTail.trim() !== '';
+    var tailHtml = '';
+    if (hasTail && outputExpanded) {
+        var lines = m.outputTail.replace(/\s+$/, '').split(/\r?\n/).slice(-TAIL_LINES);
+        tailHtml = '<pre class="job-output-tail">' + escapeHtml(lines.join('\n')) + '</pre>';
+    }
+    // 경과 · 출력 크기 (· 종결 결과 · 알림 조건). 끝의 · 는 제목과의 구분점 — loop 카드와 동일 표기
+    var meta = [m.elapsedText, m.outputText, m.resultText, m.notifyText].filter(Boolean).join(' · ');
     if (meta) meta += ' ·';
     return '<div class="loop-panel-card loop-panel-card-job">' +
         '<span class="loop-panel-state ' + escapeHtml(m.stateClass) + '" title="잡 ' + escapeHtml(m.jobId) + '">' + escapeHtml(m.stateLabel) + '</span>' +
@@ -4884,10 +5004,83 @@ function buildJobTaskCardHtml(job, nowMs) {
         // 제목은 명령 첫 줄(60자 상한) — 전문은 hover 로 확인
         '<span class="loop-panel-prompt" title="' + escapeHtml(m.command) + '">' + escapeHtml(m.title) + '</span>' +
         // 루프 카드와 같은 inline onclick 패턴 — 1초 재렌더(innerHTML 교체)로 리스너가 유실되므로
+        (hasTail
+            ? '<button type="button" class="loop-panel-action job-output-toggle" aria-expanded="' + (outputExpanded ? 'true' : 'false') + '" title="출력 마지막 줄 보기" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobOutputToggleClick(this)">출력 ' + (outputExpanded ? '▾' : '▸') + '</button>'
+            : '') +
+        (m.outputPath
+            ? '<button type="button" class="loop-panel-action job-output-open" title="' + escapeHtml(m.outputPath) + '" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobOutputOpenClick(this)">출력 열기</button>'
+            : '') +
         (m.canCancel
             ? '<button type="button" class="loop-panel-cancel" title="잡 중지" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobCancelClick(this)">중지</button>'
             : '') +
+        tailHtml +
         '</div>';
+}
+
+/** 잡 카드 [출력] 클릭 — 펼침 상태를 뒤집고 다시 그린다. */
+function davisJobOutputToggleClick(btn) {
+    var jobId = btn ? btn.getAttribute('data-job-id') : null;
+    if (!jobId) return;
+    jobOutputExpanded[jobId] = !jobOutputExpanded[jobId];
+    renderLoopPanel();
+}
+
+/** 잡 카드 [출력 열기] 클릭 — 경로는 store 의 런타임 값만 넘기고 Java 가 범위를 검사한 뒤 연다. */
+function davisJobOutputOpenClick(btn) {
+    var jobId = btn ? btn.getAttribute('data-job-id') : null;
+    var job = jobPanelStore.jobs.filter(function(j) { return j.jobId === jobId; })[0];
+    if (job && job.outputPath && typeof davisJobOpenOutput === 'function') {
+        davisJobOpenOutput(job.outputPath);
+    } else {
+        console.error('[job] open output failed: fnType=' + (typeof davisJobOpenOutput) + ' jobId=' + jobId);
+    }
+}
+
+/** 현재 채팅 화면에서 종료 신호도 취소 표시도 없는 서브에이전트 카드 수. */
+function countRunningSubAgents() {
+    var cards = document.querySelectorAll('#content .agent-task-container');
+    var count = 0;
+    for (var i = 0; i < cards.length; i++) {
+        if (isAgentTaskInProgress(cards[i])) count++;
+    }
+    return count;
+}
+
+/** 최근 끝난 잡 카드 HTML — 종결 결과·요구 시간을 접힌 1줄로 남기고( DC-2520 )
+ *  배지·제목 클릭으로 outputTail 접힘/펼침, [닫기] 로 TTL(60초) 전에 꺼낸다.
+ *  표시값은 활성 카드와 같은 공통 뷰모델(buildJobCardModel)만 쓴다. */
+function buildFinishedJobCardHtml(job, nowMs) {
+    var m = window.AxgenticJobs.buildJobCardModel(job, nowMs);
+    // 종결 결과·요구 시간 — 실패 원인이 바로 보이는 것이 유지 표시의 목적
+    var meta = [m.elapsedText, m.outputText, m.resultText].filter(Boolean).join(' · ');
+    if (meta) meta += ' ·';
+    var expanded = !!jobPanelFinishedExpanded[m.jobId];
+    var html = '<div class="loop-panel-card loop-panel-card-finished">' +
+        '<span class="loop-panel-state ' + escapeHtml(m.stateClass) + '" title="잡 ' + escapeHtml(m.jobId) + ' — 출력 보기" onclick="davisJobFinishedToggle(\'' + escapeHtml(m.jobId) + '\')">' + escapeHtml(m.stateLabel) + '</span>' +
+        '<span class="loop-panel-meta" title="' + escapeHtml(m.cwd) + '">' + escapeHtml(meta) + '</span>' +
+        '<span class="loop-panel-prompt" title="' + escapeHtml(m.command) + '" onclick="davisJobFinishedToggle(\'' + escapeHtml(m.jobId) + '\')">' + escapeHtml(m.title) + '</span>' +
+        '<button type="button" class="loop-panel-dismiss" title="닫기" onclick="davisJobFinishedDismiss(\'' + escapeHtml(m.jobId) + '\')">×</button>';
+    if (expanded && m.outputTail !== null && m.outputTail !== undefined) {
+        html += '<pre class="loop-panel-jobtail">' + escapeHtml(m.outputTail) + '</pre>';
+    }
+    return html + '</div>';
+}
+
+/** 최근 끝난 잡 카드 [펼침] 진입점 — inline onclick 패턴(1초 리렌더가 리스너를 유실함). */
+function davisJobFinishedToggle(jobId) {
+    if (!jobId) return;
+    if (jobPanelFinishedExpanded[jobId]) delete jobPanelFinishedExpanded[jobId];
+    else jobPanelFinishedExpanded[jobId] = true;
+    renderLoopPanel();
+}
+
+/** 최근 끝난 잡 카드 [닫기] 진입점 — 종결은 sticky 라 TTL 만료 전 store 에 계속 있으므로
+ *  id 로 거른다. 이번 세션 동안 같은 잡은 다시 안 보인다. */
+function davisJobFinishedDismiss(jobId) {
+    if (!jobId) return;
+    jobPanelDismissedJobs[jobId] = true;
+    delete jobPanelFinishedExpanded[jobId];
+    renderLoopPanel();
 }
 
 function renderLoopPanel() {
@@ -4906,13 +5099,25 @@ function renderLoopPanel() {
         if (chatId && t.chatId === chatId) currentActive.push(t);
         else otherActiveCount++;
     }
+    // 최근 끝난 잡 카드( DC-2520 ) — 공통 판정(TTL 60초·최신 3개). 종결은 sticky 라
+    // TTL 만료 전 store 에 계속 있으므로 [닫기] 한 잡은 id 로 거른다
+    var currentFinished = [];
+    if (window.AxgenticJobs && window.AxgenticJobs.recentFinishedTasks) {
+        currentFinished = window.AxgenticJobs
+            .recentFinishedTasks(
+                tasks.filter(function(t) { return t.type === 'job'; }),
+                Date.now()
+            )
+            .filter(function(t) { return chatId && t.chatId === chatId && !jobPanelDismissedJobs[t.id]; });
+    }
 
     // 1초 틱 — 대기 중 루프의 카운트다운(nextRunAt 있음) 또는 실행 중 잡의 경과 시간이
-    // 있는 동안만 가동 (없으면 타이머 미가동)
+    // 있는 동안만 가동 (없으면 타이머 미가동). 최근 끝난 잡 카드는 60초 TTL 을
+    // 지탱하기 위해 그 시간 동안 틱이 필요하다
     var hasCountdown = currentActive.some(function(t) {
         if (t.type === 'loop') return t.loop.state === 'waiting' && !!t.loop.nextRunAt;
         return t.type === 'job' && t.active;
-    });
+    }) || currentFinished.length > 0;
     if (hasCountdown && !loopPanelTimer) {
         loopPanelTimer = window.setInterval(renderLoopPanel, 1000);
     } else if (!hasCountdown && loopPanelTimer) {
@@ -4920,7 +5125,9 @@ function renderLoopPanel() {
         loopPanelTimer = null;
     }
 
-    if (currentActive.length === 0 && otherActiveCount === 0) {
+    var subAgentCount = countRunningSubAgents();
+    if (currentActive.length === 0 && otherActiveCount === 0 && subAgentCount === 0 &&
+        currentFinished.length === 0) {
         area.innerHTML = '';
         area.style.display = 'none';
         return;
@@ -4935,9 +5142,15 @@ function renderLoopPanel() {
                 html += buildLoopTaskCardHtml(task.loop, nowMs);
                 break;
             case 'job':
-                html += buildJobTaskCardHtml(task.job, nowMs);
+                html += buildJobTaskCardHtml(task.job, nowMs, !!jobOutputExpanded[task.job.jobId]);
                 break;
         }
+    }
+    for (var k = 0; k < currentFinished.length; k++) {
+        html += buildFinishedJobCardHtml(currentFinished[k].job, nowMs);
+    }
+    if (subAgentCount > 0) {
+        html += '<div class="loop-panel-others">서브에이전트 ' + subAgentCount + '개 실행 중</div>';
     }
     if (otherActiveCount > 0) {
         html += '<div class="loop-panel-others">다른 대화에서 작업 ' + otherActiveCount + '개 실행 중</div>';
@@ -5089,6 +5302,7 @@ function cancelRunningTools(messageId) {
         var dot = entry.querySelector('.timeline-dot');
         if (dot) dot.className = 'timeline-dot is-cancelled';
     });
+    renderLoopPanel();
 }
 
 // Language to file extension mapping
@@ -5972,7 +6186,7 @@ function renderVersionInfo(data) {
 
     // Current version section
     html += '<div class="version-info-section" style="' + sectionStyle + '">';
-    html += '<div class="version-section-title" style="' + titleStyle + '">Runtime 버전</div>';
+    html += '<div class="version-section-title" style="' + titleStyle + '">AXGentic Code 버전</div>';
     html += '<div class="version-row" style="' + rowStyle + '">';
     html += '<span class="version-label" style="' + labelStyle + '">버전</span>';
     html += '<span class="version-value version-number" style="' + versionValueStyle + '">' + escapeHtml(data.version || 'Unknown') + '</span>';
@@ -6091,7 +6305,7 @@ function renderVersionInfoWithoutApi() {
 
     // Message based on status
     html += '<div class="version-info-section">';
-    html += '<div class="version-section-title">Runtime 버전</div>';
+    html += '<div class="version-section-title">AXGentic Code 버전</div>';
 
     var statusMessage = '';
     switch (currentRuntimeInfo.status) {
@@ -7068,7 +7282,7 @@ function showManualInstallGuide() {
         '<div class="version-section-title" style="' + titleStyle + '">수동 설치 필요</div>' +
         '<div class="manual-install-container" style="text-align: center; padding: 24px 16px;">' +
         '<div class="manual-install-icon" style="margin-bottom: 12px;">' + SVG.info + '</div>' +
-        '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 Runtime 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
+        '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 AXGentic Code 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
         '<div class="manual-install-hint" style="font-size: 12px; color: #a0aec0; line-height: 1.6;">다운로드된 파일은 ~/.davis-code/downloads 폴더에 있습니다.<br>수동으로 압축을 해제하고 Runtime을 교체해주세요.</div>' +
         '</div>' +
         '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
@@ -7473,6 +7687,68 @@ document.addEventListener('click', function(e) {
     }
 });
 
+// ========== 이미지 미지원 모델 학습 ==========
+// Java(ChatContentView)가 지금 LLM(provider, base_url)에서 이미지 미지원으로 학습된 모델 → 만료 시각
+// (epoch ms)을 내려 준다. 선택 모델(오버라이드 또는 설정 모델)이 목록에 있으면 첨부 버튼을 막고
+// 사유를 툴팁으로 보인다. 모델 선택은 이 웹뷰 상태라 판정도 여기서 한다.
+
+var imageUnsupportedModels = {};       // 모델명 → 만료 시각(epoch ms)
+var _imageAttachBlockedReason = '';    // '' = 첨부 허용. 클릭·붙여넣기 가드가 본다
+var _imageAttachExpiryTimer = null;
+var IMAGE_ATTACH_DEFAULT_TITLE = '이미지 첨부';
+
+// 다음 요청에 실제로 쓰일 모델 — 버튼 라벨(updateModelSelectorButtonLabel)과 같은 기준.
+function effectiveModelForImage() {
+    var onlyOption = llmModelOptions.length === 1 ? llmModelOptions[0] : '';
+    return currentSelectedModel || llmCurrentModelForSwitcher || onlyOption || '';
+}
+
+function imageUnsupportedReasonFor(model, now) {
+    if (!model) return '';
+    var expiresAt = imageUnsupportedModels[model];
+    if (typeof expiresAt !== 'number' || expiresAt <= now) return '';
+    return '현재 모델(' + model + ')은 이미지를 지원하지 않습니다.\n이미지를 보내려면 모델을 바꿔 주세요.';
+}
+
+function refreshImageAttachState() {
+    var now = Date.now();
+    _imageAttachBlockedReason = imageUnsupportedReasonFor(effectiveModelForImage(), now);
+    var btn = document.getElementById('image-btn');
+    if (btn) {
+        if (_imageAttachBlockedReason) {
+            btn.classList.add('image-btn-disabled');
+            // disabled 대신 aria-disabled — disabled 버튼은 hover 툴팁(사유)이 뜨지 않는 환경이 있다
+            btn.setAttribute('aria-disabled', 'true');
+            btn.title = _imageAttachBlockedReason;
+        } else {
+            btn.classList.remove('image-btn-disabled');
+            btn.removeAttribute('aria-disabled');
+            btn.title = IMAGE_ATTACH_DEFAULT_TITLE;
+        }
+    }
+    // TTL 만료 시각에 다시 계산해 첨부를 풀어 준다
+    if (_imageAttachExpiryTimer) {
+        clearTimeout(_imageAttachExpiryTimer);
+        _imageAttachExpiryTimer = null;
+    }
+    var next = null;
+    for (var m in imageUnsupportedModels) {
+        var expiresAt = imageUnsupportedModels[m];
+        if (typeof expiresAt === 'number' && expiresAt > now && (next === null || expiresAt < next)) {
+            next = expiresAt;
+        }
+    }
+    if (next !== null) {
+        _imageAttachExpiryTimer = setTimeout(refreshImageAttachState, next - now + 50);
+    }
+}
+
+// Java(ChatContentView) → JS: 학습·초기화·LLM 변경 때마다 push
+window.davisSetImageUnsupportedModels = function(models) {
+    imageUnsupportedModels = (models && typeof models === 'object') ? models : {};
+    refreshImageAttachState();
+};
+
 // ========== DC-1322: Chat Model Selector ==========
 // 채팅 요청별 모델 오버라이드. 개인/프로젝트 LLM 경계는 넘지 않는다(ADR-045 §3-4) —
 // source=='personal'이면 제한 없이 개인 LLM 모델, source=='project'면 관리자가 정한
@@ -7552,6 +7828,7 @@ window.davisOnLlmConfigStatus = function(source, currentModel, allowedModelsArr)
     updateModelSelectorButtonVisibility();
     updateModelSelectorButtonLabel();
     renderModelSelectorPopup();
+    refreshImageAttachState();
 };
 
 // Runtime → Java(ChatContentView) → JS: llm_config_models 응답 push (personal 모드 전용)
@@ -7563,6 +7840,7 @@ window.davisOnPersonalLlmModels = function(modelsArr) {
     }
     updateModelSelectorButtonLabel();
     renderModelSelectorPopup();
+    refreshImageAttachState();
 };
 
 function buildModelOptionRow(model, label, icon, desc, isDefault) {
@@ -7640,6 +7918,8 @@ function selectModel(model) {
     }
 
     renderModelSelectorPopup();
+    // 모델을 바꾸면 이미지 첨부 가능 여부를 즉시 다시 계산한다
+    refreshImageAttachState();
 
     var popup = document.getElementById('modelSelectorPopup');
     if (popup) popup.style.display = 'none';
@@ -7833,6 +8113,18 @@ function buildFeedbackErrorMessage(data) {
     return raw || additional || title || data.message || '';
 }
 
+/**
+ * 피드백 창의 환경 정보 한 줄. 런타임은 사용자에게 AXGentic Code 이고, 플러그인은 따로 버전을 가진다.
+ */
+function formatFeedbackEnvInfo(env) {
+    var parts = [env.ideVersion || ''];
+    if (env.pluginVersion) parts.push('Eclipse 플러그인 ' + env.pluginVersion);
+    if (env.runtimeVersion) parts.push('AXGentic Code ' + env.runtimeVersion);
+    if (env.os) parts.push(env.os);
+    if (env.hostname) parts.push(env.hostname);
+    return parts.filter(Boolean).join(' / ');
+}
+
 function openFeedbackOverlay(source, opts) {
     _feedbackTriggerSource = source || 'menu';
     _feedbackErrorCode = (opts && extractFeedbackErrorCode(opts)) || null;
@@ -7861,13 +8153,7 @@ function openFeedbackOverlay(source, opts) {
     if (typeof davisGetFeedbackEnvInfo === 'function') {
         try {
             var envJson = davisGetFeedbackEnvInfo();
-            var env = JSON.parse(envJson);
-            var parts = [env.ideVersion || ''];
-            if (env.pluginVersion) parts.push('플러그인 ' + env.pluginVersion);
-            if (env.runtimeVersion) parts.push('런타임 ' + env.runtimeVersion);
-            if (env.os) parts.push(env.os);
-            if (env.hostname) parts.push(env.hostname);
-            document.getElementById('feedbackEnvInfo').textContent = parts.filter(Boolean).join(' / ');
+            document.getElementById('feedbackEnvInfo').textContent = formatFeedbackEnvInfo(JSON.parse(envJson));
         } catch (e) {
             document.getElementById('feedbackEnvInfo').textContent = '환경 정보 수집 실패';
         }
@@ -8724,6 +9010,35 @@ window.davisCancelPendingHilForStop = function() {
 // 구 이름 호환 (Java 구버전 경로)
 window.davisCancelPendingUserQuestionsForStop = window.davisCancelPendingHilForStop;
 
+/**
+ * Runtime 이 끝낸 확인 요청(chat/interrupt_expired 의 interruptIds, INTERRUPT_NOT_PENDING 의
+ * data.interruptId)과 일치하는 카드·대기열 항목만 응답 없이 닫는다. Runtime 은 이미 그 요청을
+ * 끝냈으므로 거부·취소를 보내지 않는다. 다른 id 의 카드(병렬 확인 중 남은 것)는 그대로 두고,
+ * 열린 카드가 닫혔으면 다음 대기열 카드를 띄운다 — 모두 비면 _maybeHilLeave 가 HIL 대기를 푼다.
+ * chatId 가 주어지면 카드의 chatId 와 다른 항목은 닫지 않는다. Java 가 호출한다.
+ */
+window.davisDismissExpiredHil = function(ids, chatId) {
+    if (!ids || ids.length === 0) return;
+    function expired(id, itemChatId) {
+        return ids.indexOf(id) >= 0 && (!chatId || !itemChatId || itemChatId === chatId);
+    }
+    var before = _userQuestionQueue.length + _toolApprovalQueue.length + _planApprovalQueue.length;
+    _userQuestionQueue = _userQuestionQueue.filter(function(q) { return !expired(q.questionId, q.chatId); });
+    _toolApprovalQueue = _toolApprovalQueue.filter(function(t) { return !expired(t.requestId, t.chatId); });
+    _planApprovalQueue = _planApprovalQueue.filter(function(p) { return !expired(p.planId, p.chatId); });
+    var changed = before !== _userQuestionQueue.length + _toolApprovalQueue.length + _planApprovalQueue.length;
+    var cards = [['hil-question-widget', 'data-question-id'], ['tool-approval-widget', 'data-request-id'],
+        ['plan-approval-widget', 'data-plan-id']];
+    for (var i = 0; i < cards.length; i++) {
+        var widget = document.getElementById(cards[i][0]);
+        if (widget && expired(widget.getAttribute(cards[i][1]), widget.getAttribute('data-chat-id'))) {
+            widget.parentNode.removeChild(widget);
+            changed = true;
+        }
+    }
+    if (changed) _drainAnyHilQueue();
+};
+
 function _makeHilCancelButton(questionId) {
     var btn = document.createElement('button');
     btn.className = 'hil-cancel-button';
@@ -9258,7 +9573,7 @@ function deactivatePriorTurnReviewPanels(newPanelId) {
         var footer = p.querySelector('.diff-panel-footer');
         if (footer) {
             var statusAttr = p.getAttribute('data-status') || '';
-            var label = turnReviewStatusLabel(statusAttr, true);
+            var label = turnReviewStatusLabel(statusAttr);
             footer.innerHTML = '<span class="turn-review-result">' + label + '</span>';
         }
         var hint = p.querySelector('.turn-review-provisional-hint');
@@ -9297,8 +9612,10 @@ function updateTurnReviewStatus(reviewJson) {
         existing.setAttribute('data-finalized', review.isFinalized ? '1' : '0');
         var statusBadge = existing.querySelector('.turn-review-status');
         if (statusBadge) {
-            statusBadge.textContent = turnReviewStatusLabel(review.status, review.isFinalized);
+            var badgeText = turnReviewBadgeText(review);
+            statusBadge.textContent = badgeText;
             statusBadge.className = turnReviewStatusClass(review);
+            statusBadge.style.display = badgeText ? '' : 'none';
         }
         var footer = existing.querySelector('.diff-panel-footer');
         if (footer) {
@@ -9324,30 +9641,21 @@ function buildTurnReviewHtml(review) {
     var html = '<div class="diff-panel-header">';
     html += '<span class="diff-panel-title">변경 사항</span>';
 
-    // 배지들을 하나의 그룹으로 묶는다 — diff-panel-header가 flex space-between이라,
-    // 배지 개수가 가변(0~2개)이면 space-between이 각 배지를 title/info와 균등 간격으로
-    // 흩어놓아 그룹처럼 안 보인다. 그룹 span 하나면 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    // 배지 그룹 span 은 배지가 없어도 남긴다 — diff-panel-header 가 flex space-between 이라
+    // 그룹이 빠지면 통계가 제목 옆으로 붙는다. 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    // 상태 배지는 알릴 상태일 때만 보인다. 상태 갱신(updateTurnReviewStatus)이 같은 span 을 다시 쓰므로
+    // 비어 있어도 span 은 두고 숨긴다.
+    var badgeText = turnReviewBadgeText(review);
     html += '<span class="turn-review-badge-group">';
-
-    // ADR-037: verification 배지 (verified/unverified)
-    if (review.verification) {
-        var ver = review.verification;
-        if (ver.status === 'verified' || ver.status === 'unverified') {
-            var badgeClass = 'turn-review-verification-' + ver.status;
-            var badgeLabel = ver.status === 'verified' ? '검증됨' : '미검증';
-            var tooltip = '';
-            if (ver.status === 'verified' && ver.commands && ver.commands.length > 0) {
-                tooltip = ' title="' + escapeHtml(ver.commands.join('\n')) + '"';
-            } else if (ver.status === 'unverified') {
-                tooltip = ' title="' + (ver.reason ? escapeHtml(ver.reason) : '사유 미상') + '"';
-            }
-            html += '<span class="turn-review-verification ' + badgeClass + '"' + tooltip + '>' + badgeLabel + '</span>';
-        }
-    }
-
-    html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    html += '<span class="' + turnReviewStatusClass(review) + '"' + (badgeText ? '' : ' style="display:none"') + '>' + badgeText + '</span>';
     html += '</span>';
-    html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
+    // 검증은 배지가 아니라 요약 뒤 문구다 — 사유가 있는 미검증만 " · 사유" 로 붙는다.
+    var verificationNote = turnReviewVerificationNote(review.verification);
+    html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions;
+    if (verificationNote) {
+        html += '<span title="' + escapeHtml(review.verification.reason) + '"> · ' + verificationNote + '</span>';
+    }
+    html += '</span>';
     html += '</div>';
 
     for (var i = 0; i < files.length; i++) {
@@ -9367,8 +9675,11 @@ function buildTurnReviewHtml(review) {
 
 function buildTurnReviewFooterInner(review) {
     var turnId = review.turnId || '';
-    if (review.isReplay || review.status === 'REJECTED' || review.status === 'REJECTING' || review.status === 'IN_PROGRESS' || !(review.files || []).length) {
-        return '<span class="turn-review-result">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    if (review.isReplay) {
+        return '<span class="turn-review-result">과거 턴 기록 (읽기 전용)</span>';
+    }
+    if (review.status === 'REJECTED' || review.status === 'REJECTING' || review.status === 'IN_PROGRESS' || !(review.files || []).length) {
+        return '<span class="turn-review-result">' + turnReviewStatusLabel(review.status) + '</span>';
     }
     return '<button class="diff-btn diff-btn-cancel" data-turn-id="' + escapeHtml(turnId)
         + '" title="파일 변경만 되돌립니다. 대화는 유지됩니다."'
@@ -9567,7 +9878,8 @@ function davisChatRewound(chatId, targetTurnId) {
 
 
 function turnReviewStatusClass(review) {
-    var statusLower = (review && review.status || '').toLowerCase();
+    // 클래스 속성에 그대로 들어가므로 상태 값의 영문 소문자·밑줄만 남긴다.
+    var statusLower = (review && review.status || '').toLowerCase().replace(/[^a-z_]/g, '');
     var cls = 'turn-review-status turn-review-status-' + statusLower;
     return cls;
 }
@@ -9669,21 +9981,54 @@ document.addEventListener('click', function(e) {
     }
 });
 
-function turnReviewStatusLabel(status, isFinalized) {
-    var base;
+/**
+ * 상태 라벨. 변경이 이미 적용된 정상 상태(PENDING_DECISION·PENDING_USER_ACK·ACCEPTED·USER_ACKED)는
+ * 알릴 것이 없으므로 빈 문자열이다. 진행 중·되돌림·실패처럼 사용자가 알아야 하는 상태만 라벨을 낸다.
+ */
+function turnReviewStatusLabel(status) {
     switch (status) {
-        case 'IN_PROGRESS': base = '진행 중'; break;
-        case 'PENDING_DECISION': base = '변경됨'; break;
-        case 'PENDING_USER_ACK': base = '변경됨'; break;
-        case 'USER_ACKED': base = '변경됨'; break;
-        case 'ACCEPTING': base = '적용 중...'; break;
-        case 'ACCEPTED': base = '변경됨'; break;
-        case 'REJECTING': base = '되돌리는 중...'; break;
-        case 'REJECTED': base = '되돌림'; break;
-        case 'FAILED': base = '실패'; break;
-        default: base = status || ''; break;
+        case 'PENDING_DECISION':
+        case 'PENDING_USER_ACK':
+        case 'USER_ACKED':
+        case 'ACCEPTED': return '';
+        case 'IN_PROGRESS': return '진행 중';
+        case 'ACCEPTING': return '적용 중...';
+        case 'REJECTING': return '되돌리는 중...';
+        case 'REJECTED': return '되돌림';
+        case 'FAILED': return '실패';
+        default: return escapeHtml(status || '');
     }
-    return base;
+}
+
+/**
+ * 머리 상태 배지 글자. 다시 불러온 과거 턴도 같은 규칙이고, status 를 당시 값 그대로 싣고 오므로
+ * 진행형 상태만 추가로 숨긴다(되돌림·실패는 남긴다). 읽기 전용임은 footer 가 알린다.
+ */
+function turnReviewBadgeText(review) {
+    var status = review.status;
+    if (review.isReplay && (status === 'IN_PROGRESS' || status === 'ACCEPTING' || status === 'REJECTING')) return '';
+    return turnReviewStatusLabel(status);
+}
+
+/**
+ * 검증 사유를 머리 요약 뒤에 붙일 짧은 문구로 바꾼다. 붙일 것이 없으면 빈 문자열.
+ * 분류는 런타임 문구의 접두어·부분 문자열에 묶여 있다 — 런타임 문구(edit_turn_verification.py 의 사유,
+ * diff_engine/rpc/handlers.py 의 VERIFICATION_UNJUDGED_REASON, "검증 기회가 없었습니다" 로 끝나는 강제 종료
+ * 사유 7곳)가 바뀌면 함께 고친다. VS Code·IntelliJ·Desktop 의 같은 함수도 같이 고친다.
+ * 런타임 사유 사례(protocol 픽스처 checkpoint.verification_reasons.cases.json)로 시험한다 —
+ * 런타임 문구가 바뀌면 동기화 PR 에서 tests/turn-review-verification-reasons.test.cjs 가 깨진다.
+ * 사유 문자열은 런타임 편집 턴 검증(edit_turn_verification·강제 종료 가드·turn_changes 발행)이 만든다.
+ * "사유 미상"과 판정 전 발행("판정 미완료 …")은 사용자가 할 일이 없으므로 표시하지 않는다.
+ */
+function turnReviewVerificationNote(verification) {
+    if (!verification || verification.status !== 'unverified') return '';
+    var reason = String(verification.reason || '').trim();
+    if (!reason || reason === '사유 미상' || reason.indexOf('판정 미완료') === 0) return '';
+    if (reason.indexOf('동일 검증 커맨드 반복 실패') === 0) return '검증 반복 실패';
+    if (reason.indexOf('검증 커맨드 실패') === 0) return '검증 실패';
+    if (reason.indexOf('검증 기회가 없었습니다') >= 0) return '검증 전 중단';
+    // 나머지는 모델이 선언한 검증 생략 사유다. 원문은 툴팁으로 남긴다.
+    return '검증 생략';
 }
 
 // Retry status affects rendering only; lifecycle and activity still belong to the existing spinner.

@@ -191,17 +191,30 @@ public class PersonalMcpSection {
     }
     serverRows.clear();
 
+    // DC-1087: "shared"(공용, 개인 자격 불필요) 서버는 개인 MCP 자격 정책과 무관하므로
+    // policyEnabled 게이팅 밖에서 항상 보여준다 — 그 정책이 꺼져 있어도 연결 상태 확인은
+    // 가능해야 "설정 화면에서 모든 MCP 연결 상태 확인"이라는 요구를 충족한다.
+    for (McpServerStatus server : servers) {
+      if (server.isShared()) {
+        createSharedServerRow(bodyComposite, server);
+      }
+    }
+
+    long personalEligibleCount = servers.stream().filter(s -> !s.isShared()).count();
+
     if (!policyEnabled) {
       Label label = new Label(bodyComposite, SWT.WRAP);
       label.setText("관리자가 개인 MCP 자격 사용을 허용하지 않았습니다.");
       label.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
-    } else if (servers.isEmpty()) {
+    } else if (personalEligibleCount == 0) {
       Label label = new Label(bodyComposite, SWT.NONE);
       label.setText("개인 자격이 필요한 MCP 서버가 없습니다.");
       label.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
     } else {
       for (McpServerStatus server : servers) {
-        createServerRow(bodyComposite, server);
+        if (!server.isShared()) {
+          createServerRow(bodyComposite, server);
+        }
       }
     }
 
@@ -266,6 +279,14 @@ public class PersonalMcpSection {
       }
     }
 
+    // DC-1087: 개인 자격 설정 여부(위 타이틀의 [설정됨]/[미설정])와 별개로 실제 연결 상태도
+    // 보여준다. 단 자격이 아직 없는 서버는 연결을 시도해본 적이 없어 Runtime이 "최근 실패
+    // 기록 없음"을 이유로 connected=true를 주므로, 그대로 달면 "[미설정] 연결됨"이라는 모순된
+    // 표시가 된다 — 자격이 갖춰진 뒤에만 보여준다.
+    if (server.configured) {
+      createConnectionStatusLabel(serverGroup, server);
+    }
+
     Composite buttonRow = new Composite(serverGroup, SWT.NONE);
     GridData buttonRowGd = new GridData(SWT.FILL, SWT.TOP, true, false);
     buttonRowGd.horizontalSpan = 2;
@@ -308,6 +329,40 @@ public class PersonalMcpSection {
     serverRows.put(server.serverName, row);
   }
 
+  /**
+   * DC-1087: connected로부터 색상 있는 연결 상태 Label을 만들어 parent에 붙인다. lastError는
+   * raw exception 텍스트라 일반 사용자 화면에는 노출하지 않는다(연결됨/연결 끊김만으로
+   * 충분하다는 팀 판단).
+   *
+   * <p>이 필드를 아직 안 보내는 구버전 Runtime과 짝지어지면 connected가 null인데, 그때는 연결
+   * 여부를 알 수 없는 것이므로 "연결됨"도 "연결 끊김"도 둘 다 거짓말이다 — 배지를 생략한다.
+   */
+  private void createConnectionStatusLabel(Composite parent, McpServerStatus server) {
+    if (server.connected == null) {
+      return;
+    }
+    Label label = new Label(parent, SWT.WRAP);
+    label.setText(server.connected ? "연결됨" : "연결 끊김");
+    label.setForeground(
+        Display.getDefault().getSystemColor(server.connected ? SWT.COLOR_DARK_GREEN : SWT.COLOR_RED));
+    GridData gd = new GridData(SWT.FILL, SWT.CENTER, true, false);
+    gd.horizontalSpan = 2;
+    label.setLayoutData(gd);
+  }
+
+  /** DC-1087: 공용(개인 자격 불필요) 서버 — 이름 + 연결 상태 배지만 있는 가장 단순한 카드. */
+  private void createSharedServerRow(Composite parent, McpServerStatus server) {
+    Group serverGroup = new Group(parent, SWT.NONE);
+    serverGroup.setText(server.serverName);
+    serverGroup.setLayout(new GridLayout(2, false));
+    serverGroup.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
+
+    ServerRow row = new ServerRow();
+    createConnectionStatusLabel(serverGroup, server);
+
+    serverRows.put(server.serverName, row);
+  }
+
   // ── DC-1227: 개인 원격 MCP OAuth 2.1 로그인 ──
 
   /** credential_schema 텍스트 필드 대신 로그인 상태 + 로그인/로그아웃 버튼만 있는 행. */
@@ -324,6 +379,12 @@ public class PersonalMcpSection {
     GridData statusGd = new GridData(SWT.FILL, SWT.CENTER, true, false);
     statusGd.horizontalSpan = 2;
     row.oauthStatusLabel.setLayoutData(statusGd);
+
+    // DC-1087: 로그인 여부와 별개로 실제 연결 상태도 보여준다. 미로그인 서버는 연결을 시도해본
+    // 적이 없어 "[미로그인] 연결됨"이 되므로 로그인된 뒤에만 보여준다.
+    if (server.oauthAuthenticated) {
+      createConnectionStatusLabel(serverGroup, server);
+    }
 
     row.oauthActionButton = new Button(serverGroup, SWT.PUSH);
     row.oauthActionButton.setText(server.oauthAuthenticated ? "로그아웃" : "OAuth로 로그인");

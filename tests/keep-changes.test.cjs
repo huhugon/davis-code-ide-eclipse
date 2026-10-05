@@ -12,7 +12,7 @@ function extract(name) {
 }
 const sandbox = {
   escapeHtml: String, escapeTurnReviewHtml: String,
-  turnReviewStatusLabel: () => '변경됨', turnReviewBadgeLabel: () => '변경됨',
+  turnReviewStatusLabel: () => '', turnReviewBadgeText: () => '', turnReviewVerificationNote: () => '',
   turnReviewStatusClass: () => 'changed',
   buildTurnReviewFileSection: () => '<div>file diff</div>',
 };

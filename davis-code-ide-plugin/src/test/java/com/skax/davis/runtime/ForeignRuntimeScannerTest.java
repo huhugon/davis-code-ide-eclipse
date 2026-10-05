@@ -166,7 +166,7 @@ class ForeignRuntimeScannerTest {
 
         assertEquals(1, found.size());
         assertEquals("", found.get(0).getController());
-        assertEquals("알 수 없는 IDE", found.get(0).getDisplayName());
+        assertEquals("알 수 없는 클라이언트", found.get(0).getDisplayName());
     }
 
     @Test
@@ -239,5 +239,30 @@ class ForeignRuntimeScannerTest {
 
         assertEquals(1, found.size());
         assertTrue(found.get(0).locksInstallDir(target));
+    }
+
+    @Test
+    @DisplayName("IDE 가 아닌 클라이언트도 사용자가 알아볼 이름으로 보여 준다")
+    void displayNameForNonIdeClients() {
+        assertEquals("AXGentic Code CLI", new ForeignRuntimeInstance(8001, 1L, "axgentic-app", "").getDisplayName());
+        assertEquals("AXGentic Code 데스크톱 앱", new ForeignRuntimeInstance(8001, 1L, "desktop", "").getDisplayName());
+        assertEquals("알 수 없는 클라이언트", new ForeignRuntimeInstance(8001, 1L, "unknown", "").getDisplayName());
+    }
+
+    @Test
+    @DisplayName("확인 창은 Windows 에서만 잠김을 말하고, 제품명은 AXGentic Code 이며 대상을 IDE 로 단정하지 않는다")
+    void shutdownPromptWordingPerPlatform() {
+        List<ForeignRuntimeInstance> cli = List.of(new ForeignRuntimeInstance(8001, 1L, "axgentic-app", ""));
+
+        String windows = ForeignRuntimeScanner.shutdownPrompt(cli, true);
+        String mac = ForeignRuntimeScanner.shutdownPrompt(cli, false);
+
+        assertTrue(windows.contains("잠겨 있습니다"));
+        assertFalse(mac.contains("잠겨"));
+        assertTrue(mac.contains("깨질 수 있습니다"));
+        assertTrue(mac.contains("AXGentic Code Runtime"));
+        assertTrue(mac.contains("  - AXGentic Code CLI (포트 8001)"));
+        assertFalse(mac.contains("DAVIS"));
+        assertFalse(mac.contains("IDE"));
     }
 }

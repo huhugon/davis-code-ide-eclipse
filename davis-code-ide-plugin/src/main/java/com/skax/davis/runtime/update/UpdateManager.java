@@ -22,9 +22,13 @@ import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 
 import com.skax.davis.runtime.ForeignRuntimeInstance;
+import com.skax.davis.runtime.ForeignRuntimeScanner;
+import com.skax.davis.runtime.ForeignRuntimeShutdownDeclined;
+import com.skax.davis.runtime.InstallSequence;
 import com.skax.davis.runtime.RuntimeDownloader;
 import com.skax.davis.runtime.RuntimeLayout;
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.RuntimeVersionInstall;
 import com.skax.davis.runtime.update.VersionChecker.VersionInfo;
 import com.skax.davis.ui.chat.view.ChatContentView;
 import com.skax.davis.ui.chat.view.ChatView;
@@ -110,18 +114,13 @@ public class UpdateManager {
 
             if (!updateNeeded) {
                 MessageDialog.openInformation(shell, "업데이트 없음",
-                    "Runtime이 최신 버전입니다.\n\n" +
-                    "현재 버전: " + currentVersionStr);
+                    VersionLabels.upToDate(currentVersionStr));
                 return;
             }
 
             // 3. 사용자 확인
             boolean confirmed = MessageDialog.openQuestion(shell, "업데이트 가능",
-                "새 Runtime 버전이 있습니다.\n\n" +
-                "현재 버전: " + currentVersionStr + "\n" +
-                "새 버전: " + latestVersion.version + "\n\n" +
-                "지금 업데이트할까요?\n" +
-                "(진행 중인 세션이 중단됩니다)");
+                VersionLabels.updateAvailable(currentVersionStr, latestVersion.version));
 
             if (!confirmed) {
                 logger.info("User cancelled update");
@@ -143,7 +142,7 @@ public class UpdateManager {
             } catch (InvocationTargetException e) {
                 logger.error("Update failed", e.getCause());
                 MessageDialog.openError(shell, "업데이트 실패",
-                    "Runtime 업데이트에 실패했습니다:\n" + e.getCause().getMessage());
+                    VersionLabels.updateFailed(e.getCause().getMessage()));
             } catch (InterruptedException e) {
                 logger.info("Update cancelled by user");
                 Thread.currentThread().interrupt();
@@ -166,77 +165,60 @@ public class UpdateManager {
         RuntimeLayout layout = runtimeManager.getLayout();
 
         try {
-            monitor.beginTask("AXGentic Runtime 업데이트 중", 100);
+            monitor.beginTask(VersionLabels.UPDATING_TASK, 100);
 
-            // 1. 다운로드 — 버전 디렉터리 상위에 임시 파일을 둔다
-            monitor.subTask("Runtime " + updateInfo.version + " 다운로드 중...");
+            // 1~6. 설치할 버전이 이미 완전한 설치본이면 내려받지 않고 다른 클라이언트 런타임의 종료도 묻지 않는다 — 그
+            //    디렉터리를 지우거나 덮어쓰지 않으므로 그 설치본으로 돌고 있는 런타임을 멈출 이유가 없다. 자기 런타임만 멈추고
+            //    그 설치본을 쓰게 한다. 아니면 내려받아 검증한 뒤, 설치할 버전의 디렉터리를 잡고 있는 다른 클라이언트 런타임의
+            //    종료 동의를 자기 런타임을 끄기 전에 묻는다 — 취소해도 아무것도 망가지지 않는 시점이다.
             Files.createDirectories(layout.getVersionsDir());
             Path downloadFile = layout.getVersionsDir().resolve("davis-runtime.download.eclipse");
-
-            RuntimeDownloader downloader = RuntimeDownloader.getInstance(getAdminApiUrl());
-            if (downloader == null) {
-                throw new IOException("RuntimeDownloader를 사용할 수 없습니다 (standalone 모드)");
-            }
-            downloader.download(updateInfo.downloadUrl, downloadFile, updateInfo.fileSize, monitor);
-            monitor.worked(50);
-
-            // 2. 체크섬 검증
-            monitor.subTask("다운로드 검증 중...");
-            boolean valid = downloader.verifyChecksum(downloadFile, updateInfo.sha256);
-            if (!valid) {
-                Files.deleteIfExists(downloadFile);
-                throw new IOException("체크섬 검증에 실패했습니다");
-            }
-            monitor.worked(10);
-
-            // 3. 다른 IDE가 띄운 Runtime 확인 — 설치할 버전의 디렉터리를 잡고 있는 인스턴스만
-            //    교체를 막는다. 다른 버전을 실행 중인 런타임은 그 파일을 잠그지 않으므로
-            //    종료를 요구하지 않는다. 자기 런타임을 끄기 전에 물어본다 — 취소해도
-            //    아무것도 망가지지 않는 시점이다.
-            monitor.subTask("실행 중인 다른 Runtime 확인 중...");
-            List<ForeignRuntimeInstance> foreign =
-                    runtimeManager.findForeignLiveInstances(updateInfo.version);
-            if (!foreign.isEmpty() && !confirmForeignShutdown(shell, foreign)) {
-                logger.info("User cancelled update at foreign runtime confirmation");
-                Files.deleteIfExists(downloadFile);
+            Path targetDir = layout.versionDir(updateInfo.version);
+            try {
+                InstallSequence.runOrReuse(
+                    () -> layout.isCompleteInstall(targetDir),
+                    () -> downloadVerified(updateInfo, downloadFile, monitor),
+                    () -> {
+                        monitor.subTask("실행 중인 다른 Runtime 확인 중...");
+                        return runtimeManager.findForeignLiveInstances(updateInfo.version);
+                    },
+                    foreign -> confirmForeignShutdown(shell, foreign),
+                    () -> Files.deleteIfExists(downloadFile),
+                    () -> {
+                        // 다른 클라이언트 연결·진행 중인 작업이 있으면 자기 런타임을 끄기 전에 묻는다 (ADR-063)
+                        if (runtimeManager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING
+                                && !runtimeManager.confirmStopIfShared()) {
+                            Files.deleteIfExists(downloadFile);
+                            throw new ForeignRuntimeShutdownDeclined("다른 연결·진행 중인 작업이 있어 업데이트를 취소했습니다.");
+                        }
+                        monitor.subTask("Runtime 종료 중...");
+                        logger.info("Stopping Runtime for update...");
+                        runtimeManager.stop();
+                    },
+                    // graceful shutdown 만 쓴다 — 남의 클라이언트 세션을 kill 로 끊지 않는다
+                    instance -> {
+                        monitor.subTask(instance.getDisplayName() + "의 Runtime 종료 중...");
+                        logger.info("Stopping foreign runtime: " + instance);
+                        return runtimeManager.shutdownForeignInstance(instance, FOREIGN_SHUTDOWN_TIMEOUT_SECONDS);
+                    },
+                    () -> {
+                        // 프로세스 완전 종료 대기
+                        Thread.sleep(2000);
+                        monitor.worked(10);
+                        // 설치 — runtime-versions/<version>/. 다운로드 설치·파일 설치와 같은 함수다: 스테이징에 풀고, CLI 와
+                        // 같은 설치 잠금(runtime/.lock) 안에서 들이며, 같은 버전의 완전한 설치본은 지우지 않는다.
+                        monitor.subTask("Runtime 설치 중...");
+                        logger.info("Installing new Runtime version...");
+                        runtimeManager.installArchive(downloadFile, updateInfo.version, monitor);
+                    },
+                    () -> {
+                        logger.info("Runtime " + updateInfo.version + " 이 이미 설치돼 있어 내려받지 않고 그 설치본을 씁니다");
+                        RuntimeVersionInstall.reuseExisting(layout, updateInfo.version, monitor::isCanceled);
+                    });
+            } catch (ForeignRuntimeShutdownDeclined e) {
+                logger.info("User cancelled update: " + e.getMessage());
                 return Status.CANCEL_STATUS;
             }
-
-            // 다른 클라이언트 연결·진행 중인 작업이 있으면 자기 런타임을 끄기 전에 묻는다 (ADR-063)
-            if (runtimeManager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING
-                    && !runtimeManager.confirmStopIfShared()) {
-                logger.info("User cancelled update: runtime is in use by other clients");
-                Files.deleteIfExists(downloadFile);
-                return Status.CANCEL_STATUS;
-            }
-
-            // 4. Runtime 종료
-            monitor.subTask("Runtime 종료 중...");
-            logger.info("Stopping Runtime for update...");
-            runtimeManager.stop();
-
-            // 5. 다른 IDE의 Runtime 종료 (사용자 동의를 받은 경우에만 도달)
-            //    graceful shutdown 만 쓴다 — 남의 IDE 세션을 kill 로 끊지 않는다.
-            for (ForeignRuntimeInstance instance : foreign) {
-                monitor.subTask(instance.getDisplayName() + "의 Runtime 종료 중...");
-                logger.info("Stopping foreign runtime: " + instance);
-                if (!runtimeManager.shutdownForeignInstance(instance, FOREIGN_SHUTDOWN_TIMEOUT_SECONDS)) {
-                    throw new IOException(
-                        instance.getDisplayName() + "의 Runtime(포트 "
-                        + instance.getPort() + ")을 종료하지 못했습니다.\n"
-                        + instance.getDisplayName() + "를 닫고 다시 시도해 주세요.");
-                }
-            }
-
-            // 프로세스 완전 종료 대기
-            Thread.sleep(2000);
-            monitor.worked(10);
-
-            // 6. 설치 — runtime-versions/<version>/. 다운로드 설치·파일 설치와 같은 함수다: 스테이징에 풀고, CLI 와 같은
-            //    설치 잠금(runtime/.lock) 안에서 들이며, 같은 버전의 완전한 설치본은 지우지 않는다.
-            monitor.subTask("Runtime 설치 중...");
-            logger.info("Installing new Runtime version...");
-            runtimeManager.installArchive(downloadFile, updateInfo.version, monitor);
             monitor.worked(10);
 
             // 8. 다운로드 파일 삭제
@@ -252,7 +234,7 @@ public class UpdateManager {
             final String version = updateInfo.version;
             Display.getDefault().asyncExec(() -> {
                 MessageDialog.openInformation(shell, "업데이트 완료",
-                    "Runtime이 버전 " + version + " 으로 업데이트되었습니다.");
+                    VersionLabels.updateCompleted(version));
 
                 // ChatView 재연결 트리거
                 triggerChatViewReconnect();
@@ -274,6 +256,24 @@ public class UpdateManager {
         }
     }
 
+    /** 런타임을 내려받아 체크섬을 확인한다. 맞지 않으면 내려받은 파일을 지우고 실패한다. */
+    private void downloadVerified(VersionInfo updateInfo, Path downloadFile, IProgressMonitor monitor) throws IOException {
+        monitor.subTask(VersionLabels.downloading(updateInfo.version));
+        RuntimeDownloader downloader = RuntimeDownloader.getInstance(getAdminApiUrl());
+        if (downloader == null) {
+            throw new IOException("RuntimeDownloader를 사용할 수 없습니다 (standalone 모드)");
+        }
+        downloader.download(updateInfo.downloadUrl, downloadFile, updateInfo.fileSize, monitor);
+        monitor.worked(50);
+
+        monitor.subTask("다운로드 검증 중...");
+        if (!downloader.verifyChecksum(downloadFile, updateInfo.sha256)) {
+            Files.deleteIfExists(downloadFile);
+            throw new IOException("체크섬 검증에 실패했습니다");
+        }
+        monitor.worked(10);
+    }
+
     /**
      * 다른 IDE의 Runtime 을 종료해도 되는지 사용자에게 묻는다.
      *
@@ -293,18 +293,8 @@ public class UpdateManager {
      * @return 사용자가 진행에 동의하면 true
      */
     public boolean confirmForeignShutdown(Shell shell, List<ForeignRuntimeInstance> foreign) {
-        StringBuilder list = new StringBuilder();
-        for (ForeignRuntimeInstance instance : foreign) {
-            list.append("  - ").append(instance.getDisplayName())
-                .append(" (포트 ").append(instance.getPort()).append(")\n");
-        }
-
-        final String message =
-            "다른 DAVIS Runtime이 실행 중이라 공유 실행 파일이 잠겨 있습니다:\n\n"
-            + list
-            + "\nRuntime을 교체하려면 종료해야 하며, 해당 IDE의 세션이 중단됩니다.\n"
-            + "자동으로 다시 시작되지 않으므로 각 IDE에서 직접 Runtime을 시작해야 합니다.\n\n"
-            + "종료하고 계속할까요?";
+        final String message = ForeignRuntimeScanner.shutdownPrompt(foreign, org.eclipse.core.runtime.Platform.OS_WIN32.equals(org.eclipse.core.runtime.Platform.getOS()))
+            + "\n\n종료하고 계속할까요?";
 
         final boolean[] confirmed = new boolean[1];
         Display.getDefault().syncExec(() -> {

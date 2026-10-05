@@ -57,7 +57,8 @@ public class TurnReview {
     public TurnReview() {}
 
     /**
-     * 변경사항 검증 정보. "검증됨" / "미검증" 배지 표시용.
+     * 변경사항 검증 정보. 배지로 그리지 않는다 — unverified 이고 사유가 있을 때만
+     * 변경 사항 패널 머리 요약 뒤에 짧은 사유 문구로 붙는다(chatview.js turnReviewVerificationNote).
      */
     public static class VerificationInfo {
         private String status;  // "verified" | "unverified" | "not_required"

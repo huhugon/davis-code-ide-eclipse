@@ -4,6 +4,7 @@
   "data": {
     "errorCode": null,
     "failed": false,
+    "imageStripReason": null,
     "message": "stream end",
     "messageType": null,
     "streamRole": null,
@@ -28,6 +29,10 @@
       "outputTokens": 1000,
       "totalTokens": 6000,
       "usageWarningLevel": "normal"
+    },
+    "turnUsage": {
+      "maxTurns": 50,
+      "turnCount": 3
     }
   },
   "kind": "chat",

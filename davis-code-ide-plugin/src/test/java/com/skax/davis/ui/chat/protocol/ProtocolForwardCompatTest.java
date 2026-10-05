@@ -92,6 +92,17 @@ class ProtocolForwardCompatTest {
   }
 
   @Test
+  @DisplayName("turnUsage — 새 필드가 있어도 턴 수와 한도가 사라지지 않는다")
+  void turnUsage_unknownField_parse() throws Exception {
+    String json = "{\"turnCount\":45,\"maxTurns\":50,\"futureField\":1}";
+
+    TurnUsage usage = mapper.readValue(json, TurnUsage.class);
+
+    assertEquals(Integer.valueOf(45), usage.getTurnCount());
+    assertEquals(Integer.valueOf(50), usage.getMaxTurns());
+  }
+
+  @Test
   @DisplayName("data로 역직렬화되는 모델은 모두 미지 필드를 무시하도록 선언돼 있다")
   void allDataModels_declareIgnoreUnknown() {
     Class<?>[] models = {
@@ -104,6 +115,7 @@ class ProtocolForwardCompatTest {
         ToolPermissionRuleInfo.class,
         TokenUsage.class,
         ContextBreakdown.class,
+        TurnUsage.class,
     };
 
     for (Class<?> model : models) {

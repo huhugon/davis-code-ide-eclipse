@@ -24,10 +24,12 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 
 import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
+import com.skax.davis.runtime.update.VersionLabels;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
+import com.skax.davis.ui.preference.RuntimePortSetting;
 
 /**
  * DAVIS Runtime 생명주기 관리
@@ -63,8 +65,9 @@ public class RuntimeManager {
     }
 
     /**
-     * 포트 충돌 예외
-     * 다른 프로세스가 이미 해당 포트를 사용 중일 때 발생
+     * 포트 충돌 예외.
+     * 고정 포트를 다른 프로세스가 쓰고 있거나, 자동 모드에서 8000-8099 에 빈 포트가 없을 때 발생한다.
+     * 메시지는 사용자에게 그대로 보여 줄 안내문이다.
      */
     public static class PortConflictException extends Exception {
         private static final long serialVersionUID = 1L;
@@ -117,6 +120,8 @@ public class RuntimeManager {
     private static final int HEALTH_CHECK_TIMEOUT_SECONDS = 180;
     /** 종료 경로에서 자기 연결이 Runtime 에서 빠지길 기다리는 전체 상한(ms) — 조회 1회는 fetchHealth 의 1초 타임아웃. */
     private static final long EXIT_LOAD_BUDGET_MILLIS = 1500;
+    /** 고아 런타임을 끝낸 뒤 포트가 풀리기를 기다리는 상한. */
+    private static final long ORPHAN_RELEASE_WAIT_MILLIS = 10_000;
     /** 종료 경로의 /health 재조회 간격(ms). */
     private static final long EXIT_LOAD_INTERVAL_MILLIS = 200;
 
@@ -336,7 +341,13 @@ public class RuntimeManager {
 
         try {
             // 0. 좀비 Runtime 정리 및 기존 Runtime 재사용
+            // 고정 모드는 다른 포트의 인스턴스를 채택하지 않는다 — 그 포트의 재접속 여부는 start() 가 판정한다
             int reusablePort = cleanupStaleRuntimes();
+            RuntimePortSetting portSetting = DavisPreferenceUtil.getRuntimePortSetting();
+            if (reusablePort > 0 && portSetting.isFixed() && reusablePort != portSetting.getPort()) {
+                logger.info("Fixed port " + portSetting.getPort() + " — not adopting eclipse runtime on port " + reusablePort);
+                reusablePort = -1;
+            }
             if (reusablePort > 0) {
                 this.runtimePort = reusablePort;
                 this.instanceDir = Paths.get(System.getProperty("user.home"), ".davis-code", "instances", String.valueOf(reusablePort));
@@ -434,7 +445,7 @@ public class RuntimeManager {
 
         if (needsUpdate()) {
             logger.debug("Update available, attempting download...");
-            monitor.subTask("Runtime 업데이트 중...");
+            monitor.subTask(VersionLabels.UPDATING_TASK + "...");
 
             try {
                 // 기존 Runtime 종료는 downloadAndInstall 이 다른 IDE 런타임 동의 뒤에 한다
@@ -562,55 +573,35 @@ public class RuntimeManager {
                 throw new IOException("플랫폼 " + platform + "에 대한 Runtime이 배포되지 않았습니다.");
             }
 
-            logger.debug("Downloading runtime for platform: " + platform);
-            logger.debug("Download URL from manifest: " + platformInfo.url);
-            logger.debug("File size: " + formatBytes(platformInfo.size));
-
-            // 3. 다운로드 URL 수정 (baseUrl로 교체)
-            String downloadUrl = fixDownloadUrl(platformInfo.url);
-            logger.debug("Corrected download URL: " + downloadUrl);
-
-            // 다운로드 파일 (형식은 나중에 감지) — 버전 디렉터리 상위에 둔다
+            // 3. 설치 — 설치할 버전이 이미 완전한 설치본이면 내려받지 않고 다른 클라이언트 런타임의 종료도 묻지 않는다.
+            //    아니면 내려받아 검증한 뒤, 설치 버전 디렉터리를 잡고 있는 다른 클라이언트 런타임의 종료 동의를 자기 런타임을
+            //    끄기 전에 받는다. 메뉴의 업데이트(UpdateManager)와 같은 순서다. 거절하면 아무것도 멈추지 않는다.
             Files.createDirectories(layout.getVersionsDir());
             Path downloadFile = layout.getVersionsDir().resolve("davis-runtime.download.eclipse");
-            monitor.subTask(String.format(
-                "Runtime 다운로드 중... (%s)",
-                formatBytes(platformInfo.size)
-            ));
-
-            getDownloader().download(
-                downloadUrl,
-                downloadFile,
-                platformInfo.size,
-                monitor
-            );
-
-            // 4. 파일 체크섬 검증
-            monitor.subTask("파일 무결성 확인 중...");
-            logger.debug("Verifying file checksum...");
-            boolean valid = getDownloader().verifyChecksum(downloadFile, platformInfo.sha256);
-            if (!valid) {
-                Files.deleteIfExists(downloadFile);
-                throw new IOException("다운로드한 파일의 체크섬이 일치하지 않습니다");
-            }
-            monitor.worked(10);
-            logger.debug("Checksum verification passed");
-
-            // 5. 설치 — 설치 버전 디렉터리를 잡고 있는 다른 IDE 런타임의 종료 동의를 자기 런타임을 끄기 전에
-            //    받는다. 메뉴의 업데이트(UpdateManager)와 같은 순서다. 거절하면 아무것도 멈추지 않는다.
-            monitor.subTask("실행 중인 다른 Runtime 확인 중...");
-            if (isRunning && !confirmStopIfShared()) {
-                Files.deleteIfExists(downloadFile);
-                throw new ForeignRuntimeShutdownDeclined("다른 연결·진행 중인 작업이 있어 설치를 취소했습니다.");
-            }
-            InstallSequence.run(
-                findForeignLiveInstances(manifest.version),
+            Path targetDir = layout.versionDir(manifest.version);
+            InstallSequence.runOrReuse(
+                () -> layout.isCompleteInstall(targetDir),
+                () -> downloadVerified(platform, platformInfo, downloadFile, monitor),
+                () -> {
+                    monitor.subTask("실행 중인 다른 Runtime 확인 중...");
+                    return findForeignLiveInstances(manifest.version);
+                },
                 foreign -> com.skax.davis.runtime.update.UpdateManager.getInstance().confirmForeignShutdown(null, foreign),
                 () -> Files.deleteIfExists(downloadFile),
-                this::stopForInstall,
+                () -> {
+                    if (isRunning && !confirmStopIfShared()) {
+                        Files.deleteIfExists(downloadFile);
+                        throw new ForeignRuntimeShutdownDeclined("다른 연결·진행 중인 작업이 있어 설치를 취소했습니다.");
+                    }
+                    stopForInstall();
+                },
                 instance -> shutdownForeignInstance(instance,
                     com.skax.davis.runtime.update.UpdateManager.FOREIGN_SHUTDOWN_TIMEOUT_SECONDS),
-                () -> installVerifiedDownload(downloadFile, manifest.version, monitor));
+                () -> installVerifiedDownload(downloadFile, manifest.version, monitor),
+                () -> {
+                    logger.info("Runtime " + manifest.version + " 이 이미 설치돼 있어 내려받지 않고 그 설치본을 씁니다");
+                    RuntimeVersionInstall.reuseExisting(layout, manifest.version, monitor::isCanceled);
+                });
 
             // .env 파일 생성은 Runtime이 자체적으로 처리 (run.py에서 .env.example 복사)
             // IDE는 환경변수로만 설정을 전달하고, Runtime은 settings.json으로 오버라이드 관리
@@ -629,6 +620,29 @@ public class RuntimeManager {
             logger.error("Runtime download failed", e);
             throw e;  // 원본 Exception을 그대로 throw
         }
+    }
+
+    /** 런타임을 내려받아 체크섬을 확인한다. 맞지 않으면 내려받은 파일을 지우고 실패한다. */
+    private void downloadVerified(String platform, RuntimeManifest.PlatformInfo platformInfo, Path downloadFile,
+            IProgressMonitor monitor) throws Exception {
+        logger.debug("Downloading runtime for platform: " + platform);
+        logger.debug("Download URL from manifest: " + platformInfo.url);
+        logger.debug("File size: " + formatBytes(platformInfo.size));
+
+        // 다운로드 URL 수정 (baseUrl로 교체)
+        String downloadUrl = fixDownloadUrl(platformInfo.url);
+        logger.debug("Corrected download URL: " + downloadUrl);
+        monitor.subTask(String.format("Runtime 다운로드 중... (%s)", formatBytes(platformInfo.size)));
+        getDownloader().download(downloadUrl, downloadFile, platformInfo.size, monitor);
+
+        monitor.subTask("파일 무결성 확인 중...");
+        logger.debug("Verifying file checksum...");
+        if (!getDownloader().verifyChecksum(downloadFile, platformInfo.sha256)) {
+            Files.deleteIfExists(downloadFile);
+            throw new IOException("다운로드한 파일의 체크섬이 일치하지 않습니다");
+        }
+        monitor.worked(10);
+        logger.debug("Checksum verification passed");
     }
 
     /** 설치 직전에 자기 런타임을 멈춘다 — 실행 중일 때만. 파일 잠금이 풀리도록 잠시 기다린다. */
@@ -1058,18 +1072,14 @@ public class RuntimeManager {
             // 버전 조회 실패 - 일단 호환으로 처리 (구버전 Runtime일 수 있음)
             logger.warn("Could not retrieve Runtime version - assuming compatible");
             return new CompatibilityResult(true, "unknown", minRequired,
-                "Runtime 버전을 확인할 수 없습니다.");
+                VersionLabels.VERSION_UNKNOWN);
         }
 
         // 버전 비교
         int comparison = compareVersions(runtimeVersion, minRequired);
         if (comparison < 0) {
             // Runtime 버전이 최소 요구 버전보다 낮음
-            String message = String.format(
-                "Runtime %s 버전이 너무 오래되었습니다.\n" +
-                "최소 %s 이상이 필요합니다.\n\n" +
-                "StatusLine 메뉴에서 Runtime을 업데이트하세요.",
-                runtimeVersion, minRequired);
+            String message = VersionLabels.tooOld(runtimeVersion, minRequired);
             logger.warn("Runtime version " + runtimeVersion + " is below minimum required " + minRequired);
             return new CompatibilityResult(false, runtimeVersion, minRequired, message);
         }
@@ -1191,10 +1201,47 @@ public class RuntimeManager {
             }
 
             // STEP 1: Port conflict resolution (before any health check).
-            boolean portInUse = isPortInUse(runtimePort);
-            boolean noProcessHandle = (runtimeProcess == null && runtimePid == null);
+            // 자동 모드는 빈 포트를 고르고(고른 포트는 저장하지 않는다), 고정 모드는 그 포트만 쓴다 — StartPortDecision
+            boolean portFixed = DavisPreferenceUtil.isRuntimePortFixed();
+            boolean hasProcessHandle = (runtimeProcess != null || runtimePid != null);
+            final int configuredPort = runtimePort;
+            boolean portInUse = isPortInUse(configuredPort);
+            Map<String, Object> record = null;
+            StartPortDecision.Occupant occupant = null;
+            if (portFixed && portInUse && !hasProcessHandle) {
+                record = readInstanceRecord(configuredPort);
+                occupant = StartPortDecision.identify(record, CONTROLLER_ID, getInstalledVersion(),
+                        record != null && SharedRuntimeReusePolicy.launchMatches(readLaunch(record), expectedLaunch()),
+                        (pid, rec) -> recordMatchesPortProcess(configuredPort, pid, rec));
+            }
+            StartPortDecision.Action action = StartPortDecision.decide(portFixed, portInUse, hasProcessHandle, occupant);
+            // 이전 Eclipse 가 띄운 런타임이 다른 버전·기동 설정으로 남아 있으면 이 Eclipse 의 것으로 보고 교체한다
+            if (action == StartPortDecision.Action.CONFLICT && occupant == StartPortDecision.Occupant.INCOMPATIBLE
+                    && isOrphanedOwnRuntime(configuredPort, record)) {
+                action = replaceOrphanedRuntime(startContext, configuredPort);
+            }
 
-            if (portInUse && noProcessHandle) {
+            if (action == StartPortDecision.Action.ADOPT) {
+                logLifecycle(startContext, "Fixed port " + configuredPort
+                        + " is used by this Eclipse's compatible runtime (pid=" + PortRuntimeStopGuard.recordPid(record)
+                        + "), reconnecting without launching");
+                isRunning = true;
+                startedByThisSession = true;
+                status = RuntimeStatus.RUNNING;
+                return;
+            }
+            if (action == StartPortDecision.Action.CONFLICT) {
+                Object controller = record != null ? record.get("controller") : null;
+                logLifecycle(startContext, "Fixed port " + configuredPort + " is in use (" + occupant
+                        + ", controller=" + controller + "); not switching port, not killing the occupant");
+                status = RuntimeStatus.STOPPED;
+                throw new PortConflictException(
+                    StartPortDecision.conflictMessage(configuredPort, occupant,
+                            controller instanceof String ? (String) controller : null),
+                    configuredPort, null
+                );
+            }
+            if (action == StartPortDecision.Action.PICK_FREE_PORT) {
                 logLifecycle(startContext, "Port " + runtimePort + " is in use and no process handle, finding free port...");
                 int freePort = findFreePort();
                 if (freePort < 0) {
@@ -1447,10 +1494,16 @@ public class RuntimeManager {
 
         // 프로세스 핸들이 없는 경우 (이전 세션에서 시작된 Runtime 등)
         if (runtimeProcess == null && runtimePid == null) {
-            if (!force) {
+            // 이전 Eclipse 가 띄우고 남긴 고아는 이 Eclipse 의 런타임으로 보고 종료한다 — 종료 확인(confirmStopIfShared)은 호출자가 한다
+            boolean orphan = !force && isOrphanedOwnRuntime(runtimePort, readInstanceRecord(runtimePort));
+            if (!OrphanRuntimePolicy.terminatesWithoutHandle(force, orphan)) {
                 logLifecycle(stopContext, "No process reference, clearing state only");
                 markStoppedWithoutProcess();
                 return;
+            }
+            if (orphan) {
+                logLifecycle(stopContext, "Runtime on port " + runtimePort
+                        + " was started by an Eclipse that has exited; stopping it as this Eclipse's runtime");
             }
             forceStopByInstanceRecord(stopContext);
             markStoppedWithoutProcess();
@@ -1521,6 +1574,14 @@ public class RuntimeManager {
      * 작업 중일 수 있다. kill 은 포트 점유자가 아니라 기록의 pid 에 하고, 직전에 다시 확인한다.</p>
      */
     private void forceStopByInstanceRecord(String stopContext) {
+        forceStopByInstanceRecord(stopContext, false);
+    }
+
+    /**
+     * @param recheckLoadBeforeKill 사용자 확인 없이 끝내는 경로 — kill 직전에 연결·작업을 다시 보고 생겼으면 kill 하지 않는다
+     *                              ({@link OrphanRuntimePolicy#killAllowedAfterRecheck})
+     */
+    private void forceStopByInstanceRecord(String stopContext, boolean recheckLoadBeforeKill) {
         int port = runtimePort;
         Map<String, Object> record = readInstanceRecord(port);
         PortRuntimeStopGuard.Verdict verdict = PortRuntimeStopGuard.decide(record, CONTROLLER_ID,
@@ -1540,9 +1601,53 @@ public class RuntimeManager {
             Thread.currentThread().interrupt();
         }
         if (isPortInUse(port) && recordMatchesPortProcess(port, pid, record)) {
+            RuntimeLoad load = recheckLoadBeforeKill ? RuntimeLoad.fromHealth(fetchHealth(port)) : null;
+            if (recheckLoadBeforeKill && !OrphanRuntimePolicy.killAllowedAfterRecheck(load)) {
+                logLifecycle(stopContext, "Not killing runtime pid=" + pid + " on port " + port
+                        + ": a client connected before termination (" + load + ")");
+                return;
+            }
             killProcess(String.valueOf(pid));
         }
         logLifecycle(stopContext, "Runtime force stopped on port " + port);
+    }
+
+    /**
+     * 그 포트의 런타임이 이 Eclipse 와 같은 종류 클라이언트가 띄웠고 부모가 끝난 고아인가 — 부모 생존({@link OrphanRuntimePolicy})과
+     * 기록의 pid 가 포트를 잡고 있는지({@link PortRuntimeStopGuard})를 함께 본다.
+     */
+    private boolean isOrphanedOwnRuntime(int port, Map<String, Object> record) {
+        return OrphanRuntimePolicy.isOrphan(record, CONTROLLER_ID, OrphanRuntimePolicy.LOCAL)
+                && PortRuntimeStopGuard.decide(record, CONTROLLER_ID,
+                        (pid, rec) -> recordMatchesPortProcess(port, pid, rec)) == PortRuntimeStopGuard.Verdict.ALLOWED;
+    }
+
+    /**
+     * 시작 시 고정 포트에서 찾은 고아 런타임(버전·기동 설정이 다른 이전 Eclipse 의 런타임)을 처리한다.
+     *
+     * <p>시작 경로에는 사용자 확인이 없다. 다른 연결이나 진행 중 작업이 있거나 그 여부를 모르면 끝내지 않고 재접속한다 —
+     * 재시작·업데이트가 확인을 받은 뒤 교체한다. 아무도 쓰지 않으면 끝내고 새로 띄운다.</p>
+     */
+    private StartPortDecision.Action replaceOrphanedRuntime(String context, int port) throws InterruptedException {
+        RuntimeLoad load = RuntimeLoad.fromHealth(fetchHealth(port));
+        if (OrphanRuntimePolicy.keepWithoutConsent(load)) {
+            logLifecycle(context, "Orphaned Eclipse runtime on port " + port + " is in use ("
+                    + (load != null ? load : "load unknown") + "); reconnecting instead of replacing it");
+            return StartPortDecision.Action.ADOPT;
+        }
+        logLifecycle(context, "Replacing orphaned Eclipse runtime on port " + port + " (no connections)");
+        // 연결 0 을 본 뒤 종료 사이에 다른 클라이언트가 붙을 수 있다 — kill 직전에 다시 본다
+        forceStopByInstanceRecord(context, true);
+        long deadline = System.currentTimeMillis() + ORPHAN_RELEASE_WAIT_MILLIS;
+        boolean released = !isPortInUse(port);
+        while (!released && System.currentTimeMillis() < deadline) {
+            Thread.sleep(500);
+            released = !isPortInUse(port);
+        }
+        StartPortDecision.Action action = OrphanRuntimePolicy.afterReplaceAttempt(released,
+                released ? null : RuntimeLoad.fromHealth(fetchHealth(port)));
+        logLifecycle(context, "Orphaned runtime on port " + port + (released ? " stopped" : " still running") + " -> " + action);
+        return action;
     }
 
     /** {@code instances/<port>/runtime.json} 을 읽는다. 없거나 못 읽으면 null. */
@@ -2324,10 +2429,11 @@ public class RuntimeManager {
 
     /**
      * When reconnecting/connecting: if configured port is in use by another process (e.g. other IDE),
-     * find a free port and start our runtime there so the IDE connects to its own instance.
+     * start() decides by port mode — auto picks a free port (not saved to preferences), fixed reconnects only to
+     * this Eclipse's compatible runtime on that port and otherwise throws {@link PortConflictException}.
      * Call this before connect when user clicks Reconnect (VS Code ensureOwnRuntimeBeforeConnect parity).
      *
-     * @return EnsureOwnResult with portChanged and newPort (preferences are updated by start() when port changes)
+     * @return EnsureOwnResult with portChanged and newPort
      */
     public synchronized EnsureOwnResult ensureOwnRuntimeBeforeConnect() throws Exception {
         // External Runtime 모드: 포트 변경/프로세스 시작 없이 설정 포트를 그대로 사용
@@ -2354,7 +2460,7 @@ public class RuntimeManager {
 
         // 포트가 사용 중이고 우리 프로세스가 없음 → 다른 IDE(VSCode 등)가 점유 중일 수 있음
         // isHealthy()만으로 "우리 것"이라 판단하면 다른 IDE Runtime에 연결되는 버그 발생
-        // start()가 포트 충돌을 감지하고 free port를 할당함
+        // start()가 포트 모드에 따라 판정한다 — 자동: 빈 포트 할당, 고정: 이 Eclipse 런타임이면 재접속, 아니면 충돌
         logger.info("Port {} in use but no process handle, starting own runtime...", configuredPort);
         start();
         return new EnsureOwnResult(this.runtimePort != configuredPort, this.runtimePort);

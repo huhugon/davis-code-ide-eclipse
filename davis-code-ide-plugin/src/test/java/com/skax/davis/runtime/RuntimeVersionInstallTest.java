@@ -3,6 +3,7 @@ package com.skax.davis.runtime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -55,6 +56,17 @@ class RuntimeVersionInstallTest {
 		assertEquals("3.6.0", RuntimeLayout.readInstalledVersion(dir));
 		assertEquals(1, pruned.get(), "옛 버전 정리는 새로 들였을 때 잠금 안에서 한다");
 		assertFalse(Files.exists(layout.getDataPath().resolve(RuntimeInstallLock.FILE_NAME)), "잠금을 풀었다");
+	}
+
+	@Test
+	void cliExecutableInTheArchiveIsInstalledAlongsideTheRuntime() throws Exception {
+		RuntimeLayout layout = layout();
+		Path source = unpacked(layout, "new");
+		Files.writeString(source.resolve("axg"), "cli");
+
+		RuntimeVersionInstall.commit(layout, "3.6.0", source, () -> false, () -> { });
+
+		assertTrue(Files.exists(layout.versionDir("3.6.0").resolve("axg")), "아카이브에 든 CLI 실행 파일도 함께 설치된다");
 	}
 
 	@Test
@@ -145,4 +157,30 @@ class RuntimeVersionInstallTest {
 		assertTrue(Files.exists(live), "살아 있는 설치의 스테이징은 남긴다");
 		assertTrue(Files.exists(a) && Files.exists(b));
 	}
+
+    @Test
+    void reuseExistingKeepsTheCompleteInstallAndMarksItAsTheOneToUse() throws Exception {
+        RuntimeLayout layout = layout();
+        Path dir = Files.createDirectories(layout.versionDir("3.6.0"));
+        Files.writeString(dir.resolve(layout.executableName()), "running");
+        Files.writeString(dir.resolve(RuntimeLayout.VERSION_FILE), "3.6.0");
+        FileTime old = FileTime.fromMillis(System.currentTimeMillis() - 3_600_000L);
+        Files.setLastModifiedTime(dir.resolve(RuntimeLayout.VERSION_FILE), old);
+
+        RuntimeVersionInstall.reuseExisting(layout, "3.6.0", () -> false);
+
+        assertEquals("running", Files.readString(dir.resolve(layout.executableName())));
+        assertNotEquals(old, Files.getLastModifiedTime(dir.resolve(RuntimeLayout.VERSION_FILE)));
+        assertFalse(Files.exists(layout.getDataPath().resolve(RuntimeInstallLock.FILE_NAME)), "잠금을 풀었다");
+    }
+
+    @Test
+    void reuseExistingFailsWhenTheInstallIsNotComplete() throws Exception {
+        RuntimeLayout layout = layout();
+        Path dir = Files.createDirectories(layout.versionDir("3.6.0"));
+        Files.writeString(dir.resolve(layout.executableName()), "half");
+
+        assertThrows(IOException.class, () -> RuntimeVersionInstall.reuseExisting(layout, "3.6.0", () -> false));
+        assertFalse(Files.exists(dir.resolve(RuntimeLayout.VERSION_FILE)));
+    }
 }

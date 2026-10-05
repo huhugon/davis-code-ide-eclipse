@@ -72,6 +72,53 @@ class McpConfigMessageTest {
   }
 
   @Test
+  @DisplayName("DC-1087: shared server deserializes auth_mode/connected/last_error and isShared() is true")
+  void testStatusResponseDeserializesSharedServerConnectionFields() throws Exception {
+    String json = "{"
+        + "\"policy_enabled\":true,"
+        + "\"servers\":[{"
+        + "  \"server_name\":\"github\","
+        + "  \"auth_mode\":\"shared\","
+        + "  \"configured\":false,"
+        + "  \"credential_keys\":[],"
+        + "  \"credential_schema\":[],"
+        + "  \"connected\":false,"
+        + "  \"last_error\":\"401 Unauthorized\""
+        + "}]"
+        + "}";
+
+    McpConfigMessage msg = mapper.readValue(json, McpConfigMessage.class);
+
+    McpServerStatus server = msg.servers.get(0);
+    assertEquals("github", server.serverName);
+    assertTrue(server.isShared());
+    assertFalse(server.isOAuth());
+    assertFalse(server.connected);
+    assertEquals("401 Unauthorized", server.lastError);
+  }
+
+  @Test
+  @DisplayName("DC-1087: connected stays null when a pre-DC-1087 Runtime omits it (unknown, not connected)")
+  void testStatusResponseLeavesConnectedNullWhenOmitted() throws Exception {
+    String json = "{"
+        + "\"policy_enabled\":true,"
+        + "\"servers\":[{"
+        + "  \"server_name\":\"jira\","
+        + "  \"configured\":false,"
+        + "  \"credential_keys\":[],"
+        + "  \"credential_schema\":[{\"key\":\"JIRA_API_TOKEN\",\"required\":true}]"
+        + "}]"
+        + "}";
+
+    McpConfigMessage msg = mapper.readValue(json, McpConfigMessage.class);
+
+    McpServerStatus server = msg.servers.get(0);
+    assertNull(server.connected);
+    assertNull(server.lastError);
+    assertFalse(server.isShared());
+  }
+
+  @Test
   @DisplayName("s2c set-ack payload never round-trips a credentials field in responses")
   void testResponseNeverContainsCredentialValues() throws Exception {
     String json = "{"

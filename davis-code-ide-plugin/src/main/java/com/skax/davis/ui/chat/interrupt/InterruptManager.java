@@ -17,6 +17,8 @@ import com.skax.davis.ui.logger.LoggerFactory;
  * user_question 과 통일). 자동 취소는 자리를 비운 사용자의 답변·승인 기회를 유실시킨다.
  * 표시 불능 시 즉시 취소(히스토리 재생 가드)는 유지되고, 연결 유실 시 정리는 Runtime
  * 서버 워치독이 담당한다(연결이 살아 있는 동안은 서버도 만료시키지 않는다).
+ * 예외로, Runtime 이 응답 없이 끝낸 요청(chat/interrupt_expired · INTERRUPT_NOT_PENDING)은 그 id 만
+ * 응답 없이 지운다(expireInterrupts).
  *
  * schedule* 메서드는 웹뷰 표시 훅(davis*Displayed)과의 호환을 위해 유지하되 no-op 이다.
  */
@@ -165,6 +167,16 @@ public class InterruptManager {
     /** JS 위젯에서 plan_approval 응답 시 active 해제. */
     public void cancelPlanTimeout(String planId) {
         activePlanIds.remove(planId);
+    }
+
+    /**
+     * Runtime 이 응답 없이 끝낸 요청 id 를 kind 와 무관하게 지운다 — 응답은 보내지 않는다.
+     * 남겨 두면 이후 중단(Stop)이 HIL 대기로 오인돼 무시되고 입력이 대기열에만 쌓인다.
+     */
+    public void expireInterrupts(java.util.Collection<String> ids) {
+        activeRequestIds.removeAll(ids);
+        activeQuestionIds.removeAll(ids);
+        activePlanIds.removeAll(ids);
     }
 
     public void dispose() {

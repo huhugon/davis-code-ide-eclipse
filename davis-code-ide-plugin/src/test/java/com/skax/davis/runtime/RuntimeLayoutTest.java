@@ -304,6 +304,23 @@ class RuntimeLayoutTest {
 	}
 
 	@Test
+	void pruneRemovesCliExecutableAsInstallArtifact_soTheDirectoryIsRemoved() throws IOException {
+		// 런타임 아카이브 최상위에 axg 가 함께 들어간다 — 사용자 데이터로 보고 디렉터리를 남기면 안 된다
+		RuntimeLayout layout = posix();
+		long now = System.currentTimeMillis();
+		installed(layout, "3.9.0", now);
+		Path old = installed(layout, "3.4.0", now - 60_000);
+		Files.createFile(old.resolve("axg"));
+		Files.createFile(old.resolve("axg.exe"));
+
+		RuntimeLayout.PruneResult result = layout.pruneOldVersions(0, List.of());
+
+		assertEquals(List.of("3.4.0"), result.removed);
+		assertEquals(List.of(), result.trimmed);
+		assertFalse(Files.exists(old));
+	}
+
+	@Test
 	void pruneKeepsVersionInUse_evenBeyondKeepCount_andSubdirPathMapsToItsVersion() throws IOException {
 		RuntimeLayout layout = posix();
 		long now = System.currentTimeMillis();
