@@ -176,9 +176,13 @@ jobs:
           BRANCH_NAME="${GITHUB_REF#refs/heads/}"
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            # 태그 빌드: v2.2.0 -> 2.2.0.202601271200
+            # 태그 빌드: v2.2.0 -> 2.2.0.v202601271200
+            # OSGi 는 qualifier 를 글자순으로 비교한다. 숫자로 시작하면 같은 기본 버전의 staging·rc·dev·alpha
+            # 빌드보다 낮아져, 그 빌드를 설치한 사용자에게 p2 가 정식판을 업데이트로 내주지 않는다.
+            # 'v' 는 그 접두사들보다 뒤라 정식판이 가장 높다. 채널별 업데이트 사이트로 나누면
+            # (ADR-054 결정 7) 이 순서에 기댈 필요가 없어지므로 그때 되돌린다.
             BASE_VERSION=${GITHUB_REF#refs/tags/v}
-            QUALIFIER="${TIMESTAMP}"
+            QUALIFIER="v${TIMESTAMP}"
             IS_RELEASE=true
           else
             # 브랜치 빌드: MANIFEST.MF에서 버전 추출
