@@ -4,7 +4,7 @@
 |---|---|
 | Jira | [DC-2602](https://sk-ai-act.atlassian.net/browse/DC-2602) |
 | 작성자 | 박완배 |
-| 관련 PR | (PR 생성 후 기입) |
+| 관련 PR | #545 |
 | 대상 컴포넌트 | eclipse |
 
 ## 1. 개요
