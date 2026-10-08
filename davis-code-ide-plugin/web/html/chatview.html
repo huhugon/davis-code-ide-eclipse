@@ -35,6 +35,15 @@
 		</div>
 	</div>
 
+	<!-- 런타임 버전 변경 안내 배너: showUpdateBanner 가 .update-text 에 문구를 넣고 표시한다.
+	     헤더 바로 아래 문서 흐름에 둔다. 고정 배치로 두면 아래 공지·경고 영역과 닫기 버튼을 덮는다. -->
+	<div id="updateBanner" class="update-banner" style="display:none;">
+		<div class="update-banner-content">
+			<span class="update-text"></span>
+			<button class="update-dismiss-btn" onclick="dismissUpdateBanner()" title="닫기" aria-label="닫기">&times;</button>
+		</div>
+	</div>
+
 	<!-- 공지사항 푸시 배너 영역 (헤더 바로 아래) -->
 	<div id="push-banner-area"></div>
 
@@ -349,9 +358,6 @@
 			</div>
 		</div>
 	</div>
-
-	<!-- 업데이트 배너: 개발 중 비활성화 -->
-	<div id="updateBanner" class="update-banner" style="display:none;"></div>
 
 	<script>
 		${js}

@@ -6393,13 +6393,6 @@ function showUpdateBanner(data) {
         banner.style.borderColor = 'rgba(251, 191, 36, 0.3)';
     }
 
-    // IE11 호환: position 스타일 명시적으로 설정
-    banner.style.position = 'fixed';
-    banner.style.top = '44px';
-    banner.style.left = '0';
-    banner.style.right = '0';
-    banner.style.zIndex = '999';
-
     var textEl = banner.querySelector('.update-text');
     if (textEl) {
         textEl.textContent = 'AXGentic Code 버전 변경 안내: ' + formatRuntimeVersionChange(data);
