@@ -1,5 +1,5 @@
 {
-  "count": 151,
+  "count": 152,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -95,6 +95,7 @@
     "hil.interrupt_expired.s2c.json",
     "hil.plan_approval.s2c.json",
     "hil.plan_approval_response.c2s.json",
+    "hil.tool_approval_request.replay.s2c.json",
     "hil.tool_approval_request.s2c.json",
     "hil.tool_approval_response.all_commands.c2s.json",
     "hil.tool_approval_response.c2s.json",
