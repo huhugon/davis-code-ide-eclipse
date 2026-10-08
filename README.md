@@ -114,7 +114,18 @@ cd davis-code-ide-eclipse
 
 ### 사용자 설치 방법
 
-#### Option 1: Update Site를 통한 설치 (권장)
+#### 서버 업데이트 사이트로 설치
+
+설치 절차, http 주소에 필요한 `eclipse.ini` 설정(`-Dp2.httpRule=allow`), "Contact all update sites during install" 체크 해제는 사용자 매뉴얼 "설치와 첫 연결"(관리 서버 `/guide/eclipse/start.html`, 원본은 davis-code-admin-frontend `guide/eclipse/start.md`)을 따른다.
+
+dev·staging 은 https 업데이트 사이트 주소가 있다. 이 주소를 쓰면 `eclipse.ini` 설정이 필요 없다. 두 주소는 CloudFront WAF 허용 목록에 있는 네트워크에서만 열린다.
+
+| 환경 | 업데이트 사이트 주소 |
+|---|---|
+| dev | `https://d27wb7f22epmgf.cloudfront.net/eclipse-update-site/` |
+| staging | `https://d2vxxrtsfhbipw.cloudfront.net/eclipse-update-site/` |
+
+#### Option 1: 로컬 빌드 Update Site를 통한 설치
 
 1. Eclipse IDE에서 `Help` → `Install New Software` 선택
 2. `Add Local...` 버튼 클릭
