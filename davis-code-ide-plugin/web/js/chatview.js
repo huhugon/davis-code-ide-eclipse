@@ -6644,33 +6644,78 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Auto-check for updates after page load (with delay)
-    // Check Eclipse Preferences first to see if auto update check is enabled
-    setTimeout(function() {
-        var autoUpdateEnabled = true;
-        if (typeof davisGetRuntimePreferences === 'function') {
-            try {
-                var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
-                autoUpdateEnabled = prefs.auto_update_check !== false;
-                console.info('[Version] Auto update check setting: ' + autoUpdateEnabled);
-            } catch (e) {
-                console.warn('[Version] Failed to get runtime preferences:', e);
-            }
-        }
-
-        if (autoUpdateEnabled) {
-            checkForUpdatesInBackground();
-        } else {
-            console.info('[Version] Auto update check is disabled in preferences, skipping');
-        }
-    }, 3000); // 3초 후 설정 확인 및 백그라운드 업데이트 체크
+    startStartupUpdateCheck();
 });
+
+// 시작 시 런타임 버전 안내 확인.
+// Eclipse 시작 직후에는 런타임이 몇 초 안에 준비되지 않는 경우가 많으므로, 요청이 실패(네트워크 오류·타임아웃·5xx)하면
+// 아래 간격으로 다시 시도한다. 배열 길이가 재시도 횟수 상한이다(첫 시도 포함 최대 5회, 마지막 시도는 시작 후 약 78초).
+var UPDATE_CHECK_INITIAL_DELAY_MS = 3000;
+var UPDATE_CHECK_RETRY_DELAYS_MS = [5000, 10000, 20000, 40000];
+var updateCheckTimer = null;
+var updateCheckStopped = false;
+
+/**
+ * 시작 시 버전 안내 확인을 예약한다. 웹뷰를 떠나면(pagehide) 남은 타이머를 지운다.
+ */
+function startStartupUpdateCheck() {
+    window.addEventListener('pagehide', stopStartupUpdateCheck);
+    scheduleUpdateCheck(UPDATE_CHECK_INITIAL_DELAY_MS, 0);
+}
+
+function stopStartupUpdateCheck() {
+    updateCheckStopped = true;
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = null;
+}
+
+/**
+ * delayMs 뒤 확인한다. 설정이 꺼졌거나, 배너를 이미 띄웠거나(pendingUpdate), 사용자가 닫았으면 시도하지 않는다.
+ * @param {number} retryIndex - 다음 실패 시 쓸 UPDATE_CHECK_RETRY_DELAYS_MS 위치
+ */
+function scheduleUpdateCheck(delayMs, retryIndex) {
+    if (updateCheckStopped) {
+        return;
+    }
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = setTimeout(function() {
+        updateCheckTimer = null;
+        if (updateCheckStopped || updateBannerDismissed || pendingUpdate) {
+            return;
+        }
+        if (!isAutoUpdateCheckEnabled()) {
+            console.info('[Version] Auto update check is disabled in preferences, skipping');
+            return;
+        }
+        checkForUpdatesInBackground(retryIndex);
+    }, delayMs);
+}
+
+/**
+ * Eclipse 설정의 '시작 시 자동 업데이트 확인' 값. 읽지 못하면 켜진 것으로 본다.
+ */
+function isAutoUpdateCheckEnabled() {
+    if (typeof davisGetRuntimePreferences !== 'function') {
+        return true;
+    }
+    try {
+        var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
+        return prefs.auto_update_check !== false;
+    } catch (e) {
+        console.warn('[Version] Failed to get runtime preferences:', e);
+        return true;
+    }
+}
 
 /**
  * Check for updates in background (without opening popup)
- * Shows banner if update is available
+ * Shows banner if update is available.
+ * 네트워크 오류·타임아웃·5xx 면 UPDATE_CHECK_RETRY_DELAYS_MS 간격으로 다시 시도한다.
+ *
+ * @param {number} [retryIndex] - 다음 실패 시 쓸 재시도 간격 위치(첫 시도는 0)
  */
-function checkForUpdatesInBackground() {
+function checkForUpdatesInBackground(retryIndex) {
+    retryIndex = retryIndex || 0;
     console.info('[Version] Background update check started');
 
     var runtimeUrl = '';
@@ -6701,8 +6746,15 @@ function checkForUpdatesInBackground() {
     xhr.open('GET', runtimeUrl + '/updates/check?stable_only=' + stableOnly, true);
     xhr.timeout = 10000;
 
-    xhr.onreadystatechange = function() {
-        if (xhr.readyState === 4 && xhr.status === 200) {
+    // 오류·타임아웃은 readystatechange(readyState 4, status 0) 와 error/timeout 이벤트가 함께 오므로 한 번만 처리한다.
+    var settled = false;
+    function finish(status) {
+        if (settled) {
+            return;
+        }
+        settled = true;
+
+        if (status === 200) {
             try {
                 var data = JSON.parse(xhr.responseText);
                 console.info('[Version] Background check result: update_available=' + data.update_available);
@@ -6714,11 +6766,29 @@ function checkForUpdatesInBackground() {
             } catch (e) {
                 console.error('[Version] Background check parse error:', e);
             }
+            return;
+        }
+
+        // 0: 런타임 미준비(연결 거부)·타임아웃, 5xx: 런타임 내부 오류. 4xx 는 다시 시도해도 같으므로 멈춘다.
+        var isRetryable = status === 0 || status >= 500;
+        if (isRetryable && retryIndex < UPDATE_CHECK_RETRY_DELAYS_MS.length) {
+            console.warn('[Version] Background check failed (status ' + status + '), retry ' + (retryIndex + 1) + '/' + UPDATE_CHECK_RETRY_DELAYS_MS.length);
+            scheduleUpdateCheck(UPDATE_CHECK_RETRY_DELAYS_MS[retryIndex], retryIndex + 1);
+        } else {
+            console.warn('[Version] Background check stopped (status ' + status + ')');
+        }
+    }
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            finish(xhr.status);
         }
     };
-
     xhr.onerror = function() {
-        console.warn('[Version] Background check failed (network error)');
+        finish(0);
+    };
+    xhr.ontimeout = function() {
+        finish(0);
     };
 
     xhr.send();
