@@ -4,6 +4,7 @@
   "data": {
     "args": {},
     "displayName": null,
+    "isReplay": false,
     "message": "",
     "messageType": "tool_approval_request",
     "primaryText": null,
