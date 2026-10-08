@@ -35,23 +35,12 @@
    <extension
          point="org.eclipse.ui.perspectiveExtensions">
       <perspectiveExtension
-            targetID="org.eclipse.jdt.ui.JavaPerspective">
-         <view
-               id="com.skax.davis.ui.chat.view.ChatView"
-               minimized="false"
-               ratio="0.75"
-               relationship="right"
-               relative="org.eclipse.ui.editors">
-         </view>
-      </perspectiveExtension>
-      <perspectiveExtension
             targetID="*">
          <view
                id="com.skax.davis.ui.chat.view.ChatView"
                minimized="false"
-               ratio="0.75"
-               relationship="right"
-               relative="org.eclipse.ui.editors">
+               relationship="stack"
+               relative="org.eclipse.ui.views.ContentOutline">
          </view>
       </perspectiveExtension>
    </extension>
