@@ -6232,10 +6232,10 @@ function renderUpdateSection(data) {
 
     if (!data.update_available) {
         container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
-            '<div class="version-section-title" style="' + titleStyle + '">업데이트 상태</div>' +
+            '<div class="version-section-title" style="' + titleStyle + '">버전 변경</div>' +
             '<div class="version-row" style="' + rowStyle + '">' +
             '<span class="version-label" style="' + labelStyle + '">상태</span>' +
-            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">최신 버전입니다</span>' +
+            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">변경할 버전 없음</span>' +
             '</div>' +
             '</div>';
         return;
@@ -6250,11 +6250,11 @@ function renderUpdateSection(data) {
     var html = '<div class="update-section" style="background: ' + bgColor + '; border: 1px solid ' + borderColor + '; border-radius: 8px; padding: 12px; margin-top: 12px;">';
     html += '<div class="update-section-header" style="margin-bottom: 8px;">';
     html += '<span class="update-section-icon" style="margin-right: 8px;">' + (isCritical ? SVG.warn : SVG.info) + '</span>';
-    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
+    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 버전 변경' : '버전 변경') + '</span>';
     html += '</div>';
 
     html += '<div class="update-section-version" style="font-size: 12px; color: #e2e8f0; margin-bottom: 8px;">';
-    html += '<strong>' + escapeHtml(latest.version || 'Unknown') + '</strong>';
+    html += escapeHtml(formatRuntimeVersionChange(data));
     if (latest.release_date) {
         html += ' <span style="color: #718096;">(' + formatDateStr(latest.release_date) + ')</span>';
     }
@@ -6266,7 +6266,7 @@ function renderUpdateSection(data) {
 
     html += '<div class="update-actions" style="margin-top: 10px;">';
     html += '<button class="update-action-btn secondary" onclick="dismissUpdateBanner(true)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500; margin-right: 8px;">나중에</button>';
-    html += '<button class="update-action-btn primary" onclick="startDownload(event)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: none; background: #fbbf24; color: #1a202c; font-weight: 500;">다운로드</button>';
+    html += '<button class="update-action-btn primary" onclick="startDownload(event)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: none; background: #fbbf24; color: #1a202c; font-weight: 500;">변경</button>';
     html += '</div>';
     html += '</div>';
 
@@ -6364,6 +6364,16 @@ function showVersionError(message) {
 }
 
 /**
+ * 런타임 버전 안내 문구 "현재 A → B 로 변경". 서버가 정한 목표는 현재보다 높을 수도 낮을 수도 있으므로(관리자
+ * 되돌리기 등) "새 버전·최신 버전" 처럼 방향을 전제한 표현을 쓰지 않는다. 현재 버전을 모르면 "B 로 변경".
+ */
+function formatRuntimeVersionChange(data) {
+    var current = data && data.current && data.current.version;
+    var target = (data && data.latest && data.latest.version) || 'Unknown';
+    return (current ? '현재 ' + current + ' → ' : '') + target + ' 로 변경';
+}
+
+/**
  * Show update banner at top of chat
  */
 function showUpdateBanner(data) {
@@ -6392,7 +6402,7 @@ function showUpdateBanner(data) {
 
     var textEl = banner.querySelector('.update-text');
     if (textEl) {
-        textEl.textContent = '새 버전 ' + (latest.version || '') + ' 이(가) 있습니다!';
+        textEl.textContent = 'AXGentic Code 버전 변경 안내: ' + formatRuntimeVersionChange(data);
         textEl.style.color = isCritical ? '#f56565' : '#fbbf24';
     }
 
