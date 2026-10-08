@@ -920,3 +920,27 @@ hr {
     opacity: 0.4;
     cursor: not-allowed;
 }
+
+/* 런타임 버전 변경 안내 배너(#updateBanner) — 헤더 아래 문서 흐름에 둔다. 색은 테마 파일에 둔다 */
+.update-banner-content {
+    display: flex;
+    align-items: center;
+    padding: 8px 16px;
+    gap: 10px;
+}
+
+.update-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.update-dismiss-btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    padding: 2px 6px;
+    flex-shrink: 0;
+}

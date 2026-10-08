@@ -4000,6 +4000,23 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     background: #3fb950 !important;
 }
 
+/* 런타임 버전 변경 안내 배너. 문구 색은 showUpdateBanner 가 다크 기준으로 인라인 지정하므로 밝은 배경에서 읽히게 덮어쓴다. */
+.update-text {
+    color: #9a6700 !important;
+}
+
+.update-banner.critical .update-text {
+    color: #cf222e !important;
+}
+
+.update-dismiss-btn {
+    color: #57606a;
+}
+
+.update-dismiss-btn:hover {
+    color: #24292f;
+}
+
 /* ========== Shortcut Help Popup ========== */
 .shortcut-overlay {
     display: none;

@@ -49,7 +49,7 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 	public DavisPreferencePage() {
 		super(GRID);
 		setPreferenceStore(DavisCodeUI.getDefault().getPreferenceStore());
-		setDescription("Davis Code IDE 설정");
+		setDescription("AXGentic Code IDE 설정");
 	}
 
 	@Override

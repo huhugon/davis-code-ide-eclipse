@@ -20,6 +20,16 @@ class VersionLabelsTest {
         assertFalse(text.contains("런타임"), text);
     }
 
+    /**
+     * 서버가 정한 목표 버전은 현재보다 높을 수도 낮을 수도 있다(관리자 되돌리기 등).
+     * 런타임 버전 안내에 올림을 전제한 표현이 들어오면 실패한다.
+     */
+    private static void assertNoDirection(String text) {
+        for (String banned : new String[] {"업데이트", "최신", "새 버전", "↑"}) {
+            assertFalse(text.contains(banned), banned + " in " + text);
+        }
+    }
+
     @Test
     @DisplayName("이름: 런타임은 AXGentic Code, 플러그인은 Eclipse 플러그인")
     void names() {
@@ -35,27 +45,43 @@ class VersionLabelsTest {
     }
 
     @Test
-    @DisplayName("업데이트 확인 창: 최신 버전")
+    @DisplayName("업데이트 확인 창: 바꿀 버전 없음 — 방향 없는 문구")
     void upToDate() {
         String text = VersionLabels.upToDate("3.5.2");
-        assertEquals("AXGentic Code가 최신 버전입니다.\n\n현재 버전: 3.5.2", text);
+        assertEquals("변경할 AXGentic Code 버전이 없습니다.\n\n현재 버전: 3.5.2", text);
+        assertNoDirection(text);
     }
 
     @Test
-    @DisplayName("업데이트 확인 창: 새 버전 있음")
-    void updateAvailable() {
-        String text = VersionLabels.updateAvailable("3.5.1", "3.5.2");
-        assertTrue(text.startsWith("새 AXGentic Code 버전이 있습니다.\n\n현재 버전: 3.5.1\n새 버전: 3.5.2"), text);
-        assertNoRuntimeWord(text);
+    @DisplayName("업데이트 확인 창: 목표가 높든 낮든 같은 방향 없는 문구 \"현재 A → B 로 변경\"")
+    void versionChangeHasNoDirection() {
+        assertEquals("버전 변경", VersionLabels.CHANGE_TITLE);
+        String up = VersionLabels.versionChange("3.5.1", "3.5.2");
+        String down = VersionLabels.versionChange("3.6.0", "3.5.2");
+        assertEquals("AXGentic Code 버전을 바꿀 수 있습니다.\n\n현재 3.5.1 → 3.5.2 로 변경\n\n"
+            + "지금 변경할까요?\n(진행 중인 세션이 중단됩니다)", up);
+        assertTrue(down.contains("현재 3.6.0 → 3.5.2 로 변경"), down);
+        for (String text : new String[] {up, down}) {
+            assertNoDirection(text);
+            assertNoRuntimeWord(text);
+        }
     }
 
     @Test
-    @DisplayName("업데이트 진행·완료·실패")
+    @DisplayName("버전 변경 진행·완료·실패 — 방향 없는 문구")
     void updateProgressAndResult() {
-        assertEquals("AXGentic Code 업데이트 중", VersionLabels.UPDATING_TASK);
+        assertEquals("AXGentic Code 버전 변경 중", VersionLabels.UPDATING_TASK);
         assertEquals("AXGentic Code 3.5.2 다운로드 중...", VersionLabels.downloading("3.5.2"));
-        assertEquals("AXGentic Code가 버전 3.5.2 으로 업데이트되었습니다.", VersionLabels.updateCompleted("3.5.2"));
-        assertEquals("AXGentic Code 업데이트에 실패했습니다:\nboom", VersionLabels.updateFailed("boom"));
+        assertEquals("변경 완료", VersionLabels.COMPLETED_TITLE);
+        assertEquals("AXGentic Code가 버전 3.5.2 으로 변경되었습니다.", VersionLabels.updateCompleted("3.5.2"));
+        assertEquals("버전 변경 실패", VersionLabels.FAILED_TITLE);
+        assertEquals("AXGentic Code 버전 변경에 실패했습니다:\nboom", VersionLabels.updateFailed("boom"));
+        assertEquals("변경할 버전 없음", VersionLabels.NO_CHANGE_TITLE);
+        for (String text : new String[] {VersionLabels.UPDATING_TASK, VersionLabels.COMPLETED_TITLE,
+                VersionLabels.updateCompleted("3.5.2"), VersionLabels.FAILED_TITLE, VersionLabels.updateFailed("boom"),
+                VersionLabels.NO_CHANGE_TITLE}) {
+            assertNoDirection(text);
+        }
     }
 
     @Test
