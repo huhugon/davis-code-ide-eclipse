@@ -12,7 +12,11 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 
 	@Override
 	public void initializeDefaultPreferences() {
-		IPreferenceStore store = DavisCodeUI.getDefault().getPreferenceStore();
+		initializeDefaults(DavisCodeUI.getDefault().getPreferenceStore());
+	}
+
+	/** 기본값 등록. 시험에서 OSGi 없이 저장소를 넘겨 확인할 수 있도록 분리한다. */
+	static void initializeDefaults(IPreferenceStore store) {
 		store.setDefault(DavisPreferenceConstants.DAVIS_RUNTIME_PORT, "8000");
 		// DAVIS_RUNTIME_PORT_MODE 는 기본값을 두지 않는다 — 기본값과 같은 값은 저장되지 않아 이관 판정이 깨진다
 		// DC-450: 라이선스 키는 OS 보안 저장소(DavisSecureStorageUtil)에서 관리하므로
@@ -27,7 +31,8 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 
 		// Runtime 업데이트 설정
 		store.setDefault(DavisPreferenceConstants.RUNTIME_STABLE_ONLY, true);  // 기본값: stable 버전만
-		store.setDefault(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK, false);  // 기본값: 자동 체크 비활성 (모달 중첩 회피)
+		// 기본값: 켬. 켰을 때 시작 시 동작은 채팅 화면의 버전 안내 배너(비모달) 하나뿐이다.
+		store.setDefault(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK, true);
 
 		// 자동 컨텍스트 수집 (기본 활성화)
 		store.setDefault(DavisPreferenceConstants.AUTO_CONTEXT_ENABLED, true);
