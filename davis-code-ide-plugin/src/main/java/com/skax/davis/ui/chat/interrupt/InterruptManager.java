@@ -15,8 +15,8 @@ import com.skax.davis.ui.logger.LoggerFactory;
  * 모든 kind 가 자동 취소·거절 없이 대기한다 — 사용자가 답하거나(승인·거부·취소) 명시적으로
  * 닫을 때까지 카드를 유지한다(웹뷰 카운트다운·Java 안전망 모두 제거, 대기 정책을
  * user_question 과 통일). 자동 취소는 자리를 비운 사용자의 답변·승인 기회를 유실시킨다.
- * 표시 불능 시 즉시 취소(히스토리 재생 가드)는 유지되고, 연결 유실 시 정리는 Runtime
- * 서버 워치독이 담당한다(연결이 살아 있는 동안은 서버도 만료시키지 않는다).
+ * 히스토리 재생으로 받은 요청에는 응답하지 않고(DC-2648, ReplayedInterruptPolicy), 연결 유실 시
+ * 정리는 Runtime 서버 워치독이 담당한다(연결이 살아 있는 동안은 서버도 만료시키지 않는다).
  * 예외로, Runtime 이 응답 없이 끝낸 요청(chat/interrupt_expired · INTERRUPT_NOT_PENDING)은 그 id 만
  * 응답 없이 지운다(expireInterrupts).
  *
@@ -177,6 +177,16 @@ public class InterruptManager {
         activeRequestIds.removeAll(ids);
         activeQuestionIds.removeAll(ids);
         activePlanIds.removeAll(ids);
+    }
+
+    /**
+     * 대기 기록을 응답 없이 모두 지운다 — 다른 대화를 불러올 때. 남기면 그 대화로 돌아왔을 때 Runtime 이
+     * 다시 보낸 같은 id 의 대기 요청을 중복으로 버려 창이 뜨지 않는다 (DC-2648).
+     */
+    public void forgetAll() {
+        activeRequestIds.clear();
+        activeQuestionIds.clear();
+        activePlanIds.clear();
     }
 
     public void dispose() {
