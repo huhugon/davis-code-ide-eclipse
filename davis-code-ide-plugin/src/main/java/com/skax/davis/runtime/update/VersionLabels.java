@@ -30,7 +30,29 @@ public final class VersionLabels {
     public static final String ADMIN_URL_DESCRIPTION = PRODUCT + " 배포 및 업데이트를 위한 Admin Backend 서버 URL";
     public static final String AUTO_UPDATE_DESCRIPTION = "Eclipse 시작 시 " + PRODUCT + " 업데이트를 자동으로 확인합니다.";
 
+    // 확인 대화상자 버튼 이름. 첫 버튼이 실행, 둘째 버튼이 취소이며 첫 버튼이 기본 버튼(Enter)이다
+    public static final String CHANGE_BUTTON = "변경";
+    public static final String CLOSE_BUTTON = "닫기";
+    public static final String SHUTDOWN_CONTINUE_BUTTON = "종료하고 계속";
+    public static final String CANCEL_BUTTON = "취소";
+
+    /** 첫 버튼(실행)의 선택값 */
+    public static final int CONFIRM_BUTTON_INDEX = 0;
+
     private VersionLabels() {
+    }
+
+    public static String[] changeButtons() {
+        return new String[] {CHANGE_BUTTON, CLOSE_BUTTON};
+    }
+
+    public static String[] shutdownButtons() {
+        return new String[] {SHUTDOWN_CONTINUE_BUTTON, CANCEL_BUTTON};
+    }
+
+    /** 버튼 선택값이 실행인지 판정한다. 둘째 버튼과 창 닫기(ESC, -1)는 실행하지 않는다. */
+    public static boolean isConfirmed(int buttonIndex) {
+        return buttonIndex == CONFIRM_BUTTON_INDEX;
     }
 
     public static String upToDate(String currentVersion) {
