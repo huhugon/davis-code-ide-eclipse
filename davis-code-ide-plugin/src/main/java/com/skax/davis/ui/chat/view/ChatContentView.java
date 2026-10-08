@@ -105,6 +105,7 @@ import com.skax.davis.ui.chat.model.ImageAttachmentItem;
 import com.skax.davis.ui.chat.protocol.AuthRejectedRequest;
 import com.skax.davis.ui.chat.protocol.AuthRejectionResendGate;
 import com.skax.davis.ui.chat.interrupt.ExpiredInterruptPolicy;
+import com.skax.davis.ui.chat.interrupt.ReplayedInterruptPolicy;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
 import com.skax.davis.ui.chat.protocol.MidTurnInputPolicy;
 import com.skax.davis.ui.chat.protocol.TurnUsage;
@@ -462,8 +463,13 @@ public class ChatContentView implements
 	private volatile boolean isHistoryLoading = false;
 	private Runnable historyReplayFallbackTimer = null;
 	private boolean historyReplayFallbackTimerActive = false;
-	/** 구 runtime(chat_history_load_complete 미지원) 대비 fallback — VSCode ChatContext 10s와 동일 */
-	private static final int HISTORY_REPLAY_FALLBACK_MS = 10_000;
+	/**
+	 * 구 runtime(chat_history_load_complete 미지원) 대비 fallback — VSCode ChatContext 10s와 동일.
+	 * DC-2648: 재생 시작이 아니라 마지막 수신 프레임부터 잰다(lastHistoryReplayFrameAt).
+	 */
+	private static final int HISTORY_REPLAY_IDLE_MS = 10_000;
+	/** 히스토리 재생 중 마지막으로 프레임을 받은 시각(ms) — 재생 완료 판정 기준 */
+	private volatile long lastHistoryReplayFrameAt = 0L;
 	/**
 	 * Runtime 이 interrupt_expired 로 끝났다고 알린 확인 요청 id — 같은 id 의 INTERRUPT_NOT_PENDING 이
 	 * 오면 재개 스트림이 이어진다는 뜻이라 턴을 유지한다. 그 오류가 오면 꺼내 지운다.
@@ -3849,6 +3855,10 @@ public class ChatContentView implements
 	
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
+		// DC-2648: 재생이 이어지는 동안은 완료 판정을 미룬다 — 마지막 프레임부터 다시 잰다.
+		if (this.isHistoryLoading) {
+			this.lastHistoryReplayFrameAt = System.currentTimeMillis();
+		}
 		if (!this.isHistoryLoading
 			&& !chatResponse.getType().startsWith("chat_history_")
 			&& !chatSessionGuard.acceptsTurn(this.chatSessionId, chatResponse.getChatId())) {
@@ -5474,20 +5484,30 @@ public class ChatContentView implements
 
 	private void scheduleHistoryReplayFallback() {
 		cancelHistoryReplayFallback();
+		this.lastHistoryReplayFrameAt = System.currentTimeMillis();
 		SwtUtils.invokeOnDisplayThread(() -> {
-			this.historyReplayFallbackTimer = () -> {
-				if (!this.historyReplayFallbackTimerActive) {
+			final Runnable[] timer = new Runnable[1];
+			timer[0] = () -> {
+				// 취소됐거나 새 재생이 다른 타이머를 걸었으면 이 타이머는 끝낸다
+				if (!this.historyReplayFallbackTimerActive || this.historyReplayFallbackTimer != timer[0]) {
+					return;
+				}
+				long remaining = ReplayedInterruptPolicy.idleRemainingMs(
+					this.lastHistoryReplayFrameAt, System.currentTimeMillis(), HISTORY_REPLAY_IDLE_MS);
+				if (remaining > 0) {
+					Display.getDefault().timerExec((int) remaining, timer[0]);
 					return;
 				}
 				this.historyReplayFallbackTimerActive = false;
 				this.historyReplayFallbackTimer = null;
 				if (this.isHistoryLoading) {
-					logger.warn("History replay fallback timeout — clearing isHistoryLoading");
+					logger.warn("History replay idle timeout — clearing isHistoryLoading");
 					finishHistoryReplay();
 				}
 			};
+			this.historyReplayFallbackTimer = timer[0];
 			this.historyReplayFallbackTimerActive = true;
-			Display.getDefault().timerExec(HISTORY_REPLAY_FALLBACK_MS, this.historyReplayFallbackTimer);
+			Display.getDefault().timerExec(HISTORY_REPLAY_IDLE_MS, timer[0]);
 		}, this.browser);
 	}
 
@@ -7376,49 +7396,6 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * 히스토리 재생 중 표시하지 못하고 버리는 interrupt 에 즉시 취소/거절 응답을 보내
-	 * Runtime pending 대기를 해제한다. 응답 없이 버리면 Runtime 턴이 영구 정지하고,
-	 * 사용자에게는 "대화 복귀 후 아무 반응 없음"으로 보인다 — 취소 응답을 받은 Runtime 은
-	 * 취소 설명 문장으로 그래프를 재개해 모델이 취소를 인지한다 (VSCode/IntelliJ 와 동일).
-	 */
-	private void cancelSuppressedInterrupt(String kind, ChatResponse response) {
-		java.util.Map<String, Object> data = response.getData();
-		if (data == null) {
-			return;
-		}
-		String chatId = response.getChatId() != null ? response.getChatId() : "";
-		String turnReqId = response.getReplyTo() != null && !response.getReplyTo().isEmpty()
-				? response.getReplyTo() : null;
-		if ("user_question".equals(kind)) {
-			Object idObj = data.get("questionId") != null ? data.get("questionId") : data.get("question_id");
-			String questionId = idObj != null ? idObj.toString() : null;
-			if (questionId == null || questionId.isEmpty()) {
-				return;
-			}
-			logger.warn("suppressed user_question id={} — immediate cancel", questionId);
-			// 중복 추적 셋 정리 후 전송 — 같은 id 가 이전 세션에서 등록돼 있어도 무해
-			getWebSocketManager().cancelUserQuestionTimeout(questionId);
-			getWebSocketManager().sendUserAnswer(questionId, null, chatId, turnReqId);
-		} else if ("tool_approval_request".equals(kind)) {
-			String requestId = data.get("requestId") != null ? data.get("requestId").toString() : null;
-			if (requestId == null || requestId.isEmpty()) {
-				return;
-			}
-			logger.warn("suppressed tool_approval_request id={} — immediate deny", requestId);
-			getWebSocketManager().cancelTimeout(requestId);
-			getWebSocketManager().sendToolApprovalResponse(requestId, false, "표시할 수 없어 자동 취소됨", chatId, turnReqId);
-		} else if ("plan_approval".equals(kind)) {
-			String planId = data.get("planId") != null ? data.get("planId").toString() : null;
-			if (planId == null || planId.isEmpty()) {
-				return;
-			}
-			logger.warn("suppressed plan_approval id={} — immediate reject", planId);
-			getWebSocketManager().cancelPlanTimeout(planId);
-			getWebSocketManager().sendPlanApprovalResponse(planId, false, "표시할 수 없어 자동 취소됨", chatId, turnReqId);
-		}
-	}
-
-	/**
 	 * chat/interrupt_expired — Runtime 이 응답 없이 끝낸 확인 요청(시간 초과 자동 거부, 새 입력이
 	 * 대기를 대체)의 카드·대기열 항목·대기 id 를 그 id 만 응답 없이 닫는다. 다른 id 의 카드는 둔다.
 	 * 히스토리 재생 중 프레임과 다른 대화의 프레임은 무시한다(다른 확인 요청 프레임과 같은 가드).
@@ -7469,10 +7446,9 @@ public class ChatContentView implements
 	 */
 	@SuppressWarnings("unchecked")
 	private void handleUserQuestion(ChatResponse response) {
-		// 히스토리 재생 중 표시 불능 — 즉시 취소로 Runtime 대기 해제 (버리면 영구 정지)
-		if (isHistoryLoading) {
-			logger.debug("DC-631 user_question: suppressed during history loading — immediate cancel");
-			cancelSuppressedInterrupt("user_question", response);
+		// DC-2648: 재생된(끝난) 요청은 창을 띄우지도 응답하지도 않는다 — 대기 중인 요청은 Runtime 이 다시 보낸다
+		if (ReplayedInterruptPolicy.isReplayed(isHistoryLoading, response.getData())) {
+			logger.debug("DC-631 user_question: replayed — no card, no response");
 			return;
 		}
 
@@ -7545,10 +7521,9 @@ public class ChatContentView implements
 	 * JS responds via davisToolApprovalResponse(requestId, approved, chatId) → ToolApprovalResponseFunction.
 	 */
 	private void handleToolApprovalRequest(ChatResponse response) {
-		// 히스토리 재생 중 표시 불능 — 즉시 거절로 Runtime 대기 해제 (버리면 영구 정지)
-		if (isHistoryLoading) {
-			logger.debug("tool_approval_request: suppressed during history loading — immediate deny");
-			cancelSuppressedInterrupt("tool_approval_request", response);
+		// DC-2648: 재생된(끝난) 요청은 창을 띄우지도 응답하지도 않는다 — 대기 중인 요청은 Runtime 이 다시 보낸다
+		if (ReplayedInterruptPolicy.isReplayed(isHistoryLoading, response.getData())) {
+			logger.debug("tool_approval_request: replayed — no card, no response");
 			return;
 		}
 
@@ -7633,10 +7608,9 @@ public class ChatContentView implements
 	 * JS responds via dPlanApprovalResponse(planId, approved, comment, chatId) → PlanApprovalResponseFunction.
 	 */
 	private void handlePlanApproval(ChatResponse response) {
-		// 히스토리 재생 중 표시 불능 — 즉시 거절로 Runtime 대기 해제 (버리면 영구 정지)
-		if (isHistoryLoading) {
-			logger.debug("plan_approval: suppressed during history loading — immediate reject");
-			cancelSuppressedInterrupt("plan_approval", response);
+		// DC-2648: 재생된(끝난) 요청은 창을 띄우지도 응답하지도 않는다 — 대기 중인 요청은 Runtime 이 다시 보낸다
+		if (ReplayedInterruptPolicy.isReplayed(isHistoryLoading, response.getData())) {
+			logger.debug("plan_approval: replayed — no card, no response");
 			return;
 		}
 
@@ -7964,6 +7938,11 @@ public class ChatContentView implements
 			// 드롭시키지 않도록 세션 전환 시점에 리셋 (미리셋 시 본문·턴 헤더 미표시, 입력 잠금 고착)
 			clearStreamLaneTracking();
 			clearSubTaskStreamState();
+			// 이전 대화의 대기 기록을 응답 없이 지운다 — 남기면 이 대화로 돌아왔을 때 Runtime 이 다시 보낸
+			// 같은 id 의 대기 요청을 중복으로 버려 창이 뜨지 않는다 (DC-2648).
+			if (this.websocketManager != null) {
+				this.websocketManager.forgetAllInterrupts();
+			}
 			scheduleHistoryReplayFallback();
 		} else {
 			cancelHistoryReplayFallback();

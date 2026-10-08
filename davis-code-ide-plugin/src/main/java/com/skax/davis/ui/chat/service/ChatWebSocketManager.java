@@ -1657,6 +1657,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         interruptManager.expireInterrupts(ids);
     }
 
+    /** 대기 기록을 응답 없이 모두 지운다 — 다른 대화를 불러올 때 (DC-2648). */
+    public void forgetAllInterrupts() {
+        interruptManager.forgetAll();
+    }
+
     /** HIL 응답 대기 중인지 (표시·대기 중 interrupt 존재 여부) — 중단 no-op 판정용. */
     public boolean hasActiveInterrupts() {
         return interruptManager.hasActiveInterrupts();
