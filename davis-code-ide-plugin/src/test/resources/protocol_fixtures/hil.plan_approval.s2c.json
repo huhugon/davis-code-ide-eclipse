@@ -7,6 +7,7 @@
       "/src/main.py",
       "/tests/test_main.py"
     ],
+    "isReplay": false,
     "message": "",
     "messageType": "plan_approval",
     "planId": "plan-fixture-001",

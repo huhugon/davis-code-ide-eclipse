@@ -2,13 +2,16 @@
   "action": "worktree_state",
   "chatId": null,
   "data": {
-    "created_at": "2026-01-01T00:00:00Z",
-    "id": "wt-fixture-001",
-    "path": "/tmp/fixture-worktree",
-    "status": "active"
+    "active": true,
+    "activeWorktree": {
+      "baseProject": "fixture-project",
+      "branch": "davis/wt/fixture-wt",
+      "name": "fixture-wt",
+      "worktreePath": "/tmp/fixture-project/.davis-worktrees/fixture-wt"
+    }
   },
   "kind": "worktree",
-  "replyTo": "req-fixture-0001",
+  "replyTo": null,
   "streamId": null,
   "timestamp": "2026-01-01T00:00:00Z"
 }
