@@ -1,11 +1,14 @@
 package com.skax.davis.ui;
 
+import org.eclipse.ui.IPerspectiveDescriptor;
 import org.eclipse.ui.IStartup;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PartInitException;
+import org.eclipse.ui.PerspectiveAdapter;
 import org.eclipse.ui.PlatformUI;
 
+import com.skax.davis.ui.chat.view.ChatViewInitialLayout;
 import com.skax.davis.ui.feedback.PluginFileLogger;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -78,7 +81,22 @@ public class StartUp implements IStartup {
 			if (page != null) {
 				page.showView(CHAT_VIEW_ID);
 				logger.debug("Chat view shown");
+				ChatViewInitialLayout.apply(window);
 			}
+			window.addPerspectiveListener(new PerspectiveAdapter() {
+				@Override
+				public void perspectiveActivated(IWorkbenchPage activePage, IPerspectiveDescriptor perspective) {
+					ChatViewInitialLayout.apply(window);
+				}
+
+				@Override
+				public void perspectiveChanged(IWorkbenchPage changedPage, IPerspectiveDescriptor perspective,
+						String changeId) {
+					if (IWorkbenchPage.CHANGE_RESET_COMPLETE.equals(changeId)) {
+						ChatViewInitialLayout.apply(window);
+					}
+				}
+			});
 		}
 	}
 }
