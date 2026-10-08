@@ -255,6 +255,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	                return false;
 	            }
 	            logger.warn("License key is not configured. Showing message dialog...");
+	            // 서버 주소가 있으면(업데이트 사이트 주소로 자동 설정 포함) 라이선스 키만 넣으면 된다고 안내한다
+	            String adminUrl = DavisPreferenceUtil.getAdminBackendUrl();
+	            String licenseMessage = adminUrl != null
+	            		? "License Key가 설정되지 않았습니다.\n서버 주소(" + adminUrl + ")는 설정되어 있습니다. 설정에서 License Key만 입력해주세요."
+	            		: "License Key가 설정되지 않았습니다.\n연결을 위해 설정에서 License Key와 Admin Backend URL(서버 주소)을 입력해주세요.";
 
 	            // Show message dialog and open settings on UI thread
 	            Display.getDefault().asyncExec(() -> {
@@ -274,7 +279,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	    					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 	                        "License Key Required",
 	    					dialogImage,
-	    					"License Key가 설정되지 않았습니다.\n연결을 위해 설정에서 License Key를 입력해주세요.",
+	    					licenseMessage,
 	    					MessageDialog.ERROR,
 	    					new String[] {"Open Settings", "Close"},
 	    					0
