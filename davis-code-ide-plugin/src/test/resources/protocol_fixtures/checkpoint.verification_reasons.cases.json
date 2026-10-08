@@ -136,6 +136,17 @@
     },
     {
       "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.stall_detector.UNVERIFIED_REASON",
+      "source": "stall_detector._UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\uc9c4\uc804 \uc5c6\ub294 \ubc18\ubcf5\uc73c\ub85c \ud134\uc774 \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
       "name": "forced_end.tool_call_content_block.UNUSABLE_TOOL_CALL_UNVERIFIED_REASON",
       "source": "tool_call_content_block._UNUSABLE_TOOL_CALL_UNVERIFIED_REASON",
       "verification": {

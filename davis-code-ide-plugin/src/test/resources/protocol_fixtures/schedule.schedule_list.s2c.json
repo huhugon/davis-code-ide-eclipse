@@ -1,0 +1,34 @@
+{
+  "action": "schedule_list",
+  "chatId": null,
+  "data": {
+    "message": "ok",
+    "ok": true,
+    "schedules": [
+      {
+        "cron": null,
+        "expiresAt": "2026-04-01T00:00:00Z",
+        "nextRunAt": "2026-01-01T00:10:00Z",
+        "runAt": "2026-01-01T00:10:00Z",
+        "state": "active",
+        "summary": "\ubc30\ud3ec \ub85c\uadf8 \uc815\ub9ac",
+        "taskId": "cron-ba9876543210",
+        "timezone": "local"
+      },
+      {
+        "cron": "0 9 * * 1-5",
+        "expiresAt": "2026-04-01T00:00:00Z",
+        "nextRunAt": "2026-01-02T00:00:00Z",
+        "runAt": null,
+        "state": "active",
+        "summary": "\ube4c\ub4dc \uacb0\uacfc\ub97c \ud655\uc778\ud558\ub294 \uc791\uc5c5",
+        "taskId": "cron-0123456789ab",
+        "timezone": "Asia/Seoul"
+      }
+    ]
+  },
+  "kind": "schedule",
+  "replyTo": "req-fixture-0001",
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

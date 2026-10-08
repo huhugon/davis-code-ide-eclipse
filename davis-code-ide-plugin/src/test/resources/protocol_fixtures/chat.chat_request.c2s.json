@@ -11,6 +11,7 @@
     "answer": null,
     "approved": null,
     "autoApplyCodeDiff": false,
+    "autoApprove": false,
     "autoContext": [],
     "comment": null,
     "contextFiles": [
