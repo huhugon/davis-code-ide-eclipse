@@ -100,4 +100,23 @@ class VersionLabelsTest {
         assertNoRuntimeWord(VersionLabels.AUTO_UPDATE_DESCRIPTION);
         assertTrue(VersionLabels.AUTO_UPDATE_DESCRIPTION.contains("AXGentic Code 업데이트"));
     }
+
+    @Test
+    @DisplayName("버튼 이름: 변경·닫기, 종료 확인은 종료하고 계속·취소")
+    void buttonLabels() {
+        assertEquals("변경", VersionLabels.CHANGE_BUTTON);
+        assertEquals("닫기", VersionLabels.CLOSE_BUTTON);
+        assertEquals("종료하고 계속", VersionLabels.SHUTDOWN_CONTINUE_BUTTON);
+        assertEquals("취소", VersionLabels.CANCEL_BUTTON);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new String[] {"변경", "닫기"}, VersionLabels.changeButtons());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new String[] {"종료하고 계속", "취소"}, VersionLabels.shutdownButtons());
+    }
+
+    @Test
+    @DisplayName("버튼 선택값: 첫 버튼만 실행, 둘째 버튼과 창 닫기(ESC, -1)는 실행 안 함")
+    void isConfirmedOnlyForFirstButton() {
+        assertTrue(VersionLabels.isConfirmed(0));
+        assertFalse(VersionLabels.isConfirmed(1));
+        assertFalse(VersionLabels.isConfirmed(-1));
+    }
 }
