@@ -48,10 +48,12 @@
     ],
     "isFinalized": true,
     "isReplay": true,
+    "omissions": [],
     "status": "PENDING_DECISION",
     "summary": {
       "additions": 1,
       "deletions": 1,
+      "excludedOtherChanges": 0,
       "files": 1
     },
     "turnId": "turn-fixture-001",

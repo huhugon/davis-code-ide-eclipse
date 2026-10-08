@@ -92,10 +92,21 @@
     ],
     "isFinalized": false,
     "isReplay": false,
+    "omissions": [
+      {
+        "code": "binary_skipped",
+        "message": "\ubc14\uc774\ub108\ub9ac\u00b7\ud070 \ud30c\uc77c\ucc98\ub7fc \ub0b4\uc6a9\uc744 \uae30\ub85d\ud558\uc9c0 \ubabb\ud55c \ud30c\uc77c\uc740 \ub418\ub3cc\ub9ac\uae30\uc5d0 \ub123\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4. \ud544\uc694\ud558\uba74 \uc9c1\uc811 \ub418\ub3cc\ub9ac\uc138\uc694"
+      },
+      {
+        "code": "reconcile_unsettled",
+        "message": "\uc178 \uba85\ub839\uc758 \ubcc0\uacbd \uae30\ub85d\uc774 \ub05d\ub098\uae30 \uc804\uc5d0 \uc694\uccad\uc774 \ub05d\ub098 \uc77c\ubd80 \ubcc0\uacbd\uc774 \ube60\uc84c\uc744 \uc218 \uc788\uc2b5\ub2c8\ub2e4. \ubc14\ub010 \ud30c\uc77c\uc740 \uc9c1\uc811 \ud655\uc778\ud558\uc138\uc694"
+      }
+    ],
     "status": "PENDING_DECISION",
     "summary": {
       "additions": 4,
       "deletions": 1,
+      "excludedOtherChanges": 0,
       "files": 2
     },
     "turnId": "turn-fixture-001",
