@@ -549,7 +549,7 @@ public class RuntimeManager {
         // Standalone 모드 체크
         if (isStandaloneMode()) {
             throw new Exception("Runtime 다운로드 불가: Admin 서버가 설정되지 않았습니다.\n" +
-                "Eclipse 설정 > DAVIS > Admin Backend URL을 설정해주세요.");
+                "Eclipse 설정 > AXGentic Code > Admin Backend URL을 설정해주세요.");
         }
 
         monitor.beginTask("Runtime 다운로드 및 설치", 100);
