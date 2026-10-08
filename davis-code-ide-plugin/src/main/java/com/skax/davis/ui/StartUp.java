@@ -79,9 +79,8 @@ public class StartUp implements IStartup {
 		if (window != null) {
 			IWorkbenchPage page = window.getActivePage();
 			if (page != null) {
-				page.showView(CHAT_VIEW_ID);
+				ChatViewInitialLayout.showChatView(page);
 				logger.debug("Chat view shown");
-				ChatViewInitialLayout.apply(window);
 			}
 			window.addPerspectiveListener(new PerspectiveAdapter() {
 				@Override
