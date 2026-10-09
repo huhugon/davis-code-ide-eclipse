@@ -9,8 +9,8 @@ import java.util.Map;
 /**
  * DC-435: WebSocket {@code system/connected} 메시지의 data payload.
  *
- * Runtime이 WebSocket 연결 시 IDE에게 전달하는 메타데이터. 버전 호환성 협상 +
- * capabilities 광고에 사용.
+ * Runtime이 WebSocket 연결 시 IDE에게 전달하는 메타데이터. 통신 규약 버전은 이 메시지가 아니라
+ * Runtime {@code GET /info} 에서 읽는다({@code RuntimeFeatures}).
  *
  * Runtime 측 정의: davis-code-runtime/src/app/websocket/domains/system.py
  */
@@ -31,18 +31,6 @@ public class SystemData {
     /** Runtime 인스턴스 고유 ID (davis-cli cleanup의 PID 재활용 판별용). */
     @JsonProperty("instance_id")
     private String instanceId;
-
-    /** Runtime이 사용하는 프로토콜 버전 (예: "2.5"). */
-    @JsonProperty("protocol_version")
-    private String protocolVersion;
-
-    /** Runtime이 수용 가능한 최소 프로토콜 버전. */
-    @JsonProperty("min_protocol_version")
-    private String minProtocolVersion;
-
-    /** Runtime 릴리스 버전 (예: "2.5.1"). */
-    @JsonProperty("runtime_version")
-    private String runtimeVersion;
 
     /**
      * Runtime이 제공하는 기능 플래그.
@@ -78,30 +66,6 @@ public class SystemData {
 
     public void setInstanceId(String instanceId) {
         this.instanceId = instanceId;
-    }
-
-    public String getProtocolVersion() {
-        return protocolVersion;
-    }
-
-    public void setProtocolVersion(String protocolVersion) {
-        this.protocolVersion = protocolVersion;
-    }
-
-    public String getMinProtocolVersion() {
-        return minProtocolVersion;
-    }
-
-    public void setMinProtocolVersion(String minProtocolVersion) {
-        this.minProtocolVersion = minProtocolVersion;
-    }
-
-    public String getRuntimeVersion() {
-        return runtimeVersion;
-    }
-
-    public void setRuntimeVersion(String runtimeVersion) {
-        this.runtimeVersion = runtimeVersion;
     }
 
     public Map<String, Object> getCapabilities() {
