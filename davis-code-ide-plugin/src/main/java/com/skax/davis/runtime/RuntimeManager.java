@@ -1494,10 +1494,13 @@ public class RuntimeManager {
 
         // 프로세스 핸들이 없는 경우 (이전 세션에서 시작된 Runtime 등)
         if (runtimeProcess == null && runtimePid == null) {
-            // 이전 Eclipse 가 띄우고 남긴 고아는 이 Eclipse 의 런타임으로 보고 종료한다 — 종료 확인(confirmStopIfShared)은 호출자가 한다
+            // 이전 Eclipse 가 띄우고 남긴 고아는 이 Eclipse 의 런타임으로 보고 종료한다 — 종료 확인(confirmStopIfShared)은 호출자가 한다.
+            // 정지 대상(띄웠거나 이어받았거나 접속함)이 아니면 강제 정지여도 끄지 않는다 — 다른 Eclipse 의 런타임도 기록 확인은 통과한다
+            boolean stopTarget = isStopTarget();
             boolean orphan = !force && isOrphanedOwnRuntime(runtimePort, readInstanceRecord(runtimePort));
-            if (!OrphanRuntimePolicy.terminatesWithoutHandle(force, orphan)) {
-                logLifecycle(stopContext, "No process reference, clearing state only");
+            if (!OrphanRuntimePolicy.terminatesWithoutHandle(stopTarget, force, orphan)) {
+                logLifecycle(stopContext, "No process reference" + (stopTarget ? "" : " and not this Eclipse's runtime")
+                        + ", clearing state only");
                 markStoppedWithoutProcess();
                 return;
             }
@@ -1745,7 +1748,8 @@ public class RuntimeManager {
         if (DavisPreferenceUtil.isRuntimeExternal()) {
             return true;
         }
-        // 이 Eclipse 의 런타임이 아니면 묻지 않는다 — 호출자의 stop() 은 핸들 없는 남의 런타임을 끄지 않고 로컬 상태만 정리한다
+        // 이 Eclipse 의 런타임이 아니면 묻지 않는다 — 호출자의 stop() 도 대상이 아니면 끄지 않고 로컬 상태만 정리한다
+        // (OrphanRuntimePolicy.terminatesWithoutHandle)
         if (!isStopTarget()) {
             logger.info("Not asking to stop runtime on port " + runtimePort
                 + ": not started, adopted or connected by this Eclipse");

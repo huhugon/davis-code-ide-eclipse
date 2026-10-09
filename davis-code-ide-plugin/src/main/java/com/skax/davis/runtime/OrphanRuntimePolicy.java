@@ -75,11 +75,12 @@ final class OrphanRuntimePolicy {
 	}
 
 	/**
-	 * 핸들 없는 런타임을 정지 요청에서 종료하는가. 강제 정지이거나 이 Eclipse 가 이어받은 고아일 때만 종료한다 —
-	 * 그 밖에는 다른 클라이언트의 런타임일 수 있어 로컬 상태만 정리한다. 종료 동의는 호출자가 받는다.
+	 * 핸들 없는 런타임을 정지 요청에서 종료하는가. 이 Eclipse 의 정지 대상({@link SharedRuntimeStopPolicy#isStopTarget})이고
+	 * 강제 정지이거나 이어받은 고아일 때만 종료한다. 정지 대상이 아니면 강제 정지여도 끄지 않는다 — 다른 클라이언트(다른
+	 * Eclipse 포함)의 런타임일 수 있어 로컬 상태만 정리한다. 종료 동의는 호출자가 받는다.
 	 */
-	static boolean terminatesWithoutHandle(boolean force, boolean orphan) {
-		return force || orphan;
+	static boolean terminatesWithoutHandle(boolean stopTarget, boolean force, boolean orphan) {
+		return stopTarget && (force || orphan);
 	}
 
 	/**
