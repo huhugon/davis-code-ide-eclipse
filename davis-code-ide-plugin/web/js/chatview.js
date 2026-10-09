@@ -6670,6 +6670,23 @@ function startStartupUpdateCheck() {
     scheduleUpdateCheck(UPDATE_CHECK_INITIAL_DELAY_MS, 0);
 }
 
+/**
+ * Java 가 Runtime 에 붙어 인증을 마칠 때마다 부른다(버전 변경·재시작·다른 IDE 의 교체 뒤 재연결 포함).
+ * 버전 안내(pendingUpdate)는 그때 응답한 Runtime 기준이라 지금 Runtime 과 맞지 않을 수 있다 — 지우고 바로 다시 확인한다.
+ * 다시 확인하면 "현재" 는 지금 실행 중인 Runtime 의 버전이 되고, 바꿀 버전이 없으면 배너를 띄우지 않는다.
+ * 사용자가 배너를 닫았으면 다시 확인하지 않는다(scheduleUpdateCheck 가 건너뛴다).
+ */
+function davisOnRuntimeReady() {
+    pendingUpdate = null;
+    cachedVersionInfo = null;
+    var banner = document.getElementById('updateBanner');
+    if (banner) {
+        banner.style.display = 'none';
+    }
+    removeVersionNotificationBadge();
+    scheduleUpdateCheck(0, 0);
+}
+
 function stopStartupUpdateCheck() {
     updateCheckStopped = true;
     clearTimeout(updateCheckTimer);

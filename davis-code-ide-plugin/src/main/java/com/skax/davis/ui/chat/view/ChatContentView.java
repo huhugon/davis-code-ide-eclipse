@@ -7813,6 +7813,8 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setHistoryButtonVisible(true);");
 				logger.debug("History button set to visible after auth");
+				// 이 연결의 Runtime 기준으로 버전 안내를 다시 계산한다 — 버전을 바꾼 뒤 옛 안내가 남지 않게
+				this.browser.execute("if (typeof davisOnRuntimeReady === 'function') davisOnRuntimeReady();");
 			}
 		}, this.browser);
 
