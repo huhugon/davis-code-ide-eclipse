@@ -86,3 +86,16 @@ test('작업 대상 상자는 높이로 자르지 않고 긴 줄을 상자 폭 �
   assert.match(rule[1], /white-space:\s*pre-wrap/);
   assert.match(rule[1], /overflow-wrap:\s*anywhere/);
 });
+
+test('줄바꿈 없는 아주 긴 한 줄은 800자에서 자르고 "… 외 N자 · 펼치기" 를 보인다', () => {
+  const longLine = 'python3 -c "' + 'x=1;'.repeat(500) + '"';
+  const { box, expand } = renderCard(longLine);
+
+  assert.equal(box.textContent, longLine.slice(0, 800));
+  assert.ok(expand, '글자 수로 잘렸으면 펼치기 표식이 있어야 한다');
+  assert.equal(expand.textContent, '… 외 ' + (longLine.length - 800) + '자 · 펼치기');
+
+  expand.onclick();
+  assert.equal(box.textContent, longLine);
+  assert.equal(expand.textContent, '접기');
+});
