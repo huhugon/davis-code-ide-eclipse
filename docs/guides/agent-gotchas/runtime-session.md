@@ -24,3 +24,8 @@
   - 정지 확인(`confirmStopIfShared` — 채팅 뷰 재시작·업데이트·파일 설치)은 대상이 아니면 묻지 않는다.
   - 핸들 없는 정지(`stop(force)`)도 대상이 아니면 강제 정지여도 로컬 상태만 정리한다(`OrphanRuntimePolicy.terminatesWithoutHandle`). `PortRuntimeStopGuard` 는 다른 Eclipse 가 살아서 쓰는 런타임의 기록도 통과시키므로, 확인 대화상자를 건너뛴 호출자가 이 단계에서 남의 런타임을 끄지 않게 하는 마지막 확인이다. 이어받은 고아의 종료(#17)와 시작 경로의 고아 교체(`replaceOrphanedRuntime`)는 그대로다.
   - 판정 시험은 `SharedRuntimeStopPolicyTest`·`OrphanRuntimePolicyTest` 에 둔다.
+
+#### 19. 연결마다 할 일은 `onConnectionEvent` 에 둔다 — WebSocket 을 여는 경로가 셋이다
+- **증상**: 응답 중 Enter 로 보낸 입력이 진행 중인 턴에 전달되지 않고 로컬 대기열에만 남는다. Eclipse 가 런타임을 직접 띄운 뒤 붙은 연결(Eclipse 시작, 포트 변경 뒤 재연결)에서만 나고, 이미 떠 있는 런타임에 붙으면 정상이다. `.log` 에 그 연결의 `Runtime v… protocol …` 줄이 없다.
+- **원인**: `ChatWebSocketManager` 는 연결 경로마다 `WebSocketClient` 를 따로 만든다 — 떠 있는 런타임에 붙는 `connect` 재시도 루프, 런타임을 띄운 뒤 붙는 `connectWebSocketInternal`, 외부 런타임 `connectExternalRuntime`. 기능 확인(`/info`)을 첫 경로의 `onOpen` 에만 두면 나머지 연결에서는 턴 도중 입력 기능이 꺼진 채로 남는다.
+- **대응**: 세 경로가 모두 부르는 `onConnectionEvent(true/false)` 에서 기능을 확인하고 끊김 때 버린다. `/info` 는 `RuntimeManager` 포트가 아니라 소켓이 실제로 붙은 포트(`getConnectedPort()`)에서 읽는다 — 외부 런타임 연결은 `RuntimeManager` 포트를 갱신하지 않는다. `RuntimeFeatureNegotiationTest` 가 소스로 확인한다.

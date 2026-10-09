@@ -1001,7 +1001,7 @@ public class RuntimeManager {
      * @return Runtime 버전 문자열, 조회 실패 시 null
      */
     public String getRuntimeVersionFromInfo() {
-        String json = readInfoBody();
+        String json = readInfoBody(runtimePort);
         if (json == null) {
             return null;
         }
@@ -1019,17 +1019,17 @@ public class RuntimeManager {
     }
 
     /**
-     * Runtime /info 를 한 번 조회해 기능 플래그(턴 도중 입력, ADR-071)와 통신 규약 버전을 함께 해석한다.
+     * 그 포트의 Runtime /info 를 한 번 조회해 기능 플래그(턴 도중 입력, ADR-071)와 통신 규약 버전을 함께 해석한다.
      * 조회 실패는 {@link RuntimeFeatures#NONE} — 기능 없음, 규약 판정 UNKNOWN. 네트워크 호출이므로 UI 스레드 금지.
      */
-    public RuntimeFeatures fetchRuntimeFeatures() {
-        return RuntimeFeatures.parse(readInfoBody());
+    public RuntimeFeatures fetchRuntimeFeatures(int port) {
+        return RuntimeFeatures.parse(readInfoBody(port));
     }
 
-    /** /info 응답 본문(200 일 때만). 실패 시 null — 호출자는 예외를 받지 않는다. */
-    private String readInfoBody() {
+    /** 그 포트의 /info 응답 본문(200 일 때만). 실패 시 null — 호출자는 예외를 받지 않는다. */
+    private String readInfoBody(int port) {
         try {
-            URL url = new URL(getRuntimeUrl() + "/info");
+            URL url = new URL("http://127.0.0.1:" + port + "/info");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(3000);
             conn.setReadTimeout(3000);
