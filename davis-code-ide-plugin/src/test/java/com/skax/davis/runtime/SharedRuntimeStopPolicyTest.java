@@ -1,6 +1,7 @@
 package com.skax.davis.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -199,6 +200,36 @@ class SharedRuntimeStopPolicyTest {
     @DisplayName("명시적 재시작 — load 가 없으면(옛 Runtime) 종전 절차대로 묻지 않는다")
     void explicitStopUnknownLoadDoesNotAsk() {
         assertNull(SharedRuntimeStopPolicy.confirmation(null, 1));
+    }
+
+    // ── 정지 대상: (프로세스 핸들, 이번 세션에 띄움·이어받음, 그 포트에 붙은 자기 연결 수) → 대상 여부 ──
+
+    @Test
+    @DisplayName("정지 대상 — 다른 IDE 런타임이 포트를 잡고 있어도 이 Eclipse 가 띄우지도 접속하지도 않았으면 대상이 아니다")
+    void foreignRuntimeOnPortIsNotStopTarget() {
+        // 관측: Eclipse 런타임 미설치, 8000 은 VS Code 런타임(연결 1). 포트 변경 재시작이 그 /health 만 보고 정지를 물었다
+        assertFalse(SharedRuntimeStopPolicy.isStopTarget(false, false, 0));
+    }
+
+    @Test
+    @DisplayName("정지 대상 — 이 Eclipse 가 띄운 프로세스(핸들)는 대상이다")
+    void launchedRuntimeIsStopTarget() {
+        assertTrue(SharedRuntimeStopPolicy.isStopTarget(true, true, 0));
+        assertTrue(SharedRuntimeStopPolicy.isStopTarget(true, false, 0));
+    }
+
+    @Test
+    @DisplayName("정지 대상 — 핸들 없이 이번 세션에 이어받은 이 Eclipse 의 런타임은 대상이다")
+    void adoptedRuntimeIsStopTarget() {
+        assertTrue(SharedRuntimeStopPolicy.isStopTarget(false, true, 0));
+    }
+
+    @Test
+    @DisplayName("정지 대상 — 이 Eclipse 가 접속한 채택 런타임은 대상이고, 다른 연결이 있으면 묻는다")
+    void connectedRuntimeIsStopTargetAndAsksWhenShared() {
+        assertTrue(SharedRuntimeStopPolicy.isStopTarget(false, false, 1));
+        assertEquals("다른 연결 1개가 끊깁니다. 계속할까요?",
+                SharedRuntimeStopPolicy.confirmation(load(2, 0, 0), 1));
     }
 
     // ── /health load 파싱 ──
