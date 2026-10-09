@@ -5182,6 +5182,10 @@ kbd {
     white-space: pre;
 }
 
+.tool-approval-expand {
+    color: #0969da;
+}
+
 .tool-approval-followup-group {
     display: flex;
     flex-direction: column;
