@@ -16,3 +16,8 @@
 - **원인**: p2 profile은 신버전으로 커밋됐지만 jar가 pool로 승격되지 않고 `bundles.info`도 미갱신 → 런타임은 구버전을 로드한다.
 - **진단**: 세 값을 대조 — `<eclipse>/configuration/org.eclipse.equinox.simpleconfigurator/bundles.info`의 `com.skax.davis.ui` 라인(실 로드 버전), `~/.p2/org.eclipse.equinox.p2.engine/profileRegistry/*.profile/*.profile.gz`의 feature 버전, `~/.p2/pool/plugins/`의 신버전 jar 존재 여부. `Unable to resolve plug-in`이면 bundles.info가 가리키는 jar **실물 존재**부터 확인.
 - **대응**: 수동 복구 시 jar는 반드시 `~/.p2/pool/plugins/`에 두고 bundles.info가 pool을 가리키게 한다 (상대경로 베이스 = install area). OSGi 캐시(`configuration/org.eclipse.osgi/.../plugins/`) 경로를 참조하면 `-clean` 재기동이 캐시와 함께 jar 실물까지 삭제한다. 영구 해결은 feature 완전 Uninstall 후 재설치 (profile/pool/bundles.info 재동기화).
+
+#### 20. CI 는 러너의 Maven 이 아니라 레포가 지정한 Maven 으로 빌드한다
+- **증상**: 코드와 무관하게 "Build Eclipse Plugin" 이 `No implementation for MavenTargetLocationFactory was bound` 로 실패한다. 재실행해도 같다.
+- **원인**: GitHub 러너 이미지의 Maven 은 이미지가 바뀔 때 함께 바뀐다. Tycho 4.0.x 는 Maven 3.10 에서 확장을 불러오지 못한다.
+- **대응**: `plugin-ci.yml` 이 `.mvn/wrapper/maven-wrapper.properties` 의 `distributionUrl` 버전을 받아 PATH 앞에 둔다(공식 `.sha512` 로 대조, actions/cache 로 캐시). 빌드 로그 첫 줄의 `mvn -v` 로 쓰인 버전을 확인한다. Maven 이나 Tycho 를 올리려면 그 속성 파일과 Tycho 버전을 함께 바꾸고 로컬에서 같은 Maven 으로 `mvn clean verify` 를 돌린다.

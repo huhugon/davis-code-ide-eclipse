@@ -168,6 +168,39 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
 
+      # 러너 이미지의 Maven 은 이미지가 바뀌면 함께 바뀐다. Maven 3.10 에서는 Tycho 4.0.x 가 확장을 불러오지
+      # 못한다("No implementation for MavenTargetLocationFactory was bound"). 레포가 지정한 Maven
+      # (.mvn/wrapper/maven-wrapper.properties 의 distributionUrl)을 받아 PATH 앞에 둔다.
+      - name: Resolve pinned Maven
+        id: maven
+        run: |
+          URL=$(sed -n 's/^distributionUrl=//p' .mvn/wrapper/maven-wrapper.properties | tr -d '\r' | sed 's/-bin\.zip$/-bin.tar.gz/')
+          VERSION=$(echo "$URL" | sed -E 's#.*/apache-maven-([0-9.]+)-bin\.tar\.gz$#\1#')
+          echo "url=$URL" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Pinned Maven: $VERSION ($URL)"
+
+      - name: Cache pinned Maven
+        id: maven-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/apache-maven-${{ steps.maven.outputs.version }}
+          key: pinned-maven-${{ steps.maven.outputs.version }}-${{ runner.os }}
+
+      - name: Install pinned Maven
+        if: steps.maven-cache.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o maven.tar.gz "${{ steps.maven.outputs.url }}"
+          curl -fsSL -o maven.tar.gz.sha512 "${{ steps.maven.outputs.url }}.sha512"
+          # 공식 배포의 .sha512 와 대조한다. 맞지 않으면 여기서 멈춘다
+          echo "$(cut -d' ' -f1 maven.tar.gz.sha512)  maven.tar.gz" | sha512sum -c -
+          tar xzf maven.tar.gz
+          rm maven.tar.gz maven.tar.gz.sha512
+
+      - name: Use pinned Maven
+        run: echo "$RUNNER_TEMP/apache-maven-${{ steps.maven.outputs.version }}/bin" >> "$GITHUB_PATH"
+
       - name: Extract version
         id: version
         run: |
@@ -238,6 +271,8 @@ jobs:
             SKIP_TESTS="-DskipTests"
             echo "merge queue 가 시험한 커밋 — 단위 테스트를 건너뛴다"
           fi
+          # 어떤 Maven 으로 빌드했는지 로그에 남긴다(레포가 지정한 버전이어야 한다)
+          mvn -v | head -1
           # forceContextQualifier로 qualifier를 강제 지정하여 버전 일관성 보장
           mvn clean verify -B -DforceContextQualifier=${{ steps.version.outputs.qualifier }} $SKIP_TESTS
 
