@@ -935,6 +935,14 @@ hr {
     font-size: 12px;
 }
 
+.update-apply-btn {
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 11px;
+    padding: 3px 10px;
+    flex-shrink: 0;
+}
+
 .update-dismiss-btn {
     background: transparent;
     border: none;
