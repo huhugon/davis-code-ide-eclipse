@@ -6195,6 +6195,9 @@ kbd {
     overflow-y: auto;
     white-space: pre;
 }
+.tool-approval-expand {
+    color: var(--accent-blue, #58a6ff);
+}
 .tool-approval-followup-group {
     display: flex;
     flex-direction: column;

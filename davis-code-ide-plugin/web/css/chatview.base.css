@@ -951,3 +951,21 @@ hr {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+/* 승인 카드 "작업 대상" — 높이로 잘라 숨기지 않고(넘치면 JS 가 "… 외 N줄 · 펼치기" 를 단다), 긴 줄은 상자 폭 안에서
+   줄바꿈한다. 테마 파일의 .tool-approval-args(높이 120px·줄바꿈 없음)를 덮어야 하므로 두 클래스로 지정한다. */
+.tool-approval-args.tool-approval-primary {
+    max-height: none;
+    overflow: visible;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.tool-approval-expand {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 12px;
+    margin-top: 4px;
+    padding: 2px 0;
+}

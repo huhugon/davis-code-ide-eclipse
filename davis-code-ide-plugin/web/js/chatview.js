@@ -9270,11 +9270,27 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         var primLabel = document.createElement('div');
         primLabel.className = 'tool-approval-label';
         primLabel.textContent = '작업 대상';
+        // 높이로 잘라 숨기지 않는다 — 넘치면 "… 외 N줄 · 펼치기" 로 나머지가 있음을 알린다(승인 전에 명령 전체를 볼 수 있게)
         var primPre = document.createElement('pre');
-        primPre.className = 'tool-approval-args';
-        primPre.textContent = primaryText;
+        primPre.className = 'tool-approval-args tool-approval-primary';
+        var primPreview = approvalPrimaryPreview(primaryText);
+        primPre.textContent = primPreview.text;
         primRow.appendChild(primLabel);
         primRow.appendChild(primPre);
+        if (primPreview.hidden > 0) {
+            var collapsedLabel = '… 외 ' + primPreview.hidden + '줄 · 펼치기';
+            var primExpand = document.createElement('button');
+            primExpand.type = 'button';
+            primExpand.className = 'tool-approval-expand';
+            primExpand.textContent = collapsedLabel;
+            var primExpanded = false;
+            primExpand.onclick = function () {
+                primExpanded = !primExpanded;
+                primPre.textContent = primExpanded ? primaryText : primPreview.text;
+                primExpand.textContent = primExpanded ? '접기' : collapsedLabel;
+            };
+            primRow.appendChild(primExpand);
+        }
         widget.appendChild(primRow);
     }
 
@@ -9423,6 +9439,16 @@ function submitToolApproval(requestId, approved) {
 }
 
 // =============================================================================
+/** 승인 카드 "작업 대상" 미리보기 — 앞 8줄과 숨긴 줄 수. 8줄 이하면 전체를 그대로 보인다. */
+function approvalPrimaryPreview(text) {
+    var maxLines = 8;
+    var lines = String(text).split('\n');
+    if (lines.length <= maxLines) {
+        return { text: text, hidden: 0 };
+    }
+    return { text: lines.slice(0, maxLines).join('\n'), hidden: lines.length - maxLines };
+}
+
 // DC-776: Plan Approval Modal (propose_plan HIL interrupt)
 // =============================================================================
 
