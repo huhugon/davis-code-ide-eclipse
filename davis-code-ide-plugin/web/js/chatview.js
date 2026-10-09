@@ -4825,14 +4825,19 @@ function davisIsImeComposingRecently() {
     return (Date.now() - __chatInputCompositionEndedAt) < COMPOSITION_END_GRACE_MS;
 }
 
-/** Java 가 처리 시작/종료 시 호출 — 플래그 + placeholder 안내 동기화 */
-function davisSetProcessing(on) {
+/**
+ * Java 가 처리 시작/종료 시 호출 — 플래그 + placeholder 안내 동기화.
+ * midTurn: 런타임이 턴 도중 입력을 받는가(ADR-071) — 받으면 Enter 입력이 진행 중인 응답에 반영된다.
+ */
+function davisSetProcessing(on, midTurn) {
     __davisProcessing = !!on;
     var input = document.getElementById('chat-input');
     if (input) {
         if (__davisProcessing) {
             input.setAttribute('data-prev-placeholder', input.getAttribute('placeholder') || '');
-            input.setAttribute('placeholder', '입력해 두면 응답 완료 후 자동 전송됩니다 · ESC: 중단');
+            input.setAttribute('placeholder', midTurn
+                ? 'Enter 로 보내면 진행 중인 응답에 반영됩니다 · ESC: 중단'
+                : 'Enter 로 보내면 응답이 끝난 뒤 보냅니다 · ESC: 중단');
         } else {
             var prev = input.getAttribute('data-prev-placeholder');
             if (prev !== null && prev !== '') input.setAttribute('placeholder', prev);
@@ -4864,7 +4869,9 @@ function renderQueuedChips(items) {
             (it.sent ? '' : '<span class="queued-msg-chip-remove" title="큐에서 제거" onclick="if (typeof davisRemoveQueuedMessage === \'function\') davisRemoveQueuedMessage(' + it.id + ');">&times;</span>') +
             '</div>';
     }
-    html += '<div class="queued-msg-hint">응답 완료 후 자동 전송</div>';
+    // 즉시 보내지 못한 항목(슬래시 명령·거부·구버전 런타임)이 있으면 턴이 끝난 뒤 보낸다
+    var waitsForTurnEnd = items.some(function(it) { return !it.sent; });
+    html += '<div class="queued-msg-hint">' + (waitsForTurnEnd ? '응답 완료 후 자동 전송' : '진행 중인 응답에 반영') + '</div>';
     area.innerHTML = html;
     area.style.display = 'flex';
 }
