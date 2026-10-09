@@ -388,7 +388,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     	logger.debug("websocket is opened with CSID: {}", currentCsid);
                         isConnected = true;
                         reconnectAttempts = 0;
-                        refreshRuntimeFeaturesAsync();
                         // DCI-676: capability gating — 첫 ping 수신 시 자동 시작.
                         // (구버전 runtime 호환을 위해 onOpen에서 미리 시작하지 않음)
                         onConnectionEvent(true);
@@ -404,7 +403,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     public void onClose(int code, String reason, boolean remote) {
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
-                        midTurnInputSupported = false;
                         runtimeSessionId = "";
                         // DCI-676: 연결 종료 시 watchdog 정리
                         cancelPingWatchdog();
@@ -587,14 +585,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
-     * 연결 직후 /info 를 한 번 조회해 기능 플래그를 캐시하고 통신 규약 호환성을 로그로 남긴다
+     * 연결 직후 연결된 포트의 /info 를 한 번 조회해 기능 플래그를 캐시하고 통신 규약 호환성을 로그로 남긴다
      * (HTTP 이므로 별도 스레드). 판정은 로그만 남기며 연결·상태 표시를 바꾸지 않는다.
+     * 외부 런타임 연결은 RuntimeManager 포트를 갱신하지 않으므로 소켓의 포트를 쓴다.
      */
     private void refreshRuntimeFeaturesAsync() {
+        int port = getConnectedPort();
         Thread t = new Thread(() -> {
             RuntimeFeatures features = RuntimeFeatures.NONE;
             try {
-                features = RuntimeManager.getInstance().fetchRuntimeFeatures();
+                features = RuntimeManager.getInstance().fetchRuntimeFeatures(port);
             } catch (Exception e) {
                 logger.debug("Runtime feature negotiation failed: {}", e.getMessage());
             }
@@ -2069,6 +2069,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     
     private void onConnectionEvent(boolean connected) {
+        // 기능 확인은 연결마다 한다 — 이미 떠 있는 런타임·이 Eclipse 가 띄운 런타임·외부 런타임 연결이 모두 여기를 지난다
+        if (connected) {
+            refreshRuntimeFeaturesAsync();
+        } else {
+            midTurnInputSupported = false;
+        }
         for (ChatEventListener listener : listeners) {
         	if(connected) listener.onInitAfterConnected();
             listener.onConnectionStatusChanged(connected);
