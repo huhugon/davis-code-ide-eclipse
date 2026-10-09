@@ -36,10 +36,12 @@
 	</div>
 
 	<!-- 런타임 버전 변경 안내 배너: showUpdateBanner 가 .update-text 에 문구를 넣고 표시한다.
-	     헤더 바로 아래 문서 흐름에 둔다. 고정 배치로 두면 아래 공지·경고 영역과 닫기 버튼을 덮는다. -->
+	     헤더 바로 아래 문서 흐름에 둔다. 고정 배치로 두면 아래 공지·경고 영역과 닫기 버튼을 덮는다.
+	     [변경] 은 확인 대화상자를 거쳐 안내한 버전으로 바꾼다(startDownload → davisStartUpdate). -->
 	<div id="updateBanner" class="update-banner" style="display:none;">
 		<div class="update-banner-content">
 			<span class="update-text"></span>
+			<button class="update-apply-btn" onclick="startDownload(event)" title="안내한 버전으로 바꿉니다">변경</button>
 			<button class="update-dismiss-btn" onclick="dismissUpdateBanner()" title="닫기" aria-label="닫기">&times;</button>
 		</div>
 	</div>
