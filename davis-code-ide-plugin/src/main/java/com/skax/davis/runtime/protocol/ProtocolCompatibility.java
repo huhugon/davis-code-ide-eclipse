@@ -4,14 +4,15 @@ package com.skax.davis.runtime.protocol;
  * DC-435: IDE ↔ Runtime 프로토콜 호환성 판정.
  *
  * Runtime 측 구현: davis-code-runtime/src/app/websocket/protocol.py
- * (check_compatibility 함수 Java 포팅)
+ * (check_compatibility 함수 Java 포팅). Runtime 값은 {@code GET /info} 의
+ * {@code protocol_version}·{@code min_protocol_version} 에서 읽는다({@code RuntimeFeatures}).
  */
 public final class ProtocolCompatibility {
 
     /**
      * IDE가 지원하는 프로토콜 버전. Runtime 업데이트에 맞춰 이 상수를 수정.
      */
-    public static final String IDE_PROTOCOL_VERSION = "2.5";
+    public static final String IDE_PROTOCOL_VERSION = "2.6";
 
     public enum CompatResult {
         /** MAJOR/MINOR 동일 — 정상 동작 */
@@ -19,7 +20,9 @@ public final class ProtocolCompatibility {
         /** MAJOR 동일, MINOR 차이 — 동작은 하나 일부 기능 제한 (하위 호환) */
         DEGRADED,
         /** MAJOR 불일치 또는 min_protocol 미달 — 동작 불가 */
-        INCOMPATIBLE
+        INCOMPATIBLE,
+        /** Runtime 규약 값이 없거나 해석할 수 없다(/info 조회 실패 포함) — 판정하지 않았다. 막지 않는다. */
+        UNKNOWN
     }
 
     private ProtocolCompatibility() {
@@ -63,7 +66,7 @@ public final class ProtocolCompatibility {
      * IDE와 Runtime 간 프로토콜 호환성 판정.
      *
      * @param ideProtocol        IDE가 지원하는 프로토콜 버전 ("MAJOR.MINOR")
-     * @param runtimeProtocol    Runtime 현재 프로토콜 버전 (null이면 구버전 Runtime)
+     * @param runtimeProtocol    Runtime 현재 프로토콜 버전 (null·해석 불가면 UNKNOWN)
      * @param runtimeMinProtocol Runtime이 수용 가능한 최소 프로토콜 버전
      */
     public static CompatResult checkCompatibility(
@@ -72,9 +75,9 @@ public final class ProtocolCompatibility {
         ParsedVersion rt = parseVersion(runtimeProtocol);
         ParsedVersion minReq = parseVersion(runtimeMinProtocol);
 
-        // Runtime이 protocol_version을 보내지 않으면 구버전 Runtime → DEGRADED
+        // 값이 없으면 버전을 모르는 것이지 다르다는 근거가 아니다 → 판정하지 않는다.
         if (!rt.valid) {
-            return CompatResult.DEGRADED;
+            return CompatResult.UNKNOWN;
         }
 
         // IDE 프로토콜이 Runtime 최소 요구보다 낮으면 비호환
@@ -114,6 +117,8 @@ public final class ProtocolCompatibility {
                 return "Runtime" + rtLabel + " protocol " + protoLabel
                         + " incompatible with IDE protocol " + IDE_PROTOCOL_VERSION
                         + " — please update";
+            case UNKNOWN:
+                return "Runtime" + rtLabel + " protocol version unavailable — compatibility not checked";
             default:
                 return "Runtime" + rtLabel + " protocol " + protoLabel;
         }
