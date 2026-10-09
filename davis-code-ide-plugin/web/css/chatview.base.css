@@ -944,3 +944,10 @@ hr {
     padding: 2px 6px;
     flex-shrink: 0;
 }
+
+/* 도구 승인 카드의 값(도구 이름·사유·경로). 사유의 줄바꿈을 지키고, 공백 없는 긴 경로도 카드 폭 안에서
+   줄바꿈한다. 색과 무관한 구조 규칙이라 테마 파일이 아니라 여기 한 곳에 둔다. */
+.tool-approval-value {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
