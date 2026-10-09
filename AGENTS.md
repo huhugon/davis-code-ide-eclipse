@@ -96,7 +96,7 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
 | Java 에서 JS 로 문자열을 넣거나 SWT.EDGE BrowserFunction 초기화를 고칠 때 — U+2028, warm-up 레이스 | [`docs/guides/agent-gotchas/webview-bridge.md`](docs/guides/agent-gotchas/webview-bridge.md) |
 | 프로토콜 필드·픽스처·data 모델을 고치거나 static 로거가 있는 클래스를 테스트할 때 — ignoreUnknown, 픽스처 정본 | [`docs/guides/agent-gotchas/protocol-models.md`](docs/guides/agent-gotchas/protocol-models.md) |
 | UI·웹뷰 JS 테스트를 추가하거나 CI 에서만 깨질 때 — headless macOS, tool-kind.test.cjs 함수 목록 | [`docs/guides/agent-gotchas/testing.md`](docs/guides/agent-gotchas/testing.md) |
-| Runtime 세션 요청(MCP OAuth 복구), 채팅 응답 대기·턴 종료 판단, Runtime 정지·업데이트 교체를 고칠 때 — 인증 후 전송, 상시 리스너, 고아 Runtime 종료, 정지 대상 판정 | [`docs/guides/agent-gotchas/runtime-session.md`](docs/guides/agent-gotchas/runtime-session.md) |
+| Runtime 세션 요청(MCP OAuth 복구), 채팅 응답 대기·턴 종료 판단, Runtime 정지·업데이트 교체를 고칠 때 — 인증 후 전송, 상시 리스너, 고아 Runtime 종료, 정지 대상 판정, 연결마다 기능 확인 | [`docs/guides/agent-gotchas/runtime-session.md`](docs/guides/agent-gotchas/runtime-session.md) |
 
 ## 테스트 실행
 
