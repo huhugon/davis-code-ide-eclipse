@@ -34,6 +34,8 @@ final class StartPortDecision {
 		NO_RECORD,
 		/** 다른 클라이언트(VS Code·IntelliJ·CLI 등)의 Runtime 이다. */
 		OTHER_CONTROLLER,
+		/** 이 HOME 에 기록은 없지만 포트가 AXGentic Runtime 으로 응답한다 — 다른 HOME·다른 IDE 의 Runtime 이다. */
+		FOREIGN_RUNTIME,
 		/** Eclipse 의 Runtime 이지만 버전이나 기동 설정이 다르다. */
 		INCOMPATIBLE,
 		/** 기록의 pid 가 포트를 잡고 있는지 확인하지 못했다. */
@@ -90,6 +92,11 @@ final class StartPortDecision {
 		}
 	}
 
+	/** 포트의 /health 응답 본문이 AXGentic Runtime 의 것인가. 기록이 없는 점유자를 가릴 때 쓴다. */
+	static boolean isRuntimeHealth(Map<String, Object> health) {
+		return health != null && "DAVIS Code Runtime".equals(health.get("service"));
+	}
+
 	/** 고정 포트 충돌 안내. 포트 번호, 점유 상태, 할 일을 적는다. */
 	static String conflictMessage(int port, Occupant occupant, String controller) {
 		String state;
@@ -98,9 +105,10 @@ final class StartPortDecision {
 				state = "AXGentic Runtime 이 아닌 다른 프로그램이 사용 중입니다.";
 				break;
 			case OTHER_CONTROLLER:
-				state = "다른 클라이언트(" + (controller == null || controller.isEmpty() ? "알 수 없음" : controller)
-						+ ")의 Runtime 이 사용 중입니다.";
-				break;
+				return otherClientRuntimeMessage(port,
+						controller == null || controller.isEmpty() ? "IDE" : controller);
+			case FOREIGN_RUNTIME:
+				return otherClientRuntimeMessage(port, "IDE");
 			case INCOMPATIBLE:
 				state = "버전 또는 기동 설정이 다른 Eclipse Runtime 이 사용 중입니다.";
 				break;
@@ -115,5 +123,15 @@ final class StartPortDecision {
 				+ "1. " + port + "번 포트를 쓰는 프로그램을 종료한 뒤 Runtime 을 다시 시작\n"
 				+ "2. Preferences > AXGentic Code 에서 다른 포트를 지정\n"
 				+ "3. 같은 화면에서 '포트 고정'을 해제해 자동 선택으로 전환";
+	}
+
+	/** 다른 클라이언트가 쓰는 Runtime 은 끄라고 안내하지 않는다 — 그 클라이언트의 대화가 끊긴다(ADR-063). 다른 포트를 쓰게 한다. */
+	private static String otherClientRuntimeMessage(int port, String client) {
+		return "고정 포트 " + port + "번을 사용할 수 없습니다.\n"
+				+ "다른 클라이언트(" + client + ")의 AXGentic Runtime 이 이 포트를 쓰고 있습니다.\n\n"
+				+ "그 Runtime 은 다른 클라이언트가 쓰고 있으므로 종료하지 않고 시작을 중단했습니다.\n"
+				+ "다음 중 하나를 진행하세요.\n"
+				+ "1. Preferences > AXGentic Code 에서 다른 포트를 지정\n"
+				+ "2. 같은 화면에서 '포트 고정'을 해제해 자동 선택으로 전환";
 	}
 }

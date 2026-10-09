@@ -1213,6 +1213,11 @@ public class RuntimeManager {
                 occupant = StartPortDecision.identify(record, CONTROLLER_ID, getInstalledVersion(),
                         record != null && SharedRuntimeReusePolicy.launchMatches(readLaunch(record), expectedLaunch()),
                         (pid, rec) -> recordMatchesPortProcess(configuredPort, pid, rec));
+                // 이 HOME 에 기록이 없어도 AXGentic Runtime 이 응답하면 다른 HOME·다른 IDE 의 Runtime 이다 — 다른 프로그램으로 안내하지 않는다
+                if (occupant == StartPortDecision.Occupant.NO_RECORD
+                        && StartPortDecision.isRuntimeHealth(fetchHealth(configuredPort))) {
+                    occupant = StartPortDecision.Occupant.FOREIGN_RUNTIME;
+                }
             }
             StartPortDecision.Action action = StartPortDecision.decide(portFixed, portInUse, hasProcessHandle, occupant);
             // 이전 Eclipse 가 띄운 런타임이 다른 버전·기동 설정으로 남아 있으면 이 Eclipse 의 것으로 보고 교체한다
