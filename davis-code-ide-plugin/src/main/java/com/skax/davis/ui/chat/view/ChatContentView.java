@@ -3039,7 +3039,8 @@ public class ChatContentView implements
 			if (this.browser != null && !this.browser.isDisposed()) {
 				this.browser.execute("setSendButtonEnabled(false);");
 				this.browser.execute("setHtmlTextareaEnabled(true);");
-				this.browser.execute("if (typeof davisSetProcessing === 'function') davisSetProcessing(true);");
+				boolean midTurn = this.websocketManager != null && this.websocketManager.isMidTurnInputSupported();
+				this.browser.execute("if (typeof davisSetProcessing === 'function') davisSetProcessing(true, " + midTurn + ");");
 				this.browser.execute("document.getElementById('chat-input') && document.getElementById('chat-input').focus();");
 			}
 		}, this.inputArea);
