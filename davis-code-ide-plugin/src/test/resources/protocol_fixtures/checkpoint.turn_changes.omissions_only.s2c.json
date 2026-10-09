@@ -1,0 +1,34 @@
+{
+  "action": "turn_changes",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "actions": [],
+    "backupError": false,
+    "chatId": "chat-fixture-0001",
+    "chatTurnId": null,
+    "decisionCount": 0,
+    "files": [],
+    "isFinalized": true,
+    "isReplay": false,
+    "omissions": [
+      {
+        "code": "non_git_workspace",
+        "message": "\uc791\uc5c5 \uacf5\uac04\uc774 git \uc800\uc7a5\uc18c\uac00 \uc544\ub2c8\ub77c \uc178 \uba85\ub839\uc774 \ubc14\uafbc \ud30c\uc77c\uc744 \ucd94\uc801\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \ubc14\ub010 \ud30c\uc77c\uc740 \uc9c1\uc811 \ud655\uc778\ud558\uc138\uc694"
+      }
+    ],
+    "status": "ACCEPTED",
+    "summary": {
+      "additions": 0,
+      "deletions": 0,
+      "excludedOtherChanges": 0,
+      "files": 0
+    },
+    "turnId": "turn-fixture-omissions",
+    "verification": null,
+    "workspaceId": "fixture-workspace"
+  },
+  "kind": "diff",
+  "replyTo": null,
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

@@ -113,14 +113,15 @@ public class UpdateManager {
             boolean updateNeeded = VersionChecker.compareVersions(latestVersion.version, currentVersionStr) != 0;
 
             if (!updateNeeded) {
-                MessageDialog.openInformation(shell, "업데이트 없음",
+                MessageDialog.openInformation(shell, VersionLabels.NO_CHANGE_TITLE,
                     VersionLabels.upToDate(currentVersionStr));
                 return;
             }
 
-            // 3. 사용자 확인
-            boolean confirmed = MessageDialog.openQuestion(shell, "업데이트 가능",
-                VersionLabels.updateAvailable(currentVersionStr, latestVersion.version));
+            // 3. 사용자 확인. 목표는 현재보다 낮을 수도 있으므로(관리자 되돌리기 등) 방향 없이 "현재 A → B 로 변경" 으로 묻는다
+            boolean confirmed = VersionLabels.isConfirmed(new MessageDialog(shell, VersionLabels.CHANGE_TITLE, null,
+                VersionLabels.versionChange(currentVersionStr, latestVersion.version),
+                MessageDialog.QUESTION, VersionLabels.changeButtons(), VersionLabels.CONFIRM_BUTTON_INDEX).open());
 
             if (!confirmed) {
                 logger.info("User cancelled update");
@@ -141,7 +142,7 @@ public class UpdateManager {
                 });
             } catch (InvocationTargetException e) {
                 logger.error("Update failed", e.getCause());
-                MessageDialog.openError(shell, "업데이트 실패",
+                MessageDialog.openError(shell, VersionLabels.FAILED_TITLE,
                     VersionLabels.updateFailed(e.getCause().getMessage()));
             } catch (InterruptedException e) {
                 logger.info("Update cancelled by user");
@@ -233,7 +234,7 @@ public class UpdateManager {
             // 10. 완료 알림 및 재연결
             final String version = updateInfo.version;
             Display.getDefault().asyncExec(() -> {
-                MessageDialog.openInformation(shell, "업데이트 완료",
+                MessageDialog.openInformation(shell, VersionLabels.COMPLETED_TITLE,
                     VersionLabels.updateCompleted(version));
 
                 // ChatView 재연결 트리거
@@ -299,8 +300,9 @@ public class UpdateManager {
         final boolean[] confirmed = new boolean[1];
         Display.getDefault().syncExec(() -> {
             Shell parent = Display.getDefault().getActiveShell();
-            confirmed[0] = MessageDialog.openQuestion(
-                parent != null ? parent : shell, "다른 Runtime이 실행 중입니다", message);
+            confirmed[0] = VersionLabels.isConfirmed(new MessageDialog(
+                parent != null ? parent : shell, "다른 Runtime이 실행 중입니다", null, message,
+                MessageDialog.QUESTION, VersionLabels.shutdownButtons(), VersionLabels.CONFIRM_BUTTON_INDEX).open());
         });
         return confirmed[0];
     }

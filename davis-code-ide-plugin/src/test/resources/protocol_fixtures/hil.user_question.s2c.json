@@ -2,6 +2,7 @@
   "action": "user_question",
   "chatId": "chat-fixture-0001",
   "data": {
+    "isReplay": false,
     "message": "",
     "messageType": "user_question",
     "options": null,

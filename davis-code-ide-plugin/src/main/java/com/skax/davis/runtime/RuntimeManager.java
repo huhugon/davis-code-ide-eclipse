@@ -549,7 +549,7 @@ public class RuntimeManager {
         // Standalone 모드 체크
         if (isStandaloneMode()) {
             throw new Exception("Runtime 다운로드 불가: Admin 서버가 설정되지 않았습니다.\n" +
-                "Eclipse 설정 > DAVIS > Admin Backend URL을 설정해주세요.");
+                "Eclipse 설정 > AXGentic Code > Admin Backend URL을 설정해주세요.");
         }
 
         monitor.beginTask("Runtime 다운로드 및 설치", 100);
@@ -1019,11 +1019,11 @@ public class RuntimeManager {
     }
 
     /**
-     * Runtime /info 의 {@code features.midTurnInput} (턴 도중 입력, ADR-071) 지원 여부.
-     * 조회 실패·키 없음은 false — 구버전 Runtime 은 종전 동작을 유지한다. 네트워크 호출이므로 UI 스레드 금지.
+     * Runtime /info 를 한 번 조회해 기능 플래그(턴 도중 입력, ADR-071)와 통신 규약 버전을 함께 해석한다.
+     * 조회 실패는 {@link RuntimeFeatures#NONE} — 기능 없음, 규약 판정 UNKNOWN. 네트워크 호출이므로 UI 스레드 금지.
      */
-    public boolean fetchMidTurnInputSupport() {
-        return RuntimeFeatures.supportsMidTurnInput(readInfoBody());
+    public RuntimeFeatures fetchRuntimeFeatures() {
+        return RuntimeFeatures.parse(readInfoBody());
     }
 
     /** /info 응답 본문(200 일 때만). 실패 시 null — 호출자는 예외를 받지 않는다. */

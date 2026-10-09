@@ -52,6 +52,7 @@ import com.skax.davis.ui.chat.protocol.WorktreeAction;
 import com.skax.davis.worktree.WorktreeStatusBroker;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
+import com.skax.davis.runtime.RuntimeFeatures;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.protocol.ProtocolCompatibility;
 import com.skax.davis.runtime.protocol.ProtocolCompatibility.CompatResult;
@@ -579,16 +580,21 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return midTurnInputSupported;
     }
 
-    /** 연결 직후 /info 를 조회해 기능 플래그를 캐시한다 (HTTP 이므로 별도 스레드). */
+    /**
+     * 연결 직후 /info 를 한 번 조회해 기능 플래그를 캐시하고 통신 규약 호환성을 로그로 남긴다
+     * (HTTP 이므로 별도 스레드). 판정은 로그만 남기며 연결·상태 표시를 바꾸지 않는다.
+     */
     private void refreshRuntimeFeaturesAsync() {
         Thread t = new Thread(() -> {
+            RuntimeFeatures features = RuntimeFeatures.NONE;
             try {
-                midTurnInputSupported = RuntimeManager.getInstance().fetchMidTurnInputSupport();
-                logger.debug("Runtime feature midTurnInput={}", midTurnInputSupported);
+                features = RuntimeManager.getInstance().fetchRuntimeFeatures();
             } catch (Exception e) {
-                midTurnInputSupported = false;
                 logger.debug("Runtime feature negotiation failed: {}", e.getMessage());
             }
+            midTurnInputSupported = features.midTurnInput;
+            logger.debug("Runtime feature midTurnInput={}", midTurnInputSupported);
+            logProtocolCompatibility(features);
         }, "davis-runtime-features");
         t.setDaemon(true);
         t.start();
@@ -2064,12 +2070,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
-     * DC-435/DC-436: Runtime의 system/connected 메시지에서 SystemData를 추출하여
-     * 프로토콜 호환성 검증 및 capability 정보를 로그로 남긴다.
-     *
-     * - COMPATIBLE: info 로그
-     * - DEGRADED:   warn 로그
-     * - INCOMPATIBLE: error 로그
+     * Runtime의 system/connected 메시지에서 Runtime 세션 ID를 받는다.
+     * 통신 규약 호환성은 이 메시지가 아니라 /info 로 판정한다({@link #refreshRuntimeFeaturesAsync()}).
      */
     private void handleSystemConnected(WebSocketMessage wsMessage) {
         try {
@@ -2087,29 +2089,29 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             } else {
                 logger.warn("ChatWebSocketManager: system/connected has no sessionId. data={}", dataMap);
             }
-
-            CompatResult result = ProtocolCompatibility.checkCompatibility(
-                    ProtocolCompatibility.IDE_PROTOCOL_VERSION,
-                    data.getProtocolVersion(),
-                    data.getMinProtocolVersion());
-            String msg = ProtocolCompatibility.resultMessage(
-                    result, data.getProtocolVersion(), data.getRuntimeVersion());
-            String instanceShort = data.getInstanceId() != null && data.getInstanceId().length() >= 8
-                    ? data.getInstanceId().substring(0, 8) : "?";
-
-            switch (result) {
-                case COMPATIBLE:
-                    logger.info("ChatWebSocketManager: " + msg + " (instance=" + instanceShort + ")");
-                    break;
-                case DEGRADED:
-                    logger.warn("ChatWebSocketManager: " + msg);
-                    break;
-                case INCOMPATIBLE:
-                    logger.error("ChatWebSocketManager: " + msg);
-                    break;
-            }
         } catch (Exception e) {
             logger.debug("Failed to parse system/connected SystemData: " + e.getMessage());
+        }
+    }
+
+    /**
+     * DC-435/DC-436: /info 의 통신 규약 값으로 판정한 호환성을 로그로 남긴다.
+     * COMPATIBLE·UNKNOWN(값 없음·조회 실패) info, DEGRADED warn, INCOMPATIBLE error.
+     */
+    private static void logProtocolCompatibility(RuntimeFeatures features) {
+        CompatResult result = features.protocolCompatibility();
+        String msg = "ChatWebSocketManager: " + ProtocolCompatibility.resultMessage(
+                result, features.protocolVersion, features.runtimeVersion);
+        switch (result) {
+            case DEGRADED:
+                logger.warn(msg);
+                break;
+            case INCOMPATIBLE:
+                logger.error(msg);
+                break;
+            default:
+                logger.info(msg);
+                break;
         }
     }
 

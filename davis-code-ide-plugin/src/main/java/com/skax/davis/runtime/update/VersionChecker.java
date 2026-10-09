@@ -386,6 +386,8 @@ public class VersionChecker {
             URL url = new URL(checkUpdateUrl);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
+            // 본문을 쓰려면 출력 모드를 켜야 한다 — 끄면 getOutputStream() 이 ProtocolException 을 던진다
+            conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Content-Length", String.valueOf(requestBytes.length));
             conn.setConnectTimeout(CONNECT_TIMEOUT);

@@ -4768,13 +4768,8 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
    Update Banner Styles (Header notification)
    ================================================ */
 .update-banner {
-    position: fixed;
-    top: 44px;
-    left: 0;
-    right: 0;
     background: linear-gradient(90deg, rgba(251, 191, 36, 0.15), rgba(251, 191, 36, 0.05));
     border-bottom: 1px solid rgba(251, 191, 36, 0.3);
-    z-index: 999;
     animation: slideDown 0.3s ease-out;
 }
 
@@ -4783,20 +4778,11 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     border-color: rgba(245, 101, 101, 0.3);
 }
 
-.update-banner-content {
-    display: flex;
-    align-items: center;
-    padding: 8px 16px;
-    gap: 10px;
-}
-
 .update-icon {
     font-size: 14px;
 }
 
 .update-text {
-    flex: 1;
-    font-size: 12px;
     color: #fbbf24;
 }
 
@@ -4819,12 +4805,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 }
 
 .update-dismiss-btn {
-    background: transparent;
-    border: none;
     color: #718096;
-    cursor: pointer;
-    font-size: 16px;
-    padding: 2px 6px;
 }
 
 .update-dismiss-btn:hover {

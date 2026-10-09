@@ -116,6 +116,9 @@ class ProtocolFixtureContractTest {
         // 사용자 대면 알림 push — receiveMessage가 NotificationCenter로 라우팅
         // (토스트 + 알림 센터 inbox + 상태바 미읽음 배지)
         "notification/notify",
+        // 예약 목록 응답·변경 push — 런타임은 schedule_list 를 한 번이라도 요청한 세션에만 보낸다.
+        // Eclipse 는 요청하지 않으므로 받지 않는다. 예약 패널을 만들 때 라우팅을 추가한다.
+        "schedule/schedule_list",
 
         // --- 기존 갭 (동작에는 영향 없음, 이유 명시) ---
         // HIL 승인 요청은 실제로는 stream_chunk + messageType=<이 액션명>으로 도착하고
