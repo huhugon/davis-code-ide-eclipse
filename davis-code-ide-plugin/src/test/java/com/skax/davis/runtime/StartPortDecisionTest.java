@@ -113,4 +113,36 @@ class StartPortDecisionTest {
 		assertTrue(msg.contains("다른 포트"), msg);
 		assertTrue(msg.contains("자동"), msg);
 	}
+
+	// ----- 다른 클라이언트(다른 HOME·다른 IDE)의 Runtime -----
+
+	@Test
+	void isRuntimeHealth_onlyForAxgenticRuntimeHealthBody() {
+		Map<String, Object> runtime = new HashMap<>();
+		runtime.put("status", "ok");
+		runtime.put("service", "DAVIS Code Runtime");
+		Map<String, Object> other = new HashMap<>();
+		other.put("status", "ok");
+		other.put("service", "some-web-app");
+
+		assertTrue(StartPortDecision.isRuntimeHealth(runtime));
+		assertFalse(StartPortDecision.isRuntimeHealth(other));
+		assertFalse(StartPortDecision.isRuntimeHealth(null));
+	}
+
+	@Test
+	void conflictMessage_foreignRuntime_saysAnotherClientsRuntimeAndAsksForAnotherPort() {
+		String msg = StartPortDecision.conflictMessage(8070, Occupant.FOREIGN_RUNTIME, null);
+		assertTrue(msg.contains("8070"), msg);
+		assertTrue(msg.contains("다른 클라이언트(IDE)의 AXGentic Runtime"), msg);
+		assertFalse(msg.contains("아닌 다른 프로그램"), msg);
+		assertTrue(msg.contains("다른 포트"), msg);
+		assertFalse(msg.contains("프로그램을 종료한 뒤"), "다른 클라이언트가 쓰는 Runtime 을 끄라고 안내하지 않는다: " + msg);
+	}
+
+	@Test
+	void conflictMessage_noRecordNonRuntime_keepsOtherProgramWording() {
+		String msg = StartPortDecision.conflictMessage(8070, Occupant.NO_RECORD, null);
+		assertTrue(msg.contains("AXGentic Runtime 이 아닌 다른 프로그램"), msg);
+	}
 }
