@@ -1722,10 +1722,10 @@ public class RuntimeManager {
         return RuntimeLoad.fromHealth(fetchHealth(runtimePort));
     }
 
-    /** 이 Eclipse 가 지금 런타임에 붙어 있는 WebSocket 연결 수. 알 수 없으면 0. */
+    /** 이 Eclipse 가 지금 이 포트의 런타임에 붙어 있는 WebSocket 연결 수. 알 수 없으면 0. */
     private int ownConnectedCount() {
         try {
-            return com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry.getInstance().getConnectedCount();
+            return com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry.getInstance().getConnectedCount(runtimePort);
         } catch (Exception | LinkageError e) {
             // 종료 중 레지스트리를 못 쓰면 0 으로 본다 — 자기 연결이 다른 연결로 세여 멈추지 않는 쪽으로 기운다
             logger.debug("Failed to count own WebSocket connections: " + e.getMessage());
@@ -1745,6 +1745,12 @@ public class RuntimeManager {
         if (DavisPreferenceUtil.isRuntimeExternal()) {
             return true;
         }
+        // 이 Eclipse 의 런타임이 아니면 묻지 않는다 — 호출자의 stop() 은 핸들 없는 남의 런타임을 끄지 않고 로컬 상태만 정리한다
+        if (!isStopTarget()) {
+            logger.info("Not asking to stop runtime on port " + runtimePort
+                + ": not started, adopted or connected by this Eclipse");
+            return true;
+        }
         final String message = SharedRuntimeStopPolicy.confirmation(fetchOwnRuntimeLoad(), ownConnectedCount());
         if (message == null) {
             return true;
@@ -1755,6 +1761,12 @@ public class RuntimeManager {
                 org.eclipse.swt.widgets.Display.getDefault().getActiveShell(), "Runtime 정지 확인", message));
         logger.info("Stop confirmation for shared runtime: " + message + " -> " + (confirmed[0] ? "continue" : "cancel"));
         return confirmed[0];
+    }
+
+    /** 지금 포트의 런타임이 이 Eclipse 의 정지 대상인가 — 정지·재시작·업데이트 확인이 모두 이 판정을 쓴다 ({@link SharedRuntimeStopPolicy#isStopTarget}). */
+    private boolean isStopTarget() {
+        return SharedRuntimeStopPolicy.isStopTarget(runtimeProcess != null || runtimePid != null,
+            startedByThisSession, ownConnectedCount());
     }
 
     /**
@@ -2522,6 +2534,13 @@ public class RuntimeManager {
     public boolean requestRestart() {
         String contextId = buildContextId("RESTART", restartCounter.incrementAndGet());
 
+        // 지금 포트에 /health 가 응답해도 이 Eclipse 의 런타임이라는 근거가 아니다(ADR-063). 남의 런타임이면 멈추지도 묻지도
+        // 않는다 — 호출자의 재연결(ensureOwnRuntimeBeforeConnect)이 새 설정 포트로 자기 런타임을 준비하거나 미설치를 안내한다
+        if (!isStopTarget()) {
+            logger.info(contextId + " Not restarting runtime on port " + runtimePort
+                + ": not started, adopted or connected by this Eclipse; leaving it running");
+            return false;
+        }
         if (status != RuntimeStatus.RUNNING && !isHealthy()) {
             logLifecycle(contextId, "Runtime not running, cannot request restart");
             return false;

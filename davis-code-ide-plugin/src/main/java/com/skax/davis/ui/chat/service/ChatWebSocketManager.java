@@ -575,6 +575,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return isConnected;
     }
 
+    /** 지금 연결된 Runtime 의 포트. 연결돼 있지 않으면 -1. */
+    public int getConnectedPort() {
+        WebSocketClient current = client;
+        return isConnected && current != null ? current.getURI().getPort() : -1;
+    }
+
     /** 턴 도중 입력(ADR-071) 기능 협상 결과 — 연결 동안 캐시, 조회 실패·구버전은 false. */
     public boolean isMidTurnInputSupported() {
         return midTurnInputSupported;
