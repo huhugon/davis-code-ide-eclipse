@@ -105,9 +105,19 @@ class OrphanRuntimePolicyTest {
 
 	@Test
 	void stopWithoutHandle_terminatesOnlyForceOrOrphan() {
-		assertFalse(OrphanRuntimePolicy.terminatesWithoutHandle(false, false));
-		assertTrue(OrphanRuntimePolicy.terminatesWithoutHandle(false, true));
-		assertTrue(OrphanRuntimePolicy.terminatesWithoutHandle(true, false));
+		// 이 Eclipse 의 정지 대상(띄웠거나 이어받았거나 접속함)일 때 — 업데이트 교체·재시작·이어받은 고아 종료(#17)는 그대로 끈다
+		assertFalse(OrphanRuntimePolicy.terminatesWithoutHandle(true, false, false));
+		assertTrue(OrphanRuntimePolicy.terminatesWithoutHandle(true, false, true));
+		assertTrue(OrphanRuntimePolicy.terminatesWithoutHandle(true, true, false));
+	}
+
+	@Test
+	void stopWithoutHandle_neverTerminatesRuntimeThatIsNotStopTarget() {
+		// 핸들 없음·미접속·이 세션 미기동인 eclipse 런타임(다른 Eclipse 가 살아서 쓰는 것 포함)은 강제 정지여도 끄지 않는다 —
+		// PortRuntimeStopGuard 는 그 기록을 ALLOWED 로 보므로 여기서 막아야 한다
+		assertFalse(OrphanRuntimePolicy.terminatesWithoutHandle(false, true, false));
+		assertFalse(OrphanRuntimePolicy.terminatesWithoutHandle(false, false, true));
+		assertFalse(OrphanRuntimePolicy.terminatesWithoutHandle(false, false, false));
 	}
 
 	@Test

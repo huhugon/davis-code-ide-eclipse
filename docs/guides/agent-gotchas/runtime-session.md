@@ -15,3 +15,12 @@
 - **증상**: 고정 포트에서 Runtime 업데이트·재시작을 해도 포트 충돌로 새 버전이 뜨지 않고, "새 버전 있음" 알림이 반복된다.
 - **원인**: 이전 Eclipse 가 띄운 Runtime 이 부모 프로세스 없이 포트를 잡고 남아 있는데 이 Eclipse 에는 그 프로세스 핸들이 없다. Runtime `/api/shutdown` 은 실행 직전 연결 수를 다시 보고 연결이 있으면 거부한다.
 - **대응**: 종료가 꼭 필요한 경로는 인스턴스 기록의 pid 를 끝내는 단계를 둔다(`RuntimeManager.forceStopByInstanceRecord`). kill 직전에 `/health` 의 `load` 를 다시 보고 연결·작업이 생겼으면 끝내지 않으며, 그 pid 가 실제로 포트를 잡고 있는지 `recordMatchesPortProcess` 로 확인한다. 고아 Runtime 판정(종료·유지·재접속)은 `OrphanRuntimePolicy` 순수 클래스에 두고 `OrphanRuntimePolicyTest` 로 시험한다 — `RuntimeManager` 는 단위 시험에서 띄울 수 없다.
+
+#### 18. 정지 대상은 포트 응답이 아니라 이 Eclipse 가 띄웠거나 접속한 런타임이다
+- **증상**: 런타임 미설치인 Eclipse 에서 포트를 바꿔 적용하면, 옛 포트를 쓰는 다른 IDE 런타임을 두고 "Runtime 정지 확인 — 다른 연결 1개가 끊깁니다" 를 묻는다.
+- **원인**: 재시작(`requestRestart`)이 그 포트의 `/health` 응답만 보고 대상으로 삼았고, `confirmStopIfShared` 는 그 포트의 `load` 를 그대로 보여 줬다. 포트 점유·응답·인스턴스 기록은 신원이나 종료 권한을 입증하지 않는다(ADR-063).
+- **대응**: 정지 대상 판정은 `RuntimeManager.isStopTarget()`(정책은 `SharedRuntimeStopPolicy.isStopTarget`) 한 곳에 둔다. 대상은 프로세스 핸들이 있거나, `startedByThisSession` 이거나, 그 포트에 이 Eclipse 의 WebSocket 이 붙어 있는 런타임뿐이다. 대상이 아니면 묻지도 끄지도 않는다.
+  - 재시작(`requestRestart`)은 대상이 아니면 바로 돌아가고, 이어지는 재연결(`ensureOwnRuntimeBeforeConnect`)이 새 포트로 자기 런타임을 준비하거나 미설치를 안내한다.
+  - 정지 확인(`confirmStopIfShared` — 채팅 뷰 재시작·업데이트·파일 설치)은 대상이 아니면 묻지 않는다.
+  - 핸들 없는 정지(`stop(force)`)도 대상이 아니면 강제 정지여도 로컬 상태만 정리한다(`OrphanRuntimePolicy.terminatesWithoutHandle`). `PortRuntimeStopGuard` 는 다른 Eclipse 가 살아서 쓰는 런타임의 기록도 통과시키므로, 확인 대화상자를 건너뛴 호출자가 이 단계에서 남의 런타임을 끄지 않게 하는 마지막 확인이다. 이어받은 고아의 종료(#17)와 시작 경로의 고아 교체(`replaceOrphanedRuntime`)는 그대로다.
+  - 판정 시험은 `SharedRuntimeStopPolicyTest`·`OrphanRuntimePolicyTest` 에 둔다.

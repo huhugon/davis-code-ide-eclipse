@@ -126,10 +126,13 @@ public class ChatWebSocketManagerRegistry {
 				.anyMatch(ChatWebSocketManager::isConnected);
 	}
 
-	/** 지금 Runtime 에 붙어 있는 이 Eclipse 의 WebSocket 연결 수 — 공유 Runtime 정지 판정에서 자기 연결을 뺄 때 쓴다. */
-	public int getConnectedCount() {
+	/**
+	 * 그 포트의 Runtime 에 붙어 있는 이 Eclipse 의 WebSocket 연결 수 — 공유 Runtime 정지 판정에서 자기 연결을 빼고,
+	 * 그 Runtime 이 이 Eclipse 가 접속한 것인지(정지 대상) 볼 때 쓴다. 다른 포트에 붙은 연결은 세지 않는다.
+	 */
+	public int getConnectedCount(int port) {
 		return (int) managers.values().stream()
-				.filter(ChatWebSocketManager::isConnected)
+				.filter(manager -> manager.getConnectedPort() == port)
 				.count();
 	}
 

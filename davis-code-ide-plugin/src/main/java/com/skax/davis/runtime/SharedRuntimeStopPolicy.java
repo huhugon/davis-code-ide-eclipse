@@ -79,6 +79,17 @@ final class SharedRuntimeStopPolicy {
     }
 
     /**
+     * 지금 포트의 런타임이 이 Eclipse 의 정지 대상인가. 이 Eclipse 가 띄웠거나(프로세스 핸들) 이번 세션에 띄우거나
+     * 이어받았거나(startedByThisSession) 지금 그 포트에 접속해 있을 때만 대상이다. 포트의 /health 응답·점유·인스턴스
+     * 기록만으로는 대상이 아니다(ADR-063) — 다른 클라이언트의 런타임은 멈추지도, 멈출지 묻지도 않는다.
+     *
+     * @param ownConnections 그 포트에 붙어 있는 이 Eclipse 의 WebSocket 연결 수
+     */
+    static boolean isStopTarget(boolean hasProcessHandle, boolean startedByThisSession, int ownConnections) {
+        return hasProcessHandle || startedByThisSession || ownConnections > 0;
+    }
+
+    /**
      * 명시적 정지·재시작 전 확인 문구. 다른 연결(연결 수 - 자기 연결 수)이나 진행 중인 작업(턴 + 잡)이 있으면
      * 숫자를 담은 문구를, 없거나 load 를 모르면(옛 Runtime — 종전 절차) null 을 돌려준다.
      */
