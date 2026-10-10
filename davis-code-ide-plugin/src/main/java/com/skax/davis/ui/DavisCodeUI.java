@@ -10,6 +10,7 @@ import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
 import com.skax.davis.runtime.RuntimeManager;
+import com.skax.davis.runtime.RuntimeStartFailureText;
 import com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry;
 import com.skax.davis.ui.chat.view.ChatViewHtmlLoader;
 import com.skax.davis.ui.logger.Logger;
@@ -208,11 +209,11 @@ public class DavisCodeUI extends AbstractUIPlugin {
 
 					// UI 스레드에서 다이얼로그 표시
 					Display.getDefault().asyncExec(() -> {
-						showRuntimeErrorDialog(e);
+						showRuntimeStartFailure(e);
 					});
 
-					return new Status(IStatus.ERROR, PLUGIN_ID,
-						"Runtime 시작 실패: " + e.getMessage(), e);
+					// 로그와 대화상자로 이미 알렸다 — ERROR 를 돌려주면 플랫폼(ProgressManager)이 "Problem Occurred" 를 하나 더 띄운다
+					return Status.OK_STATUS;
 				}
 			}
 		};
@@ -222,32 +223,11 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	}
 
 	/**
-	 * Runtime 시작 실패 다이얼로그
-	 * Status Line 메뉴를 안내 (Preferences에서 Runtime 관리 기능 제거됨)
+	 * Runtime 시작 실패 대화상자 — 시작 경로가 모두 이것 하나만 띄운다. UI 스레드에서 부른다.
+	 * 이 대화상자를 띄운 Job 은 ERROR 를 돌려주지 않는다 — 플랫폼이 "Problem Occurred" 를 하나 더 띄운다.
 	 */
-	private void showRuntimeErrorDialog(Exception e) {
-		String title;
-		String message;
-
-		// 포트 충돌 예외는 별도 처리
-		if (e instanceof RuntimeManager.PortConflictException) {
-			title = "포트 충돌";
-			message = e.getMessage();
-		} else {
-			title = "Runtime 시작 실패";
-			message = "AXGentic Runtime을 시작할 수 없습니다.\n\n" +
-							"오류: " + e.getMessage() + "\n\n" +
-							"가능한 원인:\n" +
-							"- Runtime 파일 손상\n" +
-							"- 포트 충돌 (8000번 포트 사용 중)\n" +
-							"- 권한 문제\n\n" +
-							"해결 방법:\n" +
-							"1. 하단 Status Line의 'AXGentic: Stopped' 클릭\n" +
-							"2. 메뉴에서 'Install Runtime' 또는 'Restart' 선택\n" +
-							"3. IT 지원팀에 문의";
-		}
-
-		MessageDialog.openWarning(null, title, message);
+	public static void showRuntimeStartFailure(Exception e) {
+		MessageDialog.openError(null, RuntimeStartFailureText.title(e), RuntimeStartFailureText.message(e));
 	}
 
 	/**
