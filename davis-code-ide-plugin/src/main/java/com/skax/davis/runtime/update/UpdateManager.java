@@ -164,6 +164,9 @@ public class UpdateManager {
     private IStatus performUpdate(Shell shell, VersionInfo updateInfo, IProgressMonitor monitor) {
         RuntimeManager runtimeManager = RuntimeManager.getInstance();
         RuntimeLayout layout = runtimeManager.getLayout();
+        // 선택은 기동 전에 바뀐다 — 새 버전으로 기동하지 못하고 끝나면 이 버전으로 되돌린다
+        String previousVersion = runtimeManager.getInstalledVersion();
+        boolean started = false;
 
         try {
             monitor.beginTask(VersionLabels.UPDATING_TASK, 100);
@@ -229,6 +232,7 @@ public class UpdateManager {
             monitor.subTask("Runtime 시작 중...");
             logger.info("Starting updated Runtime...");
             runtimeManager.start();
+            started = true;
             monitor.worked(20);
 
             // 10. 완료 알림 및 재연결
@@ -253,7 +257,23 @@ public class UpdateManager {
             // 에러는 호출자(checkAndPerformUpdate)에서 처리하도록 Status로 반환
             return new Status(IStatus.ERROR, "com.skax.davis", "Update failed: " + e.getMessage(), e);
         } finally {
+            if (!started) {
+                restoreSelection(layout, previousVersion, monitor);
+            }
             monitor.done();
+        }
+    }
+
+    /** 바꾼 선택을 되돌린다 — 그대로 두면 꺼진 런타임의 현재 버전이 목표 버전으로 보여 배너로 다시 시도할 수 없다. */
+    private void restoreSelection(RuntimeLayout layout, String previousVersion, IProgressMonitor monitor) {
+        try {
+            if (RuntimeVersionInstall.restoreSelection(layout, previousVersion, monitor::isCanceled)) {
+                logger.info("Runtime 을 시작하지 못해 선택을 " + previousVersion + " 으로 되돌렸습니다");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException e) {
+            logger.warn("선택을 " + previousVersion + " 으로 되돌리지 못했습니다: " + e.getMessage());
         }
     }
 

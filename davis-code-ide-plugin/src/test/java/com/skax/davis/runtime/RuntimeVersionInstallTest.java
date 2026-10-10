@@ -183,4 +183,49 @@ class RuntimeVersionInstallTest {
         assertThrows(IOException.class, () -> RuntimeVersionInstall.reuseExisting(layout, "3.6.0", () -> false));
         assertFalse(Files.exists(dir.resolve(RuntimeLayout.VERSION_FILE)));
     }
+
+    /** 완전한 설치본을 만들고 {@code .version} 수정 시각을 정한다 — 선택은 그 시각이 가장 늦은 설치본이다. */
+    private Path completeInstall(RuntimeLayout layout, String version, long selectedAt) throws IOException {
+        Path dir = Files.createDirectories(layout.versionDir(version));
+        Files.writeString(dir.resolve(layout.executableName()), version);
+        Files.writeString(dir.resolve(RuntimeLayout.VERSION_FILE), version);
+        Files.setLastModifiedTime(dir.resolve(RuntimeLayout.VERSION_FILE), FileTime.fromMillis(selectedAt));
+        return dir;
+    }
+
+    @Test
+    void restoreSelectionSelectsThePreviousVersionAgainAfterAFailedChange() throws Exception {
+        RuntimeLayout layout = layout();
+        long now = System.currentTimeMillis();
+        completeInstall(layout, "3.6.0-0429", now - 3_600_000L);
+        completeInstall(layout, "3.6.0-0508", now - 1_000L);
+        assertEquals("3.6.0-0508", layout.resolve().version, "변경이 기동 전에 선택을 바꿔 둔 상태");
+
+        assertTrue(RuntimeVersionInstall.restoreSelection(layout, "3.6.0-0429", () -> false));
+
+        assertEquals("3.6.0-0429", layout.resolve().version);
+        assertTrue(Files.exists(layout.versionDir("3.6.0-0508").resolve(RuntimeLayout.VERSION_FILE)),
+                "실패한 버전의 설치본은 지우지 않는다 — 다시 시도하면 그대로 쓴다");
+        assertFalse(Files.exists(layout.getDataPath().resolve(RuntimeInstallLock.FILE_NAME)), "잠금을 풀었다");
+    }
+
+    @Test
+    void restoreSelectionLeavesTheSelectionWhenThereIsNothingToRestore() throws Exception {
+        RuntimeLayout layout = layout();
+        long now = System.currentTimeMillis();
+        Path previous = completeInstall(layout, "3.6.0-0429", now - 3_600_000L);
+        completeInstall(layout, "3.6.0-0508", now - 1_000L);
+        FileTime before = Files.getLastModifiedTime(previous.resolve(RuntimeLayout.VERSION_FILE));
+
+        assertFalse(RuntimeVersionInstall.restoreSelection(layout, null, () -> false), "변경 전 설치본이 없었다");
+        assertFalse(RuntimeVersionInstall.restoreSelection(layout, RuntimeLayout.MANUAL_VERSION, () -> false),
+                "수동 설치본은 버전 디렉터리가 아니다");
+        assertFalse(RuntimeVersionInstall.restoreSelection(layout, "3.6.0-0508", () -> false), "이미 선택돼 있다");
+        Files.delete(previous.resolve(layout.executableName()));
+        assertFalse(RuntimeVersionInstall.restoreSelection(layout, "3.6.0-0429", () -> false),
+                "완전하지 않은 설치본으로는 되돌리지 않는다");
+
+        assertEquals("3.6.0-0508", layout.resolve().version);
+        assertEquals(before, Files.getLastModifiedTime(previous.resolve(RuntimeLayout.VERSION_FILE)));
+    }
 }

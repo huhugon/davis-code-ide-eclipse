@@ -114,6 +114,27 @@ public final class RuntimeVersionInstall {
         }
     }
 
+    /**
+     * 버전 변경이 새 버전으로 기동하지 못하고 끝났을 때 선택을 변경 전 버전으로 되돌린다. 선택({@code .version} 수정 시각)은
+     * 기동 전에 바뀌므로 그대로 두면 꺼진 런타임의 현재 버전이 목표 버전으로 보여 같은 변경을 다시 시도할 수 없다.
+     *
+     * @param previous 변경 전에 선택돼 있던 버전. 없거나 수동 설치본이면 되돌릴 것이 없다
+     * @return 선택을 되돌렸으면 true. 이미 그 버전이 선택돼 있거나 그 설치본이 완전하지 않으면 false
+     */
+    public static boolean restoreSelection(RuntimeLayout layout, String previous, BooleanSupplier cancelled)
+            throws IOException, InterruptedException {
+        if (previous == null || RuntimeLayout.MANUAL_VERSION.equals(previous)) {
+            return false;
+        }
+        try (RuntimeInstallLock lock = RuntimeInstallLock.acquire(layout.getDataPath(), cancelled)) {
+            RuntimeLayout.Installation selected = layout.resolve();
+            if (selected != null && previous.equals(selected.version)) {
+                return false;
+            }
+            return keepIfComplete(layout, layout.versionDir(previous));
+        }
+    }
+
     /** 완전한 설치본이면 지우지 않고 {@code .version} 수정 시각만 지금으로 옮긴다. 잠금 안에서 부른다. */
     private static boolean keepIfComplete(RuntimeLayout layout, Path dir) throws IOException {
         if (!layout.isCompleteInstall(dir)) {
