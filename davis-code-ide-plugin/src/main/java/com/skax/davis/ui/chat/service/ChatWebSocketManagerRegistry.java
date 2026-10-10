@@ -137,6 +137,21 @@ public class ChatWebSocketManagerRegistry {
 	}
 
 	/**
+	 * 그 포트의 Runtime 에 붙은 이 Eclipse 의 연결을 닫는다 — 정지를 요청하기 전에 자기 연결을 빼서 런타임이 정지를 거부하지 않게
+	 * 한다. 매니저는 남겨 정지 뒤 다시 연결한다. 닫은 연결 수를 돌려준다.
+	 */
+	public int closeConnections(int port) {
+		int closed = 0;
+		for (ChatWebSocketManager manager : managers.values()) {
+			if (manager.getConnectedPort() == port) {
+				manager.closeConnection();
+				closed++;
+			}
+		}
+		return closed;
+	}
+
+	/**
 	 * Return any currently connected manager (DC-878: 설정 UI의 llm_config 송신용).
 	 * @return connected manager, or null if none
 	 */
