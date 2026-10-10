@@ -39,3 +39,8 @@
 - **증상**: 버전 변경·재시작 때마다 정지가 10초 넘게 걸린다. 런타임 로그에 `Graceful shutdown aborted — … (connections=1, jobs=0)` 가 남고, Eclipse 가 직접 띄운 런타임은 10초 뒤 SIGTERM 으로, 핸들 없는 런타임은 kill 로 끝난다.
 - **원인**: 런타임 `/api/shutdown` 은 0.5초 뒤 연결 수를 다시 보고 연결이 있으면 정지를 거부한다. 그 연결은 이 Eclipse 자신의 채팅 WebSocket 이다.
 - **대응**: `RuntimeManager.requestGracefulShutdown` 이 요청 전에 그 포트에 붙은 이 Eclipse 의 연결만 닫고(`ChatWebSocketManagerRegistry.closeConnections`) 런타임의 `load.connections` 가 0 이 될 때까지 최대 1.5초 기다린다(`SharedRuntimeStopPolicy.awaitOwnDisconnect`). 다른 클라이언트 연결은 닫지 않으므로 그때는 지금처럼 거부된다. 닫기 전에 상태를 `STOPPING` 으로 둔다 — `RUNNING` 이면 채팅 뷰의 자동 재연결이 그 사이 다시 붙는다. `RuntimeStopOwnConnectionTest` 가 소스로 확인한다.
+
+#### 23. 자체 대화상자를 띄운 Job 은 ERROR 결과를 돌려주지 않는다
+- **증상**: Runtime 시작이 한 번 실패했는데 플러그인의 "Runtime 시작 실패"(또는 "포트 충돌") 대화상자와 플랫폼의 "Problem Occurred" 대화상자가 함께 뜬다.
+- **원인**: 플랫폼 `ProgressManager` 는 Job 이 `IStatus.ERROR` 결과로 끝나면 `setUser`·`setSystem` 과 상관없이 `StatusManager.SHOW` 로 대화상자를 띄운다. 시작 Job 이 자기 대화상자를 띄운 뒤에도 ERROR 를 돌려줬다.
+- **대응**: 로그와 자기 대화상자로 이미 알린 Job 은 `Status.OK_STATUS` 를 돌려준다. 시작 실패 대화상자는 `DavisCodeUI.showRuntimeStartFailure` 하나로 띄우고 문구는 `RuntimeStartFailureText` 에 둔다 — 포트 충돌은 그 포트에 맞는 안내만 보여 준다. 자기 대화상자 없이 실패하는 Job 은 ERROR 를 돌려줘 플랫폼 대화상자로 알린다. `RuntimeStartFailureTextTest` 가 시작 경로를 소스로 확인한다.

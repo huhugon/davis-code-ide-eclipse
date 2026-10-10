@@ -577,13 +577,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     /**
      * 런타임을 멈추기 전에 연결만 닫는다 — 의도한 종료로 표시해 끊김 오류를 알리지 않는다. {@link #disconnect()} 와 달리 다른
      * 자원은 그대로 두어 정지 뒤 다시 연결할 수 있다.
+     *
+     * @return 열린 연결을 닫았으면 true
      */
-    public void closeConnection() {
+    public boolean closeConnection() {
         WebSocketClient current = client;
-        if (current != null && current.isOpen()) {
-            userInitiatedDisconnect = true;
-            current.close();
+        if (current == null || !current.isOpen()) {
+            return false;
         }
+        userInitiatedDisconnect = true;
+        current.close();
+        return true;
     }
 
     public boolean isConnected() {
@@ -2221,20 +2225,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     // Notify listeners on UI thread
                     Display.getDefault().asyncExec(() -> {
                         notifyConnectionError("Runtime 시작 실패: " + e.getMessage());
-
-                        // Show error dialog - point to Status Line menu (not Preferences)
-                        MessageDialog.openError(
-                            PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-                            "Runtime 시작 실패",
-                            "AXGentic Runtime 시작에 실패했습니다.\n\n" +
-                            "오류: " + e.getMessage() + "\n\n" +
-                            "해결 방법:\n" +
-                            "1. 하단 Status Line의 'AXGentic: Stopped' 클릭\n" +
-                            "2. 메뉴에서 'Restart' 또는 'Install Runtime' 선택");
+                        DavisCodeUI.showRuntimeStartFailure(e);
                     });
 
-                    return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,
-                        "Runtime 시작 실패: " + e.getMessage(), e);
+                    // 로그와 대화상자로 이미 알렸다 — ERROR 를 돌려주면 플랫폼(ProgressManager)이 "Problem Occurred" 를 하나 더 띄운다
+                    return Status.OK_STATUS;
                 }
             }
         };
@@ -2270,7 +2265,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                                 "AXGentic Runtime이 60초 내에 시작되지 않았습니다.\n설정에서 Runtime 상태를 확인해주세요.");
                         });
 
-                        return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID, "Runtime 시작 시간 초과");
+                        // 대화상자로 이미 알렸다 — ERROR 를 돌려주면 플랫폼이 "Problem Occurred" 를 하나 더 띄운다
+                        return Status.OK_STATUS;
                     }
 
                     logger.debug("Runtime is now healthy");

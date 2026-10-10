@@ -71,10 +71,10 @@ class RuntimeStopOwnConnectionTest {
     @Test
     void onlyThisPortsConnectionsAreClosedAndManagersStayReusable() throws IOException {
         String closeAll = methodBody(read(REGISTRY), "public int closeConnections(int port)", "\t");
-        assertOrder(closeAll, "manager.getConnectedPort() == port", "manager.closeConnection();",
-                "다른 포트의 런타임에 붙은 연결은 닫지 않는다");
+        assertOrder(closeAll, "manager.getConnectedPort() == port", "&& manager.closeConnection()",
+                "다른 포트의 런타임에 붙은 연결은 닫지 않고, 실제로 닫은 열린 연결만 센다 — 0 이면 빠지길 기다리지 않는다");
 
-        String closeOne = methodBody(read(MANAGER), "public void closeConnection()", "    ");
+        String closeOne = methodBody(read(MANAGER), "public boolean closeConnection()", "    ");
         assertOrder(closeOne, "userInitiatedDisconnect = true;", ".close();",
                 "의도한 종료로 표시해 끊김 오류를 알리지 않는다");
         assertFalse(closeOne.contains("disconnect()"), "disconnect() 는 스케줄러를 내려 정지 뒤 다시 연결할 수 없다");
