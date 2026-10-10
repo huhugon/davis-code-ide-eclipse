@@ -79,7 +79,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private static String SERVER_URL_SUFFIX = "/ws?csid=";
 
     private LinkedHashSet<ChatEventListener> listeners = new LinkedHashSet<>();
-    private WebSocketClient client = null;
+    private final SocketSlot<WebSocketClient> clientSlot = new SocketSlot<>(ChatWebSocketManager::closeQuietly);
     private boolean isConnected = false;
 
     private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
@@ -315,7 +315,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	        }
 		}
 
-        if (client != null && client.isOpen()) {
+        if (isClientOpen()) {
             logger.debug("Already connected, skipping connection attempt");
             return true;
         }
@@ -382,9 +382,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                 int runtimePort = RuntimeManager.getInstance().getRuntimePort();
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
-                client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                final WebSocketClient created = new WebSocketClient(new URI(serverUri + currentCsid)) {
                     @Override
                     public void onOpen(ServerHandshake handshake) {
+                        if (!clientSlot.isCurrent(this)) { this.close(); return; } // 대체된 소켓은 매니저 상태를 바꾸지 않는다
                     	logger.debug("websocket is opened with CSID: {}", currentCsid);
                         isConnected = true;
                         reconnectAttempts = 0;
@@ -395,12 +396,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onMessage(String message) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                         logger.debug("[rawRecvMessage <<<] {}", message);
                         receiveMessage(message);
                     }
 
                     @Override
                     public void onClose(int code, String reason, boolean remote) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
                         runtimeSessionId = "";
@@ -414,6 +417,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onError(Exception ex) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                     	logger.debug("websocket error: {}", ex.getMessage(), ex);
                         isConnected = false;
                         // DCI-676: 에러 시에도 watchdog 정리
@@ -425,7 +429,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     }
                 };
 
-                client.connect();
+                installClient(created);
+                created.connect();
                 logger.debug("WebSocket connection attempt {} initiated successfully", attempt + 1);
                 return true;
 
@@ -542,8 +547,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         userInitiatedDisconnect = true;
 
         // 1. WebSocket 종료
-        if (client != null && client.isOpen()) {
-            client.close();
+        WebSocketClient current = client();
+        if (current != null && current.isOpen()) {
+            current.close();
         }
 
         // 2. HistoryManager 종료 (멱등성 보장)
@@ -576,7 +582,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * @return 열린 연결을 닫았으면 true
      */
     public boolean closeConnection() {
-        WebSocketClient current = client;
+        WebSocketClient current = client();
         if (current == null || !current.isOpen()) {
             return false;
         }
@@ -585,13 +591,50 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return true;
     }
 
+    private WebSocketClient client() {
+        return clientSlot.get();
+    }
+
+    private boolean isClientOpen() {
+        WebSocketClient current = client();
+        return current != null && current.isOpen();
+    }
+
+    /**
+     * 새 소켓을 들이며 앞 소켓을 닫는다 — 매니저당 열린 소켓은 하나다({@link SocketSlot}). 연결 경로가 겹쳐 앞 소켓을 남기면
+     * 런타임은 그것도 연결로 세는데 자기 연결 수에서는 빠져, 정지가 "다른 연결" 때문에 거부된다. 앞 소켓의 콜백은 지금 소켓이
+     * 아니어서 걸러지므로 그 콜백이 하던 정리를 여기서 한다.
+     */
+    private void installClient(WebSocketClient next) {
+        boolean wasConnected = isConnected;
+        isConnected = false;
+        // 앞 소켓에 건 의도한 종료 표시는 그 소켓의 onClose 가 걸러지면 소비되지 않는다 — 새 소켓의 끊김 알림을 삼키지 않게 지운다
+        userInitiatedDisconnect = false;
+        if (!clientSlot.install(next)) {
+            return;
+        }
+        runtimeSessionId = "";
+        cancelPingWatchdog();
+        if (wasConnected) {
+            onConnectionEvent(false);
+        }
+    }
+
+    private static void closeQuietly(WebSocketClient socket) {
+        try {
+            socket.close();
+        } catch (Exception e) {
+            // 닫기 실패는 무시한다 — 그 소켓의 콜백은 이미 걸러진다
+        }
+    }
+
     public boolean isConnected() {
         return isConnected;
     }
 
     /** 지금 연결된 Runtime 의 포트. 연결돼 있지 않으면 -1. */
     public int getConnectedPort() {
-        WebSocketClient current = client;
+        WebSocketClient current = client();
         return isConnected && current != null ? current.getURI().getPort() : -1;
     }
 
@@ -623,7 +666,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public void sendMessage(String message) {
-        if (client != null && client.isOpen()) {
+        if (isClientOpen()) {
             sendChatMessage(message);
         } else {
             // Connection lost, immediately show failure overlay
@@ -1790,10 +1833,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             }
             return false;
         }
-        if (client != null && client.isOpen()) {
+        WebSocketClient current = client();
+        if (current != null && current.isOpen()) {
             logger.debug("[rawSendMessage >>>] {}", rawMessage);
             outboundRequestCache.remember(rawMessage);
-            client.send(rawMessage);
+            current.send(rawMessage);
             return true;
         }
         return false;
@@ -1858,8 +1902,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             // Pong 회신 (동일 ping_id echo). Locale-safe ASCII JSON.
             String pong = "{\"kind\":\"system\",\"action\":\"pong\",\"ping_id\":\"" + pingId + "\"}";
             try {
-                if (client != null && client.isOpen()) {
-                    client.send(pong);
+                WebSocketClient current = client();
+                if (current != null && current.isOpen()) {
+                    current.send(pong);
                 }
             } catch (Exception sendEx) {
                 logger.debug("Failed to send pong (ping_id={}): {}", pingId, sendEx.getMessage());
@@ -1884,8 +1929,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 logger.warn("DCI-676: No ping from server for {}ms — closing connection (code=4000)",
                     PING_WATCHDOG_MS);
                 try {
-                    if (client != null && client.isOpen()) {
-                        client.close(4000, "Ping watchdog timeout");
+                    WebSocketClient current = client();
+                    if (current != null && current.isOpen()) {
+                        current.close(4000, "Ping watchdog timeout");
                     }
                 } catch (Exception closeEx) {
                     logger.debug("Watchdog close failed: {}", closeEx.getMessage());
@@ -2330,9 +2376,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                         final String csidForCallback = currentCsid;
-                        client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                        final WebSocketClient created = new WebSocketClient(new URI(serverUri + currentCsid)) {
                             @Override
                             public void onOpen(ServerHandshake handshake) {
+                                if (!clientSlot.isCurrent(this)) { this.close(); return; } // 대체된 소켓은 매니저 상태를 바꾸지 않는다
                                 logger.debug("websocket is opened with CSID: {}", csidForCallback);
                                 isConnected = true;
                                 reconnectAttempts = 0;
@@ -2341,12 +2388,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                             @Override
                             public void onMessage(String message) {
+                                if (!clientSlot.isCurrent(this)) { return; }
                                 logger.debug("[rawRecvMessage <<<] {}", message);
                                 receiveMessage(message);
                             }
 
                             @Override
                             public void onClose(int code, String reason, boolean remote) {
+                                if (!clientSlot.isCurrent(this)) { return; }
                                 logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                                 isConnected = false;
                                 // DCI-676: 연결 종료 시 watchdog 정리
@@ -2357,6 +2406,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                             @Override
                             public void onError(Exception ex) {
+                                if (!clientSlot.isCurrent(this)) { return; }
                                 logger.debug("websocket error: {}", ex.getMessage());
                                 isConnected = false;
                                 // DCI-676: watchdog 정리 (재시도 루프 내에서는 onError 후 재시도)
@@ -2364,15 +2414,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                             }
                         };
 
-                        client.setConnectionLostTimeout(30);
-                        boolean connected = client.connectBlocking(5, java.util.concurrent.TimeUnit.SECONDS);
+                        installClient(created);
+                        created.setConnectionLostTimeout(30);
+                        boolean connected = created.connectBlocking(5, java.util.concurrent.TimeUnit.SECONDS);
                         if (connected) {
                             logger.info("External Runtime connected on attempt {}", attempt);
                             monitor.done();
                             return Status.OK_STATUS;
                         }
                         logger.debug("External Runtime connection attempt {} failed", attempt);
-                        try { client.close(); } catch (Exception ignored) {}
+                        try { created.close(); } catch (Exception ignored) {}
 
                     } catch (Exception e) {
                         logger.warn("External Runtime connection attempt {} error: {}", attempt, e.getMessage());
@@ -2426,9 +2477,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                 final String csidForCallback = currentCsid;
-                client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                final WebSocketClient created = new WebSocketClient(new URI(serverUri + currentCsid)) {
                     @Override
                     public void onOpen(ServerHandshake handshake) {
+                        if (!clientSlot.isCurrent(this)) { this.close(); return; } // 대체된 소켓은 매니저 상태를 바꾸지 않는다
                         logger.debug("websocket is opened with CSID: {}", csidForCallback);
                         isConnected = true;
                         reconnectAttempts = 0;
@@ -2437,12 +2489,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onMessage(String message) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                         logger.debug("[rawRecvMessage <<<] {}", message);
                         receiveMessage(message);
                     }
 
                     @Override
                     public void onClose(int code, String reason, boolean remote) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                         logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
                         onConnectionEvent(false);
@@ -2453,6 +2507,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onError(Exception ex) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                         logger.debug("websocket error: {}", ex.getMessage());
                         isConnected = false;
                         onConnectionError(ex);
@@ -2461,9 +2516,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     }
                 };
 
-                client.setConnectionLostTimeout(30);
+                installClient(created);
+                created.setConnectionLostTimeout(30);
                 logger.debug("WebSocket connection attempt {} initiated successfully", attempt + 1);
-                client.connect();
+                created.connect();
                 return true;
 
             } catch (Exception e) {
@@ -2573,27 +2629,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * updates the Runtime port in External Runtime mode. {@link #connectManually()} alone returns early
      * if {@code client.isOpen()} is true, so the stale endpoint would never be replaced.
      *
-     * Note: java-websocket's {@code close()} performs an asynchronous closing handshake, so
-     * {@code isOpen()} may still return true immediately afterwards. {@link #connect()} guards on
-     * {@code client != null && client.isOpen()} (line ~257) and would skip creating a new client,
-     * leaving the stale endpoint in place. We null out the field after closing so that guard fails
-     * and a fresh client targeting the new endpoint is created.
+     * java-websocket 의 {@code close()} 는 비동기라 닫은 직후에도 {@code isOpen()} 이 true 일 수 있다. 그래서 앞 소켓을 닫고
+     * 비워({@code installClient(null)}) {@link #connect()} 의 "이미 열림" 확인을 통과시켜 새 엔드포인트로 새 소켓을 만든다.
      *
      * @return true if a reconnect attempt was initiated
      */
     public boolean forceReconnect() {
-        if (client != null && client.isOpen()) {
-            // DC-593: 의도적 재연결을 위한 close. onClose의 onReconnectFailed 알림을 스킵.
-            userInitiatedDisconnect = true;
-            try {
-                client.close();
-            } catch (Exception ignored) {
-                // best-effort close — connectManually() will create a fresh client below
-            }
-        }
-        // Ensure connect()'s "already open" guard fails so a fresh client is built for the new endpoint.
-        client = null;
-        isConnected = false;
+        // 앞 소켓은 installClient 가 닫는다. 그 소켓의 콜백은 지금 소켓이 아니어서 걸러지므로 끊김 알림을 막는 표시가 필요 없다
+        installClient(null);
         return connectManually();
     }
 
