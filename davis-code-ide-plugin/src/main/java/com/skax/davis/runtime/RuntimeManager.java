@@ -1513,6 +1513,8 @@ public class RuntimeManager {
                 logLifecycle(stopContext, "Runtime on port " + runtimePort
                         + " was started by an Eclipse that has exited; stopping it as this Eclipse's runtime");
             }
+            // RUNNING 으로 두면 정지 요청 전에 닫은 자기 연결을 채팅 뷰가 다시 붙여 정지가 거부된다
+            status = RuntimeStatus.STOPPING;
             forceStopByInstanceRecord(stopContext);
             markStoppedWithoutProcess();
             return;
@@ -1656,7 +1658,7 @@ public class RuntimeManager {
      * <p>시작 경로에는 사용자 확인이 없다. 다른 연결이나 진행 중 작업이 있거나 그 여부를 모르면 끝내지 않고 재접속한다 —
      * 재시작·업데이트가 확인을 받은 뒤 교체한다. 아무도 쓰지 않으면 끝내고 새로 띄운다.</p>
      */
-    private StartPortDecision.Action replaceOrphanedRuntime(String context, int port) throws InterruptedException {
+    private StartPortDecision.Action replaceOrphanedRuntime(String context, int port) {
         RuntimeLoad load = RuntimeLoad.fromHealth(fetchHealth(port));
         if (OrphanRuntimePolicy.keepWithoutConsent(load)) {
             logLifecycle(context, "Orphaned Eclipse runtime on port " + port + " is in use ("
@@ -1665,8 +1667,9 @@ public class RuntimeManager {
         }
         logLifecycle(context, "Replacing orphaned Eclipse runtime on port " + port + " (no connections)");
         // 연결 0 을 본 뒤 종료 사이에 다른 클라이언트가 붙을 수 있다 — kill 직전에 다시 본다
+        // kill 했으면 forceStopByInstanceRecord 가 포트 해제까지 기다렸다 — 지금도 사용 중이면 끝내지 않았거나 기다려도 안 풀린 것이다
         forceStopByInstanceRecord(context, true);
-        boolean released = waitForPortRelease(port);
+        boolean released = !isPortInUse(port);
         StartPortDecision.Action action = OrphanRuntimePolicy.afterReplaceAttempt(released,
                 released ? null : RuntimeLoad.fromHealth(fetchHealth(port)));
         logLifecycle(context, "Orphaned runtime on port " + port + (released ? " stopped" : " still running") + " -> " + action);
@@ -2522,12 +2525,35 @@ public class RuntimeManager {
     }
 
     /**
+     * 정지를 요청하기 전에 그 포트에 붙은 이 Eclipse 의 연결을 닫고 런타임에서 빠질 때까지 잠깐 기다린다. 붙은 채로 요청하면
+     * 런타임이 연결 수를 보고 정지를 거부해, 직접 띄운 런타임은 10초 대기 뒤 SIGTERM 으로, 핸들 없는 런타임은 kill 로 끝난다.
+     * 다른 클라이언트 연결은 닫지 않으므로 그때는 지금처럼 거부된다(ADR-063). 다시 연결하는 일은 정지 뒤 흐름(업데이트·재시작)이 한다.
+     */
+    private void closeOwnConnections(String contextId, int port) {
+        int closed;
+        try {
+            closed = com.skax.davis.ui.chat.service.ChatWebSocketManagerRegistry.getInstance().closeConnections(port);
+        } catch (Exception | LinkageError e) {
+            logger.debug("Failed to close own WebSocket connections: " + e.getMessage());
+            return;
+        }
+        if (closed == 0) {
+            return;
+        }
+        RuntimeLoad load = SharedRuntimeStopPolicy.awaitOwnDisconnect(() -> RuntimeLoad.fromHealth(fetchHealth(port)), 0,
+                EXIT_LOAD_BUDGET_MILLIS, EXIT_LOAD_INTERVAL_MILLIS);
+        logLifecycle(contextId, "Closed " + closed + " own connection(s) to port " + port
+                + " before the shutdown request (load=" + load + ")");
+    }
+
+    /**
      * 지정한 포트의 Runtime 에 graceful shutdown 을 요청한다.
      *
      * <p>자기 포트가 아닌 인스턴스(다른 IDE 가 띄운 런타임)에도 쓰이므로 포트를 인자로 받는다.
      * 강제 종료는 하지 않는다 — 남의 IDE 세션을 kill 로 끊지 않기 위함이다.</p>
      */
     private boolean requestGracefulShutdown(String contextId, int port) {
+        closeOwnConnections(contextId, port);
         try {
             URL url = new URL("http://127.0.0.1:" + port + "/api/shutdown");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
