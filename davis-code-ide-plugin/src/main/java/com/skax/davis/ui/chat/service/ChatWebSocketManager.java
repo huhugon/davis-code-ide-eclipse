@@ -572,13 +572,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     /**
      * 런타임을 멈추기 전에 연결만 닫는다 — 의도한 종료로 표시해 끊김 오류를 알리지 않는다. {@link #disconnect()} 와 달리 다른
      * 자원은 그대로 두어 정지 뒤 다시 연결할 수 있다.
+     *
+     * @return 열린 연결을 닫았으면 true
      */
-    public void closeConnection() {
+    public boolean closeConnection() {
         WebSocketClient current = client;
-        if (current != null && current.isOpen()) {
-            userInitiatedDisconnect = true;
-            current.close();
+        if (current == null || !current.isOpen()) {
+            return false;
         }
+        userInitiatedDisconnect = true;
+        current.close();
+        return true;
     }
 
     public boolean isConnected() {
