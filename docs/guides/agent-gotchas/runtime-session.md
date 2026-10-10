@@ -44,3 +44,8 @@
 - **증상**: Runtime 시작이 한 번 실패했는데 플러그인의 "Runtime 시작 실패"(또는 "포트 충돌") 대화상자와 플랫폼의 "Problem Occurred" 대화상자가 함께 뜬다.
 - **원인**: 플랫폼 `ProgressManager` 는 Job 이 `IStatus.ERROR` 결과로 끝나면 `setUser`·`setSystem` 과 상관없이 `StatusManager.SHOW` 로 대화상자를 띄운다. 시작 Job 이 자기 대화상자를 띄운 뒤에도 ERROR 를 돌려줬다.
 - **대응**: 로그와 자기 대화상자로 이미 알린 Job 은 `Status.OK_STATUS` 를 돌려준다. 시작 실패 대화상자는 `DavisCodeUI.showRuntimeStartFailure` 하나로 띄우고 문구는 `RuntimeStartFailureText` 에 둔다 — 포트 충돌은 그 포트에 맞는 안내만 보여 준다. 자기 대화상자 없이 실패하는 Job 은 ERROR 를 돌려줘 플랫폼 대화상자로 알린다. `RuntimeStartFailureTextTest` 가 시작 경로를 소스로 확인한다.
+
+#### 24. 채팅 매니저의 소켓은 `installClient` 로만 들인다 — 매니저당 열린 소켓은 하나다
+- **증상**: 런타임 정지·업데이트 때 이 Eclipse 외에 다른 클라이언트가 없는데 "Runtime 정지 확인 — 다른 연결 1개가 끊깁니다" 를 묻는다. 자기 연결을 닫은 뒤에도 정지가 `connections=1` 로 거부된다. 런타임 로그에 같은 `client=<csid>` 의 `WebSocket connected` 가 같은 초에 두 번 있다.
+- **원인**: Eclipse 재기동 직후나 업데이트 뒤 재연결처럼 연결 경로가 겹치면, 소켓 필드를 덮어쓰며 앞 소켓을 닫지 않아 열린 소켓이 둘이 됐다. `connect()` 의 확인은 열린 소켓만 보고 핸드셰이크 중인 소켓은 통과시켰다. 런타임은 소켓마다 연결을 세지만 자기 연결 수(`getConnectedCount`)는 매니저의 지금 소켓만 센다.
+- **대응**: 세 연결 경로는 지역 변수로 소켓을 만들고 `installClient` 로 들인다. `SocketSlot` 이 앞 소켓을 닫는다. 앞 소켓의 콜백은 `clientSlot.isCurrent(this)` 로 걸러 매니저 상태를 바꾸지 않는다. 걸러진 콜백이 하던 정리(세션 ID, 핑 감시, 끊김 알림)와 의도한 종료 표시(`userInitiatedDisconnect`) 초기화는 `installClient` 가 한다. `SocketSlotTest` 가 시험한다.
