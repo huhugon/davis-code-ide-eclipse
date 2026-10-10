@@ -120,8 +120,8 @@ public class RuntimeManager {
     private static final int HEALTH_CHECK_TIMEOUT_SECONDS = 180;
     /** 종료 경로에서 자기 연결이 Runtime 에서 빠지길 기다리는 전체 상한(ms) — 조회 1회는 fetchHealth 의 1초 타임아웃. */
     private static final long EXIT_LOAD_BUDGET_MILLIS = 1500;
-    /** 고아 런타임을 끝낸 뒤 포트가 풀리기를 기다리는 상한. */
-    private static final long ORPHAN_RELEASE_WAIT_MILLIS = 10_000;
+    /** 핸들 없는 런타임을 끝낸 뒤 포트가 풀리기를 기다리는 상한 — 넘기면 이어지는 기동이 포트 충돌로 안내한다. */
+    private static final long PORT_RELEASE_WAIT_MILLIS = 10_000;
     /** 종료 경로의 /health 재조회 간격(ms). */
     private static final long EXIT_LOAD_INTERVAL_MILLIS = 200;
 
@@ -1616,8 +1616,28 @@ public class RuntimeManager {
                 return;
             }
             killProcess(String.valueOf(pid));
+            // kill 은 종료를 기다리지 않는다 — 포트가 비기 전에 돌아가면 바로 이어지는 start()(업데이트·재시작)가 포트 충돌로 실패한다
+            try {
+                if (!waitForPortRelease(port)) {
+                    logLifecycle(stopContext, "Port " + port + " still in use " + PORT_RELEASE_WAIT_MILLIS
+                            + "ms after killing pid=" + pid);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
         logLifecycle(stopContext, "Runtime force stopped on port " + port);
+    }
+
+    /** 포트가 빌 때까지 {@link #PORT_RELEASE_WAIT_MILLIS} 안에서 기다린다. 비었으면 true. */
+    private boolean waitForPortRelease(int port) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + PORT_RELEASE_WAIT_MILLIS;
+        boolean released = !isPortInUse(port);
+        while (!released && System.currentTimeMillis() < deadline) {
+            Thread.sleep(500);
+            released = !isPortInUse(port);
+        }
+        return released;
     }
 
     /**
@@ -1646,12 +1666,7 @@ public class RuntimeManager {
         logLifecycle(context, "Replacing orphaned Eclipse runtime on port " + port + " (no connections)");
         // 연결 0 을 본 뒤 종료 사이에 다른 클라이언트가 붙을 수 있다 — kill 직전에 다시 본다
         forceStopByInstanceRecord(context, true);
-        long deadline = System.currentTimeMillis() + ORPHAN_RELEASE_WAIT_MILLIS;
-        boolean released = !isPortInUse(port);
-        while (!released && System.currentTimeMillis() < deadline) {
-            Thread.sleep(500);
-            released = !isPortInUse(port);
-        }
+        boolean released = waitForPortRelease(port);
         StartPortDecision.Action action = OrphanRuntimePolicy.afterReplaceAttempt(released,
                 released ? null : RuntimeLoad.fromHealth(fetchHealth(port)));
         logLifecycle(context, "Orphaned runtime on port " + port + (released ? " stopped" : " still running") + " -> " + action);
