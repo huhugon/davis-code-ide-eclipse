@@ -14,7 +14,7 @@
 #### 17. 이전 Eclipse 가 남긴 Runtime 은 `/api/shutdown` 만으로 끝나지 않는다
 - **증상**: 고정 포트에서 Runtime 업데이트·재시작을 해도 포트 충돌로 새 버전이 뜨지 않고, "새 버전 있음" 알림이 반복된다.
 - **원인**: 이전 Eclipse 가 띄운 Runtime 이 부모 프로세스 없이 포트를 잡고 남아 있는데 이 Eclipse 에는 그 프로세스 핸들이 없다. Runtime `/api/shutdown` 은 실행 직전 연결 수를 다시 보고 연결이 있으면 거부한다.
-- **대응**: 종료가 꼭 필요한 경로는 인스턴스 기록의 pid 를 끝내는 단계를 둔다(`RuntimeManager.forceStopByInstanceRecord`). kill 직전에 `/health` 의 `load` 를 다시 보고 연결·작업이 생겼으면 끝내지 않으며, 그 pid 가 실제로 포트를 잡고 있는지 `recordMatchesPortProcess` 로 확인한다. kill 은 종료를 기다리지 않으므로 kill 뒤에는 포트가 빌 때까지 기다린다(`waitForPortRelease`, 상한 10초) — 업데이트·재시작은 정지 직후 기동해서, 기다리지 않으면 자기가 끝낸 런타임 때문에 고정 포트 충돌이 난다. 업데이트·재시작 때 `/api/shutdown` 은 이 Eclipse 자신의 채팅 연결 때문에 거부되므로 핸들 없는 런타임은 항상 kill 로 끝난다. 고아 Runtime 판정(종료·유지·재접속)은 `OrphanRuntimePolicy` 순수 클래스에 두고 `OrphanRuntimePolicyTest` 로 시험한다 — `RuntimeManager` 는 단위 시험에서 띄울 수 없다.
+- **대응**: 종료가 꼭 필요한 경로는 인스턴스 기록의 pid 를 끝내는 단계를 둔다(`RuntimeManager.forceStopByInstanceRecord`). kill 직전에 `/health` 의 `load` 를 다시 보고 연결·작업이 생겼으면 끝내지 않으며, 그 pid 가 실제로 포트를 잡고 있는지 `recordMatchesPortProcess` 로 확인한다. kill 은 종료를 기다리지 않으므로 kill 뒤에는 포트가 빌 때까지 기다린다(`waitForPortRelease`, 상한 10초) — 업데이트·재시작은 정지 직후 기동해서, 기다리지 않으면 자기가 끝낸 런타임 때문에 고정 포트 충돌이 난다. 고아 Runtime 판정(종료·유지·재접속)은 `OrphanRuntimePolicy` 순수 클래스에 두고 `OrphanRuntimePolicyTest` 로 시험한다 — `RuntimeManager` 는 단위 시험에서 띄울 수 없다.
 
 #### 18. 정지 대상은 포트 응답이 아니라 이 Eclipse 가 띄웠거나 접속한 런타임이다
 - **증상**: 런타임 미설치인 Eclipse 에서 포트를 바꿔 적용하면, 옛 포트를 쓰는 다른 IDE 런타임을 두고 "Runtime 정지 확인 — 다른 연결 1개가 끊깁니다" 를 묻는다.
@@ -34,3 +34,8 @@
 - **증상**: 버전 변경이 기동 실패(포트 충돌 등)로 끝난 뒤 배너의 [변경]을 다시 누르면 "변경할 버전이 없습니다" 가 나와 같은 변경을 다시 시도할 수 없다.
 - **원인**: 사용할 설치본은 `.version` 수정 시각이 가장 늦은 버전이다(`RuntimeLayout.resolve`). 설치·재사용이 이 시각을 바꾸므로 선택은 기동 전에 확정된다. 런타임이 꺼져 있으면 현재 버전을 설치본 기준으로 읽어 목표 버전과 같다고 판단한다.
 - **대응**: `UpdateManager.performUpdate` 는 새 런타임 기동에 성공하지 못하고 끝나면(실패·취소·정지 거절) 변경 전 버전으로 선택을 되돌린다(`RuntimeVersionInstall.restoreSelection`). 실패한 버전의 설치본은 지우지 않는다. 판정 시험은 `RuntimeVersionInstallTest`, 연결은 `RuntimeVersionChangeRecoveryTest` 가 소스로 확인한다.
+
+#### 22. 정지를 요청하기 전에 자기 채팅 연결을 닫는다
+- **증상**: 버전 변경·재시작 때마다 정지가 10초 넘게 걸린다. 런타임 로그에 `Graceful shutdown aborted — … (connections=1, jobs=0)` 가 남고, Eclipse 가 직접 띄운 런타임은 10초 뒤 SIGTERM 으로, 핸들 없는 런타임은 kill 로 끝난다.
+- **원인**: 런타임 `/api/shutdown` 은 0.5초 뒤 연결 수를 다시 보고 연결이 있으면 정지를 거부한다. 그 연결은 이 Eclipse 자신의 채팅 WebSocket 이다.
+- **대응**: `RuntimeManager.requestGracefulShutdown` 이 요청 전에 그 포트에 붙은 이 Eclipse 의 연결만 닫고(`ChatWebSocketManagerRegistry.closeConnections`) 런타임의 `load.connections` 가 0 이 될 때까지 최대 1.5초 기다린다(`SharedRuntimeStopPolicy.awaitOwnDisconnect`). 다른 클라이언트 연결은 닫지 않으므로 그때는 지금처럼 거부된다. 닫기 전에 상태를 `STOPPING` 으로 둔다 — `RUNNING` 이면 채팅 뷰의 자동 재연결이 그 사이 다시 붙는다. `RuntimeStopOwnConnectionTest` 가 소스로 확인한다.
