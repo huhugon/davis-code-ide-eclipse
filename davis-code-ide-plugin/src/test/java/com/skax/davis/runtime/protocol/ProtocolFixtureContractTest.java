@@ -69,8 +69,8 @@ class ProtocolFixtureContractTest {
     );
 
     /**
-     * {@code MessageFactory.toLegacyChatResponse}의 default 분기(= "Unknown message type" ERROR
-     * 버블)에 떨어져도 되는 {kind}/{action} 목록.
+     * {@code MessageFactory.toLegacyChatResponse}의 default 분기(= 무시 + 경고 로그)에
+     * 떨어져도 되는 {kind}/{action} 목록.
      *
      * <p>두 부류만 허용한다:
      * <ul>
@@ -96,14 +96,29 @@ class ProtocolFixtureContractTest {
         "mcp_config/mcp_config_test",
         "mcp_config/mcp_oauth_complete",
         "mcp_config/ack",
+        "tool_permission/tool_permission_status",
+        "tool_permission/tool_permission_revoke",
+        "tool_permission/tool_permission_reset",
         "worktree/worktree_state",
+        // 세션 루프 — receiveMessage가 handleLoopMessage → LoopStatusBroker(루프 패널)로 라우팅
+        "loop/loop_list",
+        "loop/loop_status",
+        "loop/loop_cancel",
+        // 백그라운드 잡 — receiveMessage가 handleJobMessage → JobEventBroker(잡 패널, webview 리듀서)로 라우팅
+        "job/job_list",
+        "job/job_status",
+        "job/job_cancel",
         "workspace/working_dir_state", // ADR-036 handleWorkingDirMessage가 상태바로 라우팅
         "system/announcement",         // AnnouncementManager.handlePushAnnouncement로 라우팅
         "chat/apply_proposed_diff",    // handleProposedDiffResponse가 future로 라우팅
         "chat/reject_proposed_diff",   // handleProposedDiffResponse가 future로 라우팅
+        "chat_history/chat_history_export", // handleChatExportReply가 future로 라우팅
         // 사용자 대면 알림 push — receiveMessage가 NotificationCenter로 라우팅
         // (토스트 + 알림 센터 inbox + 상태바 미읽음 배지)
         "notification/notify",
+        // 예약 목록 응답·변경 push — 런타임은 schedule_list 를 한 번이라도 요청한 세션에만 보낸다.
+        // Eclipse 는 요청하지 않으므로 받지 않는다. 예약 패널을 만들 때 라우팅을 추가한다.
+        "schedule/schedule_list",
 
         // --- 기존 갭 (동작에는 영향 없음, 이유 명시) ---
         // HIL 승인 요청은 실제로는 stream_chunk + messageType=<이 액션명>으로 도착하고
@@ -247,17 +262,24 @@ class ProtocolFixtureContractTest {
                 }
 
                 WebSocketMessage parsed = MessageFactory.parse(fixture.toString());
+                // 앞 회차의 무시 기록이 이번 판정에 섞이지 않게 비우고 시작한다.
+                MessageFactory.consumeLastIgnoredType();
                 // websocketManager 인자는 s2c 변환 경로에서 사용되지 않아 null로 충분하다.
                 ChatResponse response = MessageFactory.toLegacyChatResponse(null, parsed);
+                String ignoredType = MessageFactory.consumeLastIgnoredType();
+
+                if (ignoredType != null) {
+                    // 기본 분기가 삼켰다. 이제 버블로 보이지 않으므로 반환값만으로는
+                    // 의도된 do-nothing 과 구분되지 않는다 — 그래서 여기서 가른다.
+                    unrouted.add(filename + " → 기본 분기가 무시: " + ignoredType);
+                    continue;
+                }
                 if (response == null) {
                     continue; // 명시적 do-nothing 케이스 또는 diff kind (DiffController가 처리)
                 }
 
                 String message = String.valueOf(response.getMessage());
-                if (ChatResponse.Type.ERROR.equals(response.getType())
-                        && message.startsWith("Unknown message type:")) {
-                    unrouted.add(filename + " → 채팅 ERROR 버블: " + message);
-                } else if (ChatResponse.Type.CHAT_MESSAGE.equals(response.getType())
+                if (ChatResponse.Type.CHAT_MESSAGE.equals(response.getType())
                         && message.startsWith("[" + action + "] ")) {
                     unrouted.add(filename + " → 채팅 info 버블: " + message);
                 }
@@ -368,8 +390,9 @@ class ProtocolFixtureContractTest {
             JsonNode manifest = fixtures.get("manifest.json");
             if (manifest != null) {
                 int manifestCount = manifest.get("count").asInt();
-                long actualCount = fixtures.entrySet().stream()
-                    .filter(e -> !e.getKey().equals("manifest.json"))
+                // manifest 는 와이어 메시지만 센다. *.cases.json(계약 사례 표)은 manifest 에 없다.
+                long actualCount = fixtures.keySet().stream()
+                    .filter(this::isWireMessage)
                     .count();
                 assertEquals(manifestCount, actualCount,
                     "Fixture count should match manifest");

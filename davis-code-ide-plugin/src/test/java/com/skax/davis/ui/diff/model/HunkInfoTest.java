@@ -63,42 +63,12 @@ public class HunkInfoTest {
     }
 
     @Test
-    public void status_defaultPending() {
-        assertEquals("pending", hunkInfo.getStatus());
-    }
-
-    @Test
-    public void status_getSet() {
-        hunkInfo.setStatus("accepted");
-        assertEquals("accepted", hunkInfo.getStatus());
-    }
-
-    @Test
-    public void status_accepted() {
-        hunkInfo.setStatus("accepted");
-        assertEquals("accepted", hunkInfo.getStatus());
-    }
-
-    @Test
-    public void status_rejected() {
-        hunkInfo.setStatus("rejected");
-        assertEquals("rejected", hunkInfo.getStatus());
-    }
-
-    @Test
-    public void status_pending() {
-        hunkInfo.setStatus("pending");
-        assertEquals("pending", hunkInfo.getStatus());
-    }
-
-    @Test
     public void defaultValues() {
         HunkInfo newHunk = new HunkInfo();
         assertNull(newHunk.getId());
         assertNull(newHunk.getHeader());
         assertNotNull(newHunk.getChanges());
         assertEquals(0, newHunk.getChanges().size());
-        assertEquals("pending", newHunk.getStatus());
     }
 
     @Test
@@ -120,13 +90,11 @@ public class HunkInfoTest {
         hunkInfo.setId("hunk-456");
         hunkInfo.setHeader(header);
         hunkInfo.setChanges(changes);
-        hunkInfo.setStatus("accepted");
 
         // Verify
         assertEquals("hunk-456", hunkInfo.getId());
         assertEquals(10, hunkInfo.getHeader().getOldStart());
         assertEquals(1, hunkInfo.getChanges().size());
-        assertEquals("accepted", hunkInfo.getStatus());
     }
 
     @Test

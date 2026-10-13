@@ -3,6 +3,7 @@
   "chatId": "chat-fixture-0001",
   "data": {
     "attachments": [],
+    "detail": null,
     "message": "Loop stopped: reached max iterations (20)",
     "refId": "loop-fixture-0001",
     "source": "loop",

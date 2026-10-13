@@ -13,13 +13,28 @@ public final class ErrorMessageResolver {
 		public final String title;
 		public final String message;
 		public final String severity;
+		/** 오류 출처 — "llm_server"(AI 모델 서버) | "runtime" | "auth". 카드 모양을 가른다. */
+		public final String source;
+		/** 같은 요청을 그대로 다시 보내면 풀릴 수 있는 일시 오류인지. 재시도 버튼의 근거다. */
+		public final boolean retryable;
 
 		public ErrorInfo(String title, String message, String severity) {
+			this(title, message, severity, SOURCE_RUNTIME, false);
+		}
+
+		public ErrorInfo(String title, String message, String severity, String source, boolean retryable) {
 			this.title = title;
 			this.message = message;
 			this.severity = severity;
+			this.source = source;
+			this.retryable = retryable;
 		}
 	}
+
+	public static final String SOURCE_LLM_SERVER = "llm_server";
+	public static final String SOURCE_RUNTIME = "runtime";
+	/** 런타임이 내는 LLM 쪽 오류 코드는 전부 이 접두다(runtime: config/constants.py). 표에 없는 코드의 출처 추정에 쓴다. */
+	private static final String LLM_CODE_PREFIX = "OPENAI_";
 
 	private static Map<String, Map<String, String>> errorMessages;
 	private static Map<String, String> defaultErrorMessage;
@@ -85,8 +100,33 @@ public final class ErrorMessageResolver {
 		return severity;
 	}
 
+	/** 오류 출처. 표의 source 가 우선이고, 표에 없으면 OPENAI_ 접두로 AI 모델 서버 오류를 알아본다. */
+	public static String getSource(String errorCode) {
+		if (errorCode != null && errorMessages.containsKey(errorCode)) {
+			Object v = errorMessages.get(errorCode).get("source");
+			if (v != null && !String.valueOf(v).isEmpty()) {
+				return String.valueOf(v);
+			}
+		}
+		if (errorCode != null && errorCode.toUpperCase().startsWith(LLM_CODE_PREFIX)) {
+			return SOURCE_LLM_SERVER;
+		}
+		Object d = defaultErrorMessage.get("source");
+		return d != null ? String.valueOf(d) : SOURCE_RUNTIME;
+	}
+
+	/** 재시도 가능 여부. JSON 의 boolean 이 Map<String,String> 선언과 달리 Boolean 으로 들어오므로 문자열로 대조한다. */
+	public static boolean isRetryable(String errorCode) {
+		if (errorCode != null && errorMessages.containsKey(errorCode)) {
+			Object v = errorMessages.get(errorCode).get("retryable");
+			return v != null && "true".equalsIgnoreCase(String.valueOf(v));
+		}
+		return false;
+	}
+
 	/** ChatContentView 등 UI 계층에서 한 번에 조회할 때 사용. */
 	public static ErrorInfo resolve(String errorCode) {
-		return new ErrorInfo(getTitle(errorCode), getMessage(errorCode), getSeverity(errorCode));
+		return new ErrorInfo(getTitle(errorCode), getMessage(errorCode), getSeverity(errorCode),
+			getSource(errorCode), isRetryable(errorCode));
 	}
 }

@@ -1,0 +1,194 @@
+{
+  "cases": [
+    {
+      "expectedNote": null,
+      "name": "verified",
+      "source": "edit_turn_verification",
+      "verification": {
+        "basis": "pattern:pytest",
+        "commands": [
+          "pytest tests/ -q"
+        ],
+        "reason": null,
+        "status": "verified"
+      }
+    },
+    {
+      "expectedNote": null,
+      "name": "not_required",
+      "source": "edit_turn_verification",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": null,
+        "status": "not_required"
+      }
+    },
+    {
+      "expectedNote": null,
+      "name": "unverified_no_reason",
+      "source": "turn_changes",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": null,
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": null,
+      "name": "unverified_blank_reason",
+      "source": "turn_changes",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "   ",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": null,
+      "name": "unknown",
+      "source": "edit_turn_verification.UNKNOWN_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\uc0ac\uc720 \ubbf8\uc0c1",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": null,
+      "name": "unjudged",
+      "source": "diff_engine.rpc.handlers.VERIFICATION_UNJUDGED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ud310\uc815 \ubbf8\uc644\ub8cc \u2014 \uac80\uc99d \ud655\uc815 \uc804\uc5d0 \ubcc0\uacbd\uc0ac\ud56d\uc774 \ubc1c\ud589\ub428 (\uc2b9\uc778 \ub300\uae30 \ub4f1)",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \ubc18\ubcf5 \uc2e4\ud328",
+      "name": "repeated_failure",
+      "source": "edit_turn_verification.repeated_failure_reason",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ub3d9\uc77c \uac80\uc99d \ucee4\ub9e8\ub4dc \ubc18\ubcf5 \uc2e4\ud328: pytest tests/ -q",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc2e4\ud328",
+      "name": "failed_below_threshold",
+      "source": "edit_turn_verification.failed_below_threshold_reason",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\uac80\uc99d \ucee4\ub9e8\ub4dc \uc2e4\ud328(1\ud68c, \uc7ac\uc2dc\ub3c4 \uc784\uacc4 \ubbf8\ub9cc): npm test",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.limit_notice.TOOL_UNVERIFIED_REASON",
+      "source": "limit_notice._TOOL_UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ub3c4\uad6c \ud638\ucd9c \ucd1d\ub7c9 \uc0c1\ud55c \ub3c4\ub2ec\ub85c \ud134\uc774 \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.limit_notice.MODEL_UNVERIFIED_REASON",
+      "source": "limit_notice._MODEL_UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ubaa8\ub378 \ud638\ucd9c \uc0c1\ud55c \ub3c4\ub2ec\ub85c \ud134\uc774 \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.no_progress_guard.BLOCKED_UNVERIFIED_REASON",
+      "source": "no_progress_guard._BLOCKED_UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ub3c4\uad6c \ud638\ucd9c\uc774 \uc5f0\uc18d \ucc28\ub2e8\ub3fc \ud134\uc774 \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.no_progress_guard.NOT_FOUND_UNVERIFIED_REASON",
+      "source": "no_progress_guard._NOT_FOUND_UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\uc874\uc7ac\ud558\uc9c0 \uc54a\ub294 \ud30c\uc77c \uacbd\ub85c\ub97c \ubc18\ubcf5\ud574 \uc77d\uc73c\ub824 \ud574 \ud134\uc774 \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.stall_detector.UNVERIFIED_REASON",
+      "source": "stall_detector._UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\uc9c4\uc804 \uc5c6\ub294 \ubc18\ubcf5\uc73c\ub85c \ud134\uc774 \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.tool_call_content_block.UNUSABLE_TOOL_CALL_UNVERIFIED_REASON",
+      "source": "tool_call_content_block._UNUSABLE_TOOL_CALL_UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ubaa8\ub378\uc774 \uc62c\ubc14\ub978 \ub3c4\uad6c \ud638\ucd9c\uc744 \ub9cc\ub4e4\uc9c0 \ubabb\ud574 \ud134\uc774 \uc911\ub2e8\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.tool_flood_guard.UNVERIFIED_REASON",
+      "source": "tool_flood_guard._UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ub3c4\uad6c \uacb0\uacfc \ub204\uc801 \uc784\uacc4 \ub3c4\ub2ec\ub85c \ud134\uc774 \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.turn_wall_clock.UNVERIFIED_REASON",
+      "source": "turn_wall_clock._UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ud134 \uc2dc\uac04 \uc0c1\ud55c \ub3c4\ub2ec\ub85c \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc0dd\ub7b5",
+      "name": "model_declared_skip",
+      "source": "edit_turn_verification.skip_reason",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\ud14c\uc2a4\ud2b8 \ud658\uacbd\uc774 \uc5c6\uc5b4 \uc2e4\ud589\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    }
+  ],
+  "description": "turn_changes verification \uc0ac\uc720\ubcc4 \ubcc0\uacbd \uc0ac\ud56d \ud328\ub110 \ubb38\uad6c \uacc4\uc57d \uc0ac\ub840. \uc640\uc774\uc5b4 \uba54\uc2dc\uc9c0\uac00 \uc544\ub2c8\uba70 manifest \uc5d0 \uc5c6\ub2e4. \ud074\ub77c\uc774\uc5b8\ud2b8 \ubd84\ub958 \ud568\uc218\ub294 verification \uc744 \ubc1b\uc544 expectedNote(null \uc774\uba74 \ud45c\uc2dc \uc548 \ud568)\ub97c \ub0b4\uc57c \ud55c\ub2e4."
+}

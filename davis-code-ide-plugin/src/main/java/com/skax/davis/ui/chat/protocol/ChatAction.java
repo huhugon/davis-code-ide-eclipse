@@ -20,9 +20,6 @@ public class ChatAction {
     /** Client requests streaming cancellation */
     public static final String STREAM_CANCEL = "stream_cancel";
 
-    /** Server sends code diff information */
-    public static final String CODE_DIFF = "code_diff";
-
     /** Server sends acknowledgment */
     public static final String ACK = "ack";
 
@@ -36,6 +33,8 @@ public class ChatAction {
 	public static final String CHAT_HISTORY_LOAD = "chat_history_load";
 	public static final String CHAT_HISTORY_TITLE = "chat_history_title";
 	public static final String CHAT_HISTORY_LOAD_COMPLETE = "chat_history_load_complete";
+	/** 대화 Markdown 파일 생성 요청 — 응답은 파일 경로만 (IDE → runtime) */
+	public static final String CHAT_HISTORY_EXPORT = "chat_history_export";
 
 	public static final String AUTH_STATE = "auth_state";
 	public static final String AUTH_REQUEST = "auth_request";

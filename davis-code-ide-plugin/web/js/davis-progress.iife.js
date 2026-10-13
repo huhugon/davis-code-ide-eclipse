@@ -72,6 +72,7 @@ var DavisProgress = (() => {
     const { verbs, onStall } = opts;
     let currentMode = "idle";
     let currentHint = null;
+    let statusOverride = null;
     let currentVerb = "";
     let lastDisplayText = "";
     let isRunning = false;
@@ -129,7 +130,7 @@ var DavisProgress = (() => {
       const verb = progress.querySelector(":scope > .davis-progress__verb");
       if (verb) {
         const displayText = currentHint || lastDisplayText || currentVerb;
-        verb.textContent = applySuffix(displayText);
+        verb.textContent = statusOverride != null ? statusOverride : applySuffix(displayText);
       }
       if (stallTimerMs >= STALL_THRESHOLD_MS && !stallNotified) {
         stallNotified = true;
@@ -166,6 +167,7 @@ var DavisProgress = (() => {
     return {
       setMode(mode) {
         currentMode = mode;
+        if (mode === "idle") statusOverride = null;
         if (mode !== "idle") {
           stallTimerMs = 0;
           stallNotified = false;
@@ -179,6 +181,11 @@ var DavisProgress = (() => {
           stallTimerMs = 0;
           stallNotified = false;
         }
+        updateDOM();
+      },
+      // Rendering only: do not reset activity, visibility or the base hint.
+      setStatusOverride(text) {
+        statusOverride = text;
         updateDOM();
       },
       start() {
@@ -200,6 +207,7 @@ var DavisProgress = (() => {
         updateDOM();
       },
       stop() {
+        statusOverride = null;
         isRunning = false;
         currentMode = "idle";
         updateDOM();
@@ -209,6 +217,7 @@ var DavisProgress = (() => {
         stallNotified = false;
       },
       destroy() {
+        statusOverride = null;
         isRunning = false;
         if (clockInterval !== null) {
           clearInterval(clockInterval);

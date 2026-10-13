@@ -188,6 +188,37 @@
   height: calc(var(--dc-node-padding-top) + 3px - var(--dc-rail-gap) - var(--dc-rail-first-top));
 }
 
+/* 턴 헤더(에이전트명 · N step · Ns) 레이아웃과 구분자 — 색상 무관이라 테마 공유 파일에 둔다.
+   테마 파일에 두면 반대 테마에서 세 항목이 간격·가운뎃점 없이 붙어 그려진다. 색은 테마 파일에 있다. */
+.cc-turn-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: var(--dc-font-label);
+  letter-spacing: 0.3px;
+  user-select: none;
+}
+/* 토글은 종료/인터럽트로 step 이 있는(토글 가능) 턴에서만 클릭/표시 */
+.cc-turn--toggleable > .cc-turn-header {
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.cc-turn-agent {
+  font-weight: 600;
+  color: inherit;
+}
+.cc-turn-step-count,
+.cc-turn-time {
+  font-weight: 400;
+  font-size: calc(var(--dc-font-label) - 1px);
+}
+.cc-turn-step-count::before,
+.cc-turn-time::before {
+  content: '· ';
+  opacity: 1;
+}
+
 /* 턴 접힘/펼침 구조 규칙 — 색상 무관이라 테마 공유 파일에 둔다.
    테마 파일(chatview.css/chatview.light.css)에 두면 반대 테마에서 접힘이 동작하지 않는다.
    토글 화살표는 토글 가능한 턴에서만 표시, 접힘 상태에 따라 회전한다. */
@@ -458,10 +489,13 @@ hr {
 }
 
 /* DC-836: sub-agent expander — taz-expanded(.taz-area) 와 동일한 max-height/opacity/margin 트랜지션.
-   rail(::before) 은 bottom:0 이라 펼침 높이를 따라 자동 연장된다. */
+   rail(::before) 은 bottom:0 이라 펼침 높이를 따라 자동 연장된다.
+   DC-1634: overflow:hidden 이면 내용이 max-height 를 넘길 때 스크롤 자체가 불가능해 상단이 잘려 보인다
+   (scrollAgentTaskContentToBottom() 이 이미 taskContent.scrollTop 을 조작하지만 hidden 에선 무효).
+   VSCode(styles.css .agent-task-content: max-height 500px + overflow auto) 패리티로 자체 스크롤 허용. */
 .agent-task-content {
-  overflow: hidden;
-  max-height: 2000px;
+  overflow: auto;
+  max-height: 500px;
   margin-bottom: 6px;
   transition: max-height 220ms ease, opacity 200ms ease, margin-bottom 220ms ease;
 }
@@ -539,6 +573,23 @@ hr {
     flex-shrink: 0;
 }
 
+/* 생각 중 미리보기 — 라벨 열(마커 8px + 간격 8px)에 맞춘 흐린 한 줄, 넘치면 말줄임.
+   블록이 닫히면 JS 가 이 노드를 제거한다. */
+.taz-area--thinking .thinking-preview {
+    margin-left: 16px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--dc-text-muted);
+    opacity: 0.8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.taz-area--thinking .thinking-preview:empty {
+    display: none;
+}
+
 @keyframes thinking-pulse {
     0%, 100% { opacity: 0.25; }
     50% { opacity: 1; }
@@ -595,6 +646,12 @@ hr {
     white-space: nowrap;
     color: var(--text-primary, inherit);
 }
+.queued-msg-chip-state {
+    flex-shrink: 0;
+    font-size: 10px;
+    opacity: 0.7;
+    white-space: nowrap;
+}
 .queued-msg-chip-remove {
     flex-shrink: 0;
     cursor: pointer;
@@ -609,4 +666,314 @@ hr {
     align-self: flex-end;
     font-size: 10px;
     opacity: 0.6;
+}
+
+/* ===== 세션 루프 패널 (loop-panel) — 입력창 바로 위 고정, 지속 상태 패널. 테마 무관 공유 ===== */
+/* 색은 큐잉 칩과 동일 원칙: --text-primary/--text-secondary 변수 + 반투명 회색 폴백 */
+#loop-panel {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    /* queued-msg-area 와 동일 — input-container 좌우 마진(12px)과 정렬 */
+    margin: 8px 12px 0;
+}
+.loop-panel-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 6px;
+    background: rgba(128, 128, 128, 0.08);
+    font-size: 12px;
+    color: var(--text-primary, inherit);
+}
+.loop-panel-state {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 8px;
+    font-size: 11px;
+    background: rgba(128, 128, 128, 0.25);
+}
+.loop-panel-state-running,
+.job-card-state-running {
+    background: #58a6ff;
+    color: #ffffff;
+}
+/* 잡 종결 배지 — 활성 카드만 패널에 남지만, 미지 상태(active)가 종결 라벨과 섞이지 않게 색만 구분 */
+.job-card-state-failed,
+.job-card-state-timed_out {
+    background: rgba(248, 81, 73, 0.25);
+    color: #f85149;
+}
+.loop-panel-meta {
+    flex: none;
+    color: var(--text-secondary, #7d8590);
+}
+.loop-panel-prompt {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary, #7d8590);
+}
+.loop-panel-cancel,
+.loop-panel-action {
+    flex: none;
+    padding: 2px 8px;
+    border: 1px solid rgba(128, 128, 128, 0.45);
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 11px;
+}
+.loop-panel-cancel:hover,
+.loop-panel-action:hover {
+    background: rgba(128, 128, 128, 0.2);
+}
+.loop-panel-card-job {
+    flex-wrap: wrap;
+}
+/* 출력 끝부분 — 카드 아래 한 줄을 다 쓰는 고정폭 블록 */
+.job-output-tail {
+    flex: 1 0 100%;
+    margin: 2px 0 0;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(128, 128, 128, 0.12);
+    font-family: Menlo, Consolas, 'Courier New', monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: pre;
+    overflow-x: auto;
+    color: var(--text-secondary, #7d8590);
+}
+.loop-panel-others {
+    padding: 2px 10px;
+    font-size: 11px;
+    color: var(--text-secondary, #7d8590);
+}
+/* 최근 끝난 잡 카드 (DC-2520) — 접힌 1줄 + 클릭으로 outputTail 펼침.
+   활성 카드보다 약한 톤으로 "지난 잡"임을 구분한다 */
+.loop-panel-card-finished {
+    flex-wrap: wrap;
+    opacity: 0.85;
+}
+.loop-panel-card-finished .loop-panel-state,
+.loop-panel-card-finished .loop-panel-prompt {
+    cursor: pointer;
+}
+/* outputTail — 카드 아래 전체 너비로 접혀 있던 꼬리 출력 */
+.loop-panel-jobtail {
+    flex: 1 1 100%;
+    max-height: 160px;
+    overflow: auto;
+    margin: 0;
+    padding: 6px 8px;
+    border-top: 1px solid rgba(128, 128, 128, 0.35);
+    background: rgba(128, 128, 128, 0.08);
+    font-family: monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-primary, inherit);
+}
+.loop-panel-dismiss {
+    flex: none;
+    padding: 2px 8px;
+    border: 1px solid rgba(128, 128, 128, 0.45);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary, #7d8590);
+    font-size: 11px;
+    cursor: pointer;
+}
+.loop-panel-dismiss:hover {
+    background: rgba(128, 128, 128, 0.2);
+    color: var(--text-primary, inherit);
+}
+
+/* 채팅 내보내기 드롭다운 — 레이아웃(테마 무관). 색상은 chatview.css / chatview.light.css 가 담당 */
+#header-actions {
+    position: relative; /* 드롭다운 앵커 */
+}
+
+#export-menu-popup {
+    position: absolute;
+    top: 32px;
+    right: 0;
+    min-width: 180px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 0;
+    z-index: 1000;
+}
+
+#header-actions .export-menu-item {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding: 6px 12px;
+    font-size: 13px;
+    text-align: left;
+    justify-content: flex-start;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+#header-actions button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+#header-actions button:disabled:hover {
+    background-color: transparent;
+    border-color: transparent;
+}
+
+/* DC-1929: 설정 새로고침 호버 툴팁 — 레이아웃(테마 무관). 색상은 chatview.css / chatview.light.css 가 담당 */
+#config-status-popup {
+    position: absolute;
+    top: 32px;
+    right: 0;
+    min-width: 220px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 8px 0;
+    z-index: 1000;
+}
+
+#config-status-popup .config-status-title {
+    padding: 2px 12px 6px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.config-status-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 12px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.config-status-item .config-status-label {
+    font-weight: 500;
+}
+
+/* ========================================================================
+ * 헤더 아래 안내 배너(컨텍스트 위험 경고·턴 한도 안내) — 구조. 색은 테마 파일에 둔다.
+ * 비모달이고 레이아웃을 밀어내 입력창과 겹치지 않는다.
+ * ====================================================================== */
+.context-danger-banner-area {
+    margin: 0 8px 6px;
+    padding: 0;
+}
+
+.context-danger-banner-content {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    opacity: 0;
+    transform: translateY(-12px);
+    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.18s ease;
+    line-height: 1.4;
+}
+
+.context-danger-banner-content .danger-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 16px;
+}
+
+.context-danger-banner-content .danger-message {
+    flex: 1;
+    font-weight: 500;
+}
+
+.context-danger-banner-content .danger-dismiss-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    padding: 0 4px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    transition: color 0.15s ease;
+}
+
+/* 이미지 미지원 모델 — 첨부 비활성 (aria-disabled 라 hover 툴팁은 유지). 색은 테마 파일에 둔다 */
+#image-btn.image-btn-disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* 런타임 버전 변경 안내 배너(#updateBanner) — 헤더 아래 문서 흐름에 둔다. 색은 테마 파일에 둔다 */
+.update-banner-content {
+    display: flex;
+    align-items: center;
+    padding: 8px 16px;
+    gap: 10px;
+}
+
+.update-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.update-apply-btn {
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 11px;
+    padding: 3px 10px;
+    flex-shrink: 0;
+}
+
+.update-dismiss-btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    padding: 2px 6px;
+    flex-shrink: 0;
+}
+
+/* 도구 승인 카드의 값(도구 이름·사유·경로). 사유의 줄바꿈을 지키고, 공백 없는 긴 경로도 카드 폭 안에서
+   줄바꿈한다. 색과 무관한 구조 규칙이라 테마 파일이 아니라 여기 한 곳에 둔다. */
+.tool-approval-value {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* 승인 카드 "작업 대상" — 높이로 잘라 숨기지 않고(넘치면 JS 가 "… 외 N줄 · 펼치기" 를 단다), 긴 줄은 상자 폭 안에서
+   줄바꿈한다. 테마 파일의 .tool-approval-args(높이 120px·줄바꿈 없음)를 덮어야 하므로 두 클래스로 지정한다. */
+.tool-approval-args.tool-approval-primary {
+    max-height: none;
+    overflow: visible;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.tool-approval-expand {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 12px;
+    margin-top: 4px;
+    padding: 2px 0;
 }

@@ -13,7 +13,6 @@ import org.eclipse.ui.ISelectionService;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.part.FileEditorInput;
 
-import com.skax.davis.ui.chat.view.function.FileInfo;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -107,15 +106,4 @@ public class ResourceUtil {
         return null;
     }
 
-    public static boolean checkIsResourcePathExists(String resourcePath) {
-    	if (resourcePath != null && !resourcePath.trim().isEmpty()) {
-			FileInfo fileInfo = DiffUtil.getFileInfoFromResourcePath(resourcePath);
-			// Validate that the path is within workspace and project exists
-			if (fileInfo == null || fileInfo.file == null) {
-				return false;
-			}
-		}
-    	return true;
-    }
-	
 }

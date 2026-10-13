@@ -4,6 +4,7 @@
   "data": {
     "denied": false,
     "deny_reason": null,
+    "deny_safety_check": null,
     "result": "total 48\ndrwxr-xr-x  12 fixture  staff  384 Jan  1 10:00 .\ndrwxr-xr-x   3 fixture  staff   96 Jan  1 09:00 ..\n-rw-r--r--   1 fixture  staff  1234 Jan  1 10:00 file.txt",
     "tool_name": "run_command"
   },

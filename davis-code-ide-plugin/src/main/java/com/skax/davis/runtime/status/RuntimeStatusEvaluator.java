@@ -29,14 +29,10 @@ public class RuntimeStatusEvaluator {
 			return withStatus(health, RuntimeStatus.STOPPED);
 		}
 
+		// 설치본이 없으면 포트가 응답해도 다른 IDE·홈의 런타임이다. RUNNING 으로 보면 접속은
+		// ensureOwnRuntimeBeforeConnect 가 막지만 "재연결 중" 과 5초 재연결이 끝없이 반복되고 설치 안내가
+		// 보이지 않는다. 밖에서 띄운 런타임을 쓰려면 외부 런타임 모드(위 분기)를 켠다.
 		if (!manager.isInstalled()) {
-			RuntimeHealthSnapshot externalHealth = checkHealthStatus(manager);
-			RuntimeStatus status = externalHealth.getStatus();
-			if (status == RuntimeStatus.RUNNING ||
-				status == RuntimeStatus.DEGRADED ||
-				status == RuntimeStatus.INCOMPATIBLE) {
-				return externalHealth;
-			}
 			return new RuntimeHealthSnapshot(RuntimeStatus.NOT_INSTALLED, null, null, null, null, null, null, null);
 		}
 

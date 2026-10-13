@@ -13,10 +13,12 @@
       {
         "auth_mode": "credential_schema",
         "configured": true,
+        "connected": true,
         "credential_keys": [
           "GITHUB_PERSONAL_ACCESS_TOKEN"
         ],
         "credential_schema": [],
+        "last_error": null,
         "oauth_authenticated": false,
         "oauth_expires_at": null,
         "server_name": "github"
@@ -24,8 +26,10 @@
       {
         "auth_mode": "oauth",
         "configured": false,
+        "connected": true,
         "credential_keys": [],
         "credential_schema": [],
+        "last_error": null,
         "oauth_authenticated": true,
         "oauth_expires_at": 1780000000.0,
         "server_name": "jira-remote"

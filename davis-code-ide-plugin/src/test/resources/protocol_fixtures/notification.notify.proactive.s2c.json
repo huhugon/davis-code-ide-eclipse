@@ -3,6 +3,7 @@
   "chatId": null,
   "data": {
     "attachments": [],
+    "detail": null,
     "message": "Scheduled dependency audit found 2 vulnerable packages.",
     "refId": null,
     "source": "agent",

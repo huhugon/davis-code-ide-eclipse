@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.function.LongSupplier;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -31,10 +33,20 @@ class ChatSessionRequestTimeoutLogicTest {
 		private long startTimeMs = 0L;
 		private boolean timerActive = false;
 		private int retryCount = 0;
+		// 시각을 주입받아야 같은 밀리초에 두 번 호출됐는지에 따라 결과가 갈리지 않는다.
+		private final LongSupplier clock;
+
+		TimeoutTracker() {
+			this(System::currentTimeMillis);
+		}
+
+		TimeoutTracker(LongSupplier clock) {
+			this.clock = clock;
+		}
 
 		public void startRequest() {
 			this.pending = true;
-			this.startTimeMs = System.currentTimeMillis();
+			this.startTimeMs = this.clock.getAsLong();
 			this.timerActive = true;
 		}
 
@@ -51,7 +63,7 @@ class ChatSessionRequestTimeoutLogicTest {
 			if (!this.pending || !this.timerActive || this.startTimeMs <= 0) {
 				return false;
 			}
-			long elapsedMs = System.currentTimeMillis() - this.startTimeMs;
+			long elapsedMs = this.clock.getAsLong() - this.startTimeMs;
 			return elapsedMs >= TIMEOUT_MS;
 		}
 
@@ -158,17 +170,20 @@ class ChatSessionRequestTimeoutLogicTest {
 	@Test
 	@DisplayName("Multiple startRequest calls without cancel (pending remains true)")
 	void multipleStart_withoutCancel() {
-		TimeoutTracker tracker = new TimeoutTracker();
+		long[] now = {1_000L};
+		TimeoutTracker tracker = new TimeoutTracker(() -> now[0]);
 
 		tracker.startRequest();
 		long firstStartTime = tracker.startTimeMs;
 
 		// 다시 startRequest 호출 (실제 코드에선 중복 등록 방지하지만, 상태는 여전히 pending)
+		now[0] += 1;
 		tracker.startRequest();
 		long secondStartTime = tracker.startTimeMs;
 
 		// 마지막 startRequest 시간이 기록됨
-		assertEquals(firstStartTime, secondStartTime);  // 같은 snapshot
+		assertEquals(1_000L, firstStartTime);
+		assertEquals(1_001L, secondStartTime);
 		assertTrue(tracker.isPending());
 	}
 

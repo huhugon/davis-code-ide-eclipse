@@ -77,7 +77,9 @@ public class StartRuntimeFunction extends BrowserFunction {
 						manager.start();
 
 						// Wait for health check
-						if (manager.waitForHealthy(30)) {
+						// DC-2150: manager.start() 가 이미 최대 180초(RuntimeManager.HEALTH_CHECK_TIMEOUT_SECONDS)를
+						// 기다린 뒤라 이 두 번째 대기는 사실상 즉시 통과하지만, 한도 자체는 같은 값으로 맞춘다.
+						if (manager.waitForHealthy(180)) {
 							Display.getDefault().asyncExec(() -> {
 								logger.debug("✅ Runtime started successfully from chat view");
 

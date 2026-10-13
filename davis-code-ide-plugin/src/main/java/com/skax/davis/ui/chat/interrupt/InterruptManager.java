@@ -1,52 +1,32 @@
 package com.skax.davis.ui.chat.interrupt;
 
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 
-import com.skax.davis.ui.chat.protocol.WebSocketMessage;
-import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
- * DC-631/DC-632: HIL interrupt lifecycle — tool_approval_request and user_question.
+ * DC-631/DC-632: HIL interrupt lifecycle — user_question / tool_approval_request / plan_approval.
  *
  * user_question / tool_approval_request both route through ChatContentView after
- * isHistoryLoading guard, then InterruptManager for duplicate/session auto-approve.
+ * isHistoryLoading guard, then InterruptManager for duplicate detection.
  *
- * 31-second safety-net per kind is scheduled when the widget/modal is shown
- * (DC-723 FIFO queue — not at arrival). The webview carries the 30-second UX countdown
- * (ADR-010 §5). Ported from VSCode HilPendingRegistry (both kinds).
+ * 모든 kind 가 자동 취소·거절 없이 대기한다 — 사용자가 답하거나(승인·거부·취소) 명시적으로
+ * 닫을 때까지 카드를 유지한다(웹뷰 카운트다운·Java 안전망 모두 제거, 대기 정책을
+ * user_question 과 통일). 자동 취소는 자리를 비운 사용자의 답변·승인 기회를 유실시킨다.
+ * 히스토리 재생으로 받은 요청에는 응답하지 않고(DC-2648, ReplayedInterruptPolicy), 연결 유실 시
+ * 정리는 Runtime 서버 워치독이 담당한다(연결이 살아 있는 동안은 서버도 만료시키지 않는다).
+ * 예외로, Runtime 이 응답 없이 끝낸 요청(chat/interrupt_expired · INTERRUPT_NOT_PENDING)은 그 id 만
+ * 응답 없이 지운다(expireInterrupts).
  *
- * user_question 은 예외 — 자동 취소 없이 사용자가 답하거나 명시적으로 취소할 때까지
- * 위젯을 유지한다(웹뷰 카운트다운·Java 안전망 모두 미등록). 자동 취소는 입력 중이던
- * 답변까지 유실시키고 에이전트가 임의 가정으로 진행하게 만든다. 표시 불능 시 즉시
- * 취소(히스토리 재생 가드)와 Runtime 서버 측 감시는 별도로 유지된다.
+ * schedule* 메서드는 웹뷰 표시 훅(davis*Displayed)과의 호환을 위해 유지하되 no-op 이다.
  */
 public class InterruptManager {
 
     private static final Logger logger = LoggerFactory.getLogger(InterruptManager.class);
 
-    /** Safety-net fires 1 second after the dialog's own 30-second countdown. */
-    private static final long SAFETY_TIMEOUT_SECONDS = 31;
-
-    private final ScheduledExecutorService timeoutScheduler =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "InterruptManager-timeout");
-                t.setDaemon(true);
-                return t;
-            });
-
-    private final Map<String, ScheduledFuture<?>> pendingApprovalTimeouts = new ConcurrentHashMap<>();
-    private final Map<String, ScheduledFuture<?>> pendingQuestionTimeouts = new ConcurrentHashMap<>();
-    private final Map<String, ScheduledFuture<?>> pendingPlanTimeouts = new ConcurrentHashMap<>();
-
-    /** IDs accepted at arrival, cleared on response or safety-net timeout. */
+    /** IDs accepted at arrival, cleared on response. */
     private final Set<String> activeRequestIds =
             java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final Set<String> activeQuestionIds =
@@ -54,16 +34,12 @@ public class InterruptManager {
     private final Set<String> activePlanIds =
             java.util.Collections.newSetFromMap(new ConcurrentHashMap<>());
 
-    private final ChatWebSocketManager wsManager;
-
-    public InterruptManager(ChatWebSocketManager wsManager) {
-        this.wsManager = wsManager;
+    /** wsManager 는 안전망 타이머 제거로 더 이상 쓰지 않는다 — 호출자 계약(생성자 시그니처)만 유지. */
+    public InterruptManager(Object wsManager) {
     }
 
     /**
      * Webview davis-progress의 HIL lifecycle hook (DC-726 후속).
-     * tool_approval_request로 ToolApprovalDialog가 모달로 떠 있는 동안 webview의
-     * davis-progress가 사라지지 않도록 enter, dialog 종료 후 leave를 호출한다.
      * ChatContentView가 init에서 등록한다.
      */
     private static volatile Runnable hilEnterHook;
@@ -74,28 +50,17 @@ public class InterruptManager {
         hilLeaveHook = onLeave;
     }
 
-    private static void notifyHilEnter() {
-        Runnable r = hilEnterHook;
-        if (r != null) {
-            try { r.run(); } catch (Throwable t) {
-                logger.warn("HIL enter hook failed", t);
-            }
-        }
+    static Runnable currentHilEnterHook() {
+        return hilEnterHook;
     }
 
-    private static void notifyHilLeave() {
-        Runnable r = hilLeaveHook;
-        if (r != null) {
-            try { r.run(); } catch (Throwable t) {
-                logger.warn("HIL leave hook failed", t);
-            }
-        }
+    static Runnable currentHilLeaveHook() {
+        return hilLeaveHook;
     }
 
     /**
      * tool_approval_request 수신 처리 — 중복 검사만 수행.
      * ChatContentView에서 history 가드 이후 호출 (user_question 과 동일 패턴, DC-866).
-     * 31초 안전망은 모달 표시 시 {@link #scheduleSafetyTimeout}에서 등록 (DC-723).
      *
      * DC-660: 구 DC-966의 클라이언트 측 세션 자동 승인 fast-path(도구명 집합 캐시)는 제거됨 —
      * Runtime이 session_allow 룰을 chat_id 단위로 직접 억제하므로, 이미 session_allow가
@@ -121,31 +86,13 @@ public class InterruptManager {
     }
 
     /**
-     * 모달 표시 시 31초 안전망 등록 — JS 위젯이 응답하지 않을 경우 자동 거부.
+     * tool_approval 은 자동 거절 안전망을 등록하지 않는다 — 표시된 승인 카드는 사용자가
+     * 승인·거부하거나 중단할 때까지 대기가 정상이다. (과거 31초 만료 시 자동 거부되어
+     * 자리를 비운 사용자의 승인 기회가 유실됐다.) 웹뷰 표시 훅과의 호환을 위해 메서드는
+     * 유지하되 no-op.
      */
     public void scheduleSafetyTimeout(String requestId, String chatId, String turnReqId) {
-        if (requestId == null || requestId.isEmpty()) {
-            logger.warn("scheduleSafetyTimeout: requestId missing");
-            return;
-        }
-        if (!activeRequestIds.contains(requestId)) {
-            logger.warn("scheduleSafetyTimeout: unknown or resolved id={}", requestId);
-            return;
-        }
-        if (pendingApprovalTimeouts.containsKey(requestId)) {
-            logger.debug("scheduleSafetyTimeout: already scheduled id={}", requestId);
-            return;
-        }
-
-        ScheduledFuture<?> timeoutFuture = timeoutScheduler.schedule(() -> {
-            if (pendingApprovalTimeouts.remove(requestId) != null) {
-                activeRequestIds.remove(requestId);
-                logger.info("tool_approval id={} safety-net timeout — auto-denying", requestId);
-                wsManager.sendToolApprovalResponse(requestId, false, "자동 거부 (타임아웃)", chatId, turnReqId);
-            }
-        }, SAFETY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        pendingApprovalTimeouts.put(requestId, timeoutFuture);
-        logger.debug("tool_approval id={} safety-net scheduled on display ({}s)", requestId, SAFETY_TIMEOUT_SECONDS);
+        logger.debug("tool_approval id={} displayed — no auto-deny safety-net (waits for user)", requestId);
     }
 
     /**
@@ -168,9 +115,8 @@ public class InterruptManager {
 
     /**
      * user_question 은 자동 취소 안전망을 등록하지 않는다 — 표시된 질문은 사용자가
-     * 답하거나 명시적으로 취소할 때까지 대기가 정상이다. (과거 31초 만료 시 빈 답을
-     * 전송해 입력 중이던 답변까지 유실됐다.) 웹뷰 표시 훅과의 호환을 위해 메서드는
-     * 유지하되 no-op. 승인류 안전망({@link #scheduleSafetyTimeout})은 기존 유지.
+     * 답하거나 명시적으로 취소할 때까지 대기가 정상이다. 웹뷰 표시 훅과의 호환을 위해
+     * 메서드는 유지하되 no-op.
      */
     public void scheduleUserQuestionSafetyTimeout(String questionId, String chatId, String turnReqId) {
         logger.debug("user_question id={} displayed — no auto-cancel safety-net (waits for user)", questionId);
@@ -184,31 +130,21 @@ public class InterruptManager {
         return !activeQuestionIds.isEmpty() || !activeRequestIds.isEmpty() || !activePlanIds.isEmpty();
     }
 
-    /** JS 위젯에서 tool_approval 응답 시 타임아웃 취소. */
+    /** JS 위젯에서 tool_approval 응답 시 active 해제. */
     public void cancelTimeout(String requestId) {
         activeRequestIds.remove(requestId);
-        ScheduledFuture<?> future = pendingApprovalTimeouts.remove(requestId);
-        if (future != null) {
-            future.cancel(false);
-            logger.debug("tool_approval id={} timeout cancelled", requestId);
-        }
     }
 
-    /** JS 위젯에서 user_question 응답 시 타임아웃 취소. */
+    /** JS 위젯에서 user_question 응답 시 active 해제. */
     public void cancelUserQuestionTimeout(String questionId) {
         activeQuestionIds.remove(questionId);
-        ScheduledFuture<?> future = pendingQuestionTimeouts.remove(questionId);
-        if (future != null) {
-            future.cancel(false);
-            logger.debug("user_question id={} timeout cancelled", questionId);
-        }
     }
 
     // ── DC-776: plan_approval lifecycle ───────────────────────────────────
 
     /**
      * plan_approval 수신 처리 — 중복 검사.
-     * @return true — 모달 표시 진행, false — 중복·무시
+     * @return true — 카드 표시 진행, false — 중복·무시
      */
     public boolean handlePlanApprovalIncoming(String planId) {
         if (planId == null || planId.isEmpty()) {
@@ -223,45 +159,40 @@ public class InterruptManager {
         return true;
     }
 
-    /** 모달 표시 시 31초 안전망 등록. */
+    /** plan_approval 도 자동 거부 안전망을 등록하지 않는다 — no-op (tool_approval 과 동일). */
     public void schedulePlanSafetyTimeout(String planId, String chatId, String turnReqId) {
-        if (planId == null || planId.isEmpty() || !activePlanIds.contains(planId)) return;
-        if (pendingPlanTimeouts.containsKey(planId)) return;
-        ScheduledFuture<?> future = timeoutScheduler.schedule(() -> {
-            if (pendingPlanTimeouts.remove(planId) != null) {
-                activePlanIds.remove(planId);
-                logger.info("plan_approval id={} safety-net timeout — auto-reject", planId);
-                wsManager.sendPlanApprovalResponse(planId, false, "자동 거부 (타임아웃)", chatId, turnReqId);
-            }
-        }, SAFETY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        pendingPlanTimeouts.put(planId, future);
-        logger.debug("plan_approval id={} safety-net scheduled ({}s)", planId, SAFETY_TIMEOUT_SECONDS);
+        logger.debug("plan_approval id={} displayed — no auto-reject safety-net (waits for user)", planId);
     }
 
-    /** JS 위젯에서 plan_approval 응답 시 타임아웃 취소. */
+    /** JS 위젯에서 plan_approval 응답 시 active 해제. */
     public void cancelPlanTimeout(String planId) {
         activePlanIds.remove(planId);
-        ScheduledFuture<?> future = pendingPlanTimeouts.remove(planId);
-        if (future != null) {
-            future.cancel(false);
-            logger.debug("plan_approval id={} timeout cancelled", planId);
-        }
     }
 
-    public void dispose() {
-        timeoutScheduler.shutdownNow();
-        pendingApprovalTimeouts.clear();
-        pendingQuestionTimeouts.clear();
-        pendingPlanTimeouts.clear();
+    /**
+     * Runtime 이 응답 없이 끝낸 요청 id 를 kind 와 무관하게 지운다 — 응답은 보내지 않는다.
+     * 남겨 두면 이후 중단(Stop)이 HIL 대기로 오인돼 무시되고 입력이 대기열에만 쌓인다.
+     */
+    public void expireInterrupts(java.util.Collection<String> ids) {
+        activeRequestIds.removeAll(ids);
+        activeQuestionIds.removeAll(ids);
+        activePlanIds.removeAll(ids);
+    }
+
+    /**
+     * 대기 기록을 응답 없이 모두 지운다 — 다른 대화를 불러올 때. 남기면 그 대화로 돌아왔을 때 Runtime 이
+     * 다시 보낸 같은 id 의 대기 요청을 중복으로 버려 창이 뜨지 않는다 (DC-2648).
+     */
+    public void forgetAll() {
         activeRequestIds.clear();
         activeQuestionIds.clear();
         activePlanIds.clear();
     }
 
-    private String getStringData(WebSocketMessage msg, String key) {
-        if (msg.getData() == null) return null;
-        Object val = msg.getData().get(key);
-        return val != null ? val.toString() : null;
+    public void dispose() {
+        activeRequestIds.clear();
+        activeQuestionIds.clear();
+        activePlanIds.clear();
     }
 
 }

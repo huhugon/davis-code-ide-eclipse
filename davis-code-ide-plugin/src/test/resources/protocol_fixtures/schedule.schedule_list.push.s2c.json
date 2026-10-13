@@ -1,0 +1,24 @@
+{
+  "action": "schedule_list",
+  "chatId": null,
+  "data": {
+    "message": "ok",
+    "ok": true,
+    "schedules": [
+      {
+        "cron": "0 9 * * 1-5",
+        "expiresAt": "2026-04-01T00:00:00Z",
+        "nextRunAt": "2026-01-02T00:00:00Z",
+        "runAt": null,
+        "state": "active",
+        "summary": "\ube4c\ub4dc \uacb0\uacfc\ub97c \ud655\uc778\ud558\ub294 \uc791\uc5c5",
+        "taskId": "cron-0123456789ab",
+        "timezone": "Asia/Seoul"
+      }
+    ]
+  },
+  "kind": "schedule",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

@@ -1,0 +1,17 @@
+{
+  "action": "notify",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "attachments": [],
+    "detail": "src/order.py\nbuild/report.txt",
+    "message": "\uc55e\uc120 \uc694\uccad\uc758 \uacb0\uacfc\ub97c \ubcf4\ub0b8 \ub4a4, \ucde8\uc18c\ub41c \uba85\ub839\uc774 \ub05d\ub098\uba70 \ud30c\uc77c 2\uac1c\ub97c \ubc14\uafe8\uc2b5\ub2c8\ub2e4. \uc774 \ubcc0\uacbd\uc740 \uadf8 \uc694\uccad\uc758 \ubcc0\uacbd \uc694\uc57d\uacfc \ub418\ub3cc\ub9ac\uae30\uc5d0 \ub4e4\uc5b4\uac00\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4.",
+    "refId": "turn-fixture-0001",
+    "source": "turn",
+    "status": "proactive",
+    "title": "\uc55e\uc120 \uc694\uccad\uc774 \ub05d\ub09c \ub4a4 \ubc14\ub010 \ud30c\uc77c"
+  },
+  "kind": "notification",
+  "replyTo": null,
+  "streamId": null,
+  "timestamp": "2026-01-01T00:00:00Z"
+}

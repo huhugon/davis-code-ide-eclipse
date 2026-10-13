@@ -143,6 +143,41 @@ body {
     gap: 8px;
 }
 
+/* 채팅 내보내기 드롭다운 — 색상(라이트). 레이아웃은 chatview.base.css */
+#export-menu-popup {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.15);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+#header-actions .export-menu-item {
+    color: #1f2328;
+}
+
+#header-actions .export-menu-item:hover {
+    background: rgba(0, 0, 0, 0.06);
+    border-color: transparent;
+}
+
+/* DC-1929: 설정 새로고침 호버 툴팁 — 색상(라이트). 레이아웃은 chatview.base.css */
+#config-status-popup {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.15);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+#config-status-popup .config-status-title {
+    color: #57606a;
+}
+
+.config-status-item .config-status-label {
+    color: #1f2328;
+}
+
+.config-status-item .config-status-value {
+    color: #57606a;
+}
+
 #header-actions button {
     background-color: transparent;
     border: 1px solid transparent;
@@ -528,11 +563,7 @@ body {
     content: none;
 }
 
-.cc-turn--toggleable > .cc-turn-header {
-    cursor: pointer;
-    transition: color 0.15s ease;
-}
-
+/* 턴 헤더 레이아웃·구분자·토글 규칙은 테마 공유 chatview.base.css 에 있다. 여기는 색만. */
 .cc-turn--toggleable > .cc-turn-header:hover {
     color: #343a40;
 }
@@ -585,7 +616,7 @@ body {
     color: #c5ccd4;
 }
 
-/* 서브 text/tool/list 도트는 L1 본문색을 55% 강도로 사용한다. */
+/* 서브 text/tool 도트 + 리스트 텍스트 불릿은 L1 본문색을 55% 강도로 사용한다. */
 .timeline-entry.timeline-text .timeline-dot,
 .timeline-entry.timeline-tool .timeline-dot,
 .agent-task-timeline .timeline-markdown li::before {
@@ -612,8 +643,7 @@ body {
 .timeline-entry.timeline-text .timeline-dot,
 .timeline-entry.timeline-tool .timeline-dot,
 .timeline-dot.is-cancelled,
-.timeline-entry.timeline-thought .timeline-dot,
-.agent-task-timeline .timeline-markdown li::before {
+.timeline-entry.timeline-thought .timeline-dot {
     background: currentColor;
 }
 
@@ -2165,235 +2195,6 @@ table tbody tr:hover {
     word-break: break-all;
 }
 
-/* Inline Code Diff Styles */
-.code-diff-container {
-    margin: 6px 0;
-}
-
-.inline-code-diff {
-    background-color: #f6f8fa;
-    border: 1px solid #d0d7de;
-    border-left: 4px solid #d4a72c;
-    border-radius: 6px;
-    margin: 6px 0;
-    overflow: hidden;
-}
-
-/* Code Diff Bubble Styles */
-.chat-bubble.code-diff {
-    background-color: #ffffff;
-    border: 1px solid #d0d7de;
-    border-left: 4px solid #0969da;
-    margin-bottom: 12px;
-    border-radius: 8px;
-    padding: 0;
-    overflow: hidden;
-}
-
-.code-diff-header {
-    background-color: rgba(9, 105, 218, 0.1);
-    padding: 6px 12px;
-    border-bottom: 1px solid #d0d7de;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    cursor: pointer;
-    transition: background-color 0.2s ease;
-}
-
-.code-diff-header:hover {
-    background-color: rgba(9, 105, 218, 0.15);
-}
-
-.code-diff-header .accordion-icon {
-    font-size: 12px;
-    color: #57606a;
-    transition: transform 0.2s ease;
-    min-width: 12px;
-}
-
-.code-diff-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex: 1;
-}
-
-.code-diff-icon {
-    font-size: 16px;
-    min-width: 20px;
-}
-
-.code-diff-title {
-    font-weight: 600;
-    color: #d4a72c;
-    flex: 1;
-}
-
-.code-diff-actions {
-    display: flex;
-    gap: 8px;
-    margin-left: auto;
-}
-
-.code-diff-actions .diff-action-btn {
-    background-color: #ffffff;
-    color: #d4a72c;
-    border: 1px solid #d4a72c;
-    border-radius: 4px;
-    padding: 4px 12px;
-    font-size: 11px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    font-weight: 500;
-}
-
-.code-diff-actions .diff-action-btn:hover {
-    background-color: #d4a72c;
-    color: #ffffff;
-    border-color: #d4a72c;
-}
-
-.code-diff-header-actions {
-    display: flex;
-    gap: 8px;
-}
-
-.code-diff-header-actions .diff-button,
-.code-diff-header-actions .diff-ext-button {
-    padding: 6px 12px;
-    font-size: 11px;
-}
-
-.code-diff-timestamp {
-    font-size: 11px;
-    color: #57606a;
-}
-
-.code-diff-content {
-    padding: 12px 16px;
-    transition: max-height 0.3s ease, opacity 0.2s ease;
-    overflow: hidden;
-}
-
-.code-diff-content.collapsed {
-    max-height: 0;
-    padding: 0 16px;
-    opacity: 0;
-}
-
-.code-diff-resource {
-    font-size: 11px;
-    color: #d4a72c;
-    margin-bottom: 8px;
-    padding: 4px 8px;
-    background-color: transparent;
-    border-radius: 0;
-    border-left: none;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    word-break: break-all;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.code-diff-code {
-    margin: 0;
-    padding: 12px;
-    background-color: #f6f8fa;
-    color: #24292f;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-    font-size: 12px;
-    line-height: 1.5;
-    white-space: pre;
-    word-wrap: normal;
-    border: 1px solid #d0d7de;
-    border-radius: 4px;
-    max-height: 400px;
-    overflow-x: auto;
-    overflow-y: auto;
-}
-
-.code-diff-code code {
-    display: inline;
-    padding: 0;
-    background: transparent;
-    white-space: pre;
-    word-wrap: normal;
-}
-
-.code-diff-highlight {
-    background: transparent !important;
-}
-
-.code-diff-item {
-    display: flex;
-    align-items: flex-start;
-    margin-bottom: 16px;
-    gap: 12px;
-}
-
-.code-diff-item .item-label {
-    font-weight: 600;
-    color: #57606a;
-    min-width: 80px;
-    font-size: 12px;
-}
-
-.code-diff-item .item-value {
-    flex: 1;
-    color: #24292f;
-    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
-    font-size: 12px;
-    background-color: #f6f8fa;
-    padding: 8px 12px;
-    border-radius: 6px;
-    border: 1px solid #d0d7de;
-    word-break: break-all;
-}
-
-/* Code Diff Accordion Styles */
-.code-diff-accordion {
-    margin: 16px 0 0 0;
-    border: 1px solid #d0d7de;
-    border-radius: 6px;
-    overflow: hidden;
-}
-
-.accordion-header {
-    background-color: #f6f8fa;
-    padding: 12px 16px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    transition: background-color 0.2s ease;
-    border-bottom: 1px solid #d0d7de;
-}
-
-.accordion-header:hover {
-    background-color: #eaeef2;
-}
-
-.accordion-icon {
-    font-size: 12px;
-    color: #57606a;
-    min-width: 12px;
-    transition: transform 0.2s ease;
-}
-
-.accordion-title {
-    font-weight: 500;
-    color: #24292f;
-    font-size: 13px;
-}
-
-.accordion-content {
-    background-color: #ffffff;
-    max-height: 400px;
-    overflow-y: auto;
-}
-
 .code-content {
     margin: 0;
     padding: 16px;
@@ -2406,45 +2207,6 @@ table tbody tr:hover {
     word-wrap: break-word;
     border: none;
     overflow-x: auto;
-}
-
-.diff-button, .diff-ext-button {
-    background-color: #f6f8fa;
-    color: #24292f;
-    border: 1px solid #d0d7de;
-    border-radius: 6px;
-    padding: 8px 16px;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.diff-button:hover, .diff-ext-button:hover {
-    background-color: #e7eaed;
-    border-color: #0969da;
-}
-
-.diff-button:active, .diff-ext-button:active {
-    background-color: #0969da;
-    border-color: #0969da;
-    color: #ffffff;
-}
-
-.diff-ext-button {
-    background-color: #f6f8fa;
-    border-color: #d0d7de;
-}
-
-.diff-ext-button:hover {
-    background-color: #e7eaed;
-    border-color: #0969da;
-}
-
-.diff-ext-button:active {
-    background-color: #0969da;
-    border-color: #0969da;
-    color: #ffffff;
 }
 
 /* Inline Tool Styles */
@@ -2908,7 +2670,6 @@ table tbody tr:hover {
 }
 
 .ann-release-date { font-size: 12px; color: #57606a; margin-left: auto; }
-
 
 .ann-modal-footer {
     display: flex;
@@ -3782,7 +3543,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     box-sizing: border-box;
     font-size: inherit;
     line-height: inherit;
-    color: #24292f;
+    color: var(--text-primary, #343a40);
     overflow-wrap: break-word;
     word-break: normal;
 }
@@ -3790,7 +3551,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 .timeline-body {
     font-size: inherit;
     line-height: inherit;
-    color: #24292f;
+    color: var(--text-primary, #343a40);
     overflow-wrap: break-word;
     word-break: normal;
 }
@@ -3822,17 +3583,13 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     line-height: inherit;
 }
 
+/* 리스트 항목은 일반 텍스트 불릿 — rail 도트(.timeline-dot)와 좌표·모양을 분리해 오인식 방지 (DC-1634) */
 .agent-task-timeline .timeline-markdown li::before {
-    content: '';
+    content: '\2022';
     position: absolute;
-    left: calc(-1 * var(--sub-timeline-dot-text-gap) - var(--sub-timeline-dot-size) / 2);
-    top: 0.55em;
-    width: var(--sub-timeline-dot-size);
-    height: var(--sub-timeline-dot-size);
-    border-radius: 50%;
-    background: currentColor;
-    box-shadow: 0 0 0 var(--sub-timeline-dot-gap) var(--sub-timeline-surface);
-    transform: translateY(-50%);
+    left: 2px;
+    top: 0;
+    line-height: inherit;
 }
 
 .agent-task-timeline .timeline-markdown li > p {
@@ -3857,7 +3614,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 
 .timeline-entry.timeline-text .timeline-body,
 .timeline-entry.timeline-task-desc .timeline-body {
-    color: #6e7781;
+    color: var(--text-primary, #343a40);
 }
 
 .timeline-entry.timeline-text .timeline-body p {
@@ -3918,7 +3675,7 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
 
 .timeline-tool-in.has-content,
 .timeline-tool-out.has-content {
-    color: #24292f;
+    color: var(--text-primary, #343a40);
 }
 
 .agent-task-timeline .timeline-io-label {
@@ -4243,6 +4000,33 @@ body.history-replay .agent-task-container.agent-task-cancelled .agent-task-conte
     background: #3fb950 !important;
 }
 
+/* 런타임 버전 변경 안내 배너. 문구 색은 showUpdateBanner 가 다크 기준으로 인라인 지정하므로 밝은 배경에서 읽히게 덮어쓴다. */
+.update-text {
+    color: #9a6700 !important;
+}
+
+.update-banner.critical .update-text {
+    color: #cf222e !important;
+}
+
+.update-apply-btn {
+    background: #fff8c5;
+    border: 1px solid #d4a72c;
+    color: #7d4e00;
+}
+
+.update-apply-btn:hover {
+    background: #fae17d;
+}
+
+.update-dismiss-btn {
+    color: #57606a;
+}
+
+.update-dismiss-btn:hover {
+    color: #24292f;
+}
+
 /* ========== Shortcut Help Popup ========== */
 .shortcut-overlay {
     display: none;
@@ -4352,6 +4136,12 @@ kbd {
     color: #24292f !important;
 }
 
+#image-btn.image-btn-disabled,
+#image-btn.image-btn-disabled:hover {
+    background: transparent !important;
+    color: #57606a !important;
+}
+
 /* ========== Diff Engine Panel (Light Theme) ========== */
 .diff-engine-panel {
     margin: 10px 0;
@@ -4405,6 +4195,10 @@ kbd {
 
 .diff-file-path {
     color: #0969da;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 
 .diff-file-clickable {
@@ -4422,132 +4216,6 @@ kbd {
     margin-left: 6px;
 }
 
-.diff-file-dot {
-    color: #d29922;
-    font-size: 10px;
-    margin: 0 4px;
-}
-
-.diff-file-actions {
-    /* DC-611: 파일별 적용/취소 버튼 컨테이너 임시 숨김. */
-    display: none !important;
-    float: right;
-    margin-right: 8px;
-}
-
-.diff-btn-file-reject {
-    color: #f85149;
-    background: none;
-    border: none;
-    cursor: pointer;
-    font-size: 14px;
-    padding: 2px 6px;
-}
-
-.diff-btn-file-accept {
-    color: #3fb950;
-    background: none;
-    border: none;
-    cursor: pointer;
-    font-size: 14px;
-    padding: 2px 6px;
-}
-
-.diff-btn-file-reject:hover {
-    background: #fde5e7;
-    border-radius: 3px;
-}
-
-.diff-btn-file-accept:hover {
-    background: #dff5e1;
-    border-radius: 3px;
-}
-
-.diff-file-hunk-count {
-    color: #656d76;
-    font-size: 11px;
-    margin-left: 8px;
-}
-
-.diff-hunk {
-    margin: 4px 8px;
-    border: 1px solid #d0d7de;
-    border-radius: 4px;
-    overflow: hidden;
-}
-
-.diff-hunk-code {
-    font-family: monospace;
-    font-size: 12px;
-    line-height: 1.5;
-}
-
-.diff-hunk-accepted {
-    border-color: rgba(63, 185, 80, 0.4);
-    background: rgba(63, 185, 80, 0.05);
-}
-.diff-hunk-accepted .diff-line-insert,
-.diff-hunk-accepted .diff-line-delete {
-    background: none;
-}
-.diff-hunk-accepted .diff-line-prefix {
-    visibility: hidden;
-}
-
-.diff-hunk-rejected {
-    border-color: rgba(248, 81, 73, 0.4);
-    opacity: 0.5;
-}
-.diff-hunk-rejected .diff-line-insert,
-.diff-hunk-rejected .diff-line-delete {
-    background: none;
-}
-.diff-hunk-rejected .diff-line-prefix {
-    visibility: hidden;
-}
-
-.diff-hunk-header {
-    display: none;
-}
-.diff-hunk-separator {
-    height: 1px;
-    background: #d0d7de;
-    margin: 2px 0;
-}
-
-.diff-line {
-    padding: 0 8px;
-    white-space: pre-wrap;
-    word-break: break-all;
-}
-
-.diff-line-context {
-    color: #1f2328;
-}
-
-.diff-line-insert {
-    background: #dafbe1;
-    color: #1f2328;
-}
-
-.diff-line-delete {
-    background: #ffebe9;
-    color: #1f2328;
-}
-
-.diff-line-prefix {
-    display: inline-block;
-    width: 16px;
-    color: #656d76;
-    user-select: none;
-}
-
-.diff-hunk-actions {
-    padding: 4px 8px;
-    text-align: right;
-    background: #f6f8fa;
-}
-
 .diff-btn {
     padding: 3px 10px;
     border: 1px solid #d0d7de;
@@ -4563,16 +4231,6 @@ kbd {
     background: #eef1f5;
 }
 
-.diff-btn-accept {
-    color: #3fb950;
-    border-color: #3fb950;
-}
-
-.diff-btn-reject {
-    color: #f85149;
-    border-color: #f85149;
-}
-
 .diff-btn-apply {
     background: #3fb950;
     color: #fff;
@@ -4586,35 +4244,6 @@ kbd {
 .diff-btn-cancel {
     color: #f85149;
     border-color: #f85149;
-}
-
-.diff-status-accepted {
-    color: #3fb950;
-    font-size: 12px;
-}
-
-.diff-status-rejected {
-    color: #f85149;
-    font-size: 12px;
-    text-decoration: line-through;
-}
-
-.diff-file-status-accept {
-    color: #3fb950;
-    cursor: default;
-    font-size: 12px;
-    font-weight: 600;
-}
-.diff-file-status-reject {
-    color: #f85149;
-    cursor: default;
-    font-size: 12px;
-    font-weight: 600;
-}
-.diff-file-status-inactive {
-    color: #afb8c1;
-    cursor: default;
-    font-size: 12px;
 }
 
 .diff-panel-footer {
@@ -4637,7 +4266,7 @@ kbd {
     gap: 6px;
 }
 
-/* 배지 그룹 — diff-panel-header(flex space-between)에서 가변 개수 배지를 한 덩어리로 묶는다. */
+/* 배지 그룹 — diff-panel-header(flex space-between)에서 배지가 없어도 가운데 칸을 유지한다. */
 .turn-review-badge-group {
     display: flex;
     align-items: center;
@@ -4656,58 +4285,23 @@ kbd {
     background: #eaeef2;
     color: #57606a;
 }
-.turn-review-status-pending_decision,
-.turn-review-status-pending_user_ack { background: rgba(210, 153, 34, 0.18); color: #9a6700; }
 .turn-review-status-in_progress      { background: rgba(9, 105, 218, 0.12); color: #0969da; }
-.turn-review-status-accepted,
-.turn-review-status-user_acked       { background: rgba(63, 185, 80, 0.18);  color: #3fb950; }
 .turn-review-status-rejected,
 .turn-review-status-failed          { background: rgba(248, 81, 73, 0.12);  color: #f85149; }
-.turn-review-status-accept_conflict,
-.turn-review-status-restore_conflict,
-.turn-review-status-manual_resolution_pending {
-    background: rgba(207, 122, 22, 0.18); color: #bc4c00;
-}
-.turn-review-status-resolved_manually { background: #eaeef2; color: #57606a; }
-
 .turn-review-status.is-provisional {
     border: 1px dashed currentColor;
     opacity: 0.85;
 }
 
-/* ADR-037: verification 배지 (verified/unverified) */
-.turn-review-verification {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 58px;
-    box-sizing: border-box;
-    padding: 2px 8px;
-    margin-left: 8px;
-    margin-right: 4px;
-    font-size: 11px;
-    border-radius: 10px;
-    background: #eaeef2;
-    color: #57606a;
-    white-space: nowrap;
-}
-.turn-review-verification-verified {
-    background: rgba(63, 185, 80, 0.18);
-    color: #3fb950;
-}
-.turn-review-verification-unverified {
-    background: rgba(210, 153, 34, 0.18);
-    color: #9a6700;
-}
-
 /* DC-1388: 파일 단위 [되돌리기] 버튼 — 라이트 테마 정의 누락으로 기본 브라우저 버튼처럼 보이던 문제 수정. */
+/* 파일 행의 되돌리기 버튼은 항상 행 오른쪽 끝에 정렬한다 (margin-left:auto 로 남은 폭 흡수). */
 .turn-review-file-undo {
     padding: 2px 8px;
     border: 1px solid rgba(207, 34, 46, 0.3);
     border-radius: 4px;
     cursor: pointer;
     font-size: 11px;
-    margin-left: 8px;
+    margin-left: auto;
     color: #cf222e;
     background: transparent;
     white-space: nowrap;
@@ -4745,14 +4339,26 @@ kbd {
     pointer-events: none;
 }
 
-.turn-review-conflict-banner {
-    margin: 8px 12px;
-    padding: 8px 10px;
-    background: rgba(248, 81, 73, 0.06);
-    border-left: 3px solid #f85149;
-    color: #bc4c00;
-    font-size: 12px;
-    border-radius: 3px;
+/* 부분 반영 안내 (ADR-038 §1) — 버튼 줄과 같은 배경·여백. 경계선은 이 줄에만. */
+.turn-review-partial-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 8px 12px 0 12px;
+    background: #f6f8fa;
+    border-top: 1px solid #d0d7de;
+    color: #656d76;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.turn-review-partial-hint-icon {
+    flex-shrink: 0;
+    opacity: 0.8;
+}
+
+.turn-review-partial-hint + .diff-panel-footer {
+    border-top: none;
 }
 
 .turn-review-conflict-reason {
@@ -5016,20 +4622,6 @@ kbd {
 #runtime-action-btn.settings { background-color: #6e7781; color: #fff; }
 #runtime-action-btn.settings:hover { background-color: #57606a; }
 
-/* ========== Code Diff Visualization — VS Code Style ========== */
-
-/* message-codediff message type */
-.message.assistant.message-codediff {
-    width: 100%;
-    max-width: 100%;
-    padding: 0;
-    margin: 0;
-}
-
-.message.assistant.message-codediff .message-content {
-    border-radius: 0;
-}
-
 /* Expandable container (expand-header pattern) */
 .message.assistant .message-content .expand-header {
     display: flex;
@@ -5076,98 +4668,6 @@ kbd {
     border-radius: 0;
 }
 
-.message.assistant.message-codediff .message-content .expand-header {
-    background-color: transparent;
-}
-
-.message.assistant.message-codediff .message-content .expand-header-right button {
-    padding: 4px 12px;
-    border-radius: 4px;
-    font-size: 12px;
-    font-weight: 500;
-    border: 1px solid;
-    background: transparent;
-    cursor: default;
-}
-
-.message.assistant.message-codediff .message-content .expand-header-right .status-success {
-    border-color: #3fb950;
-    background-color: rgba(63, 185, 80, 0.15);
-    color: #3fb950;
-}
-
-.message.assistant.message-codediff .message-content .expand-header-right .status-inprogress {
-    border-color: #9a6700;
-    background-color: rgba(154, 103, 0, 0.15);
-    color: #9a6700;
-}
-
-.message.assistant.message-codediff .message-content .expand-header-right .status-error {
-    border-color: #f85149;
-    background-color: rgba(248, 81, 73, 0.15);
-    color: #f85149;
-}
-
-.message.assistant.message-codediff .message-content .agent-name,
-.message.assistant.message-codediff .message-content .agent-message {
-    color: #9a6700;
-    word-break: break-word;
-    overflow-wrap: break-word;
-}
-
-.message.assistant.message-codediff .message-content .expand-body {
-    background-color: transparent;
-}
-
-.message.assistant.message-codediff .message-content .expand-body .code-block-container,
-.message.assistant.message-codediff .message-content .expand-body .hljs.code-block-container {
-    background: #f6f8fa !important;
-    border: 1px solid #d0d7de !important;
-    border-radius: 6px !important;
-    margin: 12px 0 !important;
-}
-
-.message.assistant.message-codediff .message-content .expand-body .code-block-header {
-    background: #f6f8fa !important;
-    border-bottom: 1px solid #d0d7de !important;
-}
-
-.message.assistant.message-codediff .message-content .expand-body .code-block-content {
-    background: #f6f8fa !important;
-}
-
-.message.assistant.message-codediff .message-content .expand-body pre {
-    background-color: transparent !important;
-}
-
-.message.assistant.message-codediff .message-content .expand-body .hljs {
-    background-color: transparent !important;
-    color: #24292f !important;
-}
-
-.message.assistant.message-codediff .message-content .agent-start-description pre {
-    padding: 0;
-    margin: 0;
-    border: none;
-}
-
-.message.assistant.message-codediff .message-content .agent-start-description .code-block-container {
-    padding: 0 !important;
-    margin: 12px 0 !important;
-    border: 1px solid #d0d7de !important;
-}
-
-.message.assistant.message-codediff .message-content .agent-start-description pre code {
-    margin: 0 !important;
-    border: none !important;
-}
-
-.message.assistant.message-codediff .message-content .agent-start-description .code-block-content code {
-    margin: 0 !important;
-    border: none !important;
-    padding: 0 !important;
-}
-
 /* Flash highlight animation for scroll-to-diff (light) */
 @-webkit-keyframes flashHighlight {
     0% { background-color: rgba(212, 160, 23, 0.25); box-shadow: 0 0 0 2px #d4a017; }
@@ -5179,80 +4679,6 @@ kbd {
     0% { background-color: rgba(212, 160, 23, 0.25); box-shadow: 0 0 0 2px #d4a017; }
     50% { background-color: rgba(212, 160, 23, 0.1); box-shadow: 0 0 0 1px rgba(212, 160, 23, 0.4); }
     100% { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
-}
-
-.code-diff-flash-highlight {
-    -webkit-animation: flashHighlight 1.5s ease;
-    animation: flashHighlight 1.5s ease;
-}
-
-.mfd-highlight-flash {
-    -webkit-animation: flashHighlight 1.5s ease !important;
-    animation: flashHighlight 1.5s ease !important;
-}
-
-.code-diff-accordion .accordion-header {
-    -webkit-transition: background-color 0.2s ease;
-    transition: background-color 0.2s ease;
-}
-
-.code-diff-accordion .accordion-icon {
-    -webkit-transition: transform 0.2s ease;
-    transition: transform 0.2s ease;
-}
-
-.code-diff-accordion .accordion-icon.rotated {
-    transform: rotate(90deg);
-}
-
-.code-diff-actions .diff-action-btn:active {
-    transform: scale(0.96);
-}
-
-.code-diff-actions .diff-action-btn:focus {
-    outline: 1px solid #d4a017;
-    outline-offset: 1px;
-}
-
-.diff-ext-button:focus {
-    outline: 1px solid #0969da;
-    outline-offset: 1px;
-}
-
-.code-diff-content {
-    -webkit-transition: max-height 0.3s ease, opacity 0.2s ease, padding 0.3s ease;
-    transition: max-height 0.3s ease, opacity 0.2s ease, padding 0.3s ease;
-}
-
-.code-diff-content.collapsed {
-    max-height: 0 !important;
-    padding: 0 16px !important;
-    opacity: 0 !important;
-    overflow: hidden;
-}
-
-.multi-file-diff-panel {
-    -webkit-transition: all 0.2s ease;
-    transition: all 0.2s ease;
-}
-
-.mfd-file-item {
-    -webkit-transition: background-color 0.15s ease;
-    transition: background-color 0.15s ease;
-}
-
-.mfd-file-actions {
-    -webkit-transition: opacity 0.15s ease;
-    transition: opacity 0.15s ease;
-}
-
-.mfd-action-btn {
-    -webkit-transition: all 0.15s ease;
-    transition: all 0.15s ease;
-}
-
-.code-diff-header .accordion-icon.collapsed {
-    transform: rotate(-90deg);
 }
 
 /* ============================================================ */
@@ -5281,11 +4707,6 @@ kbd {
     font-weight: 600;
     color: #57606a;
     letter-spacing: 0.3px;
-}
-
-.hil-countdown {
-    font-size: 12px;
-    color: #6e7781;
 }
 
 .hil-question-text {
@@ -5344,6 +4765,41 @@ kbd {
 
 .hil-textarea:focus {
     background: #f6f8fa;
+}
+
+/* 옵션 목록 하단 상시 노출 "기타" 자유 입력 박스 — 옵션 버튼과 같은 박스 스타일 */
+.hil-custom-box {
+    padding: 9px 12px 12px;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hil-custom-label {
+    font-size: 13px;
+    color: #24292f;
+}
+
+.hil-custom-input {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    min-height: 48px;
+    font-size: 13px;
+    border: 1px solid #d0d7de;
+    border-radius: 6px;
+    background: transparent;
+    color: #24292f;
+    resize: vertical;
+}
+
+.hil-custom-input:focus {
+    border-color: #0969da;
+    outline: none;
 }
 
 .hil-footer {
@@ -5680,18 +5136,7 @@ kbd {
     background: rgba(224, 185, 106, 0.25);
 }
 
-/* ===== Tool Approval Modal (DC-631) ===== */
-
-.tool-approval-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-    padding: 16px;
-}
+/* ===== Tool Approval Card (DC-631) — 인라인 카드(.hil-question-widget 재사용, 오버레이 없음) ===== */
 
 .tool-approval-widget {
     width: 100%;
@@ -5737,6 +5182,10 @@ kbd {
     white-space: pre;
 }
 
+.tool-approval-expand {
+    color: #0969da;
+}
+
 .tool-approval-followup-group {
     display: flex;
     flex-direction: column;
@@ -5761,4 +5210,10 @@ kbd {
     font-size: 12px;
     color: #57606a;
     cursor: pointer;
+}
+
+.tool-approval-followup-notice {
+    font-size: 11px;
+    color: #9a6700;
+    padding-left: 20px;
 }

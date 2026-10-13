@@ -11,7 +11,6 @@ public class DavisPreferenceUtil {
 	private static final Logger logger = LoggerFactory.getLogger(DavisPreferenceUtil.class);
 	private static final String SYSTEM_PROPERTY_PORT = "davis.runtime.port";
 	private static final String ENV_RUNTIME_PORT = "DAVIS_RUNTIME_PORT";
-	private static final int DEFAULT_RUNTIME_PORT = 8000;
 	private static final String SYSTEM_PROPERTY_RUNTIME_EXTERNAL = "davis.runtime.external";
 	private static final String ENV_RUNTIME_EXTERNAL = "DAVIS_RUNTIME_EXTERNAL";
 
@@ -26,48 +25,38 @@ public class DavisPreferenceUtil {
 	}
 
 	/**
-	 * Resolve runtime port.
-	 * Priority: eclipse.ini(-Ddavis.runtime.port) > env(DAVIS_RUNTIME_PORT) > preference store > default(8000)
-	 * Preference store is updated when auto-selected port is used (findFreePort), so UI and next session use the same port.
+	 * Runtime 포트. 우선순위: eclipse.ini(-Ddavis.runtime.port) > env(DAVIS_RUNTIME_PORT) > 저장된 설정 > 기본값(8000).
+	 * 자동 모드면 선호 포트 8000 이고, 실제 포트는 시작 시 달라질 수 있다 — 고른 포트는 저장하지 않는다.
 	 */
 	public static int getRuntimePort() {
-		String portStr = System.getProperty(SYSTEM_PROPERTY_PORT);
-		String source = "system property";
-
-		if (portStr == null || portStr.isBlank()) {
-			portStr = System.getenv(ENV_RUNTIME_PORT);
-			source = "environment variable";
-		}
-
-		if (portStr == null || portStr.isBlank()) {
-			String pref = getStore().getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
-			if (pref != null && !pref.isBlank()) {
-				portStr = pref.trim();
-				source = "preference store";
-			}
-		}
-
-		if (portStr == null || portStr.isBlank()) {
-			logger.debug("Using default runtime port {}", DEFAULT_RUNTIME_PORT);
-			return DEFAULT_RUNTIME_PORT;
-		}
-
-		try {
-			int port = Integer.parseInt(portStr.trim());
-			logger.debug("Runtime port resolved from {}: {}", source, port);
-			return port;
-		} catch (NumberFormatException e) {
-			logger.warn("Invalid runtime port value '{}' from {}, falling back to {}", portStr, source, DEFAULT_RUNTIME_PORT);
-			return DEFAULT_RUNTIME_PORT;
-		}
+		return getRuntimePortSetting().getPort();
 	}
 
-	/**
-	 * Persist runtime port to preference store (e.g. when auto-selected via findFreePort).
-	 * Ensures UI and next session use the same port.
-	 */
-	public static void setRuntimePort(int port) {
-		getStore().setValue(DavisPreferenceConstants.DAVIS_RUNTIME_PORT, String.valueOf(port));
+	/** 포트가 고정 모드인가 — 고정이면 충돌 시 다른 포트로 바꾸지 않고 중단한다. */
+	public static boolean isRuntimePortFixed() {
+		return getRuntimePortSetting().isFixed();
+	}
+
+	/** 포트와 포트 모드 판정 — {@link RuntimePortSetting}. */
+	public static RuntimePortSetting getRuntimePortSetting() {
+		RuntimePortSetting setting = resolvePortSetting(System.getProperty(SYSTEM_PROPERTY_PORT), System.getenv(ENV_RUNTIME_PORT));
+		logger.debug("Runtime port resolved: {} ({}, source={})", setting.getPort(),
+				setting.isFixed() ? RuntimePortSetting.MODE_FIXED : RuntimePortSetting.MODE_AUTO, setting.getSource());
+		return setting;
+	}
+
+	/** 저장된 설정만으로 판정한 포트 모드 — 설정 화면 표시용(-D·환경 변수 지정은 제외). */
+	public static boolean isStoredRuntimePortFixed() {
+		return resolvePortSetting(null, null).isFixed();
+	}
+
+	private static RuntimePortSetting resolvePortSetting(String sysProp, String env) {
+		IPreferenceStore s = getStore();
+		// 기본값(8000)과 같은 값은 저장소에 키가 남지 않는다 — 저장된 값만 넘긴다
+		String storedPort = s.isDefault(DavisPreferenceConstants.DAVIS_RUNTIME_PORT)
+				? null : s.getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT);
+		return RuntimePortSetting.resolve(sysProp, env,
+				s.getString(DavisPreferenceConstants.DAVIS_RUNTIME_PORT_MODE), storedPort);
 	}
 
 	public static String getLicenseKey() {
@@ -129,7 +118,7 @@ public class DavisPreferenceUtil {
 		return url.trim();
 	}
 
-	// isStopRuntimeOnExit() 제거됨 - 서브프로세스로 실행되므로 Eclipse 종료 시 항상 함께 종료됨
+	// isStopRuntimeOnExit() 제거됨 - 종료 시 정지 여부는 RuntimeManager 가 다른 연결·작업 수로 판정한다 (ADR-063)
 
 	/**
 	 * Check if only stable versions should be downloaded
@@ -154,14 +143,6 @@ public class DavisPreferenceUtil {
 	 */
 	public static boolean isAutoContextEnabled() {
 		return getStore().getBoolean(DavisPreferenceConstants.AUTO_CONTEXT_ENABLED);
-	}
-
-	/**
-	 * Check if auto-apply mode is enabled for Diff Engine
-	 * @return true if changes should be auto-applied, false for Compare view (default: false)
-	 */
-	public static boolean isDiffAutoApply() {
-		return getStore().getBoolean(DavisPreferenceConstants.DIFF_AUTO_APPLY);
 	}
 
 	/**

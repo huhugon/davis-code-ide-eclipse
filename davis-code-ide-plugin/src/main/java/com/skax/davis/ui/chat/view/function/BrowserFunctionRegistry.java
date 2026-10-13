@@ -20,9 +20,6 @@ public class BrowserFunctionRegistry {
 	public static void register(Browser browser, ChatContentView view) {
 		// Code operation functions
 		new CopyCodeFunction(browser, "davisCopyCode");
-		new InsertCodeFunction(browser, "davisInsertCode", view);
-		new DiffCodeFunction(browser, "davisDiffCode", view);
-		new DiffCodeAutoSaveFunction(browser, "davisDiffCodeAutoSave", view);
 		new RunCodeCommandFunction(browser, "davisRunCodeCommand", view);
 
 		// Chat control functions
@@ -30,16 +27,24 @@ public class BrowserFunctionRegistry {
 		new ClearChatKeepSessionFunction(browser, "davisClearChatKeepSession", view);
 		new RemoveChatSessionFunction(browser, "davisRemoveChatSession", view);
 		new RenameChatSessionFunction(browser, "davisRenameChatSession", view); // DC-1043
+		new ExportChatSessionFunction(browser, "davisExportChatSession", view); // 대화 Markdown 내보내기
 		new SendMessageFunction(browser, "davisSendMessage", view);
 		new CancelStreamFunction(browser, "davisCancelStream", view);
 		// 응답 중 입력 큐잉 — 칩 제거 / 로컬 소비 후 다음 항목 flush
 		new RemoveQueuedMessageFunction(browser, "davisRemoveQueuedMessage", view);
 		new FlushQueuedNextFunction(browser, "davisFlushQueuedNext", view);
+		new LoopCancelFunction(browser, "davisLoopCancel", view);
+		new JobCancelFunction(browser, "davisJobCancel", view);
+		new JobOutputOpenFunction(browser, "davisJobOpenOutput");
 
 		// Settings and navigation functions
 		new OpenSettingsFunction(browser, "davisOpenSettings");
 		new RetryConnectionFunction(browser, "davisRetryConnection", view);
 		new StartRuntimeFunction(browser, "davisStartRuntime", view);
+
+		// DC-1929: 설정 새로고침 버튼 + 반영 시점 호버 툴팁
+		new ReloadConfigFunction(browser, "davisReloadConfig", view);
+		new GetConfigStatusFunction(browser, "davisGetConfigStatus", view);
 
 		// Resource management functions
 		new AddResourceByPathFunction(browser, "addResourceByPath", view);
@@ -99,14 +104,7 @@ public class BrowserFunctionRegistry {
 		new GetUpdateInfoFunction(browser, "davisGetUpdateInfo");
 		new StartUpdateFunction(browser, "davisStartUpdate", view);
 
-		// Diff Engine V1 functions (deprecated, V1 페이로드 호환용) — DC-603
-		new DiffAcceptHunkFunction(browser, "davisDiffAcceptHunk", view);
-		new DiffRejectHunkFunction(browser, "davisDiffRejectHunk", view);
-		new DiffApplyAllFunction(browser, "davisDiffApplyAll", view);
-		new DiffCancelFunction(browser, "davisDiffCancel", view);
-		new DiffOpenFileFunction(browser, "davisDiffOpenFile", view);
-
-		// Diff Engine V2 functions (DC-603 turn-level Accept/Reject)
+		// Turn Review functions (turn-level Accept/Reject)
 		new DiffTurnDecideFunction(browser, "davisDiffTurnDecide", view);
 		new DiffRewindToTurnFunction(browser, "davisDiffRewindToTurn", view);
 		new TurnReviewOpenFileFunction(browser, "davisTurnReviewOpenFile", view);

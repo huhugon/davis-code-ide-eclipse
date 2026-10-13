@@ -1,6 +1,5 @@
 package com.skax.davis.ui.handler;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -37,18 +36,10 @@ public class InstallFromFileHandler extends AbstractHandler {
 		FileDialog fileDialog = new FileDialog(shell, SWT.OPEN);
 		fileDialog.setText("Runtime 아카이브 파일 선택");
 
-		String os = System.getProperty("os.name").toLowerCase();
-		if (os.contains("win")) {
-			fileDialog.setFilterNames(new String[] { "ZIP Archives (*.zip)", "All Files (*.*)" });
-			fileDialog.setFilterExtensions(new String[] { "*.zip", "*.*" });
-		} else {
-			fileDialog.setFilterNames(new String[] {
-				"TAR.GZ Archives (*.tar.gz)",
-				"ZIP Archives (*.zip)",
-				"All Files (*.*)"
-			});
-			fileDialog.setFilterExtensions(new String[] { "*.tar.gz", "*.zip", "*.*" });
-		}
+		// installFromFile 이 푸는 형식 전부를 모든 OS 에서 보여준다 — 다른 OS 용 산출물을 고르는 경우도 있다
+		// *.gz 는 브라우저가 name.tar (1).gz 로 저장한 파일도 보이게 한다 (형식은 내용으로 판정한다)
+		fileDialog.setFilterNames(new String[] { "Runtime Archives (*.tar.gz, *.tgz, *.gz, *.zip)", "All Files (*.*)" });
+		fileDialog.setFilterExtensions(new String[] { "*.tar.gz;*.tgz;*.gz;*.zip", "*.*" });
 
 		String selectedFile = fileDialog.open();
 		if (selectedFile == null) {
@@ -61,7 +52,7 @@ public class InstallFromFileHandler extends AbstractHandler {
 		boolean confirm = MessageDialog.openQuestion(shell, "Runtime 설치",
 			"선택한 파일에서 Runtime을 설치하시겠습니까?\n\n" +
 			"파일: " + archiveFile.getFileName() + "\n\n" +
-			"기존 Runtime이 있으면 덮어씁니다.");
+			"같은 버전이 이미 설치돼 있으면 새로 풀지 않고 그 설치본을 씁니다.");
 
 		if (!confirm) {
 			return null;
@@ -74,6 +65,10 @@ public class InstallFromFileHandler extends AbstractHandler {
 			protected IStatus run(IProgressMonitor monitor) {
 				try {
 					if (runtimeManager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING) {
+						// 다른 클라이언트 연결·진행 중인 작업이 있으면 멈추기 전에 묻는다 (ADR-063)
+						if (!runtimeManager.confirmStopIfShared()) {
+							return Status.CANCEL_STATUS;
+						}
 						monitor.subTask("Runtime 중지 중...");
 						runtimeManager.stop();
 					}
@@ -92,12 +87,7 @@ public class InstallFromFileHandler extends AbstractHandler {
 					// 2순위: 설치 시 기록한 .version 파일 (파일명에서 추출됨, 미상이면 "local")
 					String resolvedVersion = runtimeManager.getRuntimeVersionFromInfo();
 					if (resolvedVersion == null || resolvedVersion.isBlank()) {
-						try {
-							resolvedVersion = Files.readString(
-								runtimeManager.getRuntimeHome().resolve(".version")).trim();
-						} catch (Exception readEx) {
-							resolvedVersion = null;
-						}
+						resolvedVersion = runtimeManager.getInstalledVersion();
 					}
 					final String displayVersion = resolvedVersion;
 

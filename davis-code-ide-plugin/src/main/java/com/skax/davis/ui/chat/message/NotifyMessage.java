@@ -36,6 +36,12 @@ public class NotifyMessage {
     private String errorCode;
     private String rawMessage;
     private String additionalErrorMessage;
+    /** 오류 출처 — "llm_server" | "runtime" | "auth". 웹뷰가 AI 모델 서버 오류를 다른 카드로 그린다. */
+    private String source;
+    /** 같은 요청을 그대로 다시 보내면 풀릴 수 있는 일시 오류 — 재시도 버튼의 근거. */
+    private boolean retryable;
+    /** 스트리밍 도중 끊겨 앞선 응답 본문이 미완료로 남은 오류. */
+    private boolean partialResponse;
     private String timestamp;
     private List<Action> actions;
 
@@ -111,6 +117,18 @@ public class NotifyMessage {
             return this;
         }
 
+        public Builder source(String source) {
+            message.source = source;
+            return this;
+        }
+        public Builder retryable(boolean retryable) {
+            message.retryable = retryable;
+            return this;
+        }
+        public Builder partialResponse(boolean partialResponse) {
+            message.partialResponse = partialResponse;
+            return this;
+        }
         public Builder addAction(String label, String action) {
             message.actions.add(new Action(label, action));
             return this;
@@ -199,6 +217,30 @@ public class NotifyMessage {
 
     public void setErrorCode(String errorCode) {
         this.errorCode = errorCode;
+    }
+
+    public String getSource() {
+        return source;
+    }
+
+    public void setSource(String source) {
+        this.source = source;
+    }
+
+    public boolean isRetryable() {
+        return retryable;
+    }
+
+    public void setRetryable(boolean retryable) {
+        this.retryable = retryable;
+    }
+
+    public boolean isPartialResponse() {
+        return partialResponse;
+    }
+
+    public void setPartialResponse(boolean partialResponse) {
+        this.partialResponse = partialResponse;
     }
 
     public String getRawMessage() {

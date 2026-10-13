@@ -2,15 +2,14 @@
 <feature
       id="com.skax.davis.feature"
       label="AXGentic Code"
-      version="3.5.0.qualifier"
+      version="3.6.0.qualifier"
       provider-name="SK Inc. AX"
       plugin="com.skax.davis.ui"
       image="feature.png">
 
-   <description>
-      AXGentic Code - AI-powered coding assistant for Eclipse IDE.
-      Provides intelligent code completion, chat interface, and AI-assisted development tools.
-   </description>
+   <!-- 본문은 DESCRIPTION.md 에 있다. feature.properties 는 생성물이며,
+        재생성은 `python3 scripts/sync-description.py` -->
+   <description>%description</description>
 
    <copyright>
       Copyright © SK Inc. AX. All Rights Reserved.

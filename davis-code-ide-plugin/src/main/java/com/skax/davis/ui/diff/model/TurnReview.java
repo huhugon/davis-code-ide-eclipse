@@ -36,10 +36,13 @@ public class TurnReview {
     private List<String> actions = new ArrayList<>();
     /** Accept 후 Shadow Git commit SHA (status=ACCEPTED일 때만) */
     private String commitSha;
-    /** "normal" | "accept_current" | "manual" — rpc-contract §2.4 */
+    /** "normal" | "accept_current" — rpc-contract §2.4 (manual 은 DC-1694 로 폐기) */
     private String resolution;
     /** True이면 결정이 즉시 확정되어 turn 종료 (ACCEPTED/REJECTED 시 즉시 set). */
     private boolean isFinalized;
+    private boolean backupError;
+    public boolean isBackupError() { return backupError; }
+    public void setBackupError(boolean value) { backupError = value; }
     /**
      * 채팅 히스토리 재전달 여부 (envelope-level). 재시작 후 과거 turn의 turn_changes가
      * 히스토리에서 다시 내려올 때 true — actions는 빈 배열, isFinalized=true로 온다.
@@ -54,7 +57,8 @@ public class TurnReview {
     public TurnReview() {}
 
     /**
-     * 변경사항 검증 정보. "검증됨" / "미검증" 배지 표시용.
+     * 변경사항 검증 정보. 배지로 그리지 않는다 — unverified 이고 사유가 있을 때만
+     * 변경 사항 패널 머리 요약 뒤에 짧은 사유 문구로 붙는다(chatview.js turnReviewVerificationNote).
      */
     public static class VerificationInfo {
         private String status;  // "verified" | "unverified" | "not_required"
@@ -157,13 +161,12 @@ public class TurnReview {
     }
 
     /**
-     * 종료 상태인지 (ACCEPTED / REJECTED / RESOLVED_MANUALLY).
+     * 종료 상태인지 (ACCEPTED / USER_ACKED / REJECTED).
      */
     public boolean isTerminal() {
         return "ACCEPTED".equals(status)
             || "USER_ACKED".equals(status)
-            || "REJECTED".equals(status)
-            || "RESOLVED_MANUALLY".equals(status);
+            || "REJECTED".equals(status);
     }
 
     public boolean isPendingDecision() {
@@ -184,15 +187,6 @@ public class TurnReview {
      */
     public boolean isUserAcked() {
         return "USER_ACKED".equals(status);
-    }
-
-    public boolean isConflict() {
-        return "ACCEPT_CONFLICT".equals(status)
-            || "RESTORE_CONFLICT".equals(status);
-    }
-
-    public boolean isManualResolutionPending() {
-        return "MANUAL_RESOLUTION_PENDING".equals(status);
     }
 
     /** Unmodifiable view of {@link #files} for safe iteration. */

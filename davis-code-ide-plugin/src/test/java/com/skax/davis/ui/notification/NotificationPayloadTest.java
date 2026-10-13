@@ -131,6 +131,35 @@ class NotificationPayloadTest {
         }
 
         @Test
+        @DisplayName("DC-1531: 스킬 예산 초과 source는 스킬 라벨로 표시된다")
+        void skillSourceHasDisplayLabel() {
+            Map<String, Object> data = new HashMap<>();
+            data.put("message", "fork skill budget exceeded");
+            data.put("source", NotificationPayload.SOURCE_SKILL);
+
+            NotificationPayload skill = NotificationPayload.fromWire(data);
+
+            assertNotNull(skill);
+            assertEquals("스킬", skill.getSourceLabel());
+        }
+
+        @Test
+        @DisplayName("예약 작업 source는 '예약 작업' 라벨로 표시된다")
+        void scheduleSourceHasDisplayLabel() {
+            Map<String, Object> data = new HashMap<>();
+            data.put("message", "예약 작업이 실행됐습니다: 내 작업 정리");
+            data.put("source", NotificationPayload.SOURCE_SCHEDULE);
+            data.put("status", "proactive");
+
+            NotificationPayload p = NotificationPayload.fromWire(data);
+
+            assertNotNull(p);
+            assertEquals("예약 작업", p.getSourceLabel());
+            // 사용자가 시작하지 않은 알림이라 proactive — 라벨만 붙고 status 는 그대로다
+            assertTrue(p.isProactive(), "예약 발화는 사용자 미시작 알림");
+        }
+
+        @Test
         @DisplayName("첨부 목록의 비문자열·빈 항목은 걸러진다")
         void attachmentsAreSanitized() {
             Map<String, Object> data = new HashMap<>();

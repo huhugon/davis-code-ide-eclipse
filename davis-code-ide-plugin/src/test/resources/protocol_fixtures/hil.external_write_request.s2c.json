@@ -1,0 +1,31 @@
+{
+  "action": "stream_chunk",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "args": {},
+    "displayName": null,
+    "isReplay": false,
+    "message": "",
+    "messageType": "tool_approval_request",
+    "primaryText": null,
+    "readAccess": null,
+    "reason": null,
+    "requestId": "req-external-write-fixture",
+    "safetyCheck": "external_file_write",
+    "streamRole": null,
+    "taskId": null,
+    "toolName": "create_file",
+    "writeAccess": {
+      "expiresAt": 1780000600.0,
+      "operation": "create",
+      "path": "/reports/report.txt",
+      "preview": "approved report\n",
+      "requestId": "write-fixture",
+      "version": 1
+    }
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

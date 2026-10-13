@@ -3,12 +3,48 @@
   "chatId": null,
   "data": {
     "activeTurnId": null,
+    "conflicts": [
+      {
+        "currentHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "message": "\ud30c\uc77c\uc774 \ubcc0\uacbd\ub418\uc5b4 \ub418\ub3cc\ub9ac\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4",
+        "path": "/home/fixture/workspace/user-edited.py",
+        "reason": "current_hash != expected_hash"
+      }
+    ],
     "error": null,
+    "fileResults": [
+      {
+        "message": "\uc6d0\ubcf8\uc73c\ub85c \ub418\ub3cc\ub838\uc2b5\ub2c8\ub2e4",
+        "outcome": "restored_original",
+        "path": "/home/fixture/workspace/main.py",
+        "reason": null
+      },
+      {
+        "message": "\ud30c\uc77c\uc774 \ubcc0\uacbd\ub418\uc5b4 \ub418\ub3cc\ub9ac\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4",
+        "outcome": "kept_user_edit",
+        "path": "/home/fixture/workspace/user-edited.py",
+        "reason": "current_hash != expected_hash"
+      }
+    ],
     "filesRestored": [
       "/home/fixture/workspace/main.py"
     ],
     "messageType": "turn_reject_result",
+    "notRestoredPaths": [
+      "/home/fixture/workspace/user-edited.py"
+    ],
     "ok": true,
+    "omissions": [
+      {
+        "code": "scan_skipped",
+        "message": "\uc178 \uba85\ub839\uc774 \ubc14\uafbc \ud30c\uc77c\uc744 \ucd94\uc801\ud558\uc9c0 \ubabb\ud574 \ubcc0\uacbd \uc694\uc57d\uacfc \ub418\ub3cc\ub9ac\uae30\uc5d0 \ub123\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \ubc14\ub010 \ud30c\uc77c\uc740 \uc9c1\uc811 \ud655\uc778\ud558\uc138\uc694"
+      },
+      {
+        "code": "binary_skipped",
+        "message": "\ubc14\uc774\ub108\ub9ac\u00b7\ud070 \ud30c\uc77c\ucc98\ub7fc \ub0b4\uc6a9\uc744 \uae30\ub85d\ud558\uc9c0 \ubabb\ud55c \ud30c\uc77c\uc740 \ub418\ub3cc\ub9ac\uae30\uc5d0 \ub123\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4. \ud544\uc694\ud558\uba74 \uc9c1\uc811 \ub418\ub3cc\ub9ac\uc138\uc694"
+      }
+    ],
     "restoreOmissions": [
       "scan_skipped",
       "binary_skipped:2"

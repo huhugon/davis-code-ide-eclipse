@@ -18,6 +18,7 @@
         "nextRunAt": "2026-01-01T00:05:00Z",
         "pacing": "interval",
         "prompt": "Run the test suite and fix failures until green",
+        "sourceLabel": null,
         "state": "waiting",
         "tokensUsed": 12345
       }

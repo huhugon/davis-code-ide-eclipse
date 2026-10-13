@@ -49,6 +49,8 @@ public final class NotificationCenterDialog extends Dialog {
     private static final int MARK_ALL_READ_ID = IDialogConstants.CLIENT_ID + 1;
     private static final int CLEAR_ID = IDialogConstants.CLIENT_ID + 2;
     private static final int OPEN_ATTACHMENT_ID = IDialogConstants.CLIENT_ID + 3;
+    /** 예약 작업 전용 대화 열기 */
+    private static final int OPEN_CHAT_ID = IDialogConstants.CLIENT_ID + 4;
 
     private static final SimpleDateFormat TIMESTAMP = new SimpleDateFormat("yyyy-MM-dd HH:mm");
 
@@ -261,6 +263,7 @@ public final class NotificationCenterDialog extends Dialog {
 
     @Override
     protected void createButtonsForButtonBar(Composite parent) {
+        createButton(parent, OPEN_CHAT_ID, "대화 열기", false);
         createButton(parent, OPEN_ATTACHMENT_ID, "첨부 열기", false);
         createButton(parent, MARK_ALL_READ_ID, "전체 읽음", false);
         createButton(parent, CLEAR_ID, "모두 지우기", false);
@@ -293,6 +296,14 @@ public final class NotificationCenterDialog extends Dialog {
             openSelectedAttachments();
             return;
         }
+        if (buttonId == OPEN_CHAT_ID) {
+            NotificationInboxItem item = selectedItem();
+            if (item != null && ScheduleChatOpener.canOpen(item.getPayload(), item.getChatId())) {
+                close();
+                ScheduleChatOpener.open(item.getChatId());
+            }
+            return;
+        }
         super.buttonPressed(buttonId);
     }
 
@@ -323,6 +334,7 @@ public final class NotificationCenterDialog extends Dialog {
         if (items.isEmpty()) {
             setDetailText("보관된 알림이 없습니다.");
             updateAttachmentButton(false);
+            updateOpenChatButton(null);
             return;
         }
         int index = previousIndex >= 0 && previousIndex < items.size() ? previousIndex : 0;
@@ -335,6 +347,7 @@ public final class NotificationCenterDialog extends Dialog {
         if (items == null || index < 0 || index >= items.size()) {
             setDetailText("");
             updateAttachmentButton(false);
+            updateOpenChatButton(null);
             return;
         }
         NotificationInboxItem item = items.get(index);
@@ -344,6 +357,11 @@ public final class NotificationCenterDialog extends Dialog {
         text.append(payload.getDisplayTitle()).append(System.lineSeparator())
                 .append(System.lineSeparator())
                 .append(payload.getMessage()).append(System.lineSeparator());
+        if (payload.getDetail() != null) {
+            // 전문 — 상세 창은 크기 조절·스크롤이 되므로 그대로 보여 준다
+            text.append(System.lineSeparator()).append(payload.getDetail().replace("\n", System.lineSeparator()))
+                    .append(System.lineSeparator());
+        }
         if (!payload.getAttachments().isEmpty()) {
             text.append(System.lineSeparator()).append("첨부:").append(System.lineSeparator());
             for (String attachment : payload.getAttachments()) {
@@ -359,8 +377,9 @@ public final class NotificationCenterDialog extends Dialog {
         setDetailText(text.toString());
 
         updateAttachmentButton(!payload.getAttachments().isEmpty());
+        updateOpenChatButton(item);
 
-        // 선택 = 열람 → 읽음 처리. 미읽음 마커도 즉시 지워야 하지만 refresh()는
+        // 선택 = 열람 → 읽음 처리.미읽음 마커도 즉시 지워야 하지만 refresh()는
         // 선택을 다시 트리거해 재귀하므로, 해당 행만 다시 그린다.
         if (!item.isRead()) {
             NotificationCenter.getInstance().getInbox().markRead(item.getId());
@@ -385,6 +404,22 @@ public final class NotificationCenterDialog extends Dialog {
     private void setDetailText(String text) {
         if (detail != null && !detail.isDisposed()) {
             detail.setText(text != null ? text : "");
+        }
+    }
+
+    private NotificationInboxItem selectedItem() {
+        if (table == null || table.isDisposed() || items == null) {
+            return null;
+        }
+        int index = table.getSelectionIndex();
+        return index >= 0 && index < items.size() ? items.get(index) : null;
+    }
+
+    /** [대화 열기] 는 예약 작업 알림이고 전용 대화가 있을 때만 켠다. */
+    private void updateOpenChatButton(NotificationInboxItem item) {
+        var button = getButton(OPEN_CHAT_ID);
+        if (button != null && !button.isDisposed()) {
+            button.setEnabled(item != null && ScheduleChatOpener.canOpen(item.getPayload(), item.getChatId()));
         }
     }
 

@@ -84,10 +84,14 @@ class ProtocolCompatibilityTest {
         }
 
         @Test
-        @DisplayName("DEGRADED when Runtime omits protocol_version (legacy)")
-        void degradedLegacyRuntime() {
-            assertEquals(CompatResult.DEGRADED,
-                    ProtocolCompatibility.checkCompatibility("2.5", null, null));
+        @DisplayName("UNKNOWN when Runtime protocol_version is missing or unparsable")
+        void unknownWhenRuntimeProtocolMissing() {
+            assertEquals(CompatResult.UNKNOWN,
+                    ProtocolCompatibility.checkCompatibility("2.6", null, null));
+            assertEquals(CompatResult.UNKNOWN,
+                    ProtocolCompatibility.checkCompatibility("2.6", "", "2.0"));
+            assertEquals(CompatResult.UNKNOWN,
+                    ProtocolCompatibility.checkCompatibility("2.6", "abc", "2.0"));
         }
 
         @Test
@@ -126,9 +130,9 @@ class ProtocolCompatibilityTest {
     class ConstantTest {
 
         @Test
-        @DisplayName("is set to 2.5")
+        @DisplayName("is set to 2.6")
         void ideProtocolVersion() {
-            assertEquals("2.5", ProtocolCompatibility.IDE_PROTOCOL_VERSION);
+            assertEquals("2.6", ProtocolCompatibility.IDE_PROTOCOL_VERSION);
         }
     }
 
@@ -159,6 +163,15 @@ class ProtocolCompatibilityTest {
             String msg = ProtocolCompatibility.resultMessage(CompatResult.INCOMPATIBLE, "3.0", "3.0.0");
             assertTrue(msg.toLowerCase().contains("incompatible"));
             assertTrue(msg.toLowerCase().contains("update"));
+        }
+
+        @Test
+        @DisplayName("says not checked for UNKNOWN — no 'differs' or '?'")
+        void unknownMessage() {
+            String msg = ProtocolCompatibility.resultMessage(CompatResult.UNKNOWN, null, null);
+            assertEquals("Runtime protocol version unavailable — compatibility not checked", msg);
+            assertFalse(msg.contains("differs"));
+            assertFalse(msg.contains("?"));
         }
     }
 }

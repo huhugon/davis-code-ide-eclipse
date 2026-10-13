@@ -35,7 +35,8 @@ function appendTurnNode(container, node) {
     // 새 노드가 붙는다 = 추론 구간이 끝났다. 별도 종료 프레임 없이 여기서 라벨을 확정한다.
     closeOpenThinkingBlock(container);
     var anchor = container.querySelector(':scope > .diff-engine-panel') ||
-                 container.querySelector(':scope > .taz-thinking');
+                 container.querySelector(':scope > .taz-thinking') ||
+                 container.querySelector(':scope > .cc-interrupted-label');
     if (anchor) {
         container.insertBefore(node, anchor);
     } else {
@@ -71,7 +72,8 @@ function getOrCreateSegmentWrapper(container, segmentId, semanticType) {
     // 같은 segment면 재사용. 도구 등 다른 노드가 끼면 같은 segmentId여도 새 래퍼를 만든다
     // (segmentId가 도구 전후로 재사용되어도 옛 래퍼(중간)에 텍스트가 끼는 것을 방지).
     var anchor = container.querySelector(':scope > .diff-engine-panel') ||
-                 container.querySelector(':scope > .taz-thinking');
+                 container.querySelector(':scope > .taz-thinking') ||
+                 container.querySelector(':scope > .cc-interrupted-label');
     var last = anchor ? anchor.previousElementSibling : container.lastElementChild;
     if (last && last.classList && last.classList.contains('cc-assistant-message') &&
         last.getAttribute('data-seg') === segId) {
@@ -292,29 +294,95 @@ function updateLastParagraph(messageId, paragraphHtml, segmentId, semanticType) 
 // escapeHtml, getToolStatusLabel, debouncedScroll 등 chatview.js 의 전역 함수.
 // ============================================================================
 
+// Runtime 이 보내는 내장 도구 이름 그대로 분류한다(부분일치 금지 — VSCode·IntelliJ·Desktop 과 같은 규칙).
+var TOOL_KINDS = {
+    read_file: 'read', outline: 'read', read_symbol: 'read', git_diff: 'read',
+    edit_file: 'edit', create_file: 'edit', delete_file: 'edit',
+    glob_search: 'search', grep_search: 'search',
+    run_command: 'run'
+};
+
+/**
+ * 도구 분류(read/edit/search/run) — 아이콘과 헤더 설명이 함께 쓴다. 분류 밖이면 null(상태 도트).
+ * *_search(jira_search·web_search·rag_search)는 검색이다. tool_search(도구를 찾는 메타 도구)와
+ * MCP 도구(server__tool)는 일반 표시로 둔다.
+ */
+function getToolKind(name) {
+    var n = (name || '').toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(TOOL_KINDS, n)) return TOOL_KINDS[n];
+    if (/_search$/.test(n) && n !== 'tool_search' && n.indexOf('__') < 0) return 'search';
+    return null;
+}
+
+/** MCP 도구(server__tool)는 'server › tool' 로 보여준다. 그 외는 그대로. */
+function formatToolName(name) {
+    var sep = (name || '').indexOf('__');
+    return sep > 0 ? name.substring(0, sep) + ' \u203a ' + name.substring(sep + 2) : (name || '');
+}
+
+/**
+ * 도구 인자에서 key 필드를 읽는다. 비어 있지 않은 문자열이면 앞뒤 공백을 떼어 돌려주고,
+ * 필드 자체가 없으면 null(호출 쪽이 정규식으로 폴백), 필드는 있지만 문자열이 아니거나(JSON
+ * null 등) 빈 문자열이면 ''(값 없음이 확정된 상태 — 폴백하지 않는다).
+ *
+ * Java 는 toolArgs 를 JSON 문자열로 넘기므로 파싱해서 필드를 읽는다. 정규식으로 뽑으면
+ * 값 안의 `"`·`,`·`}` 에서 끊긴다 — `python -c "print(1)"` 가 `python -c \`, grep 패턴
+ * `a{1,3}` 이 `a{1` 이 된다. null 이면 호출 쪽이 정규식으로 폴백한다.
+ * 필드가 JSON null(옵셔널 인자 미지정)이면, 정규식 폴백이 원본 텍스트의 리터럴 `null` 을
+ * 그대로 캡처해버린다(경로/패턴/명령이 문자열 "null" 로 표시되는 버그) — 그래서 "없음"과
+ * "있지만 문자열 아님"을 구분해 후자는 폴백시키지 않는다.
+ * VSCode buildToolDesc.ts extractToolArg 와 같은 이름·같은 동작이다.
+ */
+function extractToolArg(query, key) {
+    var args;
+    try {
+        args = JSON.parse(query);
+    } catch (e) {
+        return null; // JSON 아님 — 호출 쪽 폴백
+    }
+    if (!args || typeof args !== 'object') return null;
+    if (!(key in args)) return null;
+    var value = args[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : '';
+}
+
+/**
+ * run_command 인자에서 명령을 꺼낸다. 헤더와 IN 블록이 함께 쓴다 — 추출을 두 벌 두면
+ * 한쪽만 고쳐져 표시값이 달라진다. 못 찾으면 null.
+ */
+function extractRunCommand(query) {
+    var command = extractToolArg(query, 'command');
+    if (command !== null) return command;
+    var m = query.match(/command["\s:]*"?([^"}\n]+)/i);
+    return m ? m[1].trim() : null;
+}
+
 function buildToolDesc(toolName, query, fileNameOnly) {
     if (!query) return '';
     var lower = toolName.toLowerCase();
-    if (lower === 'read' || lower === 'read_file') {
-        // Extract file_path from JSON-like query
-        var fp = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
-        if (!fp) return truncText(query, 80);
-        var path = fp[1].trim();
-        return fileNameOnly ? filePathBasename(path) : path;
-    } else if (lower === 'glob' || lower === 'glob_search') {
-        var gp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
-        return gp ? 'pattern: "' + gp[1].trim() + '"' : truncText(query, 80);
-    } else if (lower === 'grep' || lower === 'grep_search') {
-        var grp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
-        return grp ? 'pattern: "' + grp[1].trim() + '"' : truncText(query, 80);
-    } else if (lower === 'edit' || lower === 'edit_file') {
-        var ef = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
-        return ef ? ef[1].trim() : truncText(query, 60);
-    } else if (lower === 'create_file') {
-        var cf = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
-        return cf ? cf[1].trim() : truncText(query, 60);
-    } else if (lower === 'bash' || lower === 'run_command') {
-        return ''; // shown in IN block
+    var kind = getToolKind(lower);
+    if (kind === 'read' || kind === 'edit') {
+        var path = extractToolArg(query, 'file_path');
+        if (path === null) {
+            var fp = query.match(/file_path["\s:]*"?([^"}\n,]+)/i);
+            if (!fp) return truncText(query, 80);
+            path = fp[1].trim();
+        }
+        return fileNameOnly && kind === 'read' ? filePathBasename(path) : path;
+    } else if (lower === 'glob_search' || lower === 'grep_search') {
+        var pattern = extractToolArg(query, 'pattern');
+        if (pattern === null) {
+            var gp = query.match(/pattern["\s:]*"?([^"}\n,]+)/i);
+            if (!gp) return truncText(query, 80);
+            pattern = gp[1].trim();
+        }
+        return 'pattern: "' + pattern + '"';
+    } else if (kind === 'run') {
+        // 무엇을 실행하는지 헤더에서 바로 보이게 한다 — 도구 이름만 뜨면 펼치기 전엔
+        // 알 수 없다. 전체 명령은 IN 블록이 그대로 보여준다 (VSCode 패리티).
+        var cmdText = extractRunCommand(query);
+        if (!cmdText) return '';
+        return '"' + truncText(cmdText, 50) + '"';
     }
     return truncText(query, 80);
 }
@@ -324,18 +392,11 @@ function buildToolDesc(toolName, query, fileNameOnly) {
  */
 function buildToolInBlock(toolName, query) {
     if (!query) return '';
-    var lower = toolName.toLowerCase();
 
-    // For bash/run_command: show command
-    if (lower === 'bash' || lower === 'run_command') {
-        var cmd = query.match(/command["\s:]*"?([^"}\n]+)/i);
-        var cmdText = cmd ? cmd[1].trim() : query.replace(/\n/g, ' ').trim();
-        return cmdText;
-    }
-
-    // For agent tasks: show multi-line description
-    if (lower === 'agent' || lower.indexOf('agent') >= 0) {
-        return query.length > 200 ? query.substring(0, 197) + '...' : query;
+    // For run_command: show command
+    if (getToolKind(toolName) === 'run') {
+        var cmdText = extractRunCommand(query);
+        return cmdText !== null ? cmdText : query.replace(/\n/g, ' ').trim();
     }
 
     return null; // no IN block for simple tools
@@ -466,16 +527,7 @@ function removeTazAreaForMessage(messageElement) {
 }
 
 // DC-822: 도구 마커 아이콘 (VSCode MessageToolCall.tsx 매핑 그대로 포팅).
-// 자주 쓰는 4종(read/edit/search/run)은 도트 대신 도구 아이콘, 그 외는 상태 도트.
-function getToolIconKind(name) {
-    var n = (name || '').toLowerCase();
-    if (n === 'read' || n === 'read_file') return 'read';
-    if (n === 'edit' || n === 'edit_file' || n === 'create_file' || n === 'write') return 'edit';
-    if (n === 'grep' || n === 'glob' || n === 'grep_search' || n === 'glob_search' || /_search$/.test(n)) return 'search';
-    if (n === 'bash' || n === 'run_command') return 'run';
-    return null;
-}
-
+// 자주 쓰는 4종(getToolKind: read/edit/search/run)은 도트 대신 도구 아이콘, 그 외는 상태 도트.
 // 인라인 SVG path — VSCode 컨벤션(16 viewBox, currentColor, stroke-width 1.5).
 var TOOL_ICON_PATHS = {
     read: '<path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6L9 2z"/><path d="M9 2v4h4"/><path d="M5.5 9h5M5.5 11.5h5"/>',
@@ -486,7 +538,7 @@ var TOOL_ICON_PATHS = {
 
 /** 도구 마커 HTML — 아이콘 종류 있으면 SVG 아이콘, 없으면 상태 도트. statusKey: running|success|error. */
 function buildToolMarker(toolName, statusKey) {
-    var kind = getToolIconKind(toolName);
+    var kind = getToolKind(toolName);
     if (kind) {
         return '<svg class="taz-tool-icon taz-tool-icon--' + statusKey + '" width="14" height="14" viewBox="0 0 16 16"' +
             ' fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -549,7 +601,7 @@ function addInlineToolStart(messageId, toolCallId, toolName, query) {
     // Header (always visible)
     var html = '<div class="taz-header" title="클릭하여 상세 보기" onclick="toggleTazDetails(\'' + toolCallId + '\')">' +
         buildToolMarker(toolName, 'running') +
-        '<span class="taz-tool-name">' + escapeHtml(toolName) + '</span>';
+        '<span class="taz-tool-name">' + escapeHtml(formatToolName(toolName)) + '</span>';
     if (desc) {
         html += ' <span class="taz-desc">' + escapeHtml(desc) + '</span>';
     }
@@ -685,7 +737,7 @@ function updateInlineToolResult(messageId, toolCallId, result, success) {
     // Store OUT result in details (hidden by default)
     var outBlock = document.getElementById('taz-out-' + toolCallId);
     if (outBlock && result) {
-        var resultText = result.length > 500 ? result.substring(0, 497) + '...' : result;
+        var resultText = result.length > 500 ? truncateUtf16Safe(result, 497) + '...' : result;
         outBlock.innerHTML = '<div class="taz-io-row">' +
             '<span class="taz-io-label">' + (success ? 'OUT' : 'ERR') + '</span>' +
             '<span class="taz-io-content' + (success ? '' : ' taz-io-error') + '">' +
@@ -778,15 +830,73 @@ function collapseOpenTazGroups(container) {
 // 도구 그룹으로 오인되지 않도록 .taz-area--thinking 을 함께 붙인다(isTazToolGroup 참조).
 //
 // lifecycle 은 전용 start/end 프레임 없이 성립한다 — 확정 프로토콜에 그런 프레임이 없다.
-//   첫 델타      → 블록 생성(.is-thinking, 라벨 Thinking...)
-//   다음 턴 노드 → appendTurnNode 가 닫는다(라벨 Thought)
+//   첫 델타      → 블록 생성(.is-thinking, 라벨 'Thinking… 0s' + 한 줄 미리보기)
+//   다음 턴 노드 → appendTurnNode 가 닫는다(라벨 'Thought · 12s', 미리보기 제거)
 //   턴 확정      → finalizeTurn 이 닫는다(답변 없이 추론만 오고 끝난 턴 대비)
+//
+// 시간은 첫·마지막 추론 델타의 도착 시각으로 잰다(런타임은 시간을 주지 않는다). Java 가 100ms
+// 단위로 모아 보내므로 배치마다 마지막 델타의 도착 시각(arrivedAt)을 함께 넘긴다.
 //
 // 기본은 접힘 — 추론은 답변보다 훨씬 길어 펼친 채로 두면 답변이 화면 밖으로 밀린다.
 // ============================================================================
 
-var THINKING_LABEL = 'Thinking...';
+var THINKING_LABEL = 'Thinking…';
 var THINKING_DONE_LABEL = 'Thought';
+var THINKING_PREVIEW_INTERVAL_MS = 250;   // 미리보기 갱신 상한 초당 4회
+var THINKING_TICK_MS = 1000;              // 진행 중 경과 초 갱신
+
+/** 경과 시간 표기 — 60초 미만 '12s', 이상 '1m 12s'. */
+function formatThinkingDuration(ms) {
+    var sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    if (sec < 60) return sec + 's';
+    return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
+}
+
+/**
+ * 미리보기 한 줄 — 추론 본문의 마지막 완성 문장(종결 부호 뒤에 공백·줄끝), 없으면 마지막 줄.
+ * 아직 쓰는 중인 문장은 고르지 않아 글자 단위로 깜빡이지 않는다.
+ */
+function thinkingPreviewLine(text) {
+    var body = String(text || '');
+    var re = /[.!?。！？]+(?=\s|$)/g, m, ends = [];
+    while ((m = re.exec(body)) !== null) ends.push(m.index + m[0].length);
+    for (var i = ends.length - 1; i >= 0; i--) {
+        var from = Math.max(i > 0 ? ends[i - 1] : 0, body.lastIndexOf('\n', ends[i] - 1) + 1);
+        var sentence = body.slice(from, ends[i]).replace(/\s+/g, ' ').trim();
+        if (/[^.!?。！？\s]/.test(sentence)) return sentence;
+    }
+    var lines = body.split('\n');
+    for (var j = lines.length - 1; j >= 0; j--) {
+        var line = lines[j].replace(/\s+/g, ' ').trim();
+        if (line) return line;
+    }
+    return '';
+}
+
+/** 라벨 갱신 — 진행 중 'Thinking… Ns'(지금까지), 완료 'Thought · Ns'(첫~마지막 델타). */
+function renderThinkingLabel(block, nowMs) {
+    var label = block.querySelector('.thinking-label');
+    if (!label) return;
+    var start = Number(block.getAttribute('data-thinking-start')) || 0;
+    if (block.classList.contains('is-thinking')) {
+        label.textContent = THINKING_LABEL + ' ' + formatThinkingDuration(nowMs - start);
+        return;
+    }
+    var spent = (Number(block.getAttribute('data-thinking-last')) || start) - start;
+    // 1초 미만(히스토리 재생처럼 한꺼번에 도착한 경우 포함)은 시간을 붙이지 않는다.
+    label.textContent = spent >= 1000
+        ? THINKING_DONE_LABEL + ' · ' + formatThinkingDuration(spent)
+        : THINKING_DONE_LABEL;
+}
+
+function renderThinkingPreview(block) {
+    block.__previewTimer = null;
+    var preview = block.querySelector('.thinking-preview');
+    var content = block.querySelector('.thinking-content');
+    if (!preview || !content) return;
+    var line = thinkingPreviewLine(content.textContent);
+    if (preview.textContent !== line) preview.textContent = line;
+}
 
 /** 아직 닫히지 않은 추론 블록. 없으면 null. */
 function getOpenThinkingBlock(container) {
@@ -794,32 +904,45 @@ function getOpenThinkingBlock(container) {
     return container.querySelector(':scope > .taz-area--thinking.is-thinking');
 }
 
-/** 열린 추론 블록을 닫는다 — 진행 표시를 떼고 라벨을 확정. 접힘 상태는 건드리지 않는다. */
+/** 열린 추론 블록을 닫는다 — 진행 표시·미리보기를 떼고 라벨을 확정. 접힘 상태는 건드리지 않는다. */
 function closeOpenThinkingBlock(container) {
     var block = getOpenThinkingBlock(container);
     if (!block) return;
     block.classList.remove('is-thinking');
-    var label = block.querySelector('.thinking-label');
-    if (label) label.textContent = THINKING_DONE_LABEL;
+    clearInterval(block.__tick);
+    clearTimeout(block.__previewTimer);
     var progress = block.querySelector('.thinking-progress');
     if (progress) progress.remove();
+    var preview = block.querySelector('.thinking-preview');
+    if (preview) preview.remove();
+    renderThinkingLabel(block, Date.now());
 }
 
-function createThinkingBlock(container) {
+function createThinkingBlock(container, startedAt) {
     var block = document.createElement('div');
     // thinking-block 은 "내용 있는 노드" 판정 셀렉터(removeEmptyAssistantMessage)와의 호환용.
     block.className = 'taz-area taz-area--single taz-area--thinking is-thinking thinking-block';
+    block.setAttribute('data-thinking-start', String(startedAt));
     block.innerHTML =
         '<div class="taz-current">' +
             '<div class="taz-item">' +
                 '<div class="taz-header" onclick="toggleThinkingBlock(this)" role="button" aria-expanded="false">' +
                     '<span class="taz-dot thinking-dot"></span>' +
-                    '<span class="taz-tool-name thinking-label">' + THINKING_LABEL + '</span>' +
+                    '<span class="taz-tool-name thinking-label"></span>' +
                     '<span class="thinking-progress" aria-hidden="true"></span>' +
                 '</div>' +
+                '<div class="thinking-preview"></div>' +
                 '<div class="taz-io-block thinking-content" style="display:none;"></div>' +
             '</div>' +
         '</div>';
+    renderThinkingLabel(block, Date.now());
+    block.__tick = setInterval(function() {
+        if (!block.isConnected || !block.classList.contains('is-thinking')) {
+            clearInterval(block.__tick);
+            return;
+        }
+        renderThinkingLabel(block, Date.now());
+    }, THINKING_TICK_MS);
     container.classList.remove('ai-message-empty');
     appendTurnNode(container, block);
     return block;
@@ -828,24 +951,31 @@ function createThinkingBlock(container) {
 /**
  * 추론 델타를 누적한다. Java 가 100ms 단위로 모아 보내므로 여기 오는 chunk 는 배치다.
  * 열린 블록이 없으면(= 추론 구간의 첫 배치) 새로 만든다.
+ * @param {number} [arrivedAt] 배치의 마지막 델타가 Java 에 도착한 시각(epoch ms). 없으면 지금.
  */
-function appendThinkingChunk(messageId, chunk) {
+function appendThinkingChunk(messageId, chunk, arrivedAt) {
     if (!chunk) return;
     var container = getTurnContainer(messageId);
     if (!container) return;
 
-    var block = getOpenThinkingBlock(container) || createThinkingBlock(container);
+    var at = Number(arrivedAt) || Date.now();
+    var block = getOpenThinkingBlock(container) || createThinkingBlock(container, at);
     var content = block.querySelector('.thinking-content');
     if (!content) return;
 
+    block.setAttribute('data-thinking-last', String(at));
     content.textContent += chunk;
+    if (!block.__previewTimer) {
+        block.__previewTimer = setTimeout(function() { renderThinkingPreview(block); },
+            THINKING_PREVIEW_INTERVAL_MS);
+    }
     scheduleAssistantRailRefresh(container);
     debouncedScroll();
 }
 
 function toggleThinkingBlock(headerEl) {
-    if (!headerEl) return;
-    var content = headerEl.nextElementSibling;
+    if (!headerEl || !headerEl.parentElement) return;
+    var content = headerEl.parentElement.querySelector('.thinking-content');
     if (!content) return;
     var expand = content.style.display === 'none';
     content.style.display = expand ? '' : 'none';
@@ -983,7 +1113,7 @@ function ensureAgentTaskContainer(messageId, taskId, agentName, message, taskDes
                 '<span class="task-accordion-icon" id="task-icon-' + taskId + '">&gt;</span>' +
             '</div>' +
             '<div class="agent-task-header-actions">' +
-                '<span class="task-status running">진행중</span>' +
+                '<span class="task-status running">진행 중</span>' +
             '</div>' +
         '</div>' +
         '<div class="agent-task-content collapsed" id="task-content-' + taskId + '">' +
@@ -992,6 +1122,7 @@ function ensureAgentTaskContainer(messageId, taskId, agentName, message, taskDes
         '</div>';
 
     insertStreamOrderedElement(messageElement, container);
+    renderLoopPanel();
     return container;
 }
 
@@ -1068,6 +1199,7 @@ function updateInlineAgentTask(messageId, taskId, agentName, message, resultJson
     }
 
     setAgentTaskExpanded(container, false);
+    renderLoopPanel();
 
     debouncedScroll();
     refreshAssistantRailForAgentTask(taskId);
@@ -1180,7 +1312,7 @@ function appendAgentTaskToolStart(messageId, taskId, toolCallId, toolName, query
                 ? ' onclick="toggleSubAgentToolDetails(\'' + safeTaskId + '\', \'' + safeToolCallId + '\')"'
                 : '') +
             '>' +
-            '<span class="timeline-tool-name">' + escapeHtml(toolName) + '</span>';
+            '<span class="timeline-tool-name">' + escapeHtml(formatToolName(toolName)) + '</span>';
     if (desc) {
         headerHtml += '<span class="timeline-tool-desc">' + escapeHtml(desc) + '</span>';
     }
@@ -1239,7 +1371,7 @@ function updateAgentTaskToolResult(messageId, taskId, toolCallId, result, succes
     var details = entry.querySelector('.timeline-tool-details');
     var outBlock = entry.querySelector('.timeline-tool-out');
     if (outBlock && result) {
-        var truncated = result.length > 800 ? result.substring(0, 797) + '...' : result;
+        var truncated = result.length > 800 ? truncateUtf16Safe(result, 797) + '...' : result;
         outBlock.innerHTML = '<span class="timeline-io-label">OUT</span>' +
             '<span class="timeline-io-content">' + escapeHtml(truncated) + '</span>';
         outBlock.classList.add('has-content');
@@ -1448,8 +1580,7 @@ function getTurnStepNodes(bubble) {
             if (c.querySelector('.taz-item')) out.push(c);
             continue;
         }
-        if (c.classList.contains('agent-task-container') ||
-            c.classList.contains('code-diff-container')) {
+        if (c.classList.contains('agent-task-container')) {
             out.push(c);
         }
         // 그 외 알 수 없는 노드는 안전하게 무시(chrome 취급).
@@ -1606,6 +1737,12 @@ function finalizeTurn(messageId) {
     if (interrupted) {
         bubble.setAttribute('data-turn-interrupted', '1');
         freezeTurnDuration(bubble);
+        // HIL 취소 후 재개 콘텐츠가 라벨 뒤에 쌓였을 수 있으므로 라벨을 턴 맨 끝으로.
+        // (라벨은 항상 턴 말미 1회 — VSCode 정본과 동일)
+        var interruptedLabel = bubble.querySelector(':scope > .cc-interrupted-label');
+        if (interruptedLabel && bubble.lastElementChild !== interruptedLabel) {
+            bubble.appendChild(interruptedLabel);
+        }
     } else {
         bubble.setAttribute('data-turn-terminal', 'true');
     }

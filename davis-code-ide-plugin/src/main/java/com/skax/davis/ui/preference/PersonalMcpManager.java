@@ -158,7 +158,12 @@ public final class PersonalMcpManager {
   }
 
   private static ISecurePreferences getRootNode() {
-    ISecurePreferences root = SecurePreferencesFactory.getDefault();
+    // DC-1628: 워크스페이스 전용 보안 저장소 파일을 우선 쓰고, 해석 불가(headless 등)일 때만
+    // 계정 공유 기본 저장소로 폴백한다 — PersonalMcpOAuthManager와 동일한 이유.
+    ISecurePreferences root = DavisSecureStorageUtil.workspaceStorageRoot();
+    if (root == null) {
+      root = SecurePreferencesFactory.getDefault();
+    }
     return root != null ? root.node(SECURE_NODE_PATH) : null;
   }
 

@@ -127,6 +127,30 @@ public class ChatWebSocketManagerRegistry {
 	}
 
 	/**
+	 * 그 포트의 Runtime 에 붙어 있는 이 Eclipse 의 WebSocket 연결 수 — 공유 Runtime 정지 판정에서 자기 연결을 빼고,
+	 * 그 Runtime 이 이 Eclipse 가 접속한 것인지(정지 대상) 볼 때 쓴다. 다른 포트에 붙은 연결은 세지 않는다.
+	 */
+	public int getConnectedCount(int port) {
+		return (int) managers.values().stream()
+				.filter(manager -> manager.getConnectedPort() == port)
+				.count();
+	}
+
+	/**
+	 * 그 포트의 Runtime 에 붙은 이 Eclipse 의 연결을 닫는다 — 정지를 요청하기 전에 자기 연결을 빼서 런타임이 정지를 거부하지 않게
+	 * 한다. 매니저는 남겨 정지 뒤 다시 연결한다. 실제로 닫은 열린 연결 수를 돌려준다 — 0 이면 호출자가 빠지길 기다리지 않는다.
+	 */
+	public int closeConnections(int port) {
+		int closed = 0;
+		for (ChatWebSocketManager manager : managers.values()) {
+			if (manager.getConnectedPort() == port && manager.closeConnection()) {
+				closed++;
+			}
+		}
+		return closed;
+	}
+
+	/**
 	 * Return any currently connected manager (DC-878: 설정 UI의 llm_config 송신용).
 	 * @return connected manager, or null if none
 	 */

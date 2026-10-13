@@ -289,8 +289,8 @@ function shouldAgentTaskAutoExpand(container) {
 
 function isHilUiOpen() {
     return !!(document.getElementById('hil-question-widget')
-        || document.getElementById('tool-approval-overlay')
-        || document.getElementById('tool-approval-widget'));
+        || document.getElementById('tool-approval-widget')
+        || document.getElementById('plan-approval-widget'));
 }
 // HIL 진입 직전 mode 보존 — leave 후 시각 일관성 유지를 위해. idle/null이면 'tool-use' 폴백.
 var __davisModeBeforeHil = null;
@@ -347,10 +347,21 @@ window.davisHilEnter = function() {
 window.davisHilLeave = function() {
     window.__davisHilActive = false;
     __davisModeBeforeHil = null;
+    // 카드 대기 중 터미널 종료로 보류된 idle 적용 — 활성 스트림이 없을 때만
+    // (카드 응답이 재개 스트림을 만들면 그 스트림의 종료가 idle 을 담당한다).
+    if (window.__davisPendingIdleAfterHil && !window.__davisStreamActive) {
+        window.__davisPendingIdleAfterHil = false;
+        window.davisSetMode('idle');
+        if (typeof window.davisSetHint === 'function') {
+            window.davisSetHint(null);
+        }
+    }
 };
 
 window.davisOnStreamStart = function(messageId) {
     window.__davisStreamActive = true;
+    // 새 스트림이 시작되면 보류 idle 은 무효 — 이 스트림의 종료가 idle 을 담당한다.
+    window.__davisPendingIdleAfterHil = false;
     if (messageId) {
         // DC-1112: Java 는 이 함수를 새로 발급된(별칭이 걸렸을 수 있는) messageId로 직접 호출하므로
         // 여기서도 원본(=최초) 버블 id로 치환해야 스트리밍 대상이 재사용된 버블에서 벗어나지 않는다.
@@ -362,6 +373,19 @@ window.davisOnStreamStart = function(messageId) {
 window.davisOnStreamEnd = function(messageId) {
     window.__davisStreamActive = false;
     finalizeMessageStreamingUi(messageId);
+};
+
+/**
+ * 외부 lane 스트림(인터리브된 세션 루프 턴)의 종료 — current 스트림이 진행 중이면
+ * 전역 상태(__davisStreamActive·idle 모드)는 건드리지 않고 해당 버블만 마감한다.
+ * current 가 없을 때만 일반 종료와 동일하게 idle 까지 적용한다.
+ */
+window.davisOnForeignStreamEnd = function(messageId) {
+    if (window.__davisStreamActive) {
+        onResponseComplete(messageId);
+    } else {
+        window.davisOnStreamEnd(messageId);
+    }
 };
 
 // Performance optimization variables
@@ -478,6 +502,7 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'CONFIGURING': '설정 중...',
         'INCOMPATIBLE': '업데이트 필요',
         'AUTH_FAILED': '인증 실패',
+        'AUTH_WAITING': '인증 대기(서버 연결 중)',
         'ERROR': '오류',
         'UNKNOWN': '확인 중...',
         'NOT_INSTALLED': '미설치'
@@ -492,22 +517,23 @@ function updateRuntimeStatus(status, action, provider, model, error) {
         'RESTARTING': '🟡 리로드 중 — 런타임을 재시작하고 있습니다.',
         'DEGRADED': '🟠 LLM 설정 필요 — 런타임은 동작하지만 LLM 연결 설정이 필요합니다.',
         'CONFIGURING': '🟡 설정 중 — 시스템을 구성하고 있습니다.',
-        'INCOMPATIBLE': '🟣 업데이트 필요 — 런타임 버전이 호환되지 않습니다. 업데이트해주세요.',
+        'INCOMPATIBLE': '🟣 업데이트 필요 — AXGentic Code 버전이 호환되지 않습니다. 업데이트해주세요.',
         'AUTH_FAILED': '🔴 인증 실패 — 라이선스 키를 확인해주세요. (설정 > AXGentic Code)',
+        'AUTH_WAITING': '🟡 인증 대기 — 관리 서버에 연결할 수 없어 최대 30초 간격으로 인증을 다시 시도하고 있습니다. 연결되면 자동으로 인증합니다.',
         'ERROR': '🔴 오류 — 연결에 문제가 발생했습니다. 설정에서 포트와 런타임 상태를 확인하세요.',
         'UNKNOWN': '🟡 확인 중 — 런타임 상태를 확인하고 있습니다.',
         'NOT_INSTALLED': '⚪ 미설치 — 런타임이 설치되지 않았습니다. 설치를 진행해주세요.'
     };
 
     // In-progress states that need spinner
-    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
+    var inProgressStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN', 'AUTH_WAITING'];
     var isInProgress = inProgressStates.indexOf(status) !== -1;
 
     // Update status dot only (no text) with color category
     var statusText = statusTexts[status] || status;
     // Color categories: green(connected), yellow(connecting), red(disconnected)
     var connectedStates = ['RUNNING'];
-    var connectingStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN'];
+    var connectingStates = ['STARTING', 'STOPPING', 'RESTARTING', 'CONFIGURING', 'UNKNOWN', 'AUTH_WAITING'];
     var colorCategory;
     if (connectedStates.indexOf(status) !== -1) {
         colorCategory = 'status-green';
@@ -738,6 +764,75 @@ function resolveBubbleMessageId(messageId) {
     return _turnBubbleAlias[messageId] || messageId;
 }
 
+/**
+ * 세션 루프 합성 턴 경계 — 사용자 버블 없이 시작하는 턴(루프 재주입·종료 알림 턴) 앞에서
+ * 같은 턴 버블 재사용(DC-1112) 매핑을 리셋한다. 리셋하지 않으면 "새 user 메시지 없음 =
+ * 같은 턴 진행 중"으로 오판해 루프 턴들이 직전 턴 버블에 병합된다.
+ * (라이브: ChatContentView 의 루프 턴 stream_start, 재생: isMeta chat_request 가 호출)
+ */
+function davisMarkLoopTurnBoundary() {
+    _activeTurnAssistantBubbleId = null;
+}
+
+/**
+ * 턴 도중 입력(ADR-071)이 반영된 시점에 대화 순서를 [답변1][사용자][답변2] 로 만든다.
+ * 진행 중 답변 버블은 그 자리에서 마감(인디케이터·턴 타이머 정지)하고 사용자 버블을 아래에 붙인 뒤,
+ * 이후 오는 청크·도구 호출이 새 답변 버블로 이어지도록 turn 별칭(_turnBubbleAlias)을 새 버블로 옮긴다.
+ * Java 는 같은 aiMessageId 로 계속 호출하고 resolveBubbleMessageId 가 새 버블로 해석하므로 턴 단위
+ * 처리(turn_end·토큰 사용량·취소)는 같은 턴으로 유지되고 버블만 나뉜다.
+ * 진행 중 답변 버블이 없으면 사용자 버블만 붙이고 턴 매핑·스트리밍 추적을 보존한다.
+ */
+function davisInsertInjectedUserMessage(userMessageId, aiMessageId) {
+    var baseId = aiMessageId ? resolveBubbleMessageId(aiMessageId) : null;
+    var oldEl = baseId ? document.getElementById('message-' + baseId) : null;
+    if (!oldEl) {
+        var savedTurnBubble = _activeTurnAssistantBubbleId;
+        var savedStreaming = _currentStreamingMessageId;
+        appendMessage(userMessageId, 'user');
+        _activeTurnAssistantBubbleId = savedTurnBubble;
+        if (savedStreaming) {
+            _currentStreamingMessageId = savedStreaming;
+        }
+        return;
+    }
+    var streamId = oldEl.getAttribute('data-stream-id');
+    var turnId = oldEl.getAttribute('data-turn-id');
+    var startedAt = oldEl.getAttribute('data-turn-started-at');
+    removeDavisingIndicator(oldEl);
+    stopTurnTicker(oldEl);
+
+    appendMessage(userMessageId, 'user');
+
+    var newId = aiMessageId + '_after_' + userMessageId;
+    Object.keys(_turnBubbleAlias).forEach(function (k) {
+        if (_turnBubbleAlias[k] === baseId) _turnBubbleAlias[k] = newId;
+    });
+    _turnBubbleAlias[aiMessageId] = newId;
+    _turnBubbleAlias[baseId] = newId;
+    appendMessage(newId, 'assistant', streamId || undefined);
+    if (turnId) {
+        onTurnStart(newId, turnId, startedAt ? Number(startedAt) : null);
+    }
+}
+
+/**
+ * 인터리브 스트림(외부 lane)의 버블 생성 — current 턴의 재사용 매핑을 보존한 채
+ * 별도 버블을 만든다. appendMessage 를 그대로 쓰면 DC-1112 재사용이 current 버블에
+ * 병합하거나, 매핑이 외부 lane 버블로 넘어가 current 턴의 후속 라운드가 흩어진다.
+ */
+function davisAppendForeignTurnBubble(messageId, streamId) {
+    var savedTurnBubble = _activeTurnAssistantBubbleId;
+    var savedStreaming = _currentStreamingMessageId;
+    _activeTurnAssistantBubbleId = null;
+    appendMessage(messageId, 'assistant', streamId);
+    // current 턴의 재사용 매핑·자동 스크롤 타깃을 복원 — 외부 lane 은 current 의
+    // 스트리밍 추적을 가로채지 않는다.
+    _activeTurnAssistantBubbleId = savedTurnBubble;
+    if (savedStreaming) {
+        _currentStreamingMessageId = savedStreaming;
+    }
+}
+
 function appendMessage(messageId, role, streamId) {
     var content = document.getElementById('content');
     if (!content) return;
@@ -745,6 +840,8 @@ function appendMessage(messageId, role, streamId) {
     if (role === 'user') {
         // 새 user 메시지 = 새 턴 시작. 이전 턴의 버블 재사용 매핑을 리셋.
         _activeTurnAssistantBubbleId = null;
+        // 내보낼 대화가 생겼으므로 내보내기 버튼 활성화 (라이브 전송·히스토리 재생 공통)
+        setExportButtonEnabled(true);
     }
 
     // HIL resume: 동일 턴 reqId로 STREAM_START가 다시 오면 기존 AI 버블 재사용 (빈 블록 방지)
@@ -827,7 +924,7 @@ function resumeAssistantMessage(messageDiv, messageId, streamId) {
         messageDiv.setAttribute('data-stream-id', streamId);
     }
     var hasBody = messageDiv.querySelector(
-        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .message-content, .taz-area'
+        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .message-content, .taz-area'
     ) || findTazAreaForMessage(messageDiv);
     if (hasBody) {
         messageDiv.classList.remove('ai-message-empty');
@@ -835,6 +932,8 @@ function resumeAssistantMessage(messageDiv, messageId, streamId) {
         messageDiv.classList.add('ai-message-empty');
     }
     showDavisingIndicator(messageDiv);
+    // 인터럽트 마킹으로 자동 접힘된 턴이 재개되면 다시 펼쳐 진행을 노출한다.
+    messageDiv.classList.remove('cc-turn-collapsed');
     // DC-1112: 재사용된(별칭) messageId 여도 스트리밍 대상은 항상 원본(=최초) 버블의 id로 고정.
     _currentStreamingMessageId = resolveBubbleMessageId(messageId);
     if (typeof window.davisOnStreamStart === 'function') {
@@ -965,7 +1064,7 @@ function updateMessageContentLegacy(messageId, htmlContent) {
         // HIL resume: STREAM_START 직후 빈 htmlContent로 기존 턴 본문을 지우지 않음
         var isEmptyHtml = !htmlContent || htmlContent.replace(/<[^>]+>/g, '').trim().length === 0;
         if (isEmptyHtml && (messageElement.querySelector(
-            '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .taz-area'
+            '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .taz-area'
         ) || findTazAreaForMessage(messageElement))) {
             return;
         }
@@ -1010,18 +1109,6 @@ function updateMessageContentLegacy(messageId, htmlContent) {
             }
         });
 
-        // Extract code diff containers with their marker positions
-        var codeDiffContainers = {};
-        var existingCodeDiffs = Array.prototype.slice.call(messageElement.querySelectorAll('.code-diff-container'));
-
-        existingCodeDiffs.forEach(function(container) {
-            var codeDiffId = container.getAttribute('data-code-diff-id');
-            if (codeDiffId) {
-                mapSet(codeDiffContainers, codeDiffId, container);
-                container.parentNode.removeChild(container);
-            }
-        });
-
         // Extract agent task containers with their marker positions
         var agentTaskContainers = {};
         var existingAgentTasks = Array.prototype.slice.call(messageElement.querySelectorAll('.agent-task-container'));
@@ -1043,9 +1130,6 @@ function updateMessageContentLegacy(messageId, htmlContent) {
 
         // Replace tool markers with actual tool containers
         replaceToolMarkers(messageElement, toolContainers);
-
-        // Replace code diff markers with actual code diff containers
-        replaceCodeDiffMarkers(messageElement, codeDiffContainers);
 
         // Replace agent task markers with actual agent task containers
         replaceAgentTaskMarkers(messageElement, agentTaskContainers);
@@ -1069,7 +1153,7 @@ function updateMessageContentLegacy(messageId, htmlContent) {
             messageElement.appendChild(davisingEl);
         }
 
-        console.debug('✅ [Legacy] Message content updated with', mapSize(toolContainers), 'tool containers,', mapSize(codeDiffContainers), 'code diff containers, and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
+        console.debug('✅ [Legacy] Message content updated with', mapSize(toolContainers), 'tool containers and', mapSize(agentTaskContainers), 'agent task containers positioned by markers');
 
         // Process code blocks immediately (no debounce)
         renderCodeForElement(messageElement);
@@ -1133,18 +1217,6 @@ function updateToolResultIncremental(messageId, toolCallId, result, success) {
     updateInlineToolResult(messageId, toolCallId, result, success);
 }
 
-/**
- * Append Code Diff container directly (Incremental mode)
- */
-function appendCodeDiffIncremental(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
-    console.debug('🔧 [Incremental] Append Code Diff:', codeDiffId, 'isDiffable:', isDiffable);
-
-    // Complete current paragraph before adding container
-    completeParagraphSilent(messageId);
-
-    // Use existing addInlineCodeDiff logic
-    addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable);
-}
 
 /**
  * Complete current paragraph silently (without logging, for internal use)
@@ -1195,38 +1267,6 @@ function replaceToolMarkers(messageElement, toolContainers) {
 	debouncedScroll();
 }
 
-// Replace code diff markers (<!--CODE_DIFF:codeDiffId-->) with actual code diff containers
-function replaceCodeDiffMarkers(messageElement, codeDiffContainers) {
-    var walker = document.createTreeWalker(
-        messageElement,
-        NodeFilter.SHOW_COMMENT,
-        null,
-        false
-    );
-
-    var markersToReplace = [];
-    var node;
-
-    while (node = walker.nextNode()) {
-        var content = node.textContent.trim();
-        // IE11 compatible: use indexOf instead of startsWith
-        if (content.indexOf('CODE_DIFF:') === 0) {
-            var codeDiffId = content.substring(10); // Remove 'CODE_DIFF:' prefix
-            var container = mapGet(codeDiffContainers, codeDiffId);
-
-            if (container) {
-                markersToReplace.push({ marker: node, container: container });
-            }
-        }
-    }
-
-    // Replace markers with containers
-    markersToReplace.forEach(function(item) {
-        item.marker.parentNode.replaceChild(item.container, item.marker);
-    });
-	
-	debouncedScroll();
-}
 
 /**
  * Render code blocks for a specific element (incremental, immediate processing)
@@ -1266,8 +1306,8 @@ function renderCodeForElement(element) {
     // 2. Add action buttons to pre elements
     var preElements = element.querySelectorAll('pre');
     Array.prototype.forEach.call(preElements, function(pre) {
-        // Skip if pre already has buttons or is inside code-diff
-        if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+        // Skip if pre already has buttons
+        if (pre.querySelector('.codeBlockButtons')) {
             return;
         }
         addCodeActionButtons(pre);
@@ -1323,11 +1363,10 @@ function renderCodeIncremental() {
         }
 
         // Add code action buttons only to new pre elements in this message
-        // Exclude code-diff-code (inline code diff 내부 pre)
         var preElements = lastProcessedMessageElement.querySelectorAll('pre');
         Array.prototype.forEach.call(preElements, function(pre) {
-            // Skip if pre already has buttons or is inside code-diff
-            if (pre.querySelector('.codeBlockButtons') || pre.classList.contains('code-diff-code')) {
+            // Skip if pre already has buttons
+            if (pre.querySelector('.codeBlockButtons')) {
                 return;
             }
             addCodeActionButtons(pre);
@@ -1542,12 +1581,14 @@ function addCodeActionButtons(pre) {
             'Run'
         ));
         buttonsDiv.appendChild(createCodeActionButton(
-            'Run & Send',
+            'Run & Send to AI',
             runDisabled ? disabledTooltip : 'Runtime run_command로 실행하고 결과를 AI에 전달합니다.',
             runDisabled,
             function() { runCodeBlockCommand(pre, 'tool'); },
             'run-send',
-            CODE_ACTION_ICONS.ai
+            CODE_ACTION_ICONS.ai,
+            // text 는 innerHTML 로 들어가므로 & 를 이스케이프한다 (label 은 setAttribute 라 원문 그대로).
+            'Run &amp; Send to AI'
         ));
     }
 
@@ -1639,16 +1680,17 @@ function smoothScrollAfterRender() {
 function clearChat() {
     var content = document.getElementById('content');
     content.innerHTML = '';
+    // 대화가 비었으므로 내보내기 버튼 비활성화
+    setExportButtonEnabled(false);
 
     // Reset all message-related global state. Prior versions only cleared
-    // the DOM and _codeDiffsByMessage, so every history switch left stale
-    // entries in messageStore / messageUpdateTimers / pendingMessageUpdates
-    // / _toolRegistry. Over repeated switches these grew without bound,
-    // loaded down WebKit, and eventually provoked SWT's windowSendEvent
-    // busy loop — surfacing as a progressive-slowdown-then-hang.
-    _codeDiffsByMessage = {};
+    // the DOM, so every history switch left stale entries in messageStore /
+    // messageUpdateTimers / pendingMessageUpdates / _toolRegistry. Over
+    // repeated switches these grew without bound, loaded down WebKit, and
+    // eventually provoked SWT's windowSendEvent busy loop — surfacing as a
+    // progressive-slowdown-then-hang.
     if (typeof messageStore !== 'undefined') {
-        messageStore = { notify: {}, tool: {}, codeDiff: {} };
+        messageStore = { notify: {}, tool: {} };
     }
     if (typeof pendingMessageUpdates !== 'undefined') {
         pendingMessageUpdates = {};
@@ -1706,17 +1748,33 @@ function clearChat() {
     if (typeof _userQuestionQueue !== 'undefined') {
         _userQuestionQueue = [];
     }
+    if (typeof _planApprovalQueue !== 'undefined') {
+        _planApprovalQueue = [];
+    }
     if (typeof dismissToolApproval === 'function') {
         dismissToolApproval();
     }
     if (typeof dismissUserQuestion === 'function') {
         dismissUserQuestion();
     }
+    if (typeof dismissPlanApproval === 'function') {
+        dismissPlanApproval();
+    }
 
     // DC-987: 새 채팅 시작 시 이전 세션의 컨텍스트 사용량 게이지를 초기화 (stale 값 방지)
     if (typeof resetContextUsageGauge === 'function') {
         resetContextUsageGauge();
     }
+    // 컨텍스트 위험 경고도 채팅 단위 — 떠 있던 배너를 내리고 1회 표시 플래그를 되돌린다
+    if (typeof resetContextDangerBanner === 'function') {
+        resetContextDangerBanner();
+    }
+    // 턴 한도 안내는 채팅 단위 — 새 채팅·이력 전환에서 내린다 (판정 플래그는 Java 쪽이 되돌린다)
+    if (typeof clearTurnLimitNotice === 'function') {
+        clearTurnLimitNotice();
+    }
+    // 서브에이전트 카드가 화면에서 사라졌으므로 잡 패널의 실행 중 개수를 다시 센다
+    renderLoopPanel();
 
     // New chat (or license reset) ends the resumed state -> restore default
     // placeholder + rotation. Guarded: setResumedSession may run before the
@@ -1737,7 +1795,7 @@ function clearChat() {
 /** Clear transcript, message stores, subtitle; show welcome — used when license key changes (VS Code parity). */
 function resetChatForLicenseChange() {
     clearChat();
-    messageStore = { notify: {}, tool: {}, codeDiff: {} };
+    messageStore = { notify: {}, tool: {} };
     var subtitleElement = document.getElementById('subtitle');
     if (subtitleElement) {
         subtitleElement.textContent = '새 채팅';
@@ -1751,8 +1809,7 @@ function resetChatForLicenseChange() {
 // ES5 compatible Map replacement using plain objects
 var messageStore = {
     notify: {},
-    tool: {},
-    codeDiff: {}
+    tool: {}
 };
 
 // Helper functions for Map-like operations
@@ -1872,6 +1929,18 @@ function handleNotifyAction(notifyId, action) {
                     button.textContent = isVisible ? '상세 보기' : '상세 숨기기';
                 }
             }
+        } else if (action === 'retry_last_request') {
+            // AI 모델 서버 일시 오류 카드의 "재시도" — 이 카드 앞의 마지막 사용자 메시지를
+            // regenerateMessage 로 그대로 다시 보낸다(카드와 그 뒤 메시지는 지워지고 재전송).
+            var notifyEl = document.getElementById('message-' + notifyId);
+            var prev = notifyEl ? notifyEl.previousElementSibling : null;
+            while (prev && prev.getAttribute('data-role') !== 'user') {
+                prev = prev.previousElementSibling;
+            }
+            var userMessageId = prev ? prev.getAttribute('data-message-id') : null;
+            if (userMessageId) {
+                regenerateMessage(userMessageId);
+            }
         } else if (action === 'open_personal_llm_settings') {
             // DC-1046: personal_llm_forced 에러 카드의 "설정하러 가기" — 기존 davisOpenSettings
             // 브릿지(OpenSettingsFunction, BrowserFunctionRegistry에 이미 등록됨)를 그대로 재사용한다.
@@ -1916,16 +1985,34 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 
     var messageDiv = document.createElement('div');
     messageDiv.id = 'message-' + data.id;
-    messageDiv.className = 'chat-bubble notify ' + (data.type || 'info');
-
-    var html = '<div class="notify-icon">' + getNotifyIcon(data.type) + '</div>' +
-        '<div class="notify-content">';
-
-    if (data.title) {
-        html += '<div class="notify-title">' + data.title + '</div>';
+    // AI 모델 서버 오류는 DAVIS 오류와 다른 카드(청회색·출처 라벨)로 그린다 — 문구를 읽지
+    // 않아도 출처가 갈리게 해서 LLM 무응답을 DAVIS 결함으로 오인하지 않게 한다.
+    var isLlmServer = data.source === 'llm_server';
+    messageDiv.className = 'chat-bubble notify ' + (data.type || 'info') + (isLlmServer ? ' llm-server' : '');
+    if (data.source) {
+        messageDiv.setAttribute('data-error-source', data.source);
     }
 
-    html += '<div class="notify-message">' + data.message + '</div>';
+    var html = '<div class="notify-icon">' + (isLlmServer ? '⌁' : getNotifyIcon(data.type)) + '</div>' +
+        '<div class="notify-content">';
+
+    if (isLlmServer) {
+        html += '<div class="notify-source">AI 모델 서버</div>';
+    }
+
+    // 스트리밍 도중 끊긴 경우 제목은 결과를 먼저 말하고 원인(표의 제목)은 본문으로 내린다.
+    var title = data.title;
+    var body = data.message;
+    if (isLlmServer && data.partialResponse) {
+        body = (data.title ? data.title + ' — ' : '') + (data.message || '');
+        title = '응답이 완전히 생성되지 못했습니다';
+    }
+
+    if (title) {
+        html += '<div class="notify-title">' + title + '</div>';
+    }
+
+    html += '<div class="notify-message">' + body + '</div>';
 
     if (data.actions && data.actions.length > 0) {
         html += '<div class="notify-actions">';
@@ -1972,158 +2059,19 @@ function renderNotifyMessageWithDetails(data, additionalDetails) {
 
 // Append code diff bubble
 /* [DEPRECATED - Inline code diff로 대체됨]
- * 독립 버블 방식의 code diff 함수들
- * 하위호환을 위해 유지하지만 사용 권장하지 않음
- * 대신 addInlineCodeDiff() 사용
- */
-function appendCodeDiffBubble(newContent, resourcePath) {
-    console.warn('[DEPRECATED] appendCodeDiffBubble is deprecated. Use addInlineCodeDiff instead.');
-    try {
-        var messageId = generateMessageId('code-diff');
-
-        // Create code diff data
-        var codeDiffData = {
-            id: messageId,
-            type: 'code_diff',
-            title: 'AI 생성 소스 비교',
-            newContent: newContent,
-            resourcePath: resourcePath,
-            timestamp: new Date().toISOString()
-        };
-
-        // Store in message store
-        if (!messageStore.codeDiff) {
-            messageStore.codeDiff = {};
-        }
-        mapSet(messageStore.codeDiff, messageId, codeDiffData);
-
-        // Render the code diff bubble
-        renderCodeDiffBubble(codeDiffData);
-        smoothScrollToBottom();
-    } catch (e) {
-        console.error('Error creating code diff bubble:', e);
-    }
-}
 
 /*
-// Render code diff bubble [DEPRECATED]
-function renderCodeDiffBubble(data) {
-    var content = document.getElementById('content');
-
-    var messageDiv = document.createElement('div');
-    messageDiv.id = 'message-' + data.id;
-    messageDiv.className = 'chat-bubble code-diff';
-
-    var html = '<div class="code-diff-header">' +
-            '<div class="code-diff-left">' +
-                '<div class="code-diff-icon">' + SVG.save + '</div>' +
-                '<div class="code-diff-title">' + data.title + '</div>' +
-            '</div>' +
-            '<div class="code-diff-header-actions">' +
-                '<button class="diff-button" onclick="openCodeDiff(\'' + data.id + '\')">Diff-Pop</button>' +
-                '<button class="diff-ext-button" onclick="openCodeDiffExt(\'' + data.id + '\')">Diff-Edit</button>' +
-            '</div>' +
-        '</div>' +
-        '<div class="code-diff-content">' +
-            '<div class="code-diff-item">' +
-                '<div class="item-label">Resource:</div>' +
-                '<div class="item-value">' + escapeHtml(data.resourcePath) + '</div>' +
-            '</div>' +
-            '<!-- Accordion for AI Code Content -->' +
-            '<div class="code-diff-accordion">' +
-                '<div class="accordion-header" onclick="toggleCodeDiffAccordion(\'' + data.id + '\')">' +
-                    '<span class="accordion-icon" id="accordion-icon-' + data.id + '">▶</span>' +
-                    '<span class="accordion-title">AI Generated Code</span>' +
-                '</div>' +
-                '<div class="accordion-content" id="accordion-content-' + data.id + '" style="display: none;">' +
-                    '<pre class="code-content">' + escapeHtml(data.newContent) + '</pre>' +
-                '</div>' +
-            '</div>' +
-        '</div>';
-
-    messageDiv.innerHTML = html;
-    content.appendChild(messageDiv);
-}
-*/
-
-// Toggle code diff accordion [DEPRECATED]
-function toggleCodeDiffAccordion(messageId) {
-    var accordionContent = document.getElementById('accordion-content-' + messageId);
-    var accordionIcon = document.getElementById('accordion-icon-' + messageId);
-
-    if (accordionContent && accordionIcon) {
-        var isHidden = accordionContent.style.display === 'none';
-
-        if (isHidden) {
-            accordionContent.style.display = 'block';
-            accordionIcon.textContent = '▼';
-        } else {
-            accordionContent.style.display = 'none';
-            accordionIcon.textContent = '▶';
-        }
-    }
-}
 
 // Handle code diff actions [DEPRECATED]
 /*
-function openCodeDiff(messageId) {
-    console.info('Opening code diff for message:', messageId);
 
-    if (!messageStore.codeDiff) {
-        console.error('Code diff message store not found');
-        return;
-    }
-
-    var codeDiffData = mapGet(messageStore.codeDiff, messageId);
-    if (!codeDiffData) {
-        console.error('Code diff data not found for ID:', messageId);
-        return;
-    }
-
-    // Call davisDiffCode with three parameters: editType, aiCode, resourcePath
-    if (typeof davisDiffCode === 'function') {
-        try {
-			davisDiffCode("dialog", codeDiffData.newContent, codeDiffData.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCode for diff:', e);
-        }
-    } else {
-        console.error('davisDiffCode function not available');
-    }
-}
-
-function openCodeDiffExt(messageId) {
-    console.info('Opening code diff-ext for message:', messageId);
-
-    if (!messageStore.codeDiff) {
-        console.error('Code diff message store not found');
-        return;
-    }
-
-    var codeDiffData = mapGet(messageStore.codeDiff, messageId);
-    if (!codeDiffData) {
-        console.error('Code diff data not found for ID:', messageId);
-        return;
-    }
-
-    // Call davisDiffCode with three parameters: editType, aiCode, resourcePath
-    if (typeof davisDiffCode === 'function') {
-        try {
-            davisDiffCode("editor", codeDiffData.newContent, codeDiffData.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCode for diff-ext:', e);
-        }
-    } else {
-        console.error('davisDiffCode function not available');
-    }
-}
 */
 
 // Get human-readable label for tool status
 function getToolStatusLabel(status) {
     if (status === 'success') return '완료';
     if (status === 'error') return '실패';
-    if (status === 'running') return '진행중';
+    if (status === 'running') return '진행 중';
     if (status === 'cancelled') return '취소됨';
     return status;
 }
@@ -2444,10 +2392,21 @@ function _openPushModal() {
 }
 
 // ===== DC-1019: Context Danger Warning Banner =====
-var _contextDangerBannerShown = false; // Session-scoped: show once per session
+// 채팅당 한 번 — 닫힌 뒤 danger 가 이어져도 다시 띄우지 않는다. 새 채팅·이력 열기(clearChat)에서
+// resetContextDangerBanner() 가 되돌린다.
+var _contextDangerBannerShown = false;
+var CONTEXT_DANGER_NOTICE_TEXT = '컨텍스트 사용량이 위험 수준입니다. 대화를 정리하거나 새 채팅을 시작해주세요.';
+var CONTEXT_DANGER_NOTICE_DURATION_MS = 5000;
+var _contextDangerBannerTimer = null;      // 자동 소멸
+var _contextDangerBannerHideTimer = null;  // 닫힘 전환 뒤 DOM 정리
+
+function _clearContextDangerBannerTimers() {
+    if (_contextDangerBannerTimer) { clearTimeout(_contextDangerBannerTimer); _contextDangerBannerTimer = null; }
+    if (_contextDangerBannerHideTimer) { clearTimeout(_contextDangerBannerHideTimer); _contextDangerBannerHideTimer = null; }
+}
 
 function showContextDangerBanner() {
-    if (_contextDangerBannerShown) return; // Already shown in this session
+    if (_contextDangerBannerShown) return;
     _contextDangerBannerShown = true;
 
     var area = document.getElementById('context-danger-banner-area');
@@ -2456,11 +2415,17 @@ function showContextDangerBanner() {
     var inner = document.createElement('div');
     inner.id = 'context-danger-banner-inner';
     inner.className = 'context-danger-banner-content';
+    inner.setAttribute('role', 'alert');
     inner.innerHTML =
-        '<span class="danger-icon">🔴</span>' +
-        '<span class="danger-message">컨텍스트가 한계에 근접했습니다. 대화 정리 또는 새 채팅 시작을 권장합니다.</span>' +
+        '<span class="danger-icon">⚠️</span>' +
+        '<span class="danger-message"></span>' +
         '<button class="danger-dismiss-btn" onclick="dismissContextDangerBanner();" title="닫기">×</button>';
+    inner.querySelector('.danger-message').textContent = CONTEXT_DANGER_NOTICE_TEXT;
 
+    // 앞서 닫을 때 영역에 남긴 전환 스타일과 타이머를 걷어낸다 — 남아 있으면 새 배너가 보이지 않는다.
+    _clearContextDangerBannerTimers();
+    area.style.opacity = '';
+    area.style.transform = '';
     area.innerHTML = '';
     area.className = 'context-danger-banner-area';
     area.appendChild(inner);
@@ -2474,19 +2439,71 @@ function showContextDangerBanner() {
     });
 
     // DC-987: VSCode 파리티 — 5초 후 자동 소멸(수동 × 버튼은 그대로 유지)
-    setTimeout(function() {
+    _contextDangerBannerTimer = setTimeout(function() {
         dismissContextDangerBanner();
-    }, 5000);
+    }, CONTEXT_DANGER_NOTICE_DURATION_MS);
+}
+
+// ===== 대화 턴 한도 안내 — 컨텍스트 경고 배너와 같은 자리·모양(헤더 아래 전용 줄) =====
+// 도달은 새 채팅 전까지 유지하므로 닫기 버튼·타이머가 없다. 띄우고 내리는 판정은 Java 쪽
+// TurnLimitNoticePolicy 가 하고, 여기서는 그리기만 한다.
+function showTurnLimitNotice(kind, text) {
+    var area = document.getElementById('turn-limit-notice-area');
+    if (!area) return;
+
+    var inner = document.createElement('div');
+    inner.className = 'context-danger-banner-content turn-limit-notice';
+    inner.setAttribute('data-kind', kind);
+    inner.setAttribute('role', 'status');
+    inner.innerHTML = '<span class="danger-icon">⚠️</span><span class="danger-message"></span>';
+    inner.querySelector('.danger-message').textContent = text;
+
+    area.innerHTML = '';
+    area.className = 'context-danger-banner-area';
+    area.appendChild(inner);
+
+    requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+            inner.style.opacity = '1';
+            inner.style.transform = 'translateY(0)';
+        });
+    });
+}
+
+function clearTurnLimitNotice() {
+    var area = document.getElementById('turn-limit-notice-area');
+    if (area) {
+        area.innerHTML = '';
+        area.className = '';
+    }
 }
 
 function dismissContextDangerBanner() {
+    _clearContextDangerBannerTimers();
     var area = document.getElementById('context-danger-banner-area');
     if (area) {
         area.style.opacity = '0';
         area.style.transform = 'translateY(-12px)';
-        setTimeout(function() {
+        _contextDangerBannerHideTimer = setTimeout(function() {
+            _contextDangerBannerHideTimer = null;
             area.innerHTML = '';
+            area.className = '';
+            area.style.opacity = '';
+            area.style.transform = '';
         }, 200);
+    }
+}
+
+// 새 채팅·이력 열기 — 떠 있는 배너를 바로 내리고 다시 띄울 수 있게 되돌린다.
+function resetContextDangerBanner() {
+    _clearContextDangerBannerTimers();
+    _contextDangerBannerShown = false;
+    var area = document.getElementById('context-danger-banner-area');
+    if (area) {
+        area.innerHTML = '';
+        area.className = '';
+        area.style.opacity = '';
+        area.style.transform = '';
     }
 }
 
@@ -2610,7 +2627,7 @@ function updateContextUsageGauge(lastInputTokens, contextLength, contextBreakdow
         }
     }
 
-    // DC-1019/DC-987: 위험 수준 진입 시 배너 트리거 (세션당 1회, showContextDangerBanner 내부에서 가드)
+    // DC-1019/DC-987: 위험 수준 진입 시 배너 트리거 (채팅당 1회, showContextDangerBanner 내부에서 가드)
     if (usageWarningLevel === 'danger' && typeof showContextDangerBanner === 'function') {
         showContextDangerBanner();
     }
@@ -2788,9 +2805,27 @@ function removeResourceChip(path) {
         return SLASH_CATEGORIES.filter(function(c) { return !q || c.namespace.indexOf(q) === 0; });
     }
 
+    // 1단계(카테고리 레벨)에 직접 노출되는 커맨드(/loop 등) 판정 — 채팅 컨텍스트 조작
+    // (/command 하위)이 아닌 독립 기능의 성격 구분. Java 는 문자열("true")로 보낸다.
+    function isTopLevel(r) {
+        return r.topLevel === true || r.topLevel === 'true';
+    }
+
     function itemsOfType(registry, type) {
-        return registry.filter(function(r) { return r.type === type; }).map(function(r) {
+        // topLevel 커맨드는 카테고리 네임스페이스 소속이 아니다 — 목록·제출 재조립 모두
+        // 제외 (직접 `/loop …` 만 유효, 1단계 노출은 topLevelCommands 가 담당)
+        return registry.filter(function(r) { return r.type === type && !isTopLevel(r); }).map(function(r) {
             return { display: toDisplay(r), description: r.description || '', type: r.type, canonicalName: r.name, namespace: type };
+        });
+    }
+
+    // 1단계(카테고리 레벨)에 직접 노출할 topLevel 커맨드 — query 로 prefix 필터.
+    function topLevelCommands(registry, query) {
+        var q = normalize(query);
+        return (registry || []).filter(isTopLevel).map(function(r) {
+            return { display: toDisplay(r), description: r.description || '', type: r.type, canonicalName: r.name, namespace: r.type };
+        }).filter(function(it) {
+            return !q || normalize(it.display).indexOf(q) === 0;
         });
     }
 
@@ -2943,6 +2978,7 @@ function removeResourceChip(path) {
         parseSlashInput: parseSlashInput,
         filterCategories: filterCategories,
         filterItems: filterItems,
+        topLevelCommands: topLevelCommands,
         mcpToolsForServer: mcpToolsForServer,
         mcpToolStage: mcpToolStage,
         resolveSubmit: resolveSubmit,
@@ -3053,6 +3089,13 @@ function handleSlashInput(text) {
             citems.push({ name: 'model', desc: '다른 모델로 계속 대화하기', type: 'MODEL',
                           _slash: true, _kind: 'model-category', namespace: 'model' });
         }
+        // topLevel 커맨드(/loop 등) — 카테고리와 같은 레벨에 직접 노출.
+        // 채팅 컨텍스트 조작(/command 하위)과 성격이 달라 1단계로 분리한다.
+        var tops = DavisSlash.topLevelCommands(registry, parse.query);
+        tops.forEach(function(t) {
+            citems.push({ name: t.display, desc: t.description, type: t.type.toUpperCase(),
+                          _slash: true, _kind: 'toplevel', namespace: t.namespace, canonicalName: t.canonicalName });
+        });
         if (citems.length === 0) { hideAutocompletePopup(); return; }
         renderSlashPopup('슬래시 명령 — 범주 선택', citems);
         return;
@@ -3309,6 +3352,10 @@ function confirmAutocompleteSelection() {
                     updateChatInputHighlight();
                 }
                 hideAutocompletePopup();
+            } else if (item._kind === 'toplevel') {
+                // topLevel 커맨드(/loop 등) — 카테고리 재진입 없이 '/{name} ' 삽입 후 닫힘.
+                // 제출 시 resolveSubmit 이 카테고리 미매칭으로 passthrough → Runtime 이 파싱.
+                insertSlashText('/' + item.canonicalName + ' ', false);
             } else if (item._kind === 'mcp-tool') {
                 // 도구 고정: '/mcp {server} {tool} ' 삽입 후 닫힘 → 제출 시 resolveMcpSubmit 이 도구로 라우팅.
                 insertSlashText('/mcp ' + item.serverDisplay + ' ' + item.name + ' ', false);
@@ -3360,7 +3407,7 @@ function removeEmptyAssistantMessage(messageElement) {
     });
 
     var hasContent = messageElement.querySelector(
-        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .code-diff-container, .thinking-block, .turn-review-panel, .cc-interrupted-label'
+        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .thinking-block, .turn-review-panel, .cc-interrupted-label'
     );
     var tazArea = findTazAreaForMessage(messageElement);
     if (hasContent || (tazArea && tazArea.querySelector('.taz-item'))) {
@@ -3507,6 +3554,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // DC-947: 클립보드 이미지 붙여넣기 (Ctrl/Cmd+V) → base64|mimeType 를 Java(davisClipboardPaste)로 전달.
         chatInput.addEventListener('paste', function(e) {
+            // 이미지 미지원 모델이면 이미지를 받지 않는다 (텍스트 붙여넣기는 기본 동작 그대로)
+            if (_imageAttachBlockedReason) return;
             var clipboard = e.clipboardData || (e.originalEvent && e.originalEvent.clipboardData);
             if (!clipboard || !clipboard.items) return;
             var items = clipboard.items;
@@ -3674,7 +3723,12 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Close autocomplete on outside click
-    document.addEventListener('click', function(e) {
+    // 판정은 mousedown 시점에 한다. click 시점으로 두면 팝업 안에서 단계를 넘기는 선택
+    // (카테고리 → 항목, mcp 서버 → 도구 힌트)에서 목록을 다시 그리며 클릭된 요소가 DOM 에서
+    // 빠지고, 그 뒤 document 까지 버블링된 같은 이벤트에서 popup.contains(e.target) 가 false 가 돼
+    // 바깥 클릭으로 오판한다. mousedown 시점에는 아직 재렌더 전이라 팝업 안이 정확히 판정된다.
+    document.addEventListener('mousedown', function(e) {
+        if (e.button !== 0) return;   // 좌클릭만 닫는다 — 우클릭·휠클릭은 click 이벤트가 없어 원래 닫지 않았다
         if (!isAutocompleteVisible()) return;
         var popup = document.getElementById('autocomplete-popup');
         var input = document.getElementById('chat-input');
@@ -3741,6 +3795,42 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             }
         };
+    }
+
+    // 채팅 내보내기 — 진입점 1개(헤더 버튼), 드롭다운에서 파일 저장/클립보드 복사 선택.
+    // Markdown 생성은 Runtime, 저장/복사는 Java(davisExportChatSession)가 담당한다.
+    var exportBtn = document.getElementById('export-btn');
+    if (exportBtn) {
+        exportBtn.disabled = true; // 초기: 내보낼 대화 없음
+        exportBtn.onclick = function(e) {
+            e.stopPropagation();
+            if (!exportBtn.disabled) { toggleExportMenu(); }
+        };
+    }
+    document.addEventListener('click', function(e) {
+        var popup = document.getElementById('export-menu-popup');
+        if (!popup || popup.style.display === 'none') return;
+        var btn = document.getElementById('export-btn');
+        if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) { popup.style.display = 'none'; }
+    });
+
+    // DC-1929: 설정 새로고침 — 클릭 시 config_reload, 마우스 오버 시 config_status(반영 시점) 조회.
+    var reloadConfigBtn = document.getElementById('reload-config-btn');
+    if (reloadConfigBtn) {
+        reloadConfigBtn.onclick = function(e) {
+            e.stopPropagation();
+            if (reloadConfigBtn.disabled) return;
+            reloadConfigBtn.disabled = true;
+            if (typeof davisReloadConfig === 'function') { davisReloadConfig(); }
+            setTimeout(function() { reloadConfigBtn.disabled = false; }, 2000);
+        };
+        reloadConfigBtn.addEventListener('mouseenter', function() {
+            if (typeof davisGetConfigStatus === 'function') { davisGetConfigStatus(); }
+        });
+        reloadConfigBtn.addEventListener('mouseleave', function() {
+            var popup = document.getElementById('config-status-popup');
+            if (popup) { popup.style.display = 'none'; }
+        });
     }
 
     // Add event listener for history button
@@ -3819,6 +3909,8 @@ document.addEventListener('DOMContentLoaded', function() {
     var imageBtn = document.getElementById('image-btn');
     if (imageBtn) {
         imageBtn.onclick = function() {
+            // 이미지 미지원 모델 — 비활성 (사유는 툴팁)
+            if (_imageAttachBlockedReason) return;
             if (typeof davisAttachImage === 'function') {
                 davisAttachImage();
             } else {
@@ -4387,477 +4479,20 @@ function detectLanguageFromPath(path) {
     return languageMap[extension] || null;
 }
 
-// Inline code diff functions
-
-// Track code diffs per messageId for multi-file grouping
-var _codeDiffsByMessage = {};
-
-function addInlineCodeDiff(messageId, codeDiffId, newContent, resourcePath, isDiffable) {
-    console.debug('🔍 addInlineCodeDiff called:', {
-        messageId: messageId,
-        codeDiffId: codeDiffId,
-        resourcePath: resourcePath,
-        contentLength: newContent ? newContent.length : 0,
-        isDiffable: isDiffable
-    });
-
-    // Try with 'message-' prefix first, then without
-    var messageElement = document.getElementById('message-' + resolveBubbleMessageId(messageId));
-    if (!messageElement) {
-        messageElement = document.getElementById(messageId);
-    }
-
-    if (!messageElement) {
-        console.error('❌ Message element not found for code diff:', messageId);
-        console.debug('Tried IDs:', ['message-' + messageId, messageId]);
-        return;
-    }
-
-    console.debug('✅ Message element found for code diff:', messageElement);
-
-    // Create code diff container
-    var container = document.createElement('div');
-    container.className = 'code-diff-container';
-    container.setAttribute('data-code-diff-id', codeDiffId);
-
-    // Detect language from resourcePath extension
-    var language = detectLanguageFromPath(resourcePath);
-    var languageClass = language ? ' language-' + language : '';
-
-    // Determine file name from resource path
-    var fileName = resourcePath ? resourcePath.split('/').pop() || resourcePath.split('\\').pop() || resourcePath : 'file';
-
-    // Create inline code diff structure
-    // Hide diff actions if resource is not diffable or is a non-code block
-    var diffActionsStyle = (isDiffable === false || isDiffable === 'false' || isNonCodeBlock)
-        ? ' style="display:none;"'
-        : '';
-
-    var html = '<div class="inline-code-diff" id="inline-code-diff-' + codeDiffId + '">' +
-        '<div class="code-diff-header" onclick="toggleCodeDiff(\'' + codeDiffId + '\')">' +
-            '<span class="accordion-icon" id="code-diff-icon-' + codeDiffId + '">▼</span>' +
-            '<span class="code-diff-icon">' + SVG.save + '</span>' +
-            '<span class="code-diff-title">AI Generated Code</span>' +
-            '<div class="code-diff-actions"' + diffActionsStyle + '>' +
-                '<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiff(\'' + codeDiffId + '\')">Diff-Pop</button>' +
-				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffExt(\'' + codeDiffId + '\')">Diff-Edit</button>' +
-				'<button class="diff-action-btn" onclick="event.stopPropagation(); openInlineCodeDiffAutoSave(\'' + codeDiffId + '\')">Save-For-New</button>' +
-            '</div>' +
-        '</div>' +
-        '<div class="code-diff-content" id="code-diff-content-' + codeDiffId + '">' +
-            '<div class="code-diff-resource"><span style="color: #6e7681;">' + SVG.file + '</span> <span>' + escapeHtml(resourcePath) + '</span></div>' +
-            '<div class="codeBlock">' +
-                '<div class="codeBlockButtons">' +
-                    '<button onclick="event.stopPropagation(); davisCopyCodeById(\'' + codeDiffId + '\')">Copy</button>' +
-                    '<button onclick="event.stopPropagation(); davisInsertCodeById(\'' + codeDiffId + '\')">Insert</button>' +
-                '</div>' +
-                '<pre class="code-diff-code"><code class="code-diff-highlight' + languageClass + '">' + escapeHtml(newContent) + '</code></pre>' +
-            '</div>' +
-        '</div>' +
-    '</div>';
-
-    container.innerHTML = html;
-
-    // Store data for later use
-    mapSet(messageStore.codeDiff, codeDiffId, {
-        id: codeDiffId,
-        newContent: newContent,
-        resourcePath: resourcePath,
-        messageId: messageId
-    });
-
-    // Track diffs per message for multi-file grouping
-    if (!_codeDiffsByMessage[messageId]) {
-        _codeDiffsByMessage[messageId] = [];
-    }
-    // Avoid duplicates
-    var alreadyTracked = false;
-    for (var ti = 0; ti < _codeDiffsByMessage[messageId].length; ti++) {
-        if (_codeDiffsByMessage[messageId][ti].codeDiffId === codeDiffId) {
-            alreadyTracked = true;
-            break;
-        }
-    }
-    if (!alreadyTracked) {
-        _codeDiffsByMessage[messageId].push({
-            codeDiffId: codeDiffId,
-            resourcePath: resourcePath,
-            fileName: fileName,
-            isDiffable: isDiffable
-        });
-    }
-
-    // Find marker and replace, or append
-    var marker = findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container);
-    if (!marker) {
-        console.debug('📍 No CODE_DIFF marker found, appending at end of message');
-        messageElement.appendChild(container);
-    } else {
-        console.debug('📍 Code diff positioned at marker location');
-    }
-
-    // Apply syntax highlighting to code-diff-highlight elements
-    applyCodeDiffHighlighting(codeDiffId);
-
-    // Update multi-file summary panel if 2+ files in this message
-    updateMultiFileDiffPanel(messageId, messageElement);
-
-    console.debug('✅ Code diff element added successfully');
-}
-
-// ========== Multi-File Diff Panel ==========
-
-/**
- * Get change type badge for a file (M=modify, A=add, D=delete)
- * For now we mark all as M (modify) since the Eclipse side doesn't
- * distinguish create/delete at the chatview level.
- */
-function getFileChangeType(resourcePath) {
-    // Default to M (modify) - could be enhanced if operation info is available
-    return 'M';
-}
-
-/**
- * Count approximate line changes from code content
- */
-function countCodeLines(newContent) {
-    if (!newContent) return 0;
-    return newContent.split('\n').length;
-}
-
-/**
- * Build or update the multi-file diff summary panel above individual diffs.
- * Only appears when 2+ code diffs exist in the same message.
- */
-function updateMultiFileDiffPanel(messageId, messageElement) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs || diffs.length < 2) {
-        // Remove panel if it exists (e.g. after undo back to 1 file)
-        var existingPanel = messageElement.querySelector('.multi-file-diff-panel');
-        if (existingPanel) {
-            existingPanel.parentNode.removeChild(existingPanel);
-        }
-        return;
-    }
-
-    var panelId = 'multi-file-panel-' + messageId;
-    var panel = document.getElementById(panelId);
-
-    // Build file list HTML
-    var fileListHtml = '';
-    for (var i = 0; i < diffs.length; i++) {
-        var diff = diffs[i];
-        var changeType = getFileChangeType(diff.resourcePath);
-        var badgeClass = 'mfd-badge-modify';
-        if (changeType === 'A') badgeClass = 'mfd-badge-add';
-        else if (changeType === 'D') badgeClass = 'mfd-badge-delete';
-
-        var codeDiffData = mapGet(messageStore.codeDiff, diff.codeDiffId);
-        var lineCount = codeDiffData ? countCodeLines(codeDiffData.newContent) : 0;
-        var isDiffable = (diff.isDiffable !== false && diff.isDiffable !== 'false');
-
-        fileListHtml += '<div class="mfd-file-item" data-codediff-id="' + diff.codeDiffId + '">' +
-            '<label class="mfd-file-checkbox-label">' +
-                '<input type="checkbox" class="mfd-file-checkbox" data-codediff-id="' + diff.codeDiffId + '" checked />' +
-            '</label>' +
-            '<span class="mfd-badge ' + badgeClass + '">' + changeType + '</span>' +
-            '<span class="mfd-file-name" onclick="scrollToCodeDiff(\'' + diff.codeDiffId + '\')" title="' + escapeHtml(diff.resourcePath) + '">' +
-                escapeHtml(diff.fileName) +
-            '</span>' +
-            '<span class="mfd-line-count">+' + lineCount + '</span>' +
-            (isDiffable ? '<div class="mfd-file-actions">' +
-                '<button class="mfd-action-btn" onclick="openInlineCodeDiff(\'' + diff.codeDiffId + '\')" title="Diff-Pop">Diff</button>' +
-                '<button class="mfd-action-btn" onclick="openInlineCodeDiffExt(\'' + diff.codeDiffId + '\')" title="Diff-Edit">Edit</button>' +
-            '</div>' : '') +
-        '</div>';
-    }
-
-    var panelHtml = '<div class="mfd-header">' +
-            '<span class="mfd-icon">' + SVG.code + '</span>' +
-            '<span class="mfd-title">' + diffs.length + ' Files Changed</span>' +
-            '<div class="mfd-header-actions">' +
-                '<button class="mfd-apply-btn" onclick="expandAllDiffs(\'' + messageId + '\')" title="Expand all diffs">\u25BC All</button>' +
-                '<button class="mfd-apply-btn" onclick="collapseAllDiffs(\'' + messageId + '\')" title="Collapse all diffs">\u25B6 All</button>' +
-                '<button class="mfd-apply-btn mfd-apply-selected" onclick="multiFileDiffApplySelected(\'' + messageId + '\')">Apply Selected</button>' +
-                '<button class="mfd-apply-btn mfd-apply-all" onclick="multiFileDiffApplyAll(\'' + messageId + '\')">Apply All</button>' +
-            '</div>' +
-        '</div>' +
-        '<div class="mfd-file-list">' + fileListHtml + '</div>';
-
-    if (panel) {
-        // Update existing panel
-        panel.innerHTML = panelHtml;
-    } else {
-        // Create new panel and insert before the first code-diff-container
-        panel = document.createElement('div');
-        panel.className = 'multi-file-diff-panel';
-        panel.id = panelId;
-        panel.innerHTML = panelHtml;
-
-        // Insert before the first code-diff-container in this message
-        var firstDiffContainer = messageElement.querySelector('.code-diff-container');
-        if (firstDiffContainer) {
-            firstDiffContainer.parentNode.insertBefore(panel, firstDiffContainer);
-        } else {
-            messageElement.appendChild(panel);
-        }
-    }
-}
-
-/**
- * Scroll to and highlight a specific code diff.
- * Uses both mfd-highlight-flash and code-diff-flash-highlight for
- * a yellow-themed flash animation that matches the VS Code style.
- */
-function scrollToCodeDiff(codeDiffId) {
-    var diffEl = document.getElementById('inline-code-diff-' + codeDiffId);
-    if (!diffEl) return;
-
-    // Expand if collapsed
-    var content = document.getElementById('code-diff-content-' + codeDiffId);
-    var icon = document.getElementById('code-diff-icon-' + codeDiffId);
-    if (content && content.classList.contains('collapsed')) {
-        content.classList.remove('collapsed');
-        if (icon) icon.textContent = '\u25BC'; // down arrow
-    }
-
-    // Scroll into view
-    diffEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-    // Flash highlight - use both classes for compatibility
-    diffEl.classList.add('mfd-highlight-flash');
-    diffEl.classList.add('code-diff-flash-highlight');
-    setTimeout(function() {
-        diffEl.classList.remove('mfd-highlight-flash');
-        diffEl.classList.remove('code-diff-flash-highlight');
-    }, 1500);
-}
-
-/**
- * Apply selected (checked) files via Diff-Edit
- */
-function multiFileDiffApplySelected(messageId) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs) return;
-
-    var panelId = 'multi-file-panel-' + messageId;
-    var panel = document.getElementById(panelId);
-    if (!panel) return;
-
-    var checkboxes = panel.querySelectorAll('.mfd-file-checkbox');
-    var appliedCount = 0;
-
-    for (var i = 0; i < checkboxes.length; i++) {
-        if (checkboxes[i].checked) {
-            var cid = checkboxes[i].getAttribute('data-codediff-id');
-            var data = mapGet(messageStore.codeDiff, cid);
-            if (data && typeof davisDiffCode === 'function') {
-                try {
-                    davisDiffCode("editor", data.newContent, data.resourcePath);
-                    appliedCount++;
-                } catch (e) {
-                    console.error('Error applying diff for:', cid, e);
-                }
-            }
-        }
-    }
-
-    console.info('Multi-file diff: applied ' + appliedCount + ' files');
-}
-
-/**
- * Apply all files via Diff-Edit
- */
-function multiFileDiffApplyAll(messageId) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs) return;
-
-    for (var i = 0; i < diffs.length; i++) {
-        var data = mapGet(messageStore.codeDiff, diffs[i].codeDiffId);
-        if (data && typeof davisDiffCode === 'function') {
-            try {
-                davisDiffCode("editor", data.newContent, data.resourcePath);
-            } catch (e) {
-                console.error('Error applying diff for:', diffs[i].codeDiffId, e);
-            }
-        }
-    }
-
-    console.info('Multi-file diff: applied all ' + diffs.length + ' files');
-}
-
-// Apply syntax highlighting to code diff content
-function applyCodeDiffHighlighting(codeDiffId) {
-    var codeElement = document.querySelector('#inline-code-diff-' + codeDiffId + ' .code-diff-highlight');
-    if (codeElement && typeof hljs !== 'undefined') {
-        try {
-            hljs.highlightBlock(codeElement);
-            console.debug('✅ Syntax highlighting applied to code diff:', codeDiffId);
-        } catch (e) {
-            console.warn('Failed to apply syntax highlighting to code diff:', e.message);
-        }
-    }
-}
-
-// Find and replace code diff marker with container
-function findAndReplaceCodeDiffMarker(messageElement, codeDiffId, container) {
-    var walker = document.createTreeWalker(
-        messageElement,
-        NodeFilter.SHOW_COMMENT,
-        null,
-        false
-    );
-
-    var node;
-    while (node = walker.nextNode()) {
-        var content = node.textContent.trim();
-        if (content === 'CODE_DIFF:' + codeDiffId) {
-            node.parentNode.replaceChild(container, node);
-            return true;
-        }
-    }
-    return false;
-}
-
-// Toggle code diff accordion with smooth CSS transition
-function toggleCodeDiff(codeDiffId) {
-    var content = document.getElementById('code-diff-content-' + codeDiffId);
-    var icon = document.getElementById('code-diff-icon-' + codeDiffId);
-
-    if (!content || !icon) {
-        console.error('Code diff content or icon not found for:', codeDiffId);
-        return;
-    }
-
-    var isCollapsed = content.classList.contains('collapsed');
-
-    if (isCollapsed) {
-        // Expand with transition
-        content.classList.remove('collapsed');
-        icon.textContent = '\u25BC'; // down arrow
-        icon.classList.remove('collapsed');
-        console.debug('Code diff expanded:', codeDiffId);
-    } else {
-        // Collapse with transition
-        content.classList.add('collapsed');
-        icon.textContent = '\u25B6'; // right arrow
-        icon.classList.add('collapsed');
-        console.debug('Code diff collapsed:', codeDiffId);
-    }
-    refreshAssistantRailAfterTransition(
-        content,
-        content.closest('[data-role="assistant"]')
-    );
-}
 
 
-/**
- * Collapse all code diff sections in a message.
- * Useful for multi-file diff panel "collapse all" action.
- */
-function collapseAllDiffs(messageId) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs) return;
-
-    for (var i = 0; i < diffs.length; i++) {
-        var content = document.getElementById('code-diff-content-' + diffs[i].codeDiffId);
-        var icon = document.getElementById('code-diff-icon-' + diffs[i].codeDiffId);
-        if (content && !content.classList.contains('collapsed')) {
-            content.classList.add('collapsed');
-            if (icon) {
-                icon.textContent = '\u25B6';
-                icon.classList.add('collapsed');
-            }
-        }
-    }
-    console.debug('All diffs collapsed for message:', messageId);
-}
-
-/**
- * Expand all code diff sections in a message.
- */
-function expandAllDiffs(messageId) {
-    var diffs = _codeDiffsByMessage[messageId];
-    if (!diffs) return;
-
-    for (var i = 0; i < diffs.length; i++) {
-        var content = document.getElementById('code-diff-content-' + diffs[i].codeDiffId);
-        var icon = document.getElementById('code-diff-icon-' + diffs[i].codeDiffId);
-        if (content && content.classList.contains('collapsed')) {
-            content.classList.remove('collapsed');
-            if (icon) {
-                icon.textContent = '\u25BC';
-                icon.classList.remove('collapsed');
-            }
-        }
-    }
-    console.debug('All diffs expanded for message:', messageId);
-}
 
 
-// Open code diff in dialog
-function openInlineCodeDiff(codeDiffId) {
-    console.info('Opening code diff (dialog) for:', codeDiffId);
 
-    var data = mapGet(messageStore.codeDiff, codeDiffId);
-    if (!data) {
-        console.error('Code diff data not found for ID:', codeDiffId);
-        return;
-    }
 
-    if (typeof davisDiffCode === 'function') {
-        try {
-            //davisDiffCode("multi-dialog", data.newContent, data.resourcePath);
-			davisDiffCode("dialog", data.newContent, data.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCode for dialog:', e);
-        }
-    } else {
-        console.error('davisDiffCode function not available');
-    }
-}
 
-// Open code diff in external editor
-function openInlineCodeDiffExt(codeDiffId) {
-    console.info('Opening code diff (editor) for:', codeDiffId);
 
-    var data = mapGet(messageStore.codeDiff, codeDiffId);
-    if (!data) {
-        console.error('Code diff data not found for ID:', codeDiffId);
-        return;
-    }
 
-    if (typeof davisDiffCode === 'function') {
-        try {
-            davisDiffCode("editor", data.newContent, data.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCode for editor:', e);
-        }
-    } else {
-        console.error('davisDiffCode function not available');
-    }
-}
 
-// auto save
-function openInlineCodeDiffAutoSave(codeDiffId) {
-    console.info('Opening code diff (davisDiffCodeAutoSave) for:', codeDiffId);
 
-    var data = mapGet(messageStore.codeDiff, codeDiffId);
-    if (!data) {
-        console.error('Code diff data not found for ID:', codeDiffId);
-        return;
-    }
 
-    if (typeof davisDiffCodeAutoSave === 'function') {
-        try {
-            davisDiffCodeAutoSave("dialog", data.newContent, data.resourcePath);
-        } catch (e) {
-            console.error('Error calling davisDiffCodeAutoSave for editor:', e);
-        }
-    } else {
-        console.error('davisDiffCodeAutoSave function not available');
-    }
-}
+
+
 
 // ========== Tool Activity (Claude Code Plugin exact style) ==========
 // All tools shown stacked with IN/OUT blocks. No hiding behind counters.
@@ -4868,12 +4503,29 @@ function openInlineCodeDiffAutoSave(codeDiffId) {
 var _toolRegistry = {};
 
 /**
+ * DC-2485: UTF-16 surrogate pair(이모지 등 BMP 밖 문자)를 반으로 쪼개지 않고 max 글자까지 자른다.
+ *
+ * str.substring(0, max) 는 code unit 단위로 잘라, 자르는 지점이 하필 surrogate pair 중간이면
+ * high surrogate 만 남는다 — 그 반쪽은 유효한 UTF-8로 표현할 수 없어 렌더링 시 깨짐 문자(�)가 된다.
+ */
+function truncateUtf16Safe(str, max) {
+    var cut = max;
+    if (cut > 0 && cut < str.length) {
+        var code = str.charCodeAt(cut - 1);
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            cut -= 1;
+        }
+    }
+    return str.substring(0, cut);
+}
+
+/**
  * Truncate text to max length
  */
 function truncText(text, max) {
     if (!text) return '';
     var t = text.replace(/\n/g, ' ').trim();
-    return t.length > max ? t.substring(0, max - 3) + '...' : t;
+    return t.length > max ? truncateUtf16Safe(t, max - 3) + '...' : t;
 }
 
 /**
@@ -4969,6 +4621,12 @@ function finalizeMessageStreamingUi(messageId) {
             window.__davisHilActive = false;
             __davisModeBeforeHil = null;
         }
+    } else {
+        // HIL 카드가 열려 있어 idle 을 건너뛴 터미널 종료 — "보류 idle"로 기록한다.
+        // 다른 턴(세션 루프 종료 요약 등)이 카드 대기 중에 끝나는 경우, 카드가 닫힐 때
+        // 재개 스트림이 없으면 davisHilLeave 가 이 보류분을 적용해야 인디케이터가
+        // 꺼진다 (없으면 idle 을 다시 보낼 주체가 없어 스피너가 영구 잔존).
+        window.__davisPendingIdleAfterHil = true;
     }
 }
 
@@ -5029,12 +4687,13 @@ function onResponseComplete(messageId) {
                 var runDisabled = currentPermissionMode === 'plan';
                 var disabledTooltip = 'Plan 모드에서는 명령 실행을 사용할 수 없습니다.';
                 existing.insertBefore(
-                    createCodeActionButton('Run & Send',
+                    createCodeActionButton('Run & Send to AI',
                         runDisabled ? disabledTooltip : 'Runtime run_command로 실행하고 결과를 AI에 전달합니다.',
                         runDisabled,
                         function() { runCodeBlockCommand(pre, 'tool'); },
                         'run-send',
-                        CODE_ACTION_ICONS.ai),
+                        CODE_ACTION_ICONS.ai,
+                        'Run &amp; Send to AI'),
                     existing.firstChild
                 );
                 existing.insertBefore(
@@ -5166,14 +4825,19 @@ function davisIsImeComposingRecently() {
     return (Date.now() - __chatInputCompositionEndedAt) < COMPOSITION_END_GRACE_MS;
 }
 
-/** Java 가 처리 시작/종료 시 호출 — 플래그 + placeholder 안내 동기화 */
-function davisSetProcessing(on) {
+/**
+ * Java 가 처리 시작/종료 시 호출 — 플래그 + placeholder 안내 동기화.
+ * midTurn: 런타임이 턴 도중 입력을 받는가(ADR-071) — 받으면 Enter 입력이 진행 중인 응답에 반영된다.
+ */
+function davisSetProcessing(on, midTurn) {
     __davisProcessing = !!on;
     var input = document.getElementById('chat-input');
     if (input) {
         if (__davisProcessing) {
             input.setAttribute('data-prev-placeholder', input.getAttribute('placeholder') || '');
-            input.setAttribute('placeholder', '입력해 두면 응답 완료 후 자동 전송됩니다 · ESC: 중단');
+            input.setAttribute('placeholder', midTurn
+                ? 'Enter 로 보내면 진행 중인 응답에 반영됩니다 · ESC: 중단'
+                : 'Enter 로 보내면 응답이 끝난 뒤 보냅니다 · ESC: 중단');
         } else {
             var prev = input.getAttribute('data-prev-placeholder');
             if (prev !== null && prev !== '') input.setAttribute('placeholder', prev);
@@ -5182,7 +4846,9 @@ function davisSetProcessing(on) {
 }
 
 /**
- * 큐 칩 렌더 — Java renderQueuedChipsInBrowser 가 [{id, text}] 로 호출.
+ * 큐 칩 렌더 — Java renderQueuedChipsInBrowser 가 [{id, text, delivered, sent}] 로 호출.
+ * sent=true(즉시 전송됨)는 서버 큐에서 뺄 수 없으므로 ✕ 를 숨긴다.
+ * delivered=true 는 Runtime 이 턴 도중 입력으로 접수(ack queued:true)해 반영을 기다리는 항목이다.
  * ✕ 클릭 → davisRemoveQueuedMessage(id) (Java BrowserFunction).
  */
 function renderQueuedChips(items) {
@@ -5199,20 +4865,338 @@ function renderQueuedChips(items) {
         html += '<div class="queued-msg-chip" title="' + escapeHtml(it.text) + '">' +
             '<span class="queued-msg-chip-icon"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3.5a.5.5 0 0 0-1 0V9a.5.5 0 0 0 .252.434l3.5 2a.5.5 0 0 0 .496-.868L8 8.71V3.5z"/><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16zm7-8A7 7 0 1 1 1 8a7 7 0 0 1 14 0z"/></svg></span>' +
             '<span class="queued-msg-chip-text">' + escapeHtml(it.text) + '</span>' +
-            '<span class="queued-msg-chip-remove" title="큐에서 제거" onclick="if (typeof davisRemoveQueuedMessage === \'function\') davisRemoveQueuedMessage(' + it.id + ');">&times;</span>' +
+            (it.delivered ? '<span class="queued-msg-chip-state">전달됨(반영 대기)</span>' : '') +
+            (it.sent ? '' : '<span class="queued-msg-chip-remove" title="큐에서 제거" onclick="if (typeof davisRemoveQueuedMessage === \'function\') davisRemoveQueuedMessage(' + it.id + ');">&times;</span>') +
             '</div>';
     }
-    html += '<div class="queued-msg-hint">응답 완료 후 자동 전송</div>';
+    // 즉시 보내지 못한 항목(슬래시 명령·거부·구버전 런타임)이 있으면 턴이 끝난 뒤 보낸다
+    var waitsForTurnEnd = items.some(function(it) { return !it.sent; });
+    html += '<div class="queued-msg-hint">' + (waitsForTurnEnd ? '응답 완료 후 자동 전송' : '진행 중인 응답에 반영') + '</div>';
     area.innerHTML = html;
     area.style.display = 'flex';
+}
+
+// ===== 세션 루프 패널 (ADR-039) =====
+// 현재 대화의 활성 루프 카드(상태·반복 카운트·다음 실행 카운트다운·지시 요약·중지) +
+// 다른 대화 활성 루프 수 한 줄. 데이터는 Java LoopStatusBroker push (davisUpdateLoopPanel).
+var loopPanelState = { chatId: '', loops: [] };
+var loopPanelTimer = null;
+var LOOP_ENDED_STATES = { completed: true, cancelled: true, stopped: true };
+var LOOP_STATE_LABEL = { running: '실행 중', waiting: '대기 중' };
+
+function isLoopActive(loop) {
+    return !LOOP_ENDED_STATES[String(loop && loop.state)];
+}
+
+// ===== 백그라운드 작업 패널 데이터 모델 =====
+// 패널은 타입 구분 작업 리스트(BackgroundTask)를 소비한다 (vscode shared/backgroundTasks.ts 동일 계약).
+// 세션 루프({type:'loop'})와 백그라운드 잡({type:'job'}, 공통 모듈 AxgenticJobs.jobToBackgroundTask)이
+// 같은 리스트에 놓인다. Java 측은 raw LoopInfo 리스트 / kind=job envelope 원문을 push 하고
+// 매핑·리듀스는 webview 가 담당한다.
+function loopToBackgroundTask(loop) {
+    return {
+        type: 'loop',
+        id: String(loop.loopId),
+        chatId: String(loop.chatId),
+        active: isLoopActive(loop),
+        loop: loop
+    };
+}
+
+/** 다음 실행까지 남은 시간 표기 — Runtime 이 push 한 nextRunAt(ISO) 기준 로컬 계산. */
+function formatLoopRemaining(nextRunAt, nowMs) {
+    if (!nextRunAt) return null;
+    var at = new Date(nextRunAt).getTime();
+    if (isNaN(at)) return null;
+    var diffSec = Math.ceil((at - nowMs) / 1000);
+    if (diffSec <= 0) return '곧 실행';
+    if (diffSec >= 60) return Math.floor(diffSec / 60) + '분 ' + (diffSec % 60) + '초 후';
+    return diffSec + '초 후';
+}
+
+// ===== 백그라운드 잡 store — 공통 모듈 리듀서(AxgenticJobs.applyJobEnvelope)가 정본 =====
+// job_status 스냅샷 upsert(종결 sticky)·job_list 통째 교체·재접속 catch-up 을 한 곳에서 처리한다.
+// IIFE 는 ChatViewHtmlLoader 가 chatview.js 앞에 인라인한다. 미로드(로더 결함)면 잡 패널만
+// 비활성 — 루프 패널은 영향 없음.
+var jobPanelStore = (window.AxgenticJobs && window.AxgenticJobs.EMPTY_JOB_STORE) || { jobs: [] };
+// 최근 끝난 잡 카드 (DC-2520) — 접힘 상태(배지·제목 클릭)와 [닫기] 처리한 잡 id.
+// 카드 TTL(60초) 만료가 store 의 sticky 종결을 가려 내므로 추가 정리 로직은 필요 없다.
+var jobPanelFinishedExpanded = {};
+var jobPanelDismissedJobs = {};
+
+/** Java → JS 진입점 — kind=job envelope {kind, action, replyTo, data} JSON 원문. */
+function davisHandleJobMessage(json) {
+    if (!window.AxgenticJobs) return;
+    try {
+        var env = JSON.parse(json);
+        var next = window.AxgenticJobs.applyJobEnvelope(jobPanelStore, env);
+        if (next === jobPanelStore) return; // 무관 envelope·거부 응답 — 리렌더 불필요
+        jobPanelStore = next;
+        renderLoopPanel();
+    } catch (e) {
+        console.error('davisHandleJobMessage failed', e);
+    }
+}
+
+/** Java → JS — 대화 전환 시 잡 카드 필터 기준(chatId)만 갱신. 목록은 유지한다. */
+function davisSetJobPanelChat(chatId) {
+    var next = String(chatId == null ? '' : chatId);
+    if (next === loopPanelState.chatId) return;
+    loopPanelState.chatId = next;
+    renderLoopPanel();
+}
+
+/** Java → JS 진입점 — payload = {chatId, loops:[LoopInfo...]} JSON. */
+function davisUpdateLoopPanel(json) {
+    try {
+        var p = JSON.parse(json) || {};
+        loopPanelState = {
+            chatId: String(p.chatId == null ? '' : p.chatId),
+            loops: Array.isArray(p.loops) ? p.loops : []
+        };
+        renderLoopPanel();
+    } catch (e) {
+        console.error('davisUpdateLoopPanel parse failed', e);
+    }
+}
+
+/** 루프 작업 카드 HTML — task.type === 'loop' 분기 전용. */
+function buildLoopTaskCardHtml(loop, nowMs) {
+    var stateLabel = LOOP_STATE_LABEL[loop.state] || String(loop.state);
+    var remaining = loop.state === 'waiting' ? formatLoopRemaining(loop.nextRunAt, nowMs) : null;
+    var maxIterations = loop.limits && loop.limits.maxIterations;
+    var intervalNote = (loop.pacing === 'interval' && loop.intervalSec) ? loop.intervalSec + '초 간격' : '';
+    // 대기 중엔 간격 대신 남은 시간 카운트다운 — 간격은 hover 로 확인
+    var meta = '반복 ' + (loop.iteration || 0) + (maxIterations ? '/' + maxIterations : '');
+    if (remaining) meta += ' · 다음 실행 ' + remaining;
+    else if (intervalNote) meta += ' · ' + intervalNote;
+    meta += ' ·';
+    // 제목은 사용자 원문(sourceLabel) 우선 — prompt 는 모델이 변환한 실행
+    // 지시문이라 사용자가 요청한 문장과 다를 수 있다. hover 로 실행 프롬프트 확인
+    var title = loop.sourceLabel || loop.prompt || '';
+    return '<div class="loop-panel-card">' +
+        '<span class="loop-panel-state loop-panel-state-' + escapeHtml(String(loop.state)) + '" title="루프 ' + escapeHtml(String(loop.loopId)) + '">' + escapeHtml(stateLabel) + '</span>' +
+        '<span class="loop-panel-meta" title="' + escapeHtml(intervalNote) + '">' + escapeHtml(meta) + '</span>' +
+        '<span class="loop-panel-prompt" title="' + escapeHtml(String(loop.prompt || '')) + '">' + escapeHtml(String(title)) + '</span>' +
+        // 큐 칩(davisRemoveQueuedMessage)과 동일한 inline onclick 패턴 — 카운트다운
+        // 1초 재렌더(innerHTML 교체)로 addEventListener 바인딩이 유실/분리될 수 있어
+        // 렌더 산출물에 핸들러를 내장한다
+        '<button type="button" class="loop-panel-cancel" title="루프 취소" data-loop-id="' + escapeHtml(String(loop.loopId)) + '" onclick="davisLoopCancelClick(this)">중지</button>' +
+        '</div>';
+}
+
+/** 출력 끝부분을 펼친 잡 id — 1초 재렌더(innerHTML 교체)를 넘어 펼침 상태를 유지한다. */
+var jobOutputExpanded = {};
+
+/**
+ * 잡 작업 카드 HTML — task.type === 'job' 분기 전용. 표시값은 공통 뷰모델만 쓴다.
+ * outputTail 이 있으면 [출력] 으로 마지막 줄들을 펼치고(기본 접힘), outputPath 가 있으면
+ * [출력 열기] 로 편집기에서 연다. 값이 없는 구버전 런타임 잡은 두 버튼을 그리지 않는다.
+ */
+function buildJobTaskCardHtml(job, nowMs, outputExpanded) {
+    var TAIL_LINES = 15;
+    var m = window.AxgenticJobs.buildJobCardModel(job, nowMs);
+    var hasTail = typeof m.outputTail === 'string' && m.outputTail.trim() !== '';
+    var tailHtml = '';
+    if (hasTail && outputExpanded) {
+        var lines = m.outputTail.replace(/\s+$/, '').split(/\r?\n/).slice(-TAIL_LINES);
+        tailHtml = '<pre class="job-output-tail">' + escapeHtml(lines.join('\n')) + '</pre>';
+    }
+    // 경과 · 출력 크기 (· 종결 결과 · 알림 조건). 끝의 · 는 제목과의 구분점 — loop 카드와 동일 표기
+    var meta = [m.elapsedText, m.outputText, m.resultText, m.notifyText].filter(Boolean).join(' · ');
+    if (meta) meta += ' ·';
+    return '<div class="loop-panel-card loop-panel-card-job">' +
+        '<span class="loop-panel-state ' + escapeHtml(m.stateClass) + '" title="잡 ' + escapeHtml(m.jobId) + '">' + escapeHtml(m.stateLabel) + '</span>' +
+        '<span class="loop-panel-meta" title="' + escapeHtml(m.cwd) + '">' + escapeHtml(meta) + '</span>' +
+        // 제목은 명령 첫 줄(60자 상한) — 전문은 hover 로 확인
+        '<span class="loop-panel-prompt" title="' + escapeHtml(m.command) + '">' + escapeHtml(m.title) + '</span>' +
+        // 루프 카드와 같은 inline onclick 패턴 — 1초 재렌더(innerHTML 교체)로 리스너가 유실되므로
+        (hasTail
+            ? '<button type="button" class="loop-panel-action job-output-toggle" aria-expanded="' + (outputExpanded ? 'true' : 'false') + '" title="출력 마지막 줄 보기" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobOutputToggleClick(this)">출력 ' + (outputExpanded ? '▾' : '▸') + '</button>'
+            : '') +
+        (m.outputPath
+            ? '<button type="button" class="loop-panel-action job-output-open" title="' + escapeHtml(m.outputPath) + '" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobOutputOpenClick(this)">출력 열기</button>'
+            : '') +
+        (m.canCancel
+            ? '<button type="button" class="loop-panel-cancel" title="잡 중지" data-job-id="' + escapeHtml(m.jobId) + '" onclick="davisJobCancelClick(this)">중지</button>'
+            : '') +
+        tailHtml +
+        '</div>';
+}
+
+/** 잡 카드 [출력] 클릭 — 펼침 상태를 뒤집고 다시 그린다. */
+function davisJobOutputToggleClick(btn) {
+    var jobId = btn ? btn.getAttribute('data-job-id') : null;
+    if (!jobId) return;
+    jobOutputExpanded[jobId] = !jobOutputExpanded[jobId];
+    renderLoopPanel();
+}
+
+/** 잡 카드 [출력 열기] 클릭 — 경로는 store 의 런타임 값만 넘기고 Java 가 범위를 검사한 뒤 연다. */
+function davisJobOutputOpenClick(btn) {
+    var jobId = btn ? btn.getAttribute('data-job-id') : null;
+    var job = jobPanelStore.jobs.filter(function(j) { return j.jobId === jobId; })[0];
+    if (job && job.outputPath && typeof davisJobOpenOutput === 'function') {
+        davisJobOpenOutput(job.outputPath);
+    } else {
+        console.error('[job] open output failed: fnType=' + (typeof davisJobOpenOutput) + ' jobId=' + jobId);
+    }
+}
+
+/** 현재 채팅 화면에서 종료 신호도 취소 표시도 없는 서브에이전트 카드 수. */
+function countRunningSubAgents() {
+    var cards = document.querySelectorAll('#content .agent-task-container');
+    var count = 0;
+    for (var i = 0; i < cards.length; i++) {
+        if (isAgentTaskInProgress(cards[i])) count++;
+    }
+    return count;
+}
+
+/** 최근 끝난 잡 카드 HTML — 종결 결과·요구 시간을 접힌 1줄로 남기고( DC-2520 )
+ *  배지·제목 클릭으로 outputTail 접힘/펼침, [닫기] 로 TTL(60초) 전에 꺼낸다.
+ *  표시값은 활성 카드와 같은 공통 뷰모델(buildJobCardModel)만 쓴다. */
+function buildFinishedJobCardHtml(job, nowMs) {
+    var m = window.AxgenticJobs.buildJobCardModel(job, nowMs);
+    // 종결 결과·요구 시간 — 실패 원인이 바로 보이는 것이 유지 표시의 목적
+    var meta = [m.elapsedText, m.outputText, m.resultText].filter(Boolean).join(' · ');
+    if (meta) meta += ' ·';
+    var expanded = !!jobPanelFinishedExpanded[m.jobId];
+    var html = '<div class="loop-panel-card loop-panel-card-finished">' +
+        '<span class="loop-panel-state ' + escapeHtml(m.stateClass) + '" title="잡 ' + escapeHtml(m.jobId) + ' — 출력 보기" onclick="davisJobFinishedToggle(\'' + escapeHtml(m.jobId) + '\')">' + escapeHtml(m.stateLabel) + '</span>' +
+        '<span class="loop-panel-meta" title="' + escapeHtml(m.cwd) + '">' + escapeHtml(meta) + '</span>' +
+        '<span class="loop-panel-prompt" title="' + escapeHtml(m.command) + '" onclick="davisJobFinishedToggle(\'' + escapeHtml(m.jobId) + '\')">' + escapeHtml(m.title) + '</span>' +
+        '<button type="button" class="loop-panel-dismiss" title="닫기" onclick="davisJobFinishedDismiss(\'' + escapeHtml(m.jobId) + '\')">×</button>';
+    if (expanded && m.outputTail !== null && m.outputTail !== undefined) {
+        html += '<pre class="loop-panel-jobtail">' + escapeHtml(m.outputTail) + '</pre>';
+    }
+    return html + '</div>';
+}
+
+/** 최근 끝난 잡 카드 [펼침] 진입점 — inline onclick 패턴(1초 리렌더가 리스너를 유실함). */
+function davisJobFinishedToggle(jobId) {
+    if (!jobId) return;
+    if (jobPanelFinishedExpanded[jobId]) delete jobPanelFinishedExpanded[jobId];
+    else jobPanelFinishedExpanded[jobId] = true;
+    renderLoopPanel();
+}
+
+/** 최근 끝난 잡 카드 [닫기] 진입점 — 종결은 sticky 라 TTL 만료 전 store 에 계속 있으므로
+ *  id 로 거른다. 이번 세션 동안 같은 잡은 다시 안 보인다. */
+function davisJobFinishedDismiss(jobId) {
+    if (!jobId) return;
+    jobPanelDismissedJobs[jobId] = true;
+    delete jobPanelFinishedExpanded[jobId];
+    renderLoopPanel();
+}
+
+function renderLoopPanel() {
+    var area = document.getElementById('loop-panel');
+    if (!area) return;
+    var chatId = loopPanelState.chatId;
+    var tasks = loopPanelState.loops.map(loopToBackgroundTask);
+    if (window.AxgenticJobs) {
+        tasks = tasks.concat(jobPanelStore.jobs.map(window.AxgenticJobs.jobToBackgroundTask));
+    }
+    var currentActive = [];
+    var otherActiveCount = 0;
+    for (var i = 0; i < tasks.length; i++) {
+        var t = tasks[i];
+        if (!t.active) continue;
+        if (chatId && t.chatId === chatId) currentActive.push(t);
+        else otherActiveCount++;
+    }
+    // 최근 끝난 잡 카드( DC-2520 ) — 공통 판정(TTL 60초·최신 3개). 종결은 sticky 라
+    // TTL 만료 전 store 에 계속 있으므로 [닫기] 한 잡은 id 로 거른다
+    var currentFinished = [];
+    if (window.AxgenticJobs && window.AxgenticJobs.recentFinishedTasks) {
+        currentFinished = window.AxgenticJobs
+            .recentFinishedTasks(
+                tasks.filter(function(t) { return t.type === 'job'; }),
+                Date.now()
+            )
+            .filter(function(t) { return chatId && t.chatId === chatId && !jobPanelDismissedJobs[t.id]; });
+    }
+
+    // 1초 틱 — 대기 중 루프의 카운트다운(nextRunAt 있음) 또는 실행 중 잡의 경과 시간이
+    // 있는 동안만 가동 (없으면 타이머 미가동). 최근 끝난 잡 카드는 60초 TTL 을
+    // 지탱하기 위해 그 시간 동안 틱이 필요하다
+    var hasCountdown = currentActive.some(function(t) {
+        if (t.type === 'loop') return t.loop.state === 'waiting' && !!t.loop.nextRunAt;
+        return t.type === 'job' && t.active;
+    }) || currentFinished.length > 0;
+    if (hasCountdown && !loopPanelTimer) {
+        loopPanelTimer = window.setInterval(renderLoopPanel, 1000);
+    } else if (!hasCountdown && loopPanelTimer) {
+        window.clearInterval(loopPanelTimer);
+        loopPanelTimer = null;
+    }
+
+    var subAgentCount = countRunningSubAgents();
+    if (currentActive.length === 0 && otherActiveCount === 0 && subAgentCount === 0 &&
+        currentFinished.length === 0) {
+        area.innerHTML = '';
+        area.style.display = 'none';
+        return;
+    }
+
+    var nowMs = Date.now();
+    var html = '';
+    for (var j = 0; j < currentActive.length; j++) {
+        var task = currentActive[j];
+        switch (task.type) {
+            case 'loop':
+                html += buildLoopTaskCardHtml(task.loop, nowMs);
+                break;
+            case 'job':
+                html += buildJobTaskCardHtml(task.job, nowMs, !!jobOutputExpanded[task.job.jobId]);
+                break;
+        }
+    }
+    for (var k = 0; k < currentFinished.length; k++) {
+        html += buildFinishedJobCardHtml(currentFinished[k].job, nowMs);
+    }
+    if (subAgentCount > 0) {
+        html += '<div class="loop-panel-others">서브에이전트 ' + subAgentCount + '개 실행 중</div>';
+    }
+    if (otherActiveCount > 0) {
+        html += '<div class="loop-panel-others">다른 대화에서 작업 ' + otherActiveCount + '개 실행 중</div>';
+    }
+    area.innerHTML = html;
+    area.style.display = 'flex';
+}
+
+/** 루프 카드 [중지] 클릭 진입점 — 브릿지 부재/인자 결손을 삼키지 않고 콘솔로 표면화한다
+ *  (console.* 는 ConsoleLogFunction 브릿지로 Java 로그에 남는다). */
+function davisLoopCancelClick(btn) {
+    var loopId = btn ? btn.getAttribute('data-loop-id') : null;
+    if (loopId && typeof davisLoopCancel === 'function') {
+        console.log('[loop] cancel click → davisLoopCancel: ' + loopId);
+        davisLoopCancel(loopId);
+    } else {
+        console.error('[loop] cancel click failed: fnType=' + (typeof davisLoopCancel) + ' loopId=' + loopId);
+    }
+}
+
+/** 잡 카드 [중지] 클릭 진입점 — 브릿지(davisJobCancel BrowserFunction) 부재/인자 결손을 삼키지 않고
+ *  콘솔로 표면화한다 (BrowserFunction 초기화 race 진단용). */
+function davisJobCancelClick(btn) {
+    var jobId = btn ? btn.getAttribute('data-job-id') : null;
+    if (jobId && typeof davisJobCancel === 'function') {
+        console.log('[job] cancel click → davisJobCancel: ' + jobId);
+        davisJobCancel(jobId);
+    } else {
+        console.error('[job] cancel click failed: fnType=' + (typeof davisJobCancel) + ' jobId=' + jobId);
+    }
 }
 
 /**
  * flush 시점 디스패처 — Java maybeFlushQueuedMessage 가 큐 선두 wire 로 호출.
  * 슬래시 인터셉트(/clear·/rename·/model) 판정을 입력 시점이 아닌 이 시점에 수행한다.
  * 로컬 소비된 경우(전송 없음) davisFlushQueuedNext 로 Java 에 다음 항목 진행을 요청한다.
+ * queuedId 는 전송에 그대로 넘긴다 — Java 가 그 항목의 이미지만 싣고 입력창 첨부 이미지는 남긴다(DC-2388).
  */
-function davisDispatchQueuedWire(wire) {
+function davisDispatchQueuedWire(wire, queuedId) {
     if (!wire) return;
     if (wire === '/clear' && typeof davisClearChat === 'function') {
         davisClearChat();
@@ -5231,7 +5215,7 @@ function davisDispatchQueuedWire(wire) {
     }
     var mode = getCurrentMode();
     if (typeof davisHtmlSendMessage === 'function') {
-        davisHtmlSendMessage(wire, mode.id, currentSelectedModel);
+        davisHtmlSendMessage(wire, mode.id, currentSelectedModel, queuedId);
     }
 }
 
@@ -5325,6 +5309,7 @@ function cancelRunningTools(messageId) {
         var dot = entry.querySelector('.timeline-dot');
         if (dot) dot.className = 'timeline-dot is-cancelled';
     });
+    renderLoopPanel();
 }
 
 // Language to file extension mapping
@@ -5377,26 +5362,7 @@ function extractLanguageFromCodeBlock(pre) {
     return null;
 }
 
-// Copy code by code diff ID
-function davisCopyCodeById(codeDiffId) {
-    var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
-    if (codeDiffData && codeDiffData.newContent) {
-        davisCopyCode(codeDiffData.newContent);
-        showToast('복사됨!');
-    } else {
-        console.error('Code diff data not found for ID:', codeDiffId);
-    }
-}
 
-// Insert code by code diff ID
-function davisInsertCodeById(codeDiffId) {
-    var codeDiffData = mapGet(messageStore.codeDiff, codeDiffId);
-    if (codeDiffData && codeDiffData.newContent) {
-        davisInsertCode(codeDiffData.newContent);
-    } else {
-        console.error('Code diff data not found for ID:', codeDiffId);
-    }
-}
 
 // Get file extension from language
 function getFileExtension(language) {
@@ -5470,6 +5436,87 @@ function setNewChatEnabled(enabled) {
         console.debug('New chat button enabled:', enabled);
     }
 }
+
+// 내보내기 버튼 활성/비활성 — 내보낼 메시지가 없으면 비활성 (setNewChatEnabled 패턴)
+function setExportButtonEnabled(enabled) {
+    var exportBtn = document.getElementById('export-btn');
+    if (exportBtn) {
+        exportBtn.disabled = !enabled;
+    }
+    if (!enabled) {
+        var popup = document.getElementById('export-menu-popup');
+        if (popup) { popup.style.display = 'none'; }
+    }
+}
+
+function toggleExportMenu() {
+    var popup = document.getElementById('export-menu-popup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+function handleExportMenuItem(mode) {
+    var popup = document.getElementById('export-menu-popup');
+    if (popup) { popup.style.display = 'none'; }
+    if (typeof davisExportChatSession === 'function') {
+        // 세션 제목을 저장 기본 파일명 힌트로 함께 전달 (다른 IDE 와 동일: {제목}.md)
+        var subtitleEl = document.getElementById('subtitle');
+        var title = subtitleEl ? (subtitleEl.textContent || '').trim() : '';
+        davisExportChatSession(mode, title);
+    }
+}
+
+// DC-1929: 설정 새로고침 — 반영 시점 호버 툴팁 / 새로고침 결과 토스트.
+// VSCode ChatHeader.tsx의 formatNextRefresh/buildDisplayItems와 동일한 규칙을 그대로 이식한다:
+// Runtime이 내려주는 9개 항목 중 5개(프로젝트 설정·에이전트·MCP 서버·스킬·훅)만 노출하고,
+// 훅은 별도 캐시가 없어 "설정" 항목의 next_refresh_in_seconds 값을 그대로 재사용한다.
+function formatConfigNextRefresh(seconds) {
+    if (seconds === null || seconds === undefined) return '자동 갱신 없음';
+    if (seconds <= 0) return '곧 자동 갱신';
+    var minutes = Math.ceil(seconds / 60);
+    return minutes + '분 후 자동 갱신';
+}
+
+function buildConfigStatusDisplayItems(items) {
+    var byLabel = {};
+    (items || []).forEach(function(item) {
+        byLabel[item.label] = item.next_refresh_in_seconds;
+    });
+    var settingsSeconds = byLabel['설정'];
+    return [
+        { label: '프로젝트 설정', seconds: settingsSeconds },
+        { label: '에이전트', seconds: byLabel['에이전트'] },
+        { label: 'MCP 서버', seconds: byLabel['MCP 서버'] },
+        { label: '스킬', seconds: byLabel['스킬'] },
+        { label: '훅', seconds: settingsSeconds }
+    ];
+}
+
+window.davisOnConfigReloadResult = function(message) {
+    if (message && typeof showToast === 'function') { showToast(message, 3500); }
+};
+
+window.davisOnConfigStatus = function(jsonStr) {
+    var popup = document.getElementById('config-status-popup');
+    var container = document.getElementById('config-status-items');
+    if (!popup || !container) return;
+    var data;
+    try {
+        data = JSON.parse(jsonStr);
+    } catch (e) {
+        return;
+    }
+    var displayItems = buildConfigStatusDisplayItems(data.items);
+    var html = '';
+    displayItems.forEach(function(item) {
+        html += '<div class="config-status-item">' +
+            '<span class="config-status-label">' + escapeHtml(item.label) + '</span>' +
+            '<span class="config-status-value">' + escapeHtml(formatConfigNextRefresh(item.seconds)) + '</span>' +
+            '</div>';
+    });
+    container.innerHTML = html;
+    popup.style.display = '';
+};
 
 // Show/hide history button
 function setHistoryButtonVisible(visible) {
@@ -5580,7 +5627,8 @@ function renderChatHistoryList(sessions) {
         var dateStr = formatDate(date);
         var fullDateTime = formatFullDateTime(date);
         // Resume badge: runtime sends snake_case message_count/status (lowercase status).
-        var badgeHtml = renderHistoryBadge(session.message_count, session.status);
+        // origin 은 사람이 열지 않은 대화에만 온다 — 사용자가 연 대화에는 키가 없다.
+        var badgeHtml = renderHistoryBadge(session.message_count, session.status, session.origin);
 
         return '<div class="history-item" id="history-item-' + escapeHtml(sessionId) + '">' +
             '<div class="history-icon">' + SVG.chat + '</div>' +
@@ -5611,10 +5659,21 @@ function statusClass(status) {
     return 'history-badge-completed';
 }
 
-// Build the resume badge sub-line: "{n}턴 · {라벨}". Guards against null/undefined
+// 대화를 연 주체 → 목록 표식. 사용자가 연 대화(없음)와 모르는 값은 표식을 붙이지 않는다
+// — 런타임이 새 출처를 보내도 목록이 깨지지 않아야 한다.
+function originLabel(origin) {
+    if (origin === 'schedule') return '예약 작업';
+    return null;
+}
+
+// Build the resume badge sub-line: "{출처} · {n}턴 · {라벨}". Guards against null/undefined
 // message_count (older runtime) and unknown status (no label, neutral color).
-function renderHistoryBadge(messageCount, status) {
+function renderHistoryBadge(messageCount, status, origin) {
     var parts = [];
+    var origLabel = originLabel(origin);
+    if (origLabel) {
+        parts.push(origLabel);
+    }
     var hasCount = messageCount !== null && messageCount !== undefined && messageCount !== '';
     if (hasCount) {
         parts.push(messageCount + '턴');
@@ -6134,7 +6193,7 @@ function renderVersionInfo(data) {
 
     // Current version section
     html += '<div class="version-info-section" style="' + sectionStyle + '">';
-    html += '<div class="version-section-title" style="' + titleStyle + '">Runtime 버전</div>';
+    html += '<div class="version-section-title" style="' + titleStyle + '">AXGentic Code 버전</div>';
     html += '<div class="version-row" style="' + rowStyle + '">';
     html += '<span class="version-label" style="' + labelStyle + '">버전</span>';
     html += '<span class="version-value version-number" style="' + versionValueStyle + '">' + escapeHtml(data.version || 'Unknown') + '</span>';
@@ -6180,10 +6239,10 @@ function renderUpdateSection(data) {
 
     if (!data.update_available) {
         container.innerHTML = '<div class="version-info-section" style="' + sectionStyle + '">' +
-            '<div class="version-section-title" style="' + titleStyle + '">업데이트 상태</div>' +
+            '<div class="version-section-title" style="' + titleStyle + '">버전 변경</div>' +
             '<div class="version-row" style="' + rowStyle + '">' +
             '<span class="version-label" style="' + labelStyle + '">상태</span>' +
-            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">최신 버전입니다</span>' +
+            '<span class="version-value" style="' + valueStyle + ' color: #68d391;">변경할 버전 없음</span>' +
             '</div>' +
             '</div>';
         return;
@@ -6198,11 +6257,11 @@ function renderUpdateSection(data) {
     var html = '<div class="update-section" style="background: ' + bgColor + '; border: 1px solid ' + borderColor + '; border-radius: 8px; padding: 12px; margin-top: 12px;">';
     html += '<div class="update-section-header" style="margin-bottom: 8px;">';
     html += '<span class="update-section-icon" style="margin-right: 8px;">' + (isCritical ? SVG.warn : SVG.info) + '</span>';
-    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 업데이트' : '새 버전 사용 가능') + '</span>';
+    html += '<span class="update-section-title" style="font-size: 13px; font-weight: 600; color: ' + titleColor + ';">' + (isCritical ? '중요 버전 변경' : '버전 변경') + '</span>';
     html += '</div>';
 
     html += '<div class="update-section-version" style="font-size: 12px; color: #e2e8f0; margin-bottom: 8px;">';
-    html += '<strong>' + escapeHtml(latest.version || 'Unknown') + '</strong>';
+    html += escapeHtml(formatRuntimeVersionChange(data));
     if (latest.release_date) {
         html += ' <span style="color: #718096;">(' + formatDateStr(latest.release_date) + ')</span>';
     }
@@ -6214,7 +6273,7 @@ function renderUpdateSection(data) {
 
     html += '<div class="update-actions" style="margin-top: 10px;">';
     html += '<button class="update-action-btn secondary" onclick="dismissUpdateBanner(true)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: 1px solid #718096; background: #4a5568; color: #e2e8f0; font-weight: 500; margin-right: 8px;">나중에</button>';
-    html += '<button class="update-action-btn primary" onclick="startDownload(event)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: none; background: #fbbf24; color: #1a202c; font-weight: 500;">다운로드</button>';
+    html += '<button class="update-action-btn primary" onclick="startDownload(event)" style="padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; border: none; background: #fbbf24; color: #1a202c; font-weight: 500;">변경</button>';
     html += '</div>';
     html += '</div>';
 
@@ -6253,7 +6312,7 @@ function renderVersionInfoWithoutApi() {
 
     // Message based on status
     html += '<div class="version-info-section">';
-    html += '<div class="version-section-title">Runtime 버전</div>';
+    html += '<div class="version-section-title">AXGentic Code 버전</div>';
 
     var statusMessage = '';
     switch (currentRuntimeInfo.status) {
@@ -6312,6 +6371,16 @@ function showVersionError(message) {
 }
 
 /**
+ * 런타임 버전 안내 문구 "현재 A → B 로 변경". 서버가 정한 목표는 현재보다 높을 수도 낮을 수도 있으므로(관리자
+ * 되돌리기 등) "새 버전·최신 버전" 처럼 방향을 전제한 표현을 쓰지 않는다. 현재 버전을 모르면 "B 로 변경".
+ */
+function formatRuntimeVersionChange(data) {
+    var current = data && data.current && data.current.version;
+    var target = (data && data.latest && data.latest.version) || 'Unknown';
+    return (current ? '현재 ' + current + ' → ' : '') + target + ' 로 변경';
+}
+
+/**
  * Show update banner at top of chat
  */
 function showUpdateBanner(data) {
@@ -6331,16 +6400,9 @@ function showUpdateBanner(data) {
         banner.style.borderColor = 'rgba(251, 191, 36, 0.3)';
     }
 
-    // IE11 호환: position 스타일 명시적으로 설정
-    banner.style.position = 'fixed';
-    banner.style.top = '44px';
-    banner.style.left = '0';
-    banner.style.right = '0';
-    banner.style.zIndex = '999';
-
     var textEl = banner.querySelector('.update-text');
     if (textEl) {
-        textEl.textContent = '새 버전 ' + (latest.version || '') + ' 이(가) 있습니다!';
+        textEl.textContent = 'AXGentic Code 버전 변경 안내: ' + formatRuntimeVersionChange(data);
         textEl.style.color = isCritical ? '#f56565' : '#fbbf24';
     }
 
@@ -6589,33 +6651,95 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Auto-check for updates after page load (with delay)
-    // Check Eclipse Preferences first to see if auto update check is enabled
-    setTimeout(function() {
-        var autoUpdateEnabled = true;
-        if (typeof davisGetRuntimePreferences === 'function') {
-            try {
-                var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
-                autoUpdateEnabled = prefs.auto_update_check !== false;
-                console.info('[Version] Auto update check setting: ' + autoUpdateEnabled);
-            } catch (e) {
-                console.warn('[Version] Failed to get runtime preferences:', e);
-            }
-        }
-
-        if (autoUpdateEnabled) {
-            checkForUpdatesInBackground();
-        } else {
-            console.info('[Version] Auto update check is disabled in preferences, skipping');
-        }
-    }, 3000); // 3초 후 설정 확인 및 백그라운드 업데이트 체크
+    startStartupUpdateCheck();
 });
+
+// 시작 시 런타임 버전 안내 확인.
+// Eclipse 시작 직후에는 런타임이 몇 초 안에 준비되지 않는 경우가 많으므로, 요청이 실패(네트워크 오류·타임아웃·5xx)하면
+// 아래 간격으로 다시 시도한다. 배열 길이가 재시도 횟수 상한이다(첫 시도 포함 최대 5회, 마지막 시도는 시작 후 약 78초).
+var UPDATE_CHECK_INITIAL_DELAY_MS = 3000;
+var UPDATE_CHECK_RETRY_DELAYS_MS = [5000, 10000, 20000, 40000];
+var updateCheckTimer = null;
+var updateCheckStopped = false;
+
+/**
+ * 시작 시 버전 안내 확인을 예약한다. 웹뷰를 떠나면(pagehide) 남은 타이머를 지운다.
+ */
+function startStartupUpdateCheck() {
+    window.addEventListener('pagehide', stopStartupUpdateCheck);
+    scheduleUpdateCheck(UPDATE_CHECK_INITIAL_DELAY_MS, 0);
+}
+
+/**
+ * Java 가 Runtime 에 붙어 인증을 마칠 때마다 부른다(버전 변경·재시작·다른 IDE 의 교체 뒤 재연결 포함).
+ * 버전 안내(pendingUpdate)는 그때 응답한 Runtime 기준이라 지금 Runtime 과 맞지 않을 수 있다 — 지우고 바로 다시 확인한다.
+ * 다시 확인하면 "현재" 는 지금 실행 중인 Runtime 의 버전이 되고, 바꿀 버전이 없으면 배너를 띄우지 않는다.
+ * 사용자가 배너를 닫았으면 다시 확인하지 않는다(scheduleUpdateCheck 가 건너뛴다).
+ */
+function davisOnRuntimeReady() {
+    pendingUpdate = null;
+    cachedVersionInfo = null;
+    var banner = document.getElementById('updateBanner');
+    if (banner) {
+        banner.style.display = 'none';
+    }
+    removeVersionNotificationBadge();
+    scheduleUpdateCheck(0, 0);
+}
+
+function stopStartupUpdateCheck() {
+    updateCheckStopped = true;
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = null;
+}
+
+/**
+ * delayMs 뒤 확인한다. 설정이 꺼졌거나, 배너를 이미 띄웠거나(pendingUpdate), 사용자가 닫았으면 시도하지 않는다.
+ * @param {number} retryIndex - 다음 실패 시 쓸 UPDATE_CHECK_RETRY_DELAYS_MS 위치
+ */
+function scheduleUpdateCheck(delayMs, retryIndex) {
+    if (updateCheckStopped) {
+        return;
+    }
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = setTimeout(function() {
+        updateCheckTimer = null;
+        if (updateCheckStopped || updateBannerDismissed || pendingUpdate) {
+            return;
+        }
+        if (!isAutoUpdateCheckEnabled()) {
+            console.info('[Version] Auto update check is disabled in preferences, skipping');
+            return;
+        }
+        checkForUpdatesInBackground(retryIndex);
+    }, delayMs);
+}
+
+/**
+ * Eclipse 설정의 '시작 시 자동 업데이트 확인' 값. 읽지 못하면 켜진 것으로 본다.
+ */
+function isAutoUpdateCheckEnabled() {
+    if (typeof davisGetRuntimePreferences !== 'function') {
+        return true;
+    }
+    try {
+        var prefs = JSON.parse(davisGetRuntimePreferences() || '{}');
+        return prefs.auto_update_check !== false;
+    } catch (e) {
+        console.warn('[Version] Failed to get runtime preferences:', e);
+        return true;
+    }
+}
 
 /**
  * Check for updates in background (without opening popup)
- * Shows banner if update is available
+ * Shows banner if update is available.
+ * 네트워크 오류·타임아웃·5xx 면 UPDATE_CHECK_RETRY_DELAYS_MS 간격으로 다시 시도한다.
+ *
+ * @param {number} [retryIndex] - 다음 실패 시 쓸 재시도 간격 위치(첫 시도는 0)
  */
-function checkForUpdatesInBackground() {
+function checkForUpdatesInBackground(retryIndex) {
+    retryIndex = retryIndex || 0;
     console.info('[Version] Background update check started');
 
     var runtimeUrl = '';
@@ -6646,8 +6770,15 @@ function checkForUpdatesInBackground() {
     xhr.open('GET', runtimeUrl + '/updates/check?stable_only=' + stableOnly, true);
     xhr.timeout = 10000;
 
-    xhr.onreadystatechange = function() {
-        if (xhr.readyState === 4 && xhr.status === 200) {
+    // 오류·타임아웃은 readystatechange(readyState 4, status 0) 와 error/timeout 이벤트가 함께 오므로 한 번만 처리한다.
+    var settled = false;
+    function finish(status) {
+        if (settled) {
+            return;
+        }
+        settled = true;
+
+        if (status === 200) {
             try {
                 var data = JSON.parse(xhr.responseText);
                 console.info('[Version] Background check result: update_available=' + data.update_available);
@@ -6659,11 +6790,29 @@ function checkForUpdatesInBackground() {
             } catch (e) {
                 console.error('[Version] Background check parse error:', e);
             }
+            return;
+        }
+
+        // 0: 런타임 미준비(연결 거부)·타임아웃, 5xx: 런타임 내부 오류. 4xx 는 다시 시도해도 같으므로 멈춘다.
+        var isRetryable = status === 0 || status >= 500;
+        if (isRetryable && retryIndex < UPDATE_CHECK_RETRY_DELAYS_MS.length) {
+            console.warn('[Version] Background check failed (status ' + status + '), retry ' + (retryIndex + 1) + '/' + UPDATE_CHECK_RETRY_DELAYS_MS.length);
+            scheduleUpdateCheck(UPDATE_CHECK_RETRY_DELAYS_MS[retryIndex], retryIndex + 1);
+        } else {
+            console.warn('[Version] Background check stopped (status ' + status + ')');
+        }
+    }
+
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+            finish(xhr.status);
         }
     };
-
     xhr.onerror = function() {
-        console.warn('[Version] Background check failed (network error)');
+        finish(0);
+    };
+    xhr.ontimeout = function() {
+        finish(0);
     };
 
     xhr.send();
@@ -7230,7 +7379,7 @@ function showManualInstallGuide() {
         '<div class="version-section-title" style="' + titleStyle + '">수동 설치 필요</div>' +
         '<div class="manual-install-container" style="text-align: center; padding: 24px 16px;">' +
         '<div class="manual-install-icon" style="margin-bottom: 12px;">' + SVG.info + '</div>' +
-        '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 Runtime 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
+        '<div class="manual-install-text" style="font-size: 14px; color: #e2e8f0; margin-bottom: 12px;">현재 AXGentic Code 버전에서는 자동 설치를 지원하지 않습니다.</div>' +
         '<div class="manual-install-hint" style="font-size: 12px; color: #a0aec0; line-height: 1.6;">다운로드된 파일은 ~/.davis-code/downloads 폴더에 있습니다.<br>수동으로 압축을 해제하고 Runtime을 교체해주세요.</div>' +
         '</div>' +
         '<div class="version-actions" style="margin-top: 12px; text-align: center;">' +
@@ -7485,6 +7634,13 @@ function showDavisingIndicator(messageElement) {
     removeDavisingIndicator(messageElement);
     var container = createDavisingContainer();
     messageElement.appendChild(container);
+    // HIL 취소 후 재개 스트림: interrupted 라벨은 항상 턴 맨 끝 유지.
+    // 인디케이터를 끝에 붙였으므로 라벨을 그 뒤로 되돌린다 — appendTurnNode가
+    // 인디케이터 앞에 콘텐츠를 삽입하므로 재개 콘텐츠는 라벨 위에 쌓인다.
+    var interruptedLabel = messageElement.querySelector(':scope > .cc-interrupted-label');
+    if (interruptedLabel) {
+        messageElement.appendChild(interruptedLabel);
+    }
     attachDavisProgress(container);
     scheduleAssistantRailRefresh(messageElement);
 }
@@ -7628,6 +7784,68 @@ document.addEventListener('click', function(e) {
     }
 });
 
+// ========== 이미지 미지원 모델 학습 ==========
+// Java(ChatContentView)가 지금 LLM(provider, base_url)에서 이미지 미지원으로 학습된 모델 → 만료 시각
+// (epoch ms)을 내려 준다. 선택 모델(오버라이드 또는 설정 모델)이 목록에 있으면 첨부 버튼을 막고
+// 사유를 툴팁으로 보인다. 모델 선택은 이 웹뷰 상태라 판정도 여기서 한다.
+
+var imageUnsupportedModels = {};       // 모델명 → 만료 시각(epoch ms)
+var _imageAttachBlockedReason = '';    // '' = 첨부 허용. 클릭·붙여넣기 가드가 본다
+var _imageAttachExpiryTimer = null;
+var IMAGE_ATTACH_DEFAULT_TITLE = '이미지 첨부';
+
+// 다음 요청에 실제로 쓰일 모델 — 버튼 라벨(updateModelSelectorButtonLabel)과 같은 기준.
+function effectiveModelForImage() {
+    var onlyOption = llmModelOptions.length === 1 ? llmModelOptions[0] : '';
+    return currentSelectedModel || llmCurrentModelForSwitcher || onlyOption || '';
+}
+
+function imageUnsupportedReasonFor(model, now) {
+    if (!model) return '';
+    var expiresAt = imageUnsupportedModels[model];
+    if (typeof expiresAt !== 'number' || expiresAt <= now) return '';
+    return '현재 모델(' + model + ')은 이미지를 지원하지 않습니다.\n이미지를 보내려면 모델을 바꿔 주세요.';
+}
+
+function refreshImageAttachState() {
+    var now = Date.now();
+    _imageAttachBlockedReason = imageUnsupportedReasonFor(effectiveModelForImage(), now);
+    var btn = document.getElementById('image-btn');
+    if (btn) {
+        if (_imageAttachBlockedReason) {
+            btn.classList.add('image-btn-disabled');
+            // disabled 대신 aria-disabled — disabled 버튼은 hover 툴팁(사유)이 뜨지 않는 환경이 있다
+            btn.setAttribute('aria-disabled', 'true');
+            btn.title = _imageAttachBlockedReason;
+        } else {
+            btn.classList.remove('image-btn-disabled');
+            btn.removeAttribute('aria-disabled');
+            btn.title = IMAGE_ATTACH_DEFAULT_TITLE;
+        }
+    }
+    // TTL 만료 시각에 다시 계산해 첨부를 풀어 준다
+    if (_imageAttachExpiryTimer) {
+        clearTimeout(_imageAttachExpiryTimer);
+        _imageAttachExpiryTimer = null;
+    }
+    var next = null;
+    for (var m in imageUnsupportedModels) {
+        var expiresAt = imageUnsupportedModels[m];
+        if (typeof expiresAt === 'number' && expiresAt > now && (next === null || expiresAt < next)) {
+            next = expiresAt;
+        }
+    }
+    if (next !== null) {
+        _imageAttachExpiryTimer = setTimeout(refreshImageAttachState, next - now + 50);
+    }
+}
+
+// Java(ChatContentView) → JS: 학습·초기화·LLM 변경 때마다 push
+window.davisSetImageUnsupportedModels = function(models) {
+    imageUnsupportedModels = (models && typeof models === 'object') ? models : {};
+    refreshImageAttachState();
+};
+
 // ========== DC-1322: Chat Model Selector ==========
 // 채팅 요청별 모델 오버라이드. 개인/프로젝트 LLM 경계는 넘지 않는다(ADR-045 §3-4) —
 // source=='personal'이면 제한 없이 개인 LLM 모델, source=='project'면 관리자가 정한
@@ -7707,6 +7925,7 @@ window.davisOnLlmConfigStatus = function(source, currentModel, allowedModelsArr)
     updateModelSelectorButtonVisibility();
     updateModelSelectorButtonLabel();
     renderModelSelectorPopup();
+    refreshImageAttachState();
 };
 
 // Runtime → Java(ChatContentView) → JS: llm_config_models 응답 push (personal 모드 전용)
@@ -7718,6 +7937,7 @@ window.davisOnPersonalLlmModels = function(modelsArr) {
     }
     updateModelSelectorButtonLabel();
     renderModelSelectorPopup();
+    refreshImageAttachState();
 };
 
 function buildModelOptionRow(model, label, icon, desc, isDefault) {
@@ -7795,6 +8015,8 @@ function selectModel(model) {
     }
 
     renderModelSelectorPopup();
+    // 모델을 바꾸면 이미지 첨부 가능 여부를 즉시 다시 계산한다
+    refreshImageAttachState();
 
     var popup = document.getElementById('modelSelectorPopup');
     if (popup) popup.style.display = 'none';
@@ -7988,6 +8210,18 @@ function buildFeedbackErrorMessage(data) {
     return raw || additional || title || data.message || '';
 }
 
+/**
+ * 피드백 창의 환경 정보 한 줄. 런타임은 사용자에게 AXGentic Code 이고, 플러그인은 따로 버전을 가진다.
+ */
+function formatFeedbackEnvInfo(env) {
+    var parts = [env.ideVersion || ''];
+    if (env.pluginVersion) parts.push('Eclipse 플러그인 ' + env.pluginVersion);
+    if (env.runtimeVersion) parts.push('AXGentic Code ' + env.runtimeVersion);
+    if (env.os) parts.push(env.os);
+    if (env.hostname) parts.push(env.hostname);
+    return parts.filter(Boolean).join(' / ');
+}
+
 function openFeedbackOverlay(source, opts) {
     _feedbackTriggerSource = source || 'menu';
     _feedbackErrorCode = (opts && extractFeedbackErrorCode(opts)) || null;
@@ -8016,13 +8250,7 @@ function openFeedbackOverlay(source, opts) {
     if (typeof davisGetFeedbackEnvInfo === 'function') {
         try {
             var envJson = davisGetFeedbackEnvInfo();
-            var env = JSON.parse(envJson);
-            var parts = [env.ideVersion || ''];
-            if (env.pluginVersion) parts.push('플러그인 ' + env.pluginVersion);
-            if (env.runtimeVersion) parts.push('런타임 ' + env.runtimeVersion);
-            if (env.os) parts.push(env.os);
-            if (env.hostname) parts.push(env.hostname);
-            document.getElementById('feedbackEnvInfo').textContent = parts.filter(Boolean).join(' / ');
+            document.getElementById('feedbackEnvInfo').textContent = formatFeedbackEnvInfo(JSON.parse(envJson));
         } catch (e) {
             document.getElementById('feedbackEnvInfo').textContent = '환경 정보 수집 실패';
         }
@@ -8636,273 +8864,52 @@ function updateExternalModeTexts() {
     }
 }
 
-// ========== Diff Engine Panel ==========
-
-/**
- * Render Diff Engine Panel into the chat area.
- * Called from Java: browser.execute("renderDiffPanel('...')")
- */
-function renderDiffPanel(changeSetJson) {
-    try {
-        var changeSet = JSON.parse(changeSetJson);
-        var panelHtml = buildDiffPanelHtml(changeSet);
-        var newChangeSetId = changeSet.id || '';
-
-        var existing = document.getElementById('diff-engine-panel');
-        if (existing) {
-            var existingChangeSetId = existing.getAttribute('data-changeset-id') || '';
-            if (existingChangeSetId === newChangeSetId) {
-                existing.parentNode.removeChild(existing);
-            } else {
-                completeDiffPanel('disabled');
-                existing.removeAttribute('id');
-            }
-        }
-
-        var container = document.createElement('div');
-        container.id = 'diff-engine-panel';
-        container.className = 'diff-engine-panel';
-        container.setAttribute('data-changeset-id', newChangeSetId);
-        container.innerHTML = panelHtml;
-
-        // 현재 스트리밍 중인 AI 메시지 내부에 추가 (Davising indicator 바로 앞)
-        var targetMsg = null;
-        if (_currentStreamingMessageId) {
-            targetMsg = document.getElementById('message-' + _currentStreamingMessageId) || document.getElementById(_currentStreamingMessageId);
-        }
-
-        if (targetMsg) {
-            var thinkingEl = targetMsg.querySelector('.taz-thinking');
-            if (thinkingEl) {
-                // Davising indicator 앞에 삽입 → indicator가 항상 맨 아래 유지
-                targetMsg.insertBefore(container, thinkingEl);
-            } else {
-                targetMsg.appendChild(container);
-                // diff 패널 추가 후 Davising indicator 다시 표시
-                showDavisingIndicator(targetMsg);
-            }
-        } else {
-            // 스트리밍 중이 아니면 #content에 직접 추가 (기존 동작)
-            var chatMessages = document.getElementById('content');
-            if (!chatMessages) {
-                console.error('content element not found');
-                return;
-            }
-            chatMessages.appendChild(container);
-        }
-
-        debouncedScroll();
-    } catch (e) {
-        console.error('renderDiffPanel error:', e);
-    }
-}
-
-/**
- * Build the full Diff Panel HTML from a changeSet object.
- */
-function buildDiffPanelHtml(changeSet) {
-    var files = changeSet.files || [];
-    var totalHunks = changeSet.totalHunks || 0;
-
-    var html = '<div class="diff-panel-header">';
-    html += '<span class="diff-panel-title">변경 사항</span>';
-    html += '<span class="diff-panel-info">' + files.length + '개 파일, ' + totalHunks + '개 변경</span>';
-    html += '</div>';
-
-    for (var i = 0; i < files.length; i++) {
-        var file = files[i];
-        html += buildFileSection(file, changeSet.id);
-    }
-
-    html += '<div class="diff-panel-footer">';
-    html += '<button class="diff-btn diff-btn-apply" title="모든 파일의 변경사항을 적용합니다" onclick="davisDiffApplyAll(\'' + changeSet.id + '\')">전체적용</button>';
-    html += '<button class="diff-btn diff-btn-cancel" title="모든 파일의 변경사항을 취소합니다" onclick="davisDiffCancel(\'' + changeSet.id + '\')">전체취소</button>';
-    html += '</div>';
-
-    return html;
-}
-
-/**
- * Build a file accordion section within the Diff Panel.
- */
-function buildFileSection(fileDiff, changeSetId) {
-    var fileId = fileDiff.id;
-    var path = fileDiff.path || '';
-    var operation = fileDiff.operation || 'modify';
-    var hunks = fileDiff.hunks || [];
-
-    var iconText = 'M';
-    var iconClass = 'diff-file-icon diff-file-icon-modify';
-    if (operation === 'create') { iconText = 'C'; iconClass = 'diff-file-icon diff-file-icon-create'; }
-    else if (operation === 'delete') { iconText = 'D'; iconClass = 'diff-file-icon diff-file-icon-delete'; }
-
-    var insertCount = 0;
-    var deleteCount = 0;
-    for (var j = 0; j < hunks.length; j++) {
-        var changes = hunks[j].changes || [];
-        for (var k = 0; k < changes.length; k++) {
-            if (changes[k].type === 'insert') insertCount++;
-            else if (changes[k].type === 'delete') deleteCount++;
-        }
-    }
-    var statsText = '+' + insertCount + ' -' + deleteCount;
-    if (operation === 'create') statsText = '+' + insertCount;
-    if (operation === 'delete') statsText = '-' + deleteCount;
-
-    var html = '<div class="diff-file-section" id="diff-file-' + fileId + '">';
-    html += '<div class="diff-file-header">';
-    html += '<span class="diff-file-actions">';
-    html += '<button class="diff-btn diff-btn-file-accept" title="이 파일 변경 적용" onclick="event.stopPropagation(); davisDiffAcceptHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10003;</button>';
-    html += '<button class="diff-btn diff-btn-file-reject" title="이 파일 변경 취소" onclick="event.stopPropagation(); davisDiffRejectHunk(\'' + changeSetId + '\',\'' + fileId + '\',\'ALL\')">&#10007;</button>';
-    html += '</span>';
-    var opLabel = operation === 'create' ? '새 파일' : operation === 'delete' ? '삭제' : '수정';
-    html += '<span class="' + iconClass + '" title="' + opLabel + '">' + iconText + '</span> ';
-    html += '<span class="diff-file-path diff-file-clickable" title="파일 열기: ' + escapeHtml(path) + '" onclick="event.stopPropagation(); davisDiffOpenFile(\'' + changeSetId + '\',\'' + fileId + '\')">' + escapeHtml(path) + '</span> ';
-    html += '<span class="diff-file-stats" title="추가: ' + insertCount + '줄, 삭제: ' + deleteCount + '줄">' + statsText + '</span>';
-    html += '</div>';
-    html += '</div>';
-    return html;
-}
-
-/**
- * Update a hunk's status (called from Java).
- *
- * DC-609 이후 채팅창에는 hunk DOM이 더 이상 렌더되지 않아 사실상 no-op이지만,
- * Java 측 DiffController가 호출 경로를 유지하고 있어 함수 시그니처는 보존한다.
- */
-function updateHunkStatus(fileId, hunkId, status) {
-    var hunkEl = document.getElementById('diff-hunk-' + hunkId);
-    if (!hunkEl) return;
-
-    hunkEl.className = 'diff-hunk';
-    if (status === 'accepted') hunkEl.className += ' diff-hunk-accepted';
-    else if (status === 'rejected') hunkEl.className += ' diff-hunk-rejected';
-
-    var actionsEl = document.getElementById('diff-hunk-actions-' + hunkId);
-    if (actionsEl) {
-        if (status === 'accepted') {
-            actionsEl.innerHTML = '<span class="diff-status-accepted">&#10003; Accepted</span>';
-        } else if (status === 'rejected') {
-            actionsEl.innerHTML = '<span class="diff-status-rejected">&#10007; Rejected</span>';
-        }
-    }
-
-    updateFileHunkCount(fileId);
-}
-
-/**
- * Update the hunk count label in the file header.
- */
-function updateFileHunkCount(fileId) {
-    var fileSection = document.getElementById('diff-file-' + fileId);
-    if (!fileSection) return;
-
-    var hunks = fileSection.querySelectorAll('.diff-hunk');
-    var accepted = fileSection.querySelectorAll('.diff-hunk-accepted').length;
-    var rejected = fileSection.querySelectorAll('.diff-hunk-rejected').length;
-    var total = hunks.length;
-
-    var countEl = document.getElementById('diff-file-hunk-count-' + fileId);
-    if (countEl) {
-        if (accepted + rejected === total) {
-            countEl.textContent = '[' + accepted + '/' + total + ' accepted]';
-        } else {
-            countEl.textContent = '[' + (accepted + rejected) + '/' + total + ' decided]';
-        }
-    }
-}
 
 
-/**
- * Mark all hunks in a file as accepted/rejected (called from Java).
- */
-function updateFileStatus(fileId, status) {
-    var fileSection = document.getElementById('diff-file-' + fileId);
-    if (!fileSection) return;
 
-    var hunks = fileSection.querySelectorAll('.diff-hunk');
-    for (var i = 0; i < hunks.length; i++) {
-        var hunk = hunks[i];
-        if (hunk.classList.contains('diff-hunk-accepted') || hunk.classList.contains('diff-hunk-rejected')) continue;
-        hunk.className = 'diff-hunk diff-hunk-' + status;
-    }
 
-    var fileActions = fileSection.querySelector('.diff-file-actions');
-    if (fileActions) {
-        if (status === 'accepted') {
-            fileActions.innerHTML = '<span class="diff-file-status-accept">&#10003;</span> <span class="diff-file-status-inactive">&#10007;</span>';
-        } else if (status === 'rejected') {
-            fileActions.innerHTML = '<span class="diff-file-status-inactive">&#10003;</span> <span class="diff-file-status-reject">&#10007;</span>';
-        } else if (status === 'disabled') {
-            fileActions.innerHTML = '<span class="diff-file-status-inactive">&#10003;</span> <span class="diff-file-status-inactive">&#10007;</span>';
-        }
-    }
 
-    updateFileHunkCount(fileId);
-}
 
-/**
- * Complete the entire Diff Panel with visual feedback (called from Java).
- */
-function completeDiffPanel(mode) {
-    var panel = document.getElementById('diff-engine-panel');
-    if (!panel) return;
 
-    var status;
-    if (mode === 'accepted') {
-        status = 'accepted';
-    } else if (mode === 'disabled') {
-        status = 'disabled';
-    } else {
-        status = 'rejected';
-    }
-
-    var hunks = panel.querySelectorAll('.diff-hunk');
-    for (var i = 0; i < hunks.length; i++) {
-        if (!hunks[i].classList.contains('diff-hunk-accepted') && !hunks[i].classList.contains('diff-hunk-rejected')) {
-            hunks[i].className = 'diff-hunk diff-hunk-' + status;
-        }
-    }
-
-    var fileActions = panel.querySelectorAll('.diff-file-actions');
-    for (var i = 0; i < fileActions.length; i++) {
-        if (status === 'accepted') {
-            fileActions[i].innerHTML = '<span class="diff-file-status-inactive">&#10007;</span> <span class="diff-file-status-accept">&#10003;</span>';
-        } else if (status === 'disabled') {
-            fileActions[i].innerHTML = '<span class="diff-file-status-inactive">&#10007;</span> <span class="diff-file-status-inactive">&#10003;</span>';
-        } else {
-            fileActions[i].innerHTML = '<span class="diff-file-status-reject">&#10007;</span> <span class="diff-file-status-inactive">&#10003;</span>';
-        }
-    }
-
-    var fileSections = panel.querySelectorAll('.diff-file-section');
-    for (var i = 0; i < fileSections.length; i++) {
-        var fId = fileSections[i].id.replace('diff-file-', '');
-        updateFileHunkCount(fId);
-    }
-
-    var footer = panel.querySelector('.diff-panel-footer');
-    if (footer) {
-        if (status === 'accepted') {
-            footer.innerHTML = '<span class="diff-file-status-accept">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
-        } else {
-            footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
-        }
-    }
-
-    // Undo toast for accepted changes
-    if (status === 'accepted') {
-        showToast('Ctrl+Z로 되돌릴 수 있습니다', 3000);
-    }
-}
 
 // =============================================================================
 // DC-631: HIL (Human-In-the-Loop) user_question widget
 // =============================================================================
 
-var _hilCountdownTimer = null;
-/** DC-723: 병렬 user_question FIFO 큐 — 위젯은 한 번에 하나만 표시 */
+/** DC-723: 병렬 user_question FIFO 큐 */
 var _userQuestionQueue = [];
+
+/** HIL 카드는 kind 무관 한 번에 하나만 표시한다 (Claude Code 동일). */
+function _isAnyHilCardOpen() {
+    return !!(document.getElementById('hil-question-widget')
+        || document.getElementById('tool-approval-widget')
+        || document.getElementById('plan-approval-widget'));
+}
+
+/** 활성 카드가 없을 때 남은 큐를 kind 순(질문 → 도구 승인 → 계획)으로 하나만 표시. */
+function _drainAnyHilQueue() {
+    if (_isAnyHilCardOpen()) return;
+    _drainUserQuestionQueue();
+    if (_isAnyHilCardOpen()) return;
+    _drainToolApprovalQueue();
+    if (_isAnyHilCardOpen()) return;
+    _drainPlanApprovalQueue();
+    if (_isAnyHilCardOpen()) return;
+    // 카드·큐 모두 소진 — HIL 대기 해제. 응답 제출(submit*) 경로는 여기로만 오므로
+    // 이 호출이 없으면 __davisHilActive 가 남아, 카드 대기 중 끝난 다른 턴(루프 취소
+    // 요약 등)의 보류 idle(davisHilLeave)이 영영 적용되지 않는다 (스피너 잔존).
+    _maybeHilLeave();
+}
+
+/** 남은 카드·큐가 없을 때만 HIL 대기 해제. */
+function _maybeHilLeave() {
+    if (_isAnyHilCardOpen()) return;
+    if (_userQuestionQueue.length > 0 || _toolApprovalQueue.length > 0 || _planApprovalQueue.length > 0) return;
+    window.__davisHilActive = false;
+    if (typeof window.davisHilLeave === 'function') {
+        window.davisHilLeave();
+    }
+}
 
 function showUserQuestion(questionId, question, options, chatId, turnReqId) {
     if (window.__davisHistoryLoading) {
@@ -8919,7 +8926,7 @@ function showUserQuestion(questionId, question, options, chatId, turnReqId) {
 }
 
 function _drainUserQuestionQueue() {
-    if (document.getElementById('hil-question-widget')) {
+    if (_isAnyHilCardOpen()) {
         return;
     }
     if (_userQuestionQueue.length === 0) {
@@ -8950,7 +8957,7 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-turn-req-id', turnReqId || '');
 
-    // ── 헤더: 확인 필요 | 30s ────────────────────────────────
+    // ── 헤더: 확인 필요 ──────────────────────────────────────
     var header = document.createElement('div');
     header.className = 'hil-header';
 
@@ -8981,11 +8988,39 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
                 optList.appendChild(btn);
             })(options[i]);
         }
+
+        // 상시 노출되는 "기타" 자유 입력 박스 — 모델이 끄거나 생략할 수 없다
+        // (Claude Code·OpenCode 동일 정책, 3사 공통).
+        var customBox = document.createElement('div');
+        customBox.className = 'hil-custom-box';
+        var customLabel = document.createElement('div');
+        customLabel.className = 'hil-custom-label';
+        customLabel.textContent = '기타';
+        customBox.appendChild(customLabel);
+        var customInput = document.createElement('textarea');
+        customInput.className = 'hil-custom-input';
+        customInput.rows = 2;
+        customInput.placeholder = '여기에 답변을 입력하세요';
+        customBox.appendChild(customInput);
+        optList.appendChild(customBox);
         widget.appendChild(optList);
 
         var footer = document.createElement('div');
         footer.className = 'hil-footer';
         footer.appendChild(_makeHilCancelButton(questionId));
+
+        var customSubmitBtn = document.createElement('button');
+        customSubmitBtn.className = 'hil-submit-button';
+        customSubmitBtn.textContent = '제출';
+        customSubmitBtn.onclick = function() {
+            var val = customInput.value;
+            // 빈 제출은 무시 — 답 없이 넘기려면 명시적 취소 버튼 사용 (3사 공통 규약).
+            if (!val || !val.trim()) {
+                return;
+            }
+            submitUserAnswer(questionId, val);
+        };
+        footer.appendChild(customSubmitBtn);
         widget.appendChild(footer);
     } else {
         // 자유 입력: textarea
@@ -9029,25 +9064,76 @@ function _renderUserQuestion(questionId, question, options, chatId, turnReqId) {
 }
 
 /**
- * 채팅 중단 시 표시 중·큐 대기 중인 user_question 전부 취소(answer=null) + 위젯 닫기.
- * 중단은 "이 턴을 그만두겠다"는 명시적 행위이므로 대기 중인 질문도 취소 대상이다
- * (VSCode 정본 포팅). Runtime 이 취소를 상황 설명 문장으로 정규화해 턴을 정리한다.
+ * 채팅 중단 시 표시 중·큐 대기 중인 HIL 전부 정리 — 질문은 취소(answer=null),
+ * 승인류는 거부(approved=false)를 보내고 카드를 닫는다. 중단은 "이 턴을 그만두겠다"는
+ * 명시적 행위이므로 대기 중인 카드도 전부 대상이다 (VSCode 정본 포팅). 승인 카드는
+ * 자동 거절 타이머가 없으므로 여기서 정리하지 않으면 영구 잔존한다.
  * Java CancelStreamFunction 이 호출한다.
  */
-window.davisCancelPendingUserQuestionsForStop = function() {
-    // 큐 대기분을 먼저 취소·비운다 — 열린 위젯 취소(submitUserAnswer)가 큐 drain으로
-    // 다음 질문을 띄우지 않게 순서 보장.
+window.davisCancelPendingHilForStop = function() {
+    // 큐 대기분을 먼저 정리·비운다 — 열린 카드 응답이 큐 drain으로 다음 카드를 띄우지
+    // 않게 순서 보장.
     while (_userQuestionQueue.length > 0) {
         var q = _userQuestionQueue.shift();
         if (typeof davisUserAnswer === 'function') {
             davisUserAnswer(q.questionId, null, q.chatId || '', q.turnReqId || '');
         }
     }
+    while (_toolApprovalQueue.length > 0) {
+        var t = _toolApprovalQueue.shift();
+        if (typeof davisToolApprovalResponse === 'function') {
+            davisToolApprovalResponse(t.requestId, 'false', t.chatId || '', t.toolName || '', 'none', t.turnReqId || '');
+        }
+    }
+    while (_planApprovalQueue.length > 0) {
+        var p = _planApprovalQueue.shift();
+        if (typeof dPlanApprovalResponse === 'function') {
+            dPlanApprovalResponse(p.planId, 'false', '', p.chatId || '', p.turnReqId || '');
+        }
+    }
     var widget = document.getElementById('hil-question-widget');
     if (widget) {
-        var qid = widget.getAttribute('data-question-id');
-        submitUserAnswer(qid, null);
+        submitUserAnswer(widget.getAttribute('data-question-id'), null);
     }
+    var toolWidget = document.getElementById('tool-approval-widget');
+    if (toolWidget) {
+        submitToolApproval(toolWidget.getAttribute('data-request-id'), false);
+    }
+    var planWidget = document.getElementById('plan-approval-widget');
+    if (planWidget) {
+        submitPlanApproval(planWidget.getAttribute('data-plan-id'), false);
+    }
+};
+// 구 이름 호환 (Java 구버전 경로)
+window.davisCancelPendingUserQuestionsForStop = window.davisCancelPendingHilForStop;
+
+/**
+ * Runtime 이 끝낸 확인 요청(chat/interrupt_expired 의 interruptIds, INTERRUPT_NOT_PENDING 의
+ * data.interruptId)과 일치하는 카드·대기열 항목만 응답 없이 닫는다. Runtime 은 이미 그 요청을
+ * 끝냈으므로 거부·취소를 보내지 않는다. 다른 id 의 카드(병렬 확인 중 남은 것)는 그대로 두고,
+ * 열린 카드가 닫혔으면 다음 대기열 카드를 띄운다 — 모두 비면 _maybeHilLeave 가 HIL 대기를 푼다.
+ * chatId 가 주어지면 카드의 chatId 와 다른 항목은 닫지 않는다. Java 가 호출한다.
+ */
+window.davisDismissExpiredHil = function(ids, chatId) {
+    if (!ids || ids.length === 0) return;
+    function expired(id, itemChatId) {
+        return ids.indexOf(id) >= 0 && (!chatId || !itemChatId || itemChatId === chatId);
+    }
+    var before = _userQuestionQueue.length + _toolApprovalQueue.length + _planApprovalQueue.length;
+    _userQuestionQueue = _userQuestionQueue.filter(function(q) { return !expired(q.questionId, q.chatId); });
+    _toolApprovalQueue = _toolApprovalQueue.filter(function(t) { return !expired(t.requestId, t.chatId); });
+    _planApprovalQueue = _planApprovalQueue.filter(function(p) { return !expired(p.planId, p.chatId); });
+    var changed = before !== _userQuestionQueue.length + _toolApprovalQueue.length + _planApprovalQueue.length;
+    var cards = [['hil-question-widget', 'data-question-id'], ['tool-approval-widget', 'data-request-id'],
+        ['plan-approval-widget', 'data-plan-id']];
+    for (var i = 0; i < cards.length; i++) {
+        var widget = document.getElementById(cards[i][0]);
+        if (widget && expired(widget.getAttribute(cards[i][1]), widget.getAttribute('data-chat-id'))) {
+            widget.parentNode.removeChild(widget);
+            changed = true;
+        }
+    }
+    if (changed) _drainAnyHilQueue();
 };
 
 function _makeHilCancelButton(questionId) {
@@ -9059,23 +9145,13 @@ function _makeHilCancelButton(questionId) {
     return btn;
 }
 
-function _stopHilCountdown() {
-    // 과거 자동 취소 카운트다운의 잔여 타이머 정리용 (신규 타이머는 더 이상 없음)
-    if (_hilCountdownTimer !== null) {
-        clearInterval(_hilCountdownTimer);
-        _hilCountdownTimer = null;
-    }
-}
-
 /**
- * Remove the HIL widget and stop countdown.
+ * Remove the HIL question widget.
  */
 function dismissUserQuestion() {
-    _stopHilCountdown();
-    window.__davisHilActive = false;
     var existing = document.getElementById('hil-question-widget');
     if (existing) existing.parentNode.removeChild(existing);
-    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
+    _maybeHilLeave();
 }
 
 /**
@@ -9090,29 +9166,15 @@ function submitUserAnswer(questionId, answer) {
         // null(취소)은 그대로 전달 — || '' 로 뭉개면 취소·빈 제출 구분이 사라진다
         davisUserAnswer(questionId, answer === null ? null : (answer || ''), chatId || '', turnReqId || '');
     }
-    _drainUserQuestionQueue();
+    _drainAnyHilQueue();
 }
 
 // =============================================================================
 // DC-631: Tool Approval Widget (tool_approval_request)
 // =============================================================================
 
-var _toolApprovalCountdownTimer = null;
-/** DC-723: 병렬 tool_approval_request FIFO 큐 — 모달은 한 번에 하나만 표시 */
+/** DC-723: 병렬 tool_approval_request FIFO 큐 */
 var _toolApprovalQueue = [];
-
-function _finishToolApprovalHilIfDone() {
-    if (document.getElementById('tool-approval-overlay')) {
-        return;
-    }
-    if (_toolApprovalQueue.length > 0) {
-        return;
-    }
-    window.__davisHilActive = false;
-    if (typeof window.davisHilLeave === 'function') {
-        window.davisHilLeave();
-    }
-}
 
 /** DC-660: 같은 tool_name 으로 이미 큐에 대기 중이던 항목을 session_allow followUp 으로 일괄 승인.
  *  (신규 도착 요청에 대한 fast-path 아님 — Runtime이 session_allow 룰을 chat_id 단위로 직접
@@ -9130,7 +9192,7 @@ function _drainQueuedSessionAutoApprovals(toolName) {
     var remaining = [];
     for (var qi = 0; qi < _toolApprovalQueue.length; qi++) {
         var queued = _toolApprovalQueue[qi];
-        if (queued.toolName === toolName) {
+        if (!queued.externalRead && !queued.writeAccess && queued.toolName === toolName) {
             _autoApproveQueuedItem(queued);
         } else {
             remaining.push(queued);
@@ -9139,7 +9201,7 @@ function _drainQueuedSessionAutoApprovals(toolName) {
     _toolApprovalQueue = remaining;
 }
 
-function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
+function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead, writeAccess) {
     if (window.__davisHistoryLoading) {
         return;
     }
@@ -9151,28 +9213,31 @@ function showToolApproval(requestId, toolName, args, reason, chatId, turnReqId, 
         chatId: chatId,
         turnReqId: turnReqId,
         displayName: displayName,
-        primaryText: primaryText
+        primaryText: primaryText,
+        externalRead: externalRead,
+        persistRead: persistRead,
+        writeAccess: writeAccess
     };
     _toolApprovalQueue.push(item);
     _drainToolApprovalQueue();
 }
 
 function _drainToolApprovalQueue() {
-    if (document.getElementById('tool-approval-overlay')) {
+    if (_isAnyHilCardOpen()) {
         return;
     }
     if (_toolApprovalQueue.length === 0) {
-        _finishToolApprovalHilIfDone();
+        _maybeHilLeave();
         return;
     }
     var next = _toolApprovalQueue.shift();
     _renderToolApproval(
         next.requestId, next.toolName, next.args, next.reason, next.chatId, next.turnReqId,
-        next.displayName, next.primaryText
+        next.displayName, next.primaryText, next.externalRead, next.persistRead, next.writeAccess
     );
 }
 
-function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText) {
+function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqId, displayName, primaryText, externalRead, persistRead, writeAccess) {
     if (typeof window.davisHilEnter === 'function') window.davisHilEnter();
     window.__davisHilActive = true;
     // DC-723: Java 31s 안전망은 모달 표시 시점에만 등록 (큐 대기 중 타이머 시작 방지)
@@ -9180,18 +9245,15 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         davisToolApprovalDisplayed(requestId, chatId || '', turnReqId || '');
     }
 
-    // 오버레이 backdrop
-    var overlay = document.createElement('div');
-    overlay.id = 'tool-approval-overlay';
-    overlay.className = 'tool-approval-overlay';
-
+    // 인라인 카드 — 질문 카드와 같은 비차단 스타일로 #content 에 표시 (오버레이 없음)
     var widget = document.createElement('div');
     widget.id = 'tool-approval-widget';
-    widget.className = 'tool-approval-widget';
+    widget.className = 'hil-question-widget';
     widget.setAttribute('data-request-id', requestId);
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-tool-name', toolName || '');
     widget.setAttribute('data-turn-req-id', turnReqId || '');
+    if (writeAccess) widget.__writeAccess = writeAccess;
 
     // 헤더
     var header = document.createElement('div');
@@ -9199,17 +9261,22 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     var title = document.createElement('span');
     title.className = 'hil-header-title';
     title.textContent = '도구 실행 승인';
-    var countdown = document.createElement('span');
-    countdown.className = 'hil-countdown';
-    countdown.id = 'tool-approval-countdown';
-    countdown.textContent = '30s';
     header.appendChild(title);
-    header.appendChild(countdown);
     widget.appendChild(header);
 
-    // 도구명 — ADR-026: 친화 displayName 우선, 없으면 raw toolName
-    widget.appendChild(_makeApprovalRow('도구', displayName || toolName || 'unknown', true));
+    // 도구명 — ADR-026: 친화 displayName 우선, 없으면 toolName(MCP 는 'server › tool', chatview.render.js)
+    widget.appendChild(_makeApprovalRow('도구', displayName || formatToolName(toolName) || 'unknown', true));
 
+    if (writeAccess) {
+        title.textContent = '외부 파일 변경 승인';
+        widget.appendChild(_makeApprovalRow(writeAccess.operation === 'create' ? '파일 생성' : '파일 수정', writeAccess.path, false));
+        var preview = document.createElement('pre');
+        preview.className = 'tool-approval-args';
+        preview.textContent = writeAccess.preview;
+        widget.appendChild(preview);
+        widget.appendChild(_makeApprovalRow('만료', new Date(writeAccess.expiresAt * 1000).toLocaleString(), false));
+        widget.appendChild(_makeApprovalRow('승인 범위', '표시된 변경만 한 번 허용합니다. 위치를 바꾸려면 거부 후 새 경로를 요청하세요.', false));
+    }
     // 사유
     if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
 
@@ -9220,11 +9287,27 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         var primLabel = document.createElement('div');
         primLabel.className = 'tool-approval-label';
         primLabel.textContent = '작업 대상';
+        // 높이로 잘라 숨기지 않는다 — 넘치면 "… 외 N줄(자) · 펼치기" 로 나머지가 있음을 알린다(승인 전에 명령 전체를 볼 수 있게)
         var primPre = document.createElement('pre');
-        primPre.className = 'tool-approval-args';
-        primPre.textContent = primaryText;
+        primPre.className = 'tool-approval-args tool-approval-primary';
+        var primPreview = approvalPrimaryPreview(primaryText);
+        primPre.textContent = primPreview.text;
         primRow.appendChild(primLabel);
         primRow.appendChild(primPre);
+        if (primPreview.more) {
+            var collapsedLabel = primPreview.more;
+            var primExpand = document.createElement('button');
+            primExpand.type = 'button';
+            primExpand.className = 'tool-approval-expand';
+            primExpand.textContent = collapsedLabel;
+            var primExpanded = false;
+            primExpand.onclick = function () {
+                primExpanded = !primExpanded;
+                primPre.textContent = primExpanded ? primaryText : primPreview.text;
+                primExpand.textContent = primExpanded ? '접기' : collapsedLabel;
+            };
+            primRow.appendChild(primExpand);
+        }
         widget.appendChild(primRow);
     }
 
@@ -9263,13 +9346,30 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     // 푸터
     var footer = document.createElement('div');
     // DC-660: 후속 처리 선택 — 이번만(기본) / 이 세션 동안 / 이 PC에서 항상
+    // DC-2013: run_command 에 한해 "이 대화의 모든 명령 허용"을 추가하고, 고르면 범위 안내 문구를 보인다.
     var followUpGroup = document.createElement('div');
     followUpGroup.className = 'tool-approval-followup-group';
     var followUpOptions = [
         ['none', '이번만 허용', true],
-        ['session', '이 세션 동안 자동 승인', false],
-        ['local', '이 PC에서 항상 허용', false]
+        ['session', '이 세션 동안 자동 승인', false]
     ];
+    if (toolName === 'run_command') {
+        followUpOptions.push(['allCommands', '이 대화의 모든 명령 허용', false]);
+    }
+    followUpOptions.push(['local', '이 PC에서 항상 허용', false]);
+    if (externalRead) {
+        followUpOptions = [['none', '이번 작업만 허용', true]];
+        if (persistRead === true) followUpOptions.push(['local', '이 프로젝트에서 계속 허용', false]);
+    }
+    if (writeAccess) followUpOptions = [['none', '이번 변경만 승인', true]];
+    var allCommandsNotice = document.createElement('div');
+    allCommandsNotice.className = 'tool-approval-followup-notice';
+    allCommandsNotice.textContent = '이 대화에서 실행하는 명령을 종류와 관계없이 묻지 않고 실행합니다. 강제 push 같은 위험 명령은 계속 확인합니다.';
+    allCommandsNotice.style.display = 'none';
+    var onFollowUpChange = function() {
+        var checked = followUpGroup.querySelector('input[name="tool-approval-followup"]:checked');
+        allCommandsNotice.style.display = (checked && checked.value === 'allCommands') ? '' : 'none';
+    };
     for (var fi = 0; fi < followUpOptions.length; fi++) {
         var optValue = followUpOptions[fi][0];
         var optText = followUpOptions[fi][1];
@@ -9283,6 +9383,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         optRadio.value = optValue;
         optRadio.className = 'tool-approval-followup-radio';
         optRadio.checked = optChecked;
+        optRadio.onchange = onFollowUpChange;
         var optLabel = document.createElement('label');
         optLabel.htmlFor = optRadio.id;
         optLabel.className = 'tool-approval-followup-label';
@@ -9291,6 +9392,7 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         optRow.appendChild(optLabel);
         followUpGroup.appendChild(optRow);
     }
+    followUpGroup.appendChild(allCommandsNotice);
     widget.appendChild(followUpGroup);
 
     footer.className = 'hil-footer';
@@ -9306,26 +9408,12 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     footer.appendChild(approveBtn);
     widget.appendChild(footer);
 
-    overlay.appendChild(widget);
-    document.body.appendChild(overlay);
-    _takeHilModalFocus(widget);
-
-    _startToolApprovalCountdown(requestId, 30);
-}
-
-/**
- * HIL 모달이 키보드 포커스를 가져간다 — 오버레이는 클릭만 막으므로 입력창에 포커스가
- * 남아 있으면 타이핑·Enter 큐잉이 계속돼 "결정 전까지 차단" 의도가 깨진다.
- * 승인 버튼이 아니라 위젯 컨테이너(tabindex=-1)에 포커스를 줘, 큐잉하려던 Enter 연타가
- * 곧바로 승인/거부로 이어지는 오입력도 방지한다.
- */
-function _takeHilModalFocus(widget) {
-    var chatInputEl = document.getElementById('chat-input');
-    if (chatInputEl && document.activeElement === chatInputEl) {
-        chatInputEl.blur();
+    var contentEl = document.getElementById('content');
+    if (contentEl) {
+        contentEl.appendChild(widget);
+        contentEl.scrollTop = contentEl.scrollHeight;
     }
-    widget.setAttribute('tabindex', '-1');
-    try { widget.focus(); } catch (e) { /* noop */ }
+    // 비차단 카드 — 입력창 포커스를 훔치지 않는다(대기 중 타이핑·큐잉이 정상 동작).
 }
 
 function _makeApprovalRow(labelText, valueText, bold) {
@@ -9342,28 +9430,10 @@ function _makeApprovalRow(labelText, valueText, bold) {
     return row;
 }
 
-function _startToolApprovalCountdown(requestId, seconds) {
-    var remaining = seconds;
-    _toolApprovalCountdownTimer = setInterval(function() {
-        remaining--;
-        var el = document.getElementById('tool-approval-countdown');
-        if (el) el.textContent = remaining + 's';
-        if (remaining <= 0) {
-            clearInterval(_toolApprovalCountdownTimer);
-            _toolApprovalCountdownTimer = null;
-            submitToolApproval(requestId, false);
-        }
-    }, 1000);
-}
-
 function dismissToolApproval() {
-    if (_toolApprovalCountdownTimer !== null) {
-        clearInterval(_toolApprovalCountdownTimer);
-        _toolApprovalCountdownTimer = null;
-    }
-    var overlay = document.getElementById('tool-approval-overlay');
-    if (overlay) overlay.parentNode.removeChild(overlay);
-    _finishToolApprovalHilIfDone();
+    var widget = document.getElementById('tool-approval-widget');
+    if (widget) widget.parentNode.removeChild(widget);
+    _maybeHilLeave();
 }
 
 function submitToolApproval(requestId, approved) {
@@ -9372,31 +9442,67 @@ function submitToolApproval(requestId, approved) {
     var toolName = widget ? widget.getAttribute('data-tool-name') : '';
     var turnReqId = widget ? widget.getAttribute('data-turn-req-id') : '';
     var checkedRadio = document.querySelector('input[name="tool-approval-followup"]:checked');
-    var followUp = (approved && checkedRadio) ? checkedRadio.value : 'none';
+    var writeAccess = widget && widget.__writeAccess;
+    if (writeAccess && (writeAccess.version !== 1 || !(writeAccess.expiresAt > Date.now() / 1000))) approved = false;
+    var followUp = (!writeAccess && approved && checkedRadio) ? checkedRadio.value : 'none';
     if (followUp === 'session') {
         _drainQueuedSessionAutoApprovals(toolName);
     }
-    if (_toolApprovalCountdownTimer !== null) {
-        clearInterval(_toolApprovalCountdownTimer);
-        _toolApprovalCountdownTimer = null;
-    }
-    var overlay = document.getElementById('tool-approval-overlay');
-    if (overlay) overlay.parentNode.removeChild(overlay);
+    if (widget) widget.parentNode.removeChild(widget);
     if (typeof davisToolApprovalResponse === 'function') {
-        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '');
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '', writeAccess ? '1' : '');
     }
-    _drainToolApprovalQueue();
+    _drainAnyHilQueue();
 }
 
 // =============================================================================
+/**
+ * 승인 카드 "작업 대상" 미리보기 — 앞 8줄·800자 중 먼저 걸리는 쪽에서 자르고 숨긴 양을 표식으로 돌려준다.
+ * 줄바꿈 없는 아주 긴 한 줄도 글자 수로 자른다. 다 보이면 표식은 빈 문자열이다.
+ */
+function approvalPrimaryPreview(text) {
+    var maxLines = 8;
+    var maxChars = 800;
+    var full = String(text);
+    var lines = full.split('\n');
+    var byLines = lines.length > maxLines ? lines.slice(0, maxLines).join('\n') : full;
+    if (byLines.length > maxChars) {
+        return { text: full.slice(0, maxChars), more: '… 외 ' + (full.length - maxChars) + '자 · 펼치기' };
+    }
+    if (byLines !== full) {
+        return { text: byLines, more: '… 외 ' + (lines.length - maxLines) + '줄 · 펼치기' };
+    }
+    return { text: full, more: '' };
+}
+
 // DC-776: Plan Approval Modal (propose_plan HIL interrupt)
 // =============================================================================
 
-var _planApprovalCountdownTimer = null;
+/** 병렬 plan_approval FIFO 큐 — 다른 kind 와 같은 단일 표시 정책. */
+var _planApprovalQueue = [];
 
 function showPlanApproval(planId, summary, chatId, turnReqId) {
     if (window.__davisHistoryLoading) return;
-    _renderPlanApproval(planId, summary, chatId, turnReqId);
+    _planApprovalQueue.push({ planId: planId, summary: summary, chatId: chatId, turnReqId: turnReqId });
+    _drainPlanApprovalQueue();
+}
+
+function _drainPlanApprovalQueue() {
+    if (_isAnyHilCardOpen()) {
+        return;
+    }
+    if (_planApprovalQueue.length === 0) {
+        _maybeHilLeave();
+        return;
+    }
+    var next = _planApprovalQueue.shift();
+    _renderPlanApproval(next.planId, next.summary, next.chatId, next.turnReqId);
+}
+
+function dismissPlanApproval() {
+    var widget = document.getElementById('plan-approval-widget');
+    if (widget) widget.parentNode.removeChild(widget);
+    _maybeHilLeave();
 }
 
 function _renderPlanApproval(planId, summary, chatId, turnReqId) {
@@ -9406,20 +9512,13 @@ function _renderPlanApproval(planId, summary, chatId, turnReqId) {
         dPlanApprovalDisplayed(planId, chatId || '', turnReqId || '');
     }
 
-    var overlay = document.createElement('div');
-    overlay.id = 'plan-approval-overlay';
-    overlay.className = 'tool-approval-overlay';
-
+    // 인라인 카드 — 질문 카드와 같은 비차단 스타일로 #content 에 표시 (오버레이 없음)
     var widget = document.createElement('div');
     widget.id = 'plan-approval-widget';
-    widget.className = 'tool-approval-widget';
+    widget.className = 'hil-question-widget';
     widget.setAttribute('data-plan-id', planId);
     widget.setAttribute('data-chat-id', chatId || '');
     widget.setAttribute('data-turn-req-id', turnReqId || '');
-    widget.style.maxWidth = 'min(560px, 94vw)';
-    widget.style.maxHeight = '75vh';
-    widget.style.display = 'flex';
-    widget.style.flexDirection = 'column';
 
     // 헤더
     var header = document.createElement('div');
@@ -9427,18 +9526,11 @@ function _renderPlanApproval(planId, summary, chatId, turnReqId) {
     var title = document.createElement('span');
     title.className = 'hil-header-title';
     title.textContent = '실행 계획 검토';
-    var countdown = document.createElement('span');
-    countdown.className = 'hil-countdown';
-    countdown.id = 'plan-approval-countdown';
-    countdown.textContent = '30s';
     header.appendChild(title);
-    header.appendChild(countdown);
     widget.appendChild(header);
 
-    // 계획 본문 (스크롤 가능)
+    // 계획 본문
     var bodyWrap = document.createElement('div');
-    bodyWrap.style.overflowY = 'auto';
-    bodyWrap.style.flex = '1';
     bodyWrap.style.padding = '12px';
 
     var summaryLabel = document.createElement('div');
@@ -9489,25 +9581,12 @@ function _renderPlanApproval(planId, summary, chatId, turnReqId) {
     footer.appendChild(approveBtn);
     widget.appendChild(footer);
 
-    overlay.appendChild(widget);
-    document.body.appendChild(overlay);
-    _takeHilModalFocus(widget);
-
-    _startPlanApprovalCountdown(planId, 30);
-}
-
-function _startPlanApprovalCountdown(planId, seconds) {
-    var remaining = seconds;
-    _planApprovalCountdownTimer = setInterval(function() {
-        remaining--;
-        var el = document.getElementById('plan-approval-countdown');
-        if (el) el.textContent = remaining + 's';
-        if (remaining <= 0) {
-            clearInterval(_planApprovalCountdownTimer);
-            _planApprovalCountdownTimer = null;
-            submitPlanApproval(planId, false);
-        }
-    }, 1000);
+    var contentEl = document.getElementById('content');
+    if (contentEl) {
+        contentEl.appendChild(widget);
+        contentEl.scrollTop = contentEl.scrollHeight;
+    }
+    // 비차단 카드 — 입력창 포커스를 훔치지 않는다(대기 중 타이핑·큐잉이 정상 동작).
 }
 
 function submitPlanApproval(planId, approved) {
@@ -9517,40 +9596,20 @@ function submitPlanApproval(planId, approved) {
     var commentEl = document.getElementById('plan-approval-comment');
     var comment   = commentEl ? commentEl.value.trim() : '';
 
-    if (_planApprovalCountdownTimer !== null) {
-        clearInterval(_planApprovalCountdownTimer);
-        _planApprovalCountdownTimer = null;
-    }
-    var overlay = document.getElementById('plan-approval-overlay');
-    if (overlay) overlay.parentNode.removeChild(overlay);
-    if (typeof window.davisHilLeave === 'function') window.davisHilLeave();
-    window.__davisHilActive = false;
+    if (widget) widget.parentNode.removeChild(widget);
 
     if (typeof dPlanApprovalResponse === 'function') {
         dPlanApprovalResponse(planId, String(approved), comment, chatId || '', turnReqId || '');
     }
+    _drainAnyHilQueue();
 }
 
-// =============================================================================
 
-/**
- * Disable the diff panel footer only (without touching file status).
- */
-function disableDiffPanelFooter() {
-    var panel = document.getElementById('diff-engine-panel');
-    if (!panel) return;
-    var footer = panel.querySelector('.diff-panel-footer');
-    if (footer) {
-        footer.innerHTML = '<span class="diff-file-status-inactive">전체적용</span> <span class="diff-file-status-inactive">전체취소</span>';
-    }
-}
-
-// ========== Diff Engine V2 (DC-603) — Turn Review Panel ==========
+// ========== Turn Review Panel (ADR-038) ==========
 //
-// V2 페이로드 (turn_changes / turn_status) 도착 시 사용하는 패널.
-// V1 renderDiffPanel(ChangeSet)과 공존한다 — turnId 기반으로 별도 DOM을 사용한다.
+// turn_changes / turn_status 페이로드 도착 시 사용하는 패널. turnId 기반 DOM.
 //
-// V2 IDE는 Turn Review Surface 역할만 한다:
+// IDE는 Turn Review Surface 역할만 한다:
 // - 파일/hunk 단위 결정 UI 없음 (footer turn-level 버튼만)
 // - IDE가 디스크 write 하지 않음 (Runtime이 직접 write 완료 상태)
 // - 변경 파일 목록 + diff text preview + 턴 단위 Accept/Reject 만 제공
@@ -9611,7 +9670,11 @@ function renderTurnReview(reviewJson) {
                 targetMsg.insertBefore(container, thinkingEl);
             } else {
                 targetMsg.appendChild(container);
-                showDavisingIndicator(targetMsg);
+                // 스트림 진행 중일 때만 재부착 — 종료 후 도착한 turn_status/turn_changes 의
+                // 패널 렌더가 스피너를 되살리면 제거 주체가 없어 영구 잔존한다 (renderDiffPanel 동일)
+                if (window.__davisStreamActive) {
+                    showDavisingIndicator(targetMsg);
+                }
             }
         } else {
             var chatMessages = document.getElementById('content');
@@ -9642,7 +9705,7 @@ function deactivatePriorTurnReviewPanels(newPanelId) {
         var footer = p.querySelector('.diff-panel-footer');
         if (footer) {
             var statusAttr = p.getAttribute('data-status') || '';
-            var label = turnReviewStatusLabel(statusAttr, true);
+            var label = turnReviewStatusLabel(statusAttr);
             footer.innerHTML = '<span class="turn-review-result">' + label + '</span>';
         }
         var hint = p.querySelector('.turn-review-provisional-hint');
@@ -9681,8 +9744,10 @@ function updateTurnReviewStatus(reviewJson) {
         existing.setAttribute('data-finalized', review.isFinalized ? '1' : '0');
         var statusBadge = existing.querySelector('.turn-review-status');
         if (statusBadge) {
-            statusBadge.textContent = turnReviewStatusLabel(review.status, review.isFinalized);
+            var badgeText = turnReviewBadgeText(review);
+            statusBadge.textContent = badgeText;
             statusBadge.className = turnReviewStatusClass(review);
+            statusBadge.style.display = badgeText ? '' : 'none';
         }
         var footer = existing.querySelector('.diff-panel-footer');
         if (footer) {
@@ -9708,46 +9773,29 @@ function buildTurnReviewHtml(review) {
     var html = '<div class="diff-panel-header">';
     html += '<span class="diff-panel-title">변경 사항</span>';
 
-    // 배지들을 하나의 그룹으로 묶는다 — diff-panel-header가 flex space-between이라,
-    // 배지 개수가 가변(0~2개)이면 space-between이 각 배지를 title/info와 균등 간격으로
-    // 흩어놓아 그룹처럼 안 보인다. 그룹 span 하나면 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    // 배지 그룹 span 은 배지가 없어도 남긴다 — diff-panel-header 가 flex space-between 이라
+    // 그룹이 빠지면 통계가 제목 옆으로 붙는다. 항상 3칸(제목|배지그룹|통계) 배치가 유지된다.
+    // 상태 배지는 알릴 상태일 때만 보인다. 상태 갱신(updateTurnReviewStatus)이 같은 span 을 다시 쓰므로
+    // 비어 있어도 span 은 두고 숨긴다.
+    var badgeText = turnReviewBadgeText(review);
     html += '<span class="turn-review-badge-group">';
-
-    // ADR-037: verification 배지 (verified/unverified)
-    if (review.verification) {
-        var ver = review.verification;
-        if (ver.status === 'verified' || ver.status === 'unverified') {
-            var badgeClass = 'turn-review-verification-' + ver.status;
-            var badgeLabel = ver.status === 'verified' ? '검증됨' : '미검증';
-            var tooltip = '';
-            if (ver.status === 'verified' && ver.commands && ver.commands.length > 0) {
-                tooltip = ' title="' + escapeHtml(ver.commands.join('\n')) + '"';
-            } else if (ver.status === 'unverified') {
-                tooltip = ' title="' + (ver.reason ? escapeHtml(ver.reason) : '사유 미상') + '"';
-            }
-            html += '<span class="turn-review-verification ' + badgeClass + '"' + tooltip + '>' + badgeLabel + '</span>';
-        }
-    }
-
-    html += '<span class="' + turnReviewStatusClass(review) + '">' + turnReviewStatusLabel(review.status, review.isFinalized) + '</span>';
+    html += '<span class="' + turnReviewStatusClass(review) + '"' + (badgeText ? '' : ' style="display:none"') + '>' + badgeText + '</span>';
     html += '</span>';
-    html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions + '</span>';
+    // 검증은 배지가 아니라 요약 뒤 문구다 — 사유가 있는 미검증만 " · 사유" 로 붙는다.
+    var verificationNote = turnReviewVerificationNote(review.verification);
+    html += '<span class="diff-panel-info">' + totalFiles + '개 파일, +' + totalAdditions + ' -' + totalDeletions;
+    if (verificationNote) {
+        html += '<span title="' + escapeHtml(review.verification.reason) + '"> · ' + verificationNote + '</span>';
+    }
+    html += '</span>';
     html += '</div>';
-
-    // ACCEPT_CONFLICT / RESTORE_CONFLICT 사유 안내
-    if (review.status === 'ACCEPT_CONFLICT' || review.status === 'RESTORE_CONFLICT') {
-        html += '<div class="turn-review-conflict-banner">';
-        html += review.status === 'ACCEPT_CONFLICT'
-            ? '디스크 상태가 변경되어 적용을 마무리하지 못했습니다. 현재 디스크 내용을 새 기준으로 확정하려면 [현재 상태 적용]을, 변경을 포기하려면 [거부]를 선택하세요.'
-            : '복원 중 디스크 상태가 달라졌습니다. 현재 상태를 직접 정리한 뒤 [정리 완료] 또는 [현재 상태 적용]을 선택하세요.';
-        html += '</div>';
-    }
-    if (review.status === 'MANUAL_RESOLUTION_PENDING') {
-        html += '<div class="turn-review-conflict-banner">사용자가 수동으로 정리 중입니다. 정리가 끝나면 [정리 완료]를 눌러주세요.</div>';
-    }
 
     for (var i = 0; i < files.length; i++) {
         html += buildTurnReviewFileSection(files[i], review.turnId);
+    }
+
+    if (review.backupError) {
+        html += '<div role="status">변경은 유지됐지만 복구 백업을 저장하지 못했습니다. 다음 연결에서 재시도합니다.</div>';
     }
 
     html += '<div class="diff-panel-footer">';
@@ -9759,77 +9807,16 @@ function buildTurnReviewHtml(review) {
 
 function buildTurnReviewFooterInner(review) {
     var turnId = review.turnId || '';
-    var actions = review.actions || [];
-    var status = review.status || '';
-    var isFinalized = !!review.isFinalized;
+    if (review.isReplay) {
+        return '<span class="turn-review-result">과거 턴 기록 (읽기 전용)</span>';
+    }
+    if (review.status === 'REJECTED' || review.status === 'REJECTING' || review.status === 'IN_PROGRESS' || !(review.files || []).length) {
+        return '<span class="turn-review-result">' + turnReviewStatusLabel(review.status) + '</span>';
+    }
+    return '<button class="diff-btn diff-btn-cancel" data-turn-id="' + escapeHtml(turnId)
+        + '" title="파일 변경만 되돌립니다. 대화는 유지됩니다."'
+        + ' onclick="davisDiffTurnDecide(this.dataset.turnId, \'reject\')">전체 변경 되돌리기</button>';
 
-    // 확정된 종료 상태 또는 actions 없음 → 결과만 표시
-    if (isFinalized || !actions.length) {
-        return '<span class="turn-review-result">' + turnReviewStatusLabel(status, isFinalized) + '</span>';
-    }
-
-    // ADR-025 / ADR-037: 편집 턴 결정은 즉시 확정됨.
-    // accept/reject 라벨을 "유지(기본)/되돌리기"로 표시.
-    // 기본값은 "유지" (accept → USER_ACKED)로, 파일 단위 또는 전체 "되돌리기"(reject)는
-    // 비차단 소프트 리젝트(turn/reject)로 구현된다.
-    var html = '';
-    var acceptIsCurrent = status === 'ACCEPTED' || status === 'USER_ACKED';
-    var rejectIsCurrent = status === 'REJECTED';
-
-    if (actions.indexOf('accept') >= 0 || acceptIsCurrent) {
-        // ADR-025: accept → "유지"로 라벨 변경. 기본값/기본 선택지.
-        var acceptClass = 'diff-btn diff-btn-apply' + (acceptIsCurrent ? ' is-current' : '');
-        var acceptDisabled = acceptIsCurrent ? ' disabled' : '';
-        var acceptTitle = acceptIsCurrent ? '현재 선택: 유지됨 (기본값)' : '변경을 그대로 유지합니다 (기본값)';
-        html += '<button class="' + acceptClass + '" title="' + acceptTitle + '"'
-              + acceptDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'accept\')">유지(기본)'
-              + (acceptIsCurrent ? ' ✓' : '') + '</button>';
-    }
-    if (actions.indexOf('accept_current') >= 0) {
-        html += '<button class="diff-btn diff-btn-apply" title="현재 디스크 상태를 새 기준으로 확정합니다" onclick="davisDiffTurnRewindConfirm(\'' + turnId + '\',\'accept_current\')">현재 상태 적용</button>';
-    }
-    if (actions.indexOf('mark_resolved') >= 0) {
-        html += '<button class="diff-btn diff-btn-apply" title="수동 정리 완료를 기록합니다" onclick="davisDiffTurnRewindConfirm(\'' + turnId + '\',\'mark_resolved\')">정리 완료</button>';
-    }
-    if (actions.indexOf('reject') >= 0 || rejectIsCurrent) {
-        // ADR-025: reject → "되돌리기"로 라벨 변경. 파일 단위 또는 전체 undo (soft reject).
-        var rejectClass = 'diff-btn diff-btn-cancel' + (rejectIsCurrent ? ' is-current' : '');
-        var rejectDisabled = rejectIsCurrent ? ' disabled' : '';
-        var rejectTitle = rejectIsCurrent ? '현재 선택: 되돌려짐' : '모든 변경을 되돌립니다 (디스크만, 대화는 유지)';
-        // Soft reject (turn/reject) — 대화/LangGraph state 유지하고 디스크만 원복하므로
-        // 별도 confirm dialog 없이 즉시 호출한다. 사용자가 후속 메시지로 피드백 가능.
-        // 파일 단위 undo는 buildTurnReviewFileSection의 버튼으로 제공.
-        html += '<button class="' + rejectClass + '" title="' + rejectTitle + '"'
-              + rejectDisabled
-              + ' onclick="davisDiffTurnDecide(\'' + turnId + '\',\'reject\')">되돌리기'
-              + (rejectIsCurrent ? ' ✓' : '') + '</button>';
-    }
-    return html;
-}
-
-/**
- * ADR-0002 — accept_current / mark_resolved는 chat/rewind를 트리거 (대화도 제거).
- * reject는 turn/reject (Soft Reject) — 디스크만 원복, 대화는 유지.
- * 확정 전 사용자 확인 다이얼로그를 표시한다. 확인되면 기존 davisDiffTurnDecide를 호출하여
- * Java 측 라우팅에 위임 (DiffController.handleTurnDecide).
- */
-function davisDiffTurnRewindConfirm(turnId, action) {
-    var messages = {
-        'reject': '이 턴의 변경을 거부합니다.\n디스크는 직전 상태로 복원되며, 대화 내용은 그대로 유지됩니다.\n후속 메시지로 어떤 부분이 맘에 안 들었는지 피드백을 줄 수 있습니다.\n계속하시겠습니까?',
-        'accept_current': '현재 디스크 상태를 그대로 두고 이 턴의 결정을 취소합니다.\n어시스턴트의 원래 변경 시점은 대화에서 제거됩니다.\n계속하시겠습니까?',
-        'mark_resolved': '수동 정리가 끝난 것으로 표시하고 어시스턴트의 변경 시점을 대화에서 제거합니다.\n계속하시겠습니까?'
-    };
-    var msg = messages[action] || '이 작업을 진행하시겠습니까?';
-    try {
-        if (window.confirm(msg)) {
-            davisDiffTurnDecide(turnId, action);
-        }
-    } catch (e) {
-        // confirm 실패 시 보수적으로 그냥 진행.
-        console.error('davisDiffTurnRewindConfirm error:', e);
-        davisDiffTurnDecide(turnId, action);
-    }
 }
 
 /**
@@ -10023,9 +10010,36 @@ function davisChatRewound(chatId, targetTurnId) {
 
 
 function turnReviewStatusClass(review) {
-    var statusLower = (review && review.status || '').toLowerCase();
+    // 클래스 속성에 그대로 들어가므로 상태 값의 영문 소문자·밑줄만 남긴다.
+    var statusLower = (review && review.status || '').toLowerCase().replace(/[^a-z_]/g, '');
     var cls = 'turn-review-status turn-review-status-' + statusLower;
     return cls;
+}
+
+/**
+ * 긴 경로를 앞에서 줄인다. 파일명은 반드시 남기고 그 앞 디렉터리를 들어가는 만큼만 붙인다.
+ * 뒤를 자르면(text-overflow) 정작 알아야 할 파일명이 사라지므로 앞을 줄인다.
+ * 전체 경로는 호출부에서 title 로 유지한다.
+ */
+function truncatePathForDisplay(path, maxLen) {
+    maxLen = maxLen || 60;
+    if (!path) return '';
+    var norm = path.replace(/\\/g, '/');
+    if (norm.length <= maxLen) return norm;
+
+    var segs = norm.split('/');
+    var name = segs[segs.length - 1];
+    // 파일명 자체가 한도를 넘으면 파일명 뒷부분만 남긴다.
+    if (name.length + 2 >= maxLen) {
+        return '…' + name.slice(name.length - (maxLen - 1));
+    }
+    var out = name;
+    for (var i = segs.length - 2; i >= 0; i--) {
+        var next = segs[i] + '/' + out;
+        if (next.length + 2 > maxLen) break;
+        out = next;
+    }
+    return '…/' + out;
 }
 
 function buildTurnReviewFileSection(file, turnId) {
@@ -10054,7 +10068,7 @@ function buildTurnReviewFileSection(file, turnId) {
           + ' title="파일 열기 (에디터에서 inline diff 확인): ' + escapeHtml(path) + '"'
           + ' data-turn-id="' + escapeHtml(turnId || '') + '"'
           + ' data-path="' + escapeHtml(path) + '">'
-          + escapeHtml(path) + '</span> ';
+          + escapeHtml(truncatePathForDisplay(path)) + '</span> ';
     html += '<span class="diff-file-stats" title="추가: ' + additions + '줄, 삭제: ' + deletions + '줄">' + statsText + '</span>';
     // DC-1542: 파일 단위 undo 버튼 — Windows 절대경로(백슬래시 포함)를 onclick 인라인 JS
     // 문자열 리터럴에 직접 넣으면 인식 못 하는 이스케이프(\U, \A 등)로 백슬래시가 사라져
@@ -10099,23 +10113,129 @@ document.addEventListener('click', function(e) {
     }
 });
 
-function turnReviewStatusLabel(status, isFinalized) {
-    var base;
+/**
+ * 상태 라벨. 변경이 이미 적용된 정상 상태(PENDING_DECISION·PENDING_USER_ACK·ACCEPTED·USER_ACKED)는
+ * 알릴 것이 없으므로 빈 문자열이다. 진행 중·되돌림·실패처럼 사용자가 알아야 하는 상태만 라벨을 낸다.
+ */
+function turnReviewStatusLabel(status) {
     switch (status) {
-        case 'IN_PROGRESS': base = '진행 중'; break;
-        case 'PENDING_DECISION': base = '결정 대기'; break;
-        case 'PENDING_USER_ACK': base = '결정 대기'; break;
-        case 'USER_ACKED': base = '적용됨'; break;
-        case 'ACCEPTING': base = '적용 중...'; break;
-        case 'ACCEPTED': base = '적용됨'; break;
-        case 'REJECTING': base = '거부 중...'; break;
-        case 'REJECTED': base = '거부됨'; break;
-        case 'ACCEPT_CONFLICT': base = '적용 충돌'; break;
-        case 'RESTORE_CONFLICT': base = '복원 충돌'; break;
-        case 'MANUAL_RESOLUTION_PENDING': base = '수동 해결 대기'; break;
-        case 'RESOLVED_MANUALLY': base = '수동 해결됨'; break;
-        case 'FAILED': base = '실패'; break;
-        default: base = status || ''; break;
+        case 'PENDING_DECISION':
+        case 'PENDING_USER_ACK':
+        case 'USER_ACKED':
+        case 'ACCEPTED': return '';
+        case 'IN_PROGRESS': return '진행 중';
+        case 'ACCEPTING': return '적용 중...';
+        case 'REJECTING': return '되돌리는 중...';
+        case 'REJECTED': return '되돌림';
+        case 'FAILED': return '실패';
+        default: return escapeHtml(status || '');
     }
-    return base;
 }
+
+/**
+ * 머리 상태 배지 글자. 다시 불러온 과거 턴도 같은 규칙이고, status 를 당시 값 그대로 싣고 오므로
+ * 진행형 상태만 추가로 숨긴다(되돌림·실패는 남긴다). 읽기 전용임은 footer 가 알린다.
+ */
+function turnReviewBadgeText(review) {
+    var status = review.status;
+    if (review.isReplay && (status === 'IN_PROGRESS' || status === 'ACCEPTING' || status === 'REJECTING')) return '';
+    return turnReviewStatusLabel(status);
+}
+
+/**
+ * 검증 사유를 머리 요약 뒤에 붙일 짧은 문구로 바꾼다. 붙일 것이 없으면 빈 문자열.
+ * 분류는 런타임 문구의 접두어·부분 문자열에 묶여 있다 — 런타임 문구(edit_turn_verification.py 의 사유,
+ * diff_engine/rpc/handlers.py 의 VERIFICATION_UNJUDGED_REASON, "검증 기회가 없었습니다" 로 끝나는 강제 종료
+ * 사유 7곳)가 바뀌면 함께 고친다. VS Code·IntelliJ·Desktop 의 같은 함수도 같이 고친다.
+ * 런타임 사유 사례(protocol 픽스처 checkpoint.verification_reasons.cases.json)로 시험한다 —
+ * 런타임 문구가 바뀌면 동기화 PR 에서 tests/turn-review-verification-reasons.test.cjs 가 깨진다.
+ * 사유 문자열은 런타임 편집 턴 검증(edit_turn_verification·강제 종료 가드·turn_changes 발행)이 만든다.
+ * "사유 미상"과 판정 전 발행("판정 미완료 …")은 사용자가 할 일이 없으므로 표시하지 않는다.
+ */
+function turnReviewVerificationNote(verification) {
+    if (!verification || verification.status !== 'unverified') return '';
+    var reason = String(verification.reason || '').trim();
+    if (!reason || reason === '사유 미상' || reason.indexOf('판정 미완료') === 0) return '';
+    if (reason.indexOf('동일 검증 커맨드 반복 실패') === 0) return '검증 반복 실패';
+    if (reason.indexOf('검증 커맨드 실패') === 0) return '검증 실패';
+    if (reason.indexOf('검증 기회가 없었습니다') >= 0) return '검증 전 중단';
+    // 나머지는 모델이 선언한 검증 생략 사유다. 원문은 툴팁으로 남긴다.
+    return '검증 생략';
+}
+
+// Retry status affects rendering only; lifecycle and activity still belong to the existing spinner.
+(function installRetryStatus() {
+    var owner = null;
+    var stream = null;
+    var calls = Object.create(null);
+    var displayedCall = null;
+    var suspended = false;
+    function canonical(id) {
+        return typeof resolveBubbleMessageId === 'function' ? resolveBubbleMessageId(id) : id;
+    }
+    function instance() {
+        if (!owner) return null;
+        var el = document.getElementById(owner) || document.getElementById('message-' + owner);
+        var container = el && el.querySelector('.taz-thinking');
+        return container && container.__davisInstance;
+    }
+    function clear() {
+        var inst = instance();
+        if (inst && typeof inst.setStatusOverride === 'function') inst.setStatusOverride(null);
+        displayedCall = null;
+    }
+    function reset() { clear(); stream = null; calls = Object.create(null); }
+    window.davisClearRetryStatus = function() { reset(); suspended = true; };
+    function wrap(name, before) {
+        var original = window[name];
+        if (typeof original !== 'function') return;
+        window[name] = function() { before.apply(null, arguments); return original.apply(this, arguments); };
+    }
+    wrap('davisOnStreamStart', function(messageId) {
+        reset(); owner = canonical(messageId); suspended = false;
+    });
+    wrap('davisOnStreamEnd', function() { reset(); suspended = true; });
+    wrap('davisHilEnter', function() { reset(); suspended = true; });
+    wrap('davisSetMode', function(mode) { if (mode === 'idle') { reset(); suspended = true; } });
+    wrap('davisSetProgressForMessage', function(messageId, mode) {
+        if (canonical(messageId) === owner && mode === 'idle') { reset(); suspended = true; }
+    });
+    // Real main-lane activity can remove the visual override, without rewriting hint or mode.
+    wrap('davisNoteActivity', clear);
+    window.davisApplyRetryStatus = function(messageId, streamId, data) {
+        if (suspended || !window.__davisStreamActive || window.__davisHilActive
+                || window.__davisHistoryLoading || canonical(messageId) !== owner
+                || typeof streamId !== 'string' || !streamId || !data
+                || data.isReplay === true || data.streamRole === 'sub' || data.taskId) return;
+        var status = data.retryStatus;
+        if (!status || typeof status !== 'object' || Array.isArray(status)
+                || status.version !== 1 || !Number.isSafeInteger(status.sequence) || status.sequence < 1
+                || !Number.isSafeInteger(status.attempt) || status.attempt < 1
+                || typeof status.callId !== 'string' || !status.callId
+                || ['waiting', 'retrying', 'recovered', 'exhausted'].indexOf(status.phase) < 0
+                || ['rate_limit', 'timeout', 'connection', 'server_error', 'transient_http'].indexOf(status.reason) < 0
+                || (status.statusCode != null && (!Number.isInteger(status.statusCode)
+                    || status.statusCode < 100 || status.statusCode > 599))
+                || (status.phase === 'waiting' && (typeof status.waitSeconds !== 'number'
+                    || !Number.isFinite(status.waitSeconds) || status.waitSeconds < 0))) return;
+        if (stream !== null && stream !== streamId) return;
+        var previous = calls[status.callId];
+        if (previous && (previous.closed || status.sequence <= previous.sequence)) return;
+        var inst = instance();
+        if (!inst || typeof inst.setStatusOverride !== 'function') return;
+        stream = streamId;
+        var closed = status.phase === 'recovered' || status.phase === 'exhausted';
+        calls[status.callId] = { sequence: status.sequence, closed: closed };
+        if (closed) {
+            if (displayedCall === status.callId) clear();
+            return;
+        }
+        var reason = { rate_limit: '요청 제한', timeout: '응답 시간 초과', connection: '연결 오류',
+            server_error: '서버 오류', transient_http: '요청 오류' }[status.reason];
+        if (status.statusCode != null) reason += '(' + status.statusCode + ')';
+        var text = reason + ' · ' + (status.phase === 'waiting'
+            ? status.waitSeconds + '초 대기 중' : '요청 ' + status.attempt + '회차 재시도 중');
+        displayedCall = status.callId;
+        inst.setStatusOverride(text);
+    };
+})();

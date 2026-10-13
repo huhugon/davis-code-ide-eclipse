@@ -1,0 +1,20 @@
+{
+  "action": "stream_chunk",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "contextLength": 224000,
+    "inputTokens": 190000,
+    "message": "",
+    "messageCount": 754,
+    "messageType": "context_status",
+    "phase": "summarize_start",
+    "pruneThreshold": 134400,
+    "streamRole": null,
+    "summarizeThreshold": 179200,
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

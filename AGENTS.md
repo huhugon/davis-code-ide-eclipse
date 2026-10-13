@@ -33,6 +33,14 @@ PR이 dev로 머지되려면 다음이 모두 통과해야 합니다.
 - **AI 도구 표식 금지**: 커밋/PR에 `Co-Authored-By: Claude ...` 또는 `Generated with ...` 절대 금지.
 - **staging 버그 수정**: dev가 아니라 staging 기반 `fix/*` 브랜치로 진행 — dev 미검증 기능 오염 방지.
 
+## 작업 완료 댓글 (필수)
+
+기능 개선·버그 수정 티켓은 변경이 dev 에 머지되면 그 Jira 티켓에 완료 댓글을 남긴다. 여러 레포에 걸치면 마지막 PR 이 머지된 뒤 한 번 남긴다. AI 에이전트가 작업했어도 같다.
+
+- 넣는 것: 변경 요약, 확인 방법(신규 기능은 사용법), 증적(실행한 테스트와 결과, 화면이 바뀌면 캡처 이미지), 영향·주의, 관련 PR.
+- 화면을 캡처할 수 없으면 사유를 적는다. 캡처가 없다고 댓글을 생략하지 않는다.
+- 형식·이미지 첨부 방법: [메타 레포 jira-authoring.md "작업 완료 댓글"](https://github.com/skccmygit/davis-code/blob/main/docs/conventions/jira-authoring.md#작업-완료-댓글-필수)
+
 ## 프로토콜 계약 게이트
 
 이 레포는 **IDE↔Runtime WebSocket 프로토콜의 골든 픽스처 계약 테스트**로 보호됩니다.
@@ -77,74 +85,18 @@ davis-code-ide-plugin/src/test/java/com/skax/davis/ui/chat/protocol/ProtocolFixt
   - optional 필드 (chatId, streamId, replyTo) → serialized as null when not set
   - data map → 항상 present (empty {} 가능)
 
-## 함정 (Gotchas)
+## 함정 (Gotchas) — 작업별 참고 문서
 
-### 1. Tycho 느린 빌드
-- **증상**: CI가 idle일 때도 mvn verify가 20분 이상.
-- **대응**: 재실행 요청. 내부 network latency 또는 p2 repo 타임아웃 가능성.
+함정 본문은 `docs/guides/agent-gotchas/` 에 주제별로 둔다. 아래 작업을 하거나 리뷰하기 전에 해당 문서를 읽는다. 새 함정은 맞는 주제 문서에 추가하고, 맞는 문서가 없으면 새 문서를 만들어 이 표에 한 줄 더한다.
 
-### 2. WebView 자산 로딩 실패 (SWT Browser)
-- **증상**: HTML/CSS/JS가 로드되지 않거나 스타일 무시됨.
-- **원인**: 외부 `<link href="...">` / `<script src="...">` 는 bundleresource:// 미작동.
-- **대응**: 모든 JS/CSS를 번들 내부에 인라인하거나 `bundleresource://` 프로토콜로 로드.
-  - 예: `<img src="bundleresource:///path/to/image.png">`
-- **신규 자산 등록 절차**: CSS/JS는 `ChatViewHtmlLoader`(`davis-code-ide-plugin/src/main/java/com/skax/davis/ui/chat/view/ChatViewHtmlLoader.java`)가 `${css}`/`${js}` 자리에 문자열로 inline 주입하는 것이 정식 패턴. 새 파일은 `getCssContent()`/`getLightCssContent()`/`getJsContent()`에 `loadResourceFile("web/css/<file>.css")` 호출로 등록한다 (JS는 의존 순서 주의). chatview.html에 외부 `<link>`/`<script src>`를 추가하면 silent 미로드 — 금지. (외부 tag 패턴은 VSCode/IntelliJ webview에서만 유효)
-
-### 3. 테스트 격리 문제 (headless macOS)
-- **증상**: UI 테스트가 로컬(darwin)에서만 실패. SWT/AWT는 headless X11 불가.
-- **대응**: UI 로직은 단위테스트 대상 아님. 모델/유틸/프로토콜 순수 로직만 테스트.
-
-### 4. 프로토콜 필드명 오타
-- **증상**: s2c 메시지 파싱 실패. JSON 필드명과 Java 필드명 불일치.
-- **원인**: wire format은 camelCase (reqId, chatId) 이지만 Java 필드는 snake_case 주석처리 누락.
-- **대응**: Jackson @JsonProperty 또는 @JsonAlias로 명시적 매핑.
-
-### 5. Manifest 버전 불일치
-- **증상**: p2 저장소 설치 시 "버전이 없습니다" 오류.
-- **원인**: MANIFEST.MF와 feature.xml의 버전 qualifier가 다름.
-- **대응**: CI의 "Update version in manifests" 단계가 자동 동기화. 수동 수정 필요 없음.
-
-### 6. 프로토콜 fixture 수정의 유혹
-- **증상**: 테스트 실패 시 fixture JSON을 고쳐서 통과시키려는 유혹.
-- **대응**: **절대 금지**. 픽스처는 Runtime 정본. 대신:
-  1. IDE 코드를 fixture에 맞춘다 (직렬화/파싱 로직 수정).
-  2. 또는 Runtime 정본을 먼저 수정하고 sync PR을 기다린다.
-
-### 7. 다크/라이트 테마 CSS 패리티
-- **증상**: 한쪽 테마에서만 스타일 누락·이중 렌더링 (다른 테마는 정상).
-- **원인**: 테마별 CSS가 완전 분리 — `ChatViewHtmlLoader`가 다크=`web/css/chatview.css`, 라이트=`web/css/chatview.light.css` 중 **테마당 한 파일만** 주입한다.
-- **대응**: chatview 셀렉터 추가·수정 시 두 파일을 항상 함께 수정. 입력창은 `textarea#chat-input`(글자 transparent, 커서만 표시) 위에 `div#chat-input-highlight` 미러를 겹치는 2겹 구조라 특히 패리티에 민감. 빌드 없이 실 CSS 추출 + 로컬 HTTP 서버(Playwright는 file:// 차단) 스크린샷으로 두 테마를 빠르게 검증할 수 있다.
-
-### 8. CSS concat 주입 시 UTF-8 BOM
-- **증상**: `:root`에 정의한 디자인 토큰(`--panel-bg` 등)이 적용되지 않고 인라인 `var(--x, 폴백)`의 하드코딩 폴백만 렌더링.
-- **원인**: 여러 리소스를 문자열 concat으로 주입하므로, 파일 선두의 BOM(U+FEFF)이 병합 스트림 **중간**에 남으면 바로 뒤 첫 셀렉터가 무효화되어 그 규칙 블록 전체가 드롭된다.
-- **대응**: `ChatViewHtmlLoader.loadResourceFile()`에 선두 BOM strip 가드가 내장돼 있다 — concat 주입 로더를 새로 만들면 동일 가드를 반드시 둘 것. "토큰을 정의했는데 미적용"이면 mid-stream BOM 또는 앞 파일의 안 닫힌 brace를 의심. BOM은 비가시 문자라 편집기 치환이 모호하므로 `python3` byte-replace로 제거한다.
-
-### 9. Java→JS 인라인 삽입 escape (U+2028/U+2029)
-- **증상**: `Browser.execute("show('" + data + "')")` 류 호출이 특정 데이터에서만 SyntaxError로 깨져 모달 등 UI가 무반응.
-- **원인**: U+2028/U+2029는 JS 문자열 리터럴을 끊는 line terminator인데, `\n`·quote만 escape하는 유틸은 이를 통과시킨다. 긴 본문 전달 시 노출 확률이 높다.
-- **대응**: Java→JS 문자열 삽입은 반드시 `com.skax.davis.util.StringEscapeUtil.escapeJavaScript()`를 경유한다 (U+2028/2029 처리 포함). Java 소스에 해당 문자를 리터럴로 쓰면 컴파일러 lexer가 토큰화 전에 줄바꿈으로 치환해 unterminated string 컴파일 에러가 난다 — `String.valueOf((char) 0x2028)`로 우회할 것.
-
-### 10. SWT.EDGE BrowserFunction 초기화 레이스 (Windows)
-- **증상**: 채팅 뷰가 간헐적으로 `SWTException: waiting for Edge operation to terminate timed out`으로 초기화 실패. warm 상태에서는 정상이라 재현이 어렵다.
-- **원인**: `new Browser(SWT.EDGE)` 직후의 BrowserFunction 등록은 내부적으로 WebView2 controller 준비를 최대 5초 동기 대기한다 — 콜드스타트가 5초를 넘으면 첫 함수 생성에서 타임아웃.
-- **대응**: `ChatContentView`의 2단계 warm-up이 의도된 설계다: 빈 HTML `setText` → `completed`(= controller ready) 후 BrowserFunction 등록 + 실 HTML `setText` (`completed` 누락 대비 `timerExec` 폴백 + `browserInitSequenceStarted` 1회 가드). 이 순서를 "단순화"하지 말 것 — 실 페이지의 `completed`에서 등록하면 뷰 재오픈 시 캐시 HTML 동기 로드로 `davis*` 브릿지가 안 붙는 원 버그가 재발한다.
-
-### 11. OSGi 의존 static 필드가 단위 테스트 클래스 init을 깨뜨림
-- **증상**: 순수 로직 테스트인데 `ExceptionInInitializerError` → `NoClassDefFoundError: Could not initialize class ...`로 해당 클래스의 모든 테스트가 ERROR.
-- **원인**: 대상 클래스 — 또는 **호출 체인의 어느 클래스든** — 에 `LoggerFactory.getLogger(...)` 같은 Eclipse Platform 의존 static 필드가 있으면 Tycho-surefire 환경에서 클래스 init이 실패한다. 예: `PluginUniqueId.createReqId()`를 부르는 메서드는 `PluginUniqueId`의 static logger 때문에 순수 유닛 테스트 대상이 될 수 없다.
-- **대응**: 순수 로직을 의존성 없는 클래스로 추출하고 테스트는 추출 클래스를 대상으로 한다 (선례: `VersionChecker` → `runtime/update/VersionComparator` 위임). `mvn test-compile` 통과 ≠ 테스트 통과 — static init 실패는 런타임이므로 `mvn verify`로 확인. `ExceptionInInitializerError`는 `Error`라 `catch (Exception)`으로 못 잡는다.
-
-### 12. 로컬 플러그인 업데이트 검증 시 p2 half-install
-- **증상**: 업데이트 후에도 About·Plug-ins 탭이 구버전(옛 UI 포함)인데 Check for Updates는 "이미 최신".
-- **원인**: p2 profile은 신버전으로 커밋됐지만 jar가 pool로 승격되지 않고 `bundles.info`도 미갱신 → 런타임은 구버전을 로드한다.
-- **진단**: 세 값을 대조 — `<eclipse>/configuration/org.eclipse.equinox.simpleconfigurator/bundles.info`의 `com.skax.davis.ui` 라인(실 로드 버전), `~/.p2/org.eclipse.equinox.p2.engine/profileRegistry/*.profile/*.profile.gz`의 feature 버전, `~/.p2/pool/plugins/`의 신버전 jar 존재 여부. `Unable to resolve plug-in`이면 bundles.info가 가리키는 jar **실물 존재**부터 확인.
-- **대응**: 수동 복구 시 jar는 반드시 `~/.p2/pool/plugins/`에 두고 bundles.info가 pool을 가리키게 한다 (상대경로 베이스 = install area). OSGi 캐시(`configuration/org.eclipse.osgi/.../plugins/`) 경로를 참조하면 `-clean` 재기동이 캐시와 함께 jar 실물까지 삭제한다. 영구 해결은 feature 완전 Uninstall 후 재설치 (profile/pool/bundles.info 재동기화).
-
-### 13. data 모델 strict 파싱 (모르는 필드에 깨짐)
-- **증상**: 런타임이 config류 응답(mcp_config, llm_config 등)에 새 필드를 추가하면 해당 설정 UI가 빈 목록·무응답이 된다 (채팅 정상, 크래시 없음).
-- **원인**: 봉투 `WebSocketMessage`에는 `@JsonIgnoreProperties(ignoreUnknown=true)`가 있어 봉투 필드 추가는 안전하나, `data`로 역직렬화되는 도메인 모델(McpConfigMessage, McpServerStatus, LlmConfigMessage, TokenUsage, ContextBreakdown 등)에는 없다. `handleMcpConfigMessage`/`handleLlmConfigMessage`가 매 호출 기본 `new ObjectMapper()`(FAIL_ON_UNKNOWN_PROPERTIES=true)로 `convertValue(data, X.class)`를 호출 → 모르는 필드에서 예외 → try/catch가 응답을 조용히 버려 리스너 미통지.
-- **대응**: `data`로 역직렬화되는 모든 도메인 모델에 `@JsonIgnoreProperties(ignoreUnknown=true)`를 붙이거나 공용 관대 ObjectMapper를 쓴다. 런타임 프로토콜은 필드 추가(additive)를 하위호환으로 전제하므로, Eclipse도 모르는 필드를 무시해야 그 전제가 성립한다 (VSCode·IntelliJ는 이미 관대). 채팅 경로(`ChatResponse`)는 `MessageFactory`의 수동 Map 추출이라 이 함정과 무관하다.
+| 이런 작업을 할 때 | 읽을 문서 |
+|---|---|
+| Tycho 빌드가 느리거나, MANIFEST·feature 버전, 로컬 p2 업데이트(half-install)를 검증할 때 | [`docs/guides/agent-gotchas/build-and-install.md`](docs/guides/agent-gotchas/build-and-install.md) |
+| WebView HTML/CSS/JS 자산을 추가하거나 테마 CSS·BOM·build.properties 등록을 고칠 때 — 함정 2·7·8·14 | [`docs/guides/agent-gotchas/webview-assets.md`](docs/guides/agent-gotchas/webview-assets.md) |
+| Java 에서 JS 로 문자열을 넣거나 SWT.EDGE BrowserFunction 초기화를 고칠 때 — U+2028, warm-up 레이스 | [`docs/guides/agent-gotchas/webview-bridge.md`](docs/guides/agent-gotchas/webview-bridge.md) |
+| 프로토콜 필드·픽스처·data 모델을 고치거나 static 로거가 있는 클래스를 테스트할 때 — ignoreUnknown, 픽스처 정본 | [`docs/guides/agent-gotchas/protocol-models.md`](docs/guides/agent-gotchas/protocol-models.md) |
+| UI·웹뷰 JS 테스트를 추가하거나 CI 에서만 깨질 때 — headless macOS, tool-kind.test.cjs 함수 목록 | [`docs/guides/agent-gotchas/testing.md`](docs/guides/agent-gotchas/testing.md) |
+| Runtime 세션 요청(MCP OAuth 복구), 채팅 응답 대기·턴 종료 판단, Runtime 정지·업데이트 교체를 고칠 때 — 인증 후 전송, 상시 리스너, 고아 Runtime 종료와 포트 해제 대기, 정지 대상 판정, 연결마다 기능 확인, 버전 변경 실패 시 선택 되돌리기, 정지 요청 전 자기 연결 닫기, 시작 실패 대화상자 하나만, 매니저당 소켓 하나 | [`docs/guides/agent-gotchas/runtime-session.md`](docs/guides/agent-gotchas/runtime-session.md) |
 
 ## 테스트 실행
 

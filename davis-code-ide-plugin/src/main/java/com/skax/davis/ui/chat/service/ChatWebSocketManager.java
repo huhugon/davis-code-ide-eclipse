@@ -34,19 +34,25 @@ import org.java_websocket.handshake.ServerHandshake;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.chat.model.ImageAttachmentItem;
+import com.skax.davis.job.JobEventBroker;
+import com.skax.davis.loop.LoopStatusBroker;
+import com.skax.davis.ui.chat.protocol.JobAction;
+import com.skax.davis.ui.chat.protocol.ChatAction;
 import com.skax.davis.ui.chat.protocol.ChatResponse;
+import com.skax.davis.ui.chat.protocol.LoopAction;
 import com.skax.davis.ui.chat.protocol.MessageFactory;
 import com.skax.davis.ui.chat.protocol.MessageKind;
 import com.skax.davis.ui.chat.protocol.NotificationAction;
 import com.skax.davis.ui.chat.protocol.WorkspaceAction;
 import com.skax.davis.ui.notification.NotificationCenter;
 import com.skax.davis.worktree.WorkingDirStatusBroker;
-import com.skax.davis.ui.chat.protocol.OutboundResendCache;
+import com.skax.davis.ui.chat.protocol.OutboundRequestCache;
 import com.skax.davis.ui.chat.protocol.WebSocketMessage;
 import com.skax.davis.ui.chat.protocol.WorktreeAction;
 import com.skax.davis.worktree.WorktreeStatusBroker;
 import com.skax.davis.ui.chat.session.ChatHistoryManagerFactory;
 import com.skax.davis.ui.chat.session.IChatHistoryManager;
+import com.skax.davis.runtime.RuntimeFeatures;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.protocol.ProtocolCompatibility;
 import com.skax.davis.runtime.protocol.ProtocolCompatibility.CompatResult;
@@ -73,7 +79,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private static String SERVER_URL_SUFFIX = "/ws?csid=";
 
     private LinkedHashSet<ChatEventListener> listeners = new LinkedHashSet<>();
-    private WebSocketClient client = null;
+    private final SocketSlot<WebSocketClient> clientSlot = new SocketSlot<>(ChatWebSocketManager::closeQuietly);
     private boolean isConnected = false;
 
     private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
@@ -83,6 +89,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // onClose 콜백이 onReconnectFailed로 흘러갈 때 listener 알림(ERROR 로그)을 스킵하기 위한 가드.
     // onReconnectFailed에서 항상 false로 리셋되므로 다음 비정상 종료는 정상적으로 ERROR 처리됨.
     private volatile boolean userInitiatedDisconnect = false;
+    private volatile boolean midTurnInputSupported = false;
 
     // DCI-676: WebSocket Heartbeat watchdog (ADR-007)
     // Runtime이 30s마다 보내는 system/ping을 감지하여 pong 응답 + 90s timeout watchdog 동작.
@@ -107,9 +114,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     private static final long PROPOSED_DIFF_TIMEOUT_MS = 30_000L;
     private final Map<String, CompletableFuture<Map<String, Object>>> proposedDiffPending = new ConcurrentHashMap<>();
 
-    // Message queuing for auto-reconnect
-    private String pendingMessage = null;
-    private boolean autoReconnectOnSend = true;
+    // 대화 Markdown export(chat_history_export)의 요청-응답 상관 — 같은 sendAndWait 패턴.
+    // 응답 payload 는 {chat_id, path} 뿐이고 Markdown 본문은 경로의 파일에서 읽는다.
+    private static final long CHAT_EXPORT_TIMEOUT_MS = 60_000L;
+    private final Map<String, CompletableFuture<Map<String, Object>>> chatExportPending = new ConcurrentHashMap<>();
+
     private boolean isManualRetry = false;
 
     // DC-744: License Key 미설정 안내 다이얼로그 중첩 방지 가드.
@@ -118,6 +127,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // 사용자가 라이선스 키를 입력하면 propertyChange에서 false로 리셋하여
     // 이후 키가 다시 비워지는 경우 한 번 더 안내한다.
     private static final AtomicBoolean licenseDialogShownInSession = new AtomicBoolean(false);
+
+    // 라이선스 키 변경 시 즉시 재연결 억제 플래그.
+    // Admin Backend URL과 라이선스 키를 함께 저장하는 구간에서만 DavisPreferencePage가 켜고 끈다
+    // (저장 구간을 감싸는 try/finally로 해제 보장). 그 시점의 Runtime은 아직 이전 Admin URL로
+    // 떠 있어 새 키 인증이 실패하므로, 재연결은 Runtime 재시작 흐름에 맡긴다.
+    private static final AtomicBoolean licenseKeyReconnectSuppressed = new AtomicBoolean(false);
 
     // Chat history manager
     private IChatHistoryManager historyManager = null;
@@ -144,8 +159,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	/** chat_history_load 요청 reqId — chat_history_load_complete replyTo 매칭용 */
 	private String pendingHistoryLoadReqId = null;
 
-	/** Cache for outbound messages by reqId (for auth rejection resend) */
-	private final OutboundResendCache outboundResendCache = new OutboundResendCache();
+	/** 보낸 요청 원문(reqId별) — 인증 거부된 요청이 무엇이었는지 확인하는 용도 */
+	private final OutboundRequestCache outboundRequestCache = new OutboundRequestCache();
 
     /**
      * Constructor for instance-based usage (recommended)
@@ -300,7 +315,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	        }
 		}
 
-        if (client != null && client.isOpen()) {
+        if (isClientOpen()) {
             logger.debug("Already connected, skipping connection attempt");
             return true;
         }
@@ -367,31 +382,28 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                 int runtimePort = RuntimeManager.getInstance().getRuntimePort();
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
-                client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                final WebSocketClient created = new WebSocketClient(new URI(serverUri + currentCsid)) {
                     @Override
                     public void onOpen(ServerHandshake handshake) {
+                        if (!clientSlot.isCurrent(this)) { this.close(); return; } // 대체된 소켓은 매니저 상태를 바꾸지 않는다
                     	logger.debug("websocket is opened with CSID: {}", currentCsid);
                         isConnected = true;
                         reconnectAttempts = 0;
                         // DCI-676: capability gating — 첫 ping 수신 시 자동 시작.
                         // (구버전 runtime 호환을 위해 onOpen에서 미리 시작하지 않음)
                         onConnectionEvent(true);
-                        // Send pending message if exists
-                        if (pendingMessage != null) {
-                            logger.debug("Sending pending message after reconnection: {}", pendingMessage);
-                            sendMessageDirect(pendingMessage);
-                            pendingMessage = null;
-                        }
                     }
 
                     @Override
                     public void onMessage(String message) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                         logger.debug("[rawRecvMessage <<<] {}", message);
                         receiveMessage(message);
                     }
 
                     @Override
                     public void onClose(int code, String reason, boolean remote) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                     	logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
                         runtimeSessionId = "";
@@ -405,6 +417,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onError(Exception ex) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                     	logger.debug("websocket error: {}", ex.getMessage(), ex);
                         isConnected = false;
                         // DCI-676: 에러 시에도 watchdog 정리
@@ -416,7 +429,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     }
                 };
 
-                client.connect();
+                installClient(created);
+                created.connect();
                 logger.debug("WebSocket connection attempt {} initiated successfully", attempt + 1);
                 return true;
 
@@ -533,8 +547,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         userInitiatedDisconnect = true;
 
         // 1. WebSocket 종료
-        if (client != null && client.isOpen()) {
-            client.close();
+        WebSocketClient current = client();
+        if (current != null && current.isOpen()) {
+            current.close();
         }
 
         // 2. HistoryManager 종료 (멱등성 보장)
@@ -553,19 +568,105 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         //    propertyChange가 계속 호출되도록 유지. 리스너 해제는 close()에서만 수행.
 
         // 4. 캐시 정리
-        outboundResendCache.clear();
+        outboundRequestCache.clear();
 
         // 5. 기타 리소스 정리
         isConnected = false;
         scheduler.shutdownNow();  // 중단
     }
 
+    /**
+     * 런타임을 멈추기 전에 연결만 닫는다 — 의도한 종료로 표시해 끊김 오류를 알리지 않는다. {@link #disconnect()} 와 달리 다른
+     * 자원은 그대로 두어 정지 뒤 다시 연결할 수 있다.
+     *
+     * @return 열린 연결을 닫았으면 true
+     */
+    public boolean closeConnection() {
+        WebSocketClient current = client();
+        if (current == null || !current.isOpen()) {
+            return false;
+        }
+        userInitiatedDisconnect = true;
+        current.close();
+        return true;
+    }
+
+    private WebSocketClient client() {
+        return clientSlot.get();
+    }
+
+    private boolean isClientOpen() {
+        WebSocketClient current = client();
+        return current != null && current.isOpen();
+    }
+
+    /**
+     * 새 소켓을 들이며 앞 소켓을 닫는다 — 매니저당 열린 소켓은 하나다({@link SocketSlot}). 연결 경로가 겹쳐 앞 소켓을 남기면
+     * 런타임은 그것도 연결로 세는데 자기 연결 수에서는 빠져, 정지가 "다른 연결" 때문에 거부된다. 앞 소켓의 콜백은 지금 소켓이
+     * 아니어서 걸러지므로 그 콜백이 하던 정리를 여기서 한다.
+     */
+    private void installClient(WebSocketClient next) {
+        boolean wasConnected = isConnected;
+        isConnected = false;
+        // 앞 소켓에 건 의도한 종료 표시는 그 소켓의 onClose 가 걸러지면 소비되지 않는다 — 새 소켓의 끊김 알림을 삼키지 않게 지운다
+        userInitiatedDisconnect = false;
+        if (!clientSlot.install(next)) {
+            return;
+        }
+        runtimeSessionId = "";
+        cancelPingWatchdog();
+        if (wasConnected) {
+            onConnectionEvent(false);
+        }
+    }
+
+    private static void closeQuietly(WebSocketClient socket) {
+        try {
+            socket.close();
+        } catch (Exception e) {
+            // 닫기 실패는 무시한다 — 그 소켓의 콜백은 이미 걸러진다
+        }
+    }
+
     public boolean isConnected() {
         return isConnected;
     }
 
+    /** 지금 연결된 Runtime 의 포트. 연결돼 있지 않으면 -1. */
+    public int getConnectedPort() {
+        WebSocketClient current = client();
+        return isConnected && current != null ? current.getURI().getPort() : -1;
+    }
+
+    /** 턴 도중 입력(ADR-071) 기능 협상 결과 — 연결 동안 캐시, 조회 실패·구버전은 false. */
+    public boolean isMidTurnInputSupported() {
+        return midTurnInputSupported;
+    }
+
+    /**
+     * 연결 직후 연결된 포트의 /info 를 한 번 조회해 기능 플래그를 캐시하고 통신 규약 호환성을 로그로 남긴다
+     * (HTTP 이므로 별도 스레드). 판정은 로그만 남기며 연결·상태 표시를 바꾸지 않는다.
+     * 외부 런타임 연결은 RuntimeManager 포트를 갱신하지 않으므로 소켓의 포트를 쓴다.
+     */
+    private void refreshRuntimeFeaturesAsync() {
+        int port = getConnectedPort();
+        Thread t = new Thread(() -> {
+            RuntimeFeatures features = RuntimeFeatures.NONE;
+            try {
+                features = RuntimeManager.getInstance().fetchRuntimeFeatures(port);
+            } catch (Exception e) {
+                logger.debug("Runtime feature negotiation failed: {}", e.getMessage());
+            }
+            midTurnInputSupported = features.midTurnInput;
+            logger.debug("Runtime feature midTurnInput={}", midTurnInputSupported);
+            logProtocolCompatibility(features);
+        }, "davis-runtime-features");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public void sendMessage(String message) {
-        if (client != null && client.isOpen()) {
+        if (isClientOpen()) {
             sendChatMessage(message);
         } else {
             // Connection lost, immediately show failure overlay
@@ -658,6 +759,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, images, false);
+    }
+
+    /** midTurnInject=true 이면 진행 중인 턴에 입력을 실어 보낸다(ADR-071, data.midTurnInject). */
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
         // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
 
@@ -680,6 +786,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             logger.debug("Chat request created with {} images", images.size());
         } else {
             chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
+        }
+
+        if (midTurnInject && chatRequest.getData() != null) {
+            chatRequest.getData().put("midTurnInject", true);
         }
 
         // Add mode to request data (quick/edit/agent)
@@ -788,19 +898,47 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
-    public void sendWebSocketMessage(WebSocketMessage message) {
+    /** 관리 서버 연결 실패로 인증 대기 중 — auth 외 요청을 보내지 않는다. 대기를 관리하는 화면이 켜고 끈다. */
+    private volatile boolean authWaiting = false;
+    private volatile java.util.function.Consumer<String> authWaitingBlockedHandler = null;
+
+    /**
+     * @param waiting   인증 대기 여부
+     * @param onBlocked 대기 중 막은 요청을 화면에 알리는 동작(원문을 받는다). 대기를 끝낼 때는 null
+     */
+    public void setAuthWaiting(boolean waiting, java.util.function.Consumer<String> onBlocked) {
+        this.authWaitingBlockedHandler = onBlocked;
+        this.authWaiting = waiting;
+    }
+
+    /** @return 소켓이 열려 있어 실제로 나갔으면 true. */
+    public boolean sendWebSocketMessage(WebSocketMessage message) {
         String rawMessage = MessageFactory.serialize(message);
-        sendMessageDirect(rawMessage);
+        return sendMessageDirect(rawMessage);
     }
 
     public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId) {
         return invokeTool(toolName, toolArgs, chatId, false);
     }
 
+    /**
+     * 경로 B — {@code tool_invoke} 를 내보내고 응답 매칭에 쓸 reqId 를 돌려준다.
+     *
+     * <p><b>전송에 실패하면 {@code null} 이다.</b> 소켓이 닫혀 있으면 메시지는 조용히 버려지는데,
+     * 그때도 reqId 를 돌려주면 호출자가 오지 않을 {@code tool_result} 를 30초 상한까지 기다린 뒤
+     * "결과를 받지 못했습니다" 로 끝난다 — 원인이 단절임을 즉시 알 수 있는데도 30초를 쓴다.
+     * VSCode {@code AiWebsocket.invokeTool} 이 미연결 시 {@code ToolInvokeDisconnectedError} 로
+     * 즉시 거절하는 것과 같은 처리다.
+     *
+     * @return 발급된 reqId, 전송하지 못했으면 {@code null}
+     */
     public String invokeTool(String toolName, Map<String, Object> toolArgs, String chatId, boolean requiresRuntimeApproval) {
         String resolvedChatId = (chatId != null && !chatId.trim().isEmpty()) ? chatId : chatSessionId;
         WebSocketMessage message = MessageFactory.createToolInvoke(toolName, toolArgs, resolvedChatId, requiresRuntimeApproval);
-        sendWebSocketMessage(message);
+        if (!sendWebSocketMessage(message)) {
+            logger.warn("tool_invoke 전송 실패 — 소켓이 닫혀 있다: tool={}", toolName);
+            return null;
+        }
         return message.getReqId();
     }
 
@@ -1082,6 +1220,144 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
 
+    // ── DC-1929: 설정 새로고침(config_reload) / 반영 시점 조회(config_status) ──
+    // chatId 불필요(프로젝트 스코프) — Runtime 픽스처도 chatId: null.
+
+    /**
+     * DC-1929: Send config_reload to Runtime — 캐시 무효화 + orchestrator 명시 리셋을 트리거한다.
+     * 결과(성공/실패, "다음 요청부터 적용됩니다" 류 메시지)는 kind=agent_config 응답으로 비동기 push.
+     *
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendConfigReload() {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.AGENT_CONFIG)
+                .action("config_reload")
+                .reqId(reqId)
+                .data(new java.util.HashMap<>())
+                .build();
+            sendWebSocketMessage(msg);
+            logger.debug("config_reload sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send config_reload: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1929: Send config_status to Runtime — 각 설정 항목의 다음 자동 갱신까지 남은 시간을
+     * 조회한다(호버 툴팁용, 매번 새로 조회 — 캐시하지 않음).
+     *
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendConfigStatus() {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.AGENT_CONFIG)
+                .action("config_status")
+                .reqId(reqId)
+                .data(new java.util.HashMap<>())
+                .build();
+            sendWebSocketMessage(msg);
+            logger.debug("config_status sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send config_status: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    // ── DC-1502: 이 PC에 저장된 도구 허용 설정(local_allow/session_allow) 조회·해제 ──
+
+    /**
+     * DC-1502: Send tool_permission_status to Runtime (local_allow(현재 프로젝트) +
+     * session_allow(chatId가 있으면 해당 대화) 통합 조회).
+     *
+     * @param chatId 세션 룰도 함께 조회하려면 현재 대화의 chatId, 없으면 null(local만 조회)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionStatus(String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_status")
+                .reqId(reqId)
+                .addData("rule_id", null)
+                .addData("source", null);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_status sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_status: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1502: Send tool_permission_revoke to Runtime (rule_id 단위 개별 해제).
+     *
+     * @param ruleId 해제할 룰의 rule_id
+     * @param source "local" | "session"
+     * @param chatId source="session"이면 필수(해당 대화의 session 룰 저장소를 식별)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionRevoke(String ruleId, String source, String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_revoke")
+                .reqId(reqId)
+                .addData("rule_id", ruleId)
+                .addData("source", source);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_revoke sent: ruleId={}, source={}", ruleId, source);
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_revoke: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * DC-1502: Send tool_permission_reset to Runtime (현재 프로젝트의 local 룰 전체 +
+     * chatId가 있으면 해당 대화의 session 룰 전체 초기화).
+     *
+     * @param chatId 세션 룰도 함께 초기화하려면 현재 대화의 chatId, 없으면 null(local만 초기화)
+     * @return the reqId of the sent request, or null if sending failed
+     */
+    public String sendToolPermissionReset(String chatId) {
+        try {
+            String reqId = com.skax.davis.util.PluginUniqueId.createReqId();
+            WebSocketMessage.Builder builder = WebSocketMessage.builder()
+                .kind("tool_permission")
+                .action("tool_permission_reset")
+                .reqId(reqId)
+                .addData("rule_id", null)
+                .addData("source", null);
+            if (chatId != null) {
+                builder.chatId(chatId);
+            }
+            sendWebSocketMessage(builder.build());
+            logger.debug("tool_permission_reset sent");
+            return reqId;
+        } catch (Exception e) {
+            logger.error("Failed to send tool_permission_reset: {}", e.getMessage());
+            return null;
+        }
+    }
+
     // ── DC-1227: 개인 원격 MCP OAuth 2.1 로그인 ──
 
     /**
@@ -1239,6 +1515,179 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * Send loop_list request (IDE → Runtime: 세션 루프 목록 — 활성+종료). 본문 없음.
+     * 인증 완료(proceedAfterAuth) 후에만 호출된다 — 인증 전 kind=loop 발신은 Runtime
+     * 인증 게이트의 AUTH_REQUIRED 응답을 유발해 재인증 카운터를 오염시킨다.
+     */
+    public void sendLoopList() {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_LIST)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("loop_list sent");
+        } catch (Exception e) {
+            logger.error("Failed to send loop_list: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send loop_status request (IDE → Runtime: 단건 상태 조회).
+     */
+    public void sendLoopStatus(String loopId) {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_STATUS)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("loopId", loopId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("loop_status sent: loopId={}", loopId);
+        } catch (Exception e) {
+            logger.error("Failed to send loop_status: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send loop_cancel request (IDE → Runtime: 사용자 취소 — 실행 중 반복도 중단).
+     */
+    public void sendLoopCancel(String loopId) {
+        if (!isConnected()) {
+            logger.warn("Not connected, cannot send loop_cancel");
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.LOOP)
+                .action(LoopAction.LOOP_CANCEL)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("loopId", loopId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.info("loop_cancel sent: loopId={} reqId={}", loopId, msg.getReqId());
+        } catch (Exception e) {
+            logger.error("Failed to send loop_cancel: {}", e.getMessage());
+        }
+    }
+
+    // ── Background Job: list / status / cancel ──
+    // 생성은 kind=job 액션이 아니다 — run_command(background=true) 도구 호출이 유일한 생성 경로.
+
+    /**
+     * job 메시지 처리 — 잡 broker 로 envelope 원문 전달.
+     * 목록 계산(job_status upsert·종결 sticky·job_list 교체)은 webview 의 공통 모듈
+     * axgentic-jobs 리듀서가 한다 — 여기서는 거부(ok=false) 표면화와 전달만.
+     */
+    private void handleJobMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+
+            if ((JobAction.JOB_STATUS.equals(action) || JobAction.JOB_CANCEL.equals(action))
+                    && Boolean.FALSE.equals(data.get("ok"))) {
+                // 미존재·스코프 밖·kill 실패 등 거부 사유는 Runtime message 를 그대로 표면화.
+                // 거부 응답의 job 은 null 이라 webview 리듀서는 무변경 — 전달은 해도 무해하다.
+                String message = asString(data.get("message"));
+                JobEventBroker.getInstance().notifyRejected(
+                    message != null && !message.isEmpty() ? message : "잡 요청이 거부되었습니다.");
+            }
+
+            java.util.Map<String, Object> envelope = new java.util.HashMap<>();
+            envelope.put("kind", wsMessage.getKind());
+            envelope.put("action", action);
+            envelope.put("replyTo", wsMessage.getReplyTo());
+            envelope.put("data", data);
+            JobEventBroker.getInstance().publish(envelope);
+        } catch (Exception e) {
+            logger.warn("Failed to handle job message: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_list request (IDE → Runtime: 세션 워크스페이스 잡 목록). 본문 없음.
+     * loop_list 와 같은 인증 게이트 — 인증 전 발신은 AUTH_REQUIRED 오탐을 만든다.
+     */
+    public void sendJobList() {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_LIST)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .data(new java.util.HashMap<>())
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("job_list sent");
+        } catch (Exception e) {
+            logger.error("Failed to send job_list: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_status request (IDE → Runtime: 단건 상태 조회).
+     */
+    public void sendJobStatus(String jobId) {
+        if (!isConnected()) {
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_STATUS)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("jobId", jobId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.debug("job_status sent: jobId={}", jobId);
+        } catch (Exception e) {
+            logger.error("Failed to send job_status: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Send job_cancel request (IDE → Runtime: 사용자 취소 — running 잡 kill).
+     */
+    public void sendJobCancel(String jobId) {
+        if (!isConnected()) {
+            logger.warn("Not connected, cannot send job_cancel");
+            return;
+        }
+        try {
+            WebSocketMessage msg = WebSocketMessage.builder()
+                .kind(MessageKind.JOB)
+                .action(JobAction.JOB_CANCEL)
+                .reqId(com.skax.davis.util.PluginUniqueId.createReqId())
+                .addData("jobId", jobId)
+                .build();
+
+            sendWebSocketMessage(msg);
+            logger.info("job_cancel sent: jobId={} reqId={}", jobId, msg.getReqId());
+        } catch (Exception e) {
+            logger.error("Failed to send job_cancel: {}", e.getMessage());
+        }
+    }
+
+    /**
      * Sends tool_approval_response to Runtime (graph resume).
      */
     public void cancelToolApprovalTimeout(String requestId) {
@@ -1274,6 +1723,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         interruptManager.cancelPlanTimeout(planId);
     }
 
+    /** Runtime 이 응답 없이 끝낸 확인 요청 id 를 대기 목록에서 지운다 (응답은 보내지 않는다). */
+    public void expireInterrupts(java.util.Collection<String> ids) {
+        interruptManager.expireInterrupts(ids);
+    }
+
+    /** 대기 기록을 응답 없이 모두 지운다 — 다른 대화를 불러올 때 (DC-2648). */
+    public void forgetAllInterrupts() {
+        interruptManager.forgetAll();
+    }
+
     /** HIL 응답 대기 중인지 (표시·대기 중 interrupt 존재 여부) — 중단 no-op 판정용. */
     public boolean hasActiveInterrupts() {
         return interruptManager.hasActiveInterrupts();
@@ -1290,6 +1749,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * 누수 위험이 있어 제거됨. followUp이 null/empty 면 "이번만" — 영속 룰 등록 없음.)
      */
     public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, String followUp) {
+        sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, followUp, null);
+    }
+
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, String followUp, Integer writeAccessVersion) {
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
@@ -1298,7 +1761,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 .addData("requestId", requestId)
                 .addData("approved", approved)
                 .addData("comment", comment != null ? comment : "");
-        if (followUp != null && !followUp.isEmpty()) {
+        if (Integer.valueOf(1).equals(writeAccessVersion)) {
+            builder.addData("writeAccessVersion", 1);
+        } else if (followUp != null && !followUp.isEmpty()) {
             builder.addData("followUp", followUp);
         }
         sendMessageDirect(MessageFactory.serialize(builder.build()));
@@ -1353,12 +1818,29 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("DC-631 user_answer sent — questionId={} chatId={} jsTurnReqId={} reqId(turn)={}", questionId, resolvedChatId, turnReqId, msg.getReqId());
     }
 
-    private void sendMessageDirect(String rawMessage) {
-        if (client != null && client.isOpen()) {
-            logger.debug("[rawSendMessage >>>] {}", rawMessage);
-            outboundResendCache.remember(rawMessage);
-            client.send(rawMessage);
+    /**
+     * 소켓이 열려 있을 때만 실제로 내보낸다.
+     *
+     * @return 전송했으면 true. false 는 <b>버려졌다</b>는 뜻이다 — 응답을 기다리는 호출자
+     *     ({@link #invokeTool})는 이 값을 확인해야 오지 않을 응답을 상한까지 기다리지 않는다.
+     */
+    private boolean sendMessageDirect(String rawMessage) {
+        if (com.skax.davis.runtime.status.AuthServerRetry.blocksOutbound(authWaiting, rawMessage)) {
+            logger.warn("Not sent while waiting for authentication (management server unreachable)");
+            java.util.function.Consumer<String> handler = authWaitingBlockedHandler;
+            if (handler != null) {
+                handler.accept(rawMessage);
+            }
+            return false;
         }
+        WebSocketClient current = client();
+        if (current != null && current.isOpen()) {
+            logger.debug("[rawSendMessage >>>] {}", rawMessage);
+            outboundRequestCache.remember(rawMessage);
+            current.send(rawMessage);
+            return true;
+        }
+        return false;
     }
 
     /**************************************************************
@@ -1420,8 +1902,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             // Pong 회신 (동일 ping_id echo). Locale-safe ASCII JSON.
             String pong = "{\"kind\":\"system\",\"action\":\"pong\",\"ping_id\":\"" + pingId + "\"}";
             try {
-                if (client != null && client.isOpen()) {
-                    client.send(pong);
+                WebSocketClient current = client();
+                if (current != null && current.isOpen()) {
+                    current.send(pong);
                 }
             } catch (Exception sendEx) {
                 logger.debug("Failed to send pong (ping_id={}): {}", pingId, sendEx.getMessage());
@@ -1446,8 +1929,9 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 logger.warn("DCI-676: No ping from server for {}ms — closing connection (code=4000)",
                     PING_WATCHDOG_MS);
                 try {
-                    if (client != null && client.isOpen()) {
-                        client.close(4000, "Ping watchdog timeout");
+                    WebSocketClient current = client();
+                    if (current != null && current.isOpen()) {
+                        current.close(4000, "Ping watchdog timeout");
                     }
                 } catch (Exception closeEx) {
                     logger.debug("Watchdog close failed: {}", closeEx.getMessage());
@@ -1501,9 +1985,30 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return; // Don't process as chat message
             }
 
+            // DC-1502: 이 PC/이 세션에 저장된 도구 허용 설정 조회·해제 응답 — 설정 UI로 라우팅
+            if ("tool_permission".equals(wsMessage.getKind())) {
+                handleToolPermissionMessage(wsMessage);
+                return; // Don't process as chat message
+            }
+
             // DC-777: worktree 상태/응답 — 상태바 broker로 라우팅 (chat 경로 제외)
             if (MessageKind.WORKTREE.equals(wsMessage.getKind())) {
                 handleWorktreeMessage(wsMessage);
+                return;
+            }
+
+            // 세션 루프 응답/상태 push — 루프 broker로 라우팅 (chat 경로 제외).
+            // 선분기 없이 두면 MessageFactory default 분기가 이 응답을 조용히 버려
+            // 루프 상태가 갱신되지 않는다.
+            if (MessageKind.LOOP.equals(wsMessage.getKind())) {
+                handleLoopMessage(wsMessage);
+                return;
+            }
+
+            // 백그라운드 잡 응답/상태 push/재접속 catch-up — 잡 broker 로 라우팅 (chat 경로 제외).
+            // loop 와 같은 이유로 선분기 필수 — 없으면 default 분기가 조용히 버린다.
+            if (MessageKind.JOB.equals(wsMessage.getKind())) {
+                handleJobMessage(wsMessage);
                 return;
             }
 
@@ -1517,13 +2022,27 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             // 사용자 대면 알림 push (kind=notification) — 토스트/알림 센터로 라우팅 (chat 경로 제외).
             // Runtime은 클라이언트 capability 게이팅 없이 발신하므로 여기서 반드시 가로채야 한다 —
-            // 방치하면 MessageFactory default 분기가 "Unknown message type"을 채팅 ERROR 버블로
-            // 노출한다. 미지 action(향후 확장)은 표시하지 않고 소비만 한다.
+            // 방치하면 MessageFactory default 분기가 조용히 버려 사용자가 통지를 못 받는다.
+            // 미지 action(향후 확장)은 표시하지 않고 소비만 한다.
             if (MessageKind.NOTIFICATION.equals(wsMessage.getKind())) {
                 if (NotificationAction.NOTIFY.equals(wsMessage.getAction())) {
                     NotificationCenter.getInstance().handlePush(wsMessage.getData(), wsMessage.getChatId());
                 } else {
                     logger.debug("미지 notification action 무시: {}", wsMessage.getAction());
+                }
+                // 루프 종료 알림 — 레지스트리에서 endReason 확정치를 재조회해 패널을 갱신한다
+                // (토스트 표시는 위 NotificationCenter 몫, 여기서는 상태 동기화 트리거만).
+                try {
+                    java.util.Map<String, Object> notiData = wsMessage.getData();
+                    if (notiData != null && "loop".equals(notiData.get("source"))) {
+                        sendLoopList();
+                    }
+                    // 잡 종결 알림 — 종결 push 는 유실 허용이라 목록 재조회로 확정치를 맞춘다
+                    if (notiData != null && "job".equals(notiData.get("source"))) {
+                        sendJobList();
+                    }
+                } catch (Exception e) {
+                    logger.debug("루프/잡 종료 알림 후 목록 재조회 실패: {}", e.getMessage());
                 }
                 return; // Don't process as chat message
             }
@@ -1571,6 +2090,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 return;
             }
 
+            // 대화 Markdown export 응답/에러 — 대기 future 로 라우팅 (chat 경로 제외).
+            // 가로채지 않으면 chat_history/chat_history_export 는 toLegacyChatResponse default
+            // 분기의 Unknown-type ERROR 버블이 되고, chat_history/error 는 채팅 에러 버블로 뜬다.
+            if (MessageKind.CHAT_HISTORY.equals(wsMessage.getKind())
+                    && (ChatAction.CHAT_HISTORY_EXPORT.equals(wsMessage.getAction())
+                        || ChatAction.ERROR.equals(wsMessage.getAction()))
+                    && handleChatExportReply(wsMessage)) {
+                return;
+            }
+
             // user_question 수신 로그 (라우팅 확인용)
             if ("chat".equals(wsMessage.getKind()) && "user_question".equals(wsMessage.getAction())) {
                 logger.info("DC-631 user_question received — data={}", wsMessage.getData());
@@ -1602,6 +2131,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     
     private void onConnectionEvent(boolean connected) {
+        // 기능 확인은 연결마다 한다 — 이미 떠 있는 런타임·이 Eclipse 가 띄운 런타임·외부 런타임 연결이 모두 여기를 지난다
+        if (connected) {
+            refreshRuntimeFeaturesAsync();
+        } else {
+            midTurnInputSupported = false;
+        }
         for (ChatEventListener listener : listeners) {
         	if(connected) listener.onInitAfterConnected();
             listener.onConnectionStatusChanged(connected);
@@ -1609,12 +2144,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
-     * DC-435/DC-436: Runtime의 system/connected 메시지에서 SystemData를 추출하여
-     * 프로토콜 호환성 검증 및 capability 정보를 로그로 남긴다.
-     *
-     * - COMPATIBLE: info 로그
-     * - DEGRADED:   warn 로그
-     * - INCOMPATIBLE: error 로그
+     * Runtime의 system/connected 메시지에서 Runtime 세션 ID를 받는다.
+     * 통신 규약 호환성은 이 메시지가 아니라 /info 로 판정한다({@link #refreshRuntimeFeaturesAsync()}).
      */
     private void handleSystemConnected(WebSocketMessage wsMessage) {
         try {
@@ -1632,29 +2163,29 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             } else {
                 logger.warn("ChatWebSocketManager: system/connected has no sessionId. data={}", dataMap);
             }
-
-            CompatResult result = ProtocolCompatibility.checkCompatibility(
-                    ProtocolCompatibility.IDE_PROTOCOL_VERSION,
-                    data.getProtocolVersion(),
-                    data.getMinProtocolVersion());
-            String msg = ProtocolCompatibility.resultMessage(
-                    result, data.getProtocolVersion(), data.getRuntimeVersion());
-            String instanceShort = data.getInstanceId() != null && data.getInstanceId().length() >= 8
-                    ? data.getInstanceId().substring(0, 8) : "?";
-
-            switch (result) {
-                case COMPATIBLE:
-                    logger.info("ChatWebSocketManager: " + msg + " (instance=" + instanceShort + ")");
-                    break;
-                case DEGRADED:
-                    logger.warn("ChatWebSocketManager: " + msg);
-                    break;
-                case INCOMPATIBLE:
-                    logger.error("ChatWebSocketManager: " + msg);
-                    break;
-            }
         } catch (Exception e) {
             logger.debug("Failed to parse system/connected SystemData: " + e.getMessage());
+        }
+    }
+
+    /**
+     * DC-435/DC-436: /info 의 통신 규약 값으로 판정한 호환성을 로그로 남긴다.
+     * COMPATIBLE·UNKNOWN(값 없음·조회 실패) info, DEGRADED warn, INCOMPATIBLE error.
+     */
+    private static void logProtocolCompatibility(RuntimeFeatures features) {
+        CompatResult result = features.protocolCompatibility();
+        String msg = "ChatWebSocketManager: " + ProtocolCompatibility.resultMessage(
+                result, features.protocolVersion, features.runtimeVersion);
+        switch (result) {
+            case DEGRADED:
+                logger.warn(msg);
+                break;
+            case INCOMPATIBLE:
+                logger.error(msg);
+                break;
+            default:
+                logger.info(msg);
+                break;
         }
     }
 
@@ -1677,7 +2208,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
         int finalAttemptCount = reconnectAttempts;  // Save before reset
         reconnectAttempts = 0;
-        pendingMessage = null; // Clear pending message on final failure
 
         // Reset manual retry flag (의도/비정상 모두 동일하게 정리)
         isManualRetry = false;
@@ -1736,20 +2266,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     // Notify listeners on UI thread
                     Display.getDefault().asyncExec(() -> {
                         notifyConnectionError("Runtime 시작 실패: " + e.getMessage());
-
-                        // Show error dialog - point to Status Line menu (not Preferences)
-                        MessageDialog.openError(
-                            PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
-                            "Runtime 시작 실패",
-                            "AXGentic Runtime 시작에 실패했습니다.\n\n" +
-                            "오류: " + e.getMessage() + "\n\n" +
-                            "해결 방법:\n" +
-                            "1. 하단 Status Line의 'AXGentic: Stopped' 클릭\n" +
-                            "2. 메뉴에서 'Restart' 또는 'Install Runtime' 선택");
+                        DavisCodeUI.showRuntimeStartFailure(e);
                     });
 
-                    return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID,
-                        "Runtime 시작 실패: " + e.getMessage(), e);
+                    // 로그와 대화상자로 이미 알렸다 — ERROR 를 돌려주면 플랫폼(ProgressManager)이 "Problem Occurred" 를 하나 더 띄운다
+                    return Status.OK_STATUS;
                 }
             }
         };
@@ -1785,7 +2306,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                                 "AXGentic Runtime이 60초 내에 시작되지 않았습니다.\n설정에서 Runtime 상태를 확인해주세요.");
                         });
 
-                        return new Status(IStatus.ERROR, DavisCodeUI.PLUGIN_ID, "Runtime 시작 시간 초과");
+                        // 대화상자로 이미 알렸다 — ERROR 를 돌려주면 플랫폼이 "Problem Occurred" 를 하나 더 띄운다
+                        return Status.OK_STATUS;
                     }
 
                     logger.debug("Runtime is now healthy");
@@ -1854,29 +2376,26 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                         String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                         final String csidForCallback = currentCsid;
-                        client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                        final WebSocketClient created = new WebSocketClient(new URI(serverUri + currentCsid)) {
                             @Override
                             public void onOpen(ServerHandshake handshake) {
+                                if (!clientSlot.isCurrent(this)) { this.close(); return; } // 대체된 소켓은 매니저 상태를 바꾸지 않는다
                                 logger.debug("websocket is opened with CSID: {}", csidForCallback);
                                 isConnected = true;
                                 reconnectAttempts = 0;
                                 onConnectionEvent(true);
-
-                                if (pendingMessage != null) {
-                                    logger.debug("Sending pending message after reconnection: {}", pendingMessage);
-                                    sendMessageDirect(pendingMessage);
-                                    pendingMessage = null;
-                                }
                             }
 
                             @Override
                             public void onMessage(String message) {
+                                if (!clientSlot.isCurrent(this)) { return; }
                                 logger.debug("[rawRecvMessage <<<] {}", message);
                                 receiveMessage(message);
                             }
 
                             @Override
                             public void onClose(int code, String reason, boolean remote) {
+                                if (!clientSlot.isCurrent(this)) { return; }
                                 logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                                 isConnected = false;
                                 // DCI-676: 연결 종료 시 watchdog 정리
@@ -1887,6 +2406,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                             @Override
                             public void onError(Exception ex) {
+                                if (!clientSlot.isCurrent(this)) { return; }
                                 logger.debug("websocket error: {}", ex.getMessage());
                                 isConnected = false;
                                 // DCI-676: watchdog 정리 (재시도 루프 내에서는 onError 후 재시도)
@@ -1894,15 +2414,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                             }
                         };
 
-                        client.setConnectionLostTimeout(30);
-                        boolean connected = client.connectBlocking(5, java.util.concurrent.TimeUnit.SECONDS);
+                        installClient(created);
+                        created.setConnectionLostTimeout(30);
+                        boolean connected = created.connectBlocking(5, java.util.concurrent.TimeUnit.SECONDS);
                         if (connected) {
                             logger.info("External Runtime connected on attempt {}", attempt);
                             monitor.done();
                             return Status.OK_STATUS;
                         }
                         logger.debug("External Runtime connection attempt {} failed", attempt);
-                        try { client.close(); } catch (Exception ignored) {}
+                        try { created.close(); } catch (Exception ignored) {}
 
                     } catch (Exception e) {
                         logger.warn("External Runtime connection attempt {} error: {}", attempt, e.getMessage());
@@ -1956,29 +2477,26 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 String serverUri = SERVER_URL_PREFIX + "127.0.0.1:" + runtimePort + SERVER_URL_SUFFIX;
 
                 final String csidForCallback = currentCsid;
-                client = new WebSocketClient(new URI(serverUri + currentCsid)) {
+                final WebSocketClient created = new WebSocketClient(new URI(serverUri + currentCsid)) {
                     @Override
                     public void onOpen(ServerHandshake handshake) {
+                        if (!clientSlot.isCurrent(this)) { this.close(); return; } // 대체된 소켓은 매니저 상태를 바꾸지 않는다
                         logger.debug("websocket is opened with CSID: {}", csidForCallback);
                         isConnected = true;
                         reconnectAttempts = 0;
                         onConnectionEvent(true);
-
-                        if (pendingMessage != null) {
-                            logger.debug("Sending pending message after reconnection: {}", pendingMessage);
-                            sendMessageDirect(pendingMessage);
-                            pendingMessage = null;
-                        }
                     }
 
                     @Override
                     public void onMessage(String message) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                         logger.debug("[rawRecvMessage <<<] {}", message);
                         receiveMessage(message);
                     }
 
                     @Override
                     public void onClose(int code, String reason, boolean remote) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                         logger.debug("websocket is closed. code: {}, reason: {}, remote: {}", code, reason, remote);
                         isConnected = false;
                         onConnectionEvent(false);
@@ -1989,6 +2507,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
                     @Override
                     public void onError(Exception ex) {
+                        if (!clientSlot.isCurrent(this)) { return; }
                         logger.debug("websocket error: {}", ex.getMessage());
                         isConnected = false;
                         onConnectionError(ex);
@@ -1997,9 +2516,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     }
                 };
 
-                client.setConnectionLostTimeout(30);
+                installClient(created);
+                created.setConnectionLostTimeout(30);
                 logger.debug("WebSocket connection attempt {} initiated successfully", attempt + 1);
-                client.connect();
+                created.connect();
                 return true;
 
             } catch (Exception e) {
@@ -2038,7 +2558,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("Clearing session: chatSessionId={}, keeping persistent CSID={}", chatSessionId, csid);
         // Keep CSID persistent, but reset chatSessionId so a new chat truly starts a new server session
         chatSessionId = "";
-        pendingMessage = null; // Clear pending message when session is cleared
         pendingRequests.clear(); // Clear pending requests
         // DC-810: 대기 중 머지 판정 RPC future 는 세션이 끊기면 더 응답을 못 받으므로 실패 처리.
         if (!proposedDiffPending.isEmpty()) {
@@ -2065,19 +2584,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public boolean isSessionPersistenceEnabled() {
         return sessionPersistenceEnabled;
-    }
-
-    public void setAutoReconnectOnSend(boolean enabled) {
-        this.autoReconnectOnSend = enabled;
-        logger.debug("Auto-reconnect on send {}", enabled ? "enabled" : "disabled");
-    }
-
-    public boolean isAutoReconnectOnSend() {
-        return autoReconnectOnSend;
-    }
-
-    public String getPendingMessage() {
-        return pendingMessage;
     }
 
     public void resetReconnectAttempts() {
@@ -2123,27 +2629,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * updates the Runtime port in External Runtime mode. {@link #connectManually()} alone returns early
      * if {@code client.isOpen()} is true, so the stale endpoint would never be replaced.
      *
-     * Note: java-websocket's {@code close()} performs an asynchronous closing handshake, so
-     * {@code isOpen()} may still return true immediately afterwards. {@link #connect()} guards on
-     * {@code client != null && client.isOpen()} (line ~257) and would skip creating a new client,
-     * leaving the stale endpoint in place. We null out the field after closing so that guard fails
-     * and a fresh client targeting the new endpoint is created.
+     * java-websocket 의 {@code close()} 는 비동기라 닫은 직후에도 {@code isOpen()} 이 true 일 수 있다. 그래서 앞 소켓을 닫고
+     * 비워({@code installClient(null)}) {@link #connect()} 의 "이미 열림" 확인을 통과시켜 새 엔드포인트로 새 소켓을 만든다.
      *
      * @return true if a reconnect attempt was initiated
      */
     public boolean forceReconnect() {
-        if (client != null && client.isOpen()) {
-            // DC-593: 의도적 재연결을 위한 close. onClose의 onReconnectFailed 알림을 스킵.
-            userInitiatedDisconnect = true;
-            try {
-                client.close();
-            } catch (Exception ignored) {
-                // best-effort close — connectManually() will create a fresh client below
-            }
-        }
-        // Ensure connect()'s "already open" guard fails so a fresh client is built for the new endpoint.
-        client = null;
-        isConnected = false;
+        // 앞 소켓은 installClient 가 닫는다. 그 소켓의 콜백은 지금 소켓이 아니어서 걸러지므로 끊김 알림을 막는 표시가 필요 없다
+        installClient(null);
         return connectManually();
     }
 
@@ -2242,7 +2735,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * Send history add message
      */
     public void sendChatHistoryAdd() {
+        sendChatHistoryAdd(null);
+    }
+
+    public void sendChatHistoryAdd(java.util.function.Consumer<String> beforeSend) {
         WebSocketMessage message = MessageFactory.createChatHistoryAdd();
+        if (beforeSend != null) beforeSend.accept(message.getReqId());
         sendWebSocketMessage(message);
     }
 
@@ -2266,6 +2764,62 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
+     * 대화 Markdown export 요청 — Runtime 이 세션 저장소 옆에 .md 를 만들고 경로만 회신한다.
+     * chatId 가 비어 있으면 현재 활성 세션으로 해석한다 (rename 과 동일 규칙).
+     * 응답은 replyTo 로 매칭되며, 같은 reqId 의 chat_history/error·타임아웃 시 예외로 완료된다.
+     *
+     * @return Runtime 응답 data({chat_id, path})
+     */
+    public CompletableFuture<Map<String, Object>> exportChatHistory(String chatId) {
+        String id = (chatId == null || chatId.isEmpty()) ? this.chatSessionId : chatId;
+        WebSocketMessage msg = MessageFactory.createChatHistoryExport(id);
+        CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
+        final String reqId = msg.getReqId();
+
+        ScheduledFuture<?> timeout = scheduler.schedule(() -> {
+            CompletableFuture<Map<String, Object>> removed = chatExportPending.remove(reqId);
+            if (removed != null) {
+                removed.completeExceptionally(new TimeoutException("Chat export timed out"));
+            }
+        }, CHAT_EXPORT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        future.whenComplete((result, ex) -> timeout.cancel(false));
+
+        chatExportPending.put(reqId, future);
+        sendWebSocketMessage(msg);
+        return future;
+    }
+
+    /**
+     * chat_history_export 응답/에러를 대기 future 로 라우팅한다.
+     *
+     * @return true 면 대기 요청을 settle 했으므로 호출자는 메시지를 더 전파하지 않는다
+     */
+    private boolean handleChatExportReply(WebSocketMessage wsMessage) {
+        String replyTo = wsMessage.getReplyTo();
+        if (replyTo == null) {
+            return false;
+        }
+        CompletableFuture<Map<String, Object>> future = chatExportPending.remove(replyTo);
+        if (future == null) {
+            return false;
+        }
+        Map<String, Object> data = wsMessage.getData();
+        if (ChatAction.ERROR.equals(wsMessage.getAction())) {
+            Object detail = data != null ? data.get("message") : null;
+            future.completeExceptionally(new RuntimeException(
+                detail instanceof String ? (String) detail : "Chat export failed"));
+            return true;
+        }
+        Object path = data != null ? data.get("path") : null;
+        if (!(path instanceof String) || ((String) path).isEmpty()) {
+            future.completeExceptionally(new RuntimeException("Chat export reply has no path"));
+            return true;
+        }
+        future.complete(data);
+        return true;
+    }
+
+    /**
      * Send history load message
      */
     public void sendChatHistoryLoad(String chatSessionId) {
@@ -2283,28 +2837,26 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     /**
-     * Retrieve cached outbound message by reqId (for auth rejection resend).
+     * 보낸 요청 원문을 reqId 로 찾는다 (인증 거부 응답의 replyTo 로 어떤 요청이었는지 확인).
      *
-     * @param reqId the request ID from replyTo field of auth failure response
-     * @return cached JSON string, or null if not found
+     * @return 원문 JSON, 없으면 null
      */
-    public String getOutboundResendMessage(String reqId) {
-        return outboundResendCache.get(reqId);
+    public String getOutboundRequest(String reqId) {
+        return outboundRequestCache.get(reqId);
     }
 
     /**
-     * Resend a previously cached raw message as-is (auth rejection recovery).
-     * Must NOT go through sendMessage()/sendChatMessage() — those wrap the given
-     * string into a brand-new chat_request, so the recovered JSON would be sent
-     * as chat text instead of replaying the original envelope.
+     * 인증 거부된 요청 원문을 그대로 다시 보낸다 (같은 reqId). 재인증 뒤 한 번만 쓰며, 호출 여부는
+     * {@code AuthRejectionResendGate} 가 정한다. sendMessage()/sendChatMessage() 를 쓰면 원문 JSON 이
+     * 새 chat_request 의 본문으로 감싸지므로 직접 보낸다.
      *
-     * @param rawMessage cached serialized JSON returned by getOutboundResendMessage
+     * @return 보냈으면 true, 소켓이 닫혀 보내지 못했으면 false
      */
-    public void resendRawMessage(String rawMessage) {
+    public boolean resendRawMessage(String rawMessage) {
         if (rawMessage == null || rawMessage.trim().isEmpty()) {
-            return;
+            return false;
         }
-        sendMessageDirect(rawMessage);
+        return sendMessageDirect(rawMessage);
     }
     
     
@@ -2363,13 +2915,27 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         }
     }
     
+    /**
+     * 라이선스 키 변경 시그널에 따른 즉시 재연결을 억제할지 설정한다.
+     *
+     * <p>Admin Backend URL과 라이선스 키를 함께 저장하는 구간에서만 켠다. 켠 쪽이
+     * 반드시 finally로 해제해야 한다 (영구 잠금 방지).</p>
+     */
+    public static void setLicenseKeyReconnectSuppressed(boolean suppressed) {
+        licenseKeyReconnectSuppressed.set(suppressed);
+    }
+
     @Override
     public void propertyChange(PropertyChangeEvent event) {
         if (DavisPreferenceConstants.DAVIS_LICENSE_KEY.equals(event.getProperty())) {
             // 라이선스 키 변경: 세션/UI 리셋 후 WebSocket 재연결 (VS Code parity)
             // DC-744: 키 변경 시 다이얼로그 가드 리셋 — 키가 다시 비워지는 경우 한 번 더 안내 가능.
             licenseDialogShownInSession.set(false);
-            logger.debug("[ChatWebSocketManager] License key changed, resetting chat session then reconnecting (csid={})", csid);
+            // Admin URL도 함께 바뀌는 중이면 세션 리셋까지만 하고 재연결은 건너뛴다 — 지금 연결하면
+            // 아직 이전 Admin URL로 떠 있는 Runtime이 새 키를 검증해 실패한다. 억제 플래그는
+            // 저장 구간에서만 유효하므로 이벤트 시점에 값을 확정해 Job으로 넘긴다.
+            final boolean deferReconnect = licenseKeyReconnectSuppressed.get();
+            logger.debug("[ChatWebSocketManager] License key changed, resetting chat session (reconnect deferred={}, csid={})", deferReconnect, csid);
             org.eclipse.core.runtime.jobs.Job reconnectJob = new org.eclipse.core.runtime.jobs.Job("AXGentic License Key Reconnect") {
                 @Override
                 protected org.eclipse.core.runtime.IStatus run(org.eclipse.core.runtime.IProgressMonitor monitor) {
@@ -2384,6 +2950,15 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                                 }
                             }
                         });
+                        if (deferReconnect) {
+                            // 재연결은 ChatView.restartRuntimeAndReconnect()가 새 Admin URL로
+                            // Runtime을 다시 띄운 뒤 수행한다. 다만 기존 소켓은 여기서 끊는다 —
+                            // 살려두면 재시작을 거절했을 때 "새 채팅" 한 번으로 이전 키·이전 Admin
+                            // 서버 세션이 그대로 되살아나, 설정에는 새 키가 보이는데 실제 대화는
+                            // 이전 테넌트에서 처리되는 조용한 오작동이 된다.
+                            disconnect();
+                            return org.eclipse.core.runtime.Status.OK_STATUS;
+                        }
                         disconnect();
                         Thread.sleep(300);
                         resetReconnectAttempts();
@@ -2478,6 +3053,54 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         return o != null ? o.toString() : null;
     }
 
+    // ── Session Loop: list / status / cancel ──
+    // 생성은 kind=loop 액션이 아니다 — /loop 슬래시(일반 chat 텍스트)·create_loop 도구가
+    // 유일한 생성 경로 (Runtime 이 파싱·합성).
+
+    /**
+     * loop 메시지 처리 — 루프 broker로 라우팅.
+     * loop_list → 목록 전체 교체, loop_status/loop_cancel(및 unsolicited push) → 단건 upsert.
+     * 거부(ok=false — 미존재·상한 초과 등)는 Runtime message를 그대로 표면화한다.
+     */
+    @SuppressWarnings("unchecked")
+    private void handleLoopMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            java.util.Map<String, Object> data = wsMessage.getData();
+            if (data == null) {
+                data = new java.util.HashMap<>();
+            }
+
+            if (LoopAction.LOOP_LIST.equals(action)) {
+                java.util.List<java.util.Map<String, Object>> loops = new java.util.ArrayList<>();
+                Object raw = data.get("loops");
+                if (raw instanceof java.util.List) {
+                    for (Object item : (java.util.List<Object>) raw) {
+                        if (item instanceof java.util.Map) {
+                            loops.add((java.util.Map<String, Object>) item);
+                        }
+                    }
+                }
+                LoopStatusBroker.getInstance().replaceAll(loops);
+            } else if (LoopAction.LOOP_STATUS.equals(action) || LoopAction.LOOP_CANCEL.equals(action)) {
+                if (!Boolean.TRUE.equals(data.get("ok"))) {
+                    String message = asString(data.get("message"));
+                    LoopStatusBroker.getInstance().notifyRejected(
+                        message != null && !message.isEmpty() ? message : "루프 요청이 거부되었습니다.");
+                    return;
+                }
+                Object loop = data.get("loop");
+                if (loop instanceof java.util.Map) {
+                    // 생성 확인은 채팅 버블(모델 요약)이 담당 — 토스트 없이 패널만 갱신한다.
+                    // 생성 직후·반복 경계의 상태는 Runtime 이 loop_status 로 unsolicited push 한다.
+                    LoopStatusBroker.getInstance().upsert((java.util.Map<String, Object>) loop);
+                }
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to handle loop message: {}", e.getMessage());
+        }
+    }
+
     private void handleLlmConfigMessage(WebSocketMessage wsMessage) {
         try {
             String action = wsMessage.getAction();
@@ -2516,7 +3139,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             notifyLlmConfigListeners(action, msg);
         } catch (Exception e) {
-            logger.warn("Failed to handle llm_config message: {}", e.getMessage());
+            logger.warn("Failed to handle llm_config message (action={}): {} - {}",
+                wsMessage.getAction(), e.getClass().getSimpleName(), e.getMessage());
         }
     }
 
@@ -2573,7 +3197,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
             notifyMcpConfigListeners(action, wsMessage.getReplyTo(), msg);
         } catch (Exception e) {
-            logger.warn("Failed to handle mcp_config message: {}", e.getMessage());
+            // 여기서 끊기면 리스너가 통지받지 못해 설정 화면은 빈 목록·시간 초과로만 보인다.
+            // 로그만으로 원인을 확인할 수 있도록 action과 예외 타입을 함께 남긴다.
+            logger.warn("Failed to handle mcp_config message (action={}): {} - {}",
+                wsMessage.getAction(), e.getClass().getSimpleName(), e.getMessage());
         }
     }
 
@@ -2606,6 +3233,67 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 listener.onMcpConfigMessage(action, replyTo, msg);
             } catch (Exception e) {
                 logger.warn("McpConfigListener 처리 실패: {}", e.getMessage());
+            }
+        }
+    }
+
+    // ── DC-1502: 설정 UI용 tool_permission 응답 리스너 ──────────────────────
+    // mcp_config와 동일하게 응답이 어느 매니저(채팅 탭)로 오든 설정 페이지가 받을 수 있도록
+    // static 보관. reqId(replyTo) 매칭은 이 기능에서는 불필요(rules 전체 목록을 매 응답마다
+    // 그대로 반영) — 리스너는 action/msg만 받는다.
+
+    private void handleToolPermissionMessage(WebSocketMessage wsMessage) {
+        try {
+            String action = wsMessage.getAction();
+            Object data = wsMessage.getData();
+
+            if (data == null) {
+                logger.warn("tool_permission message has no data payload");
+                return;
+            }
+
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg =
+                mapper.convertValue(data, com.skax.davis.ui.chat.protocol.ToolPermissionMessage.class);
+
+            if ("error".equals(action)) {
+                logger.error("Tool permission error: {}", msg.message != null ? msg.message : "Unknown error");
+            } else {
+                logger.info("Tool permission {}: rules={}, sessionRulesIncluded={}",
+                    action, msg.rules != null ? msg.rules.size() : 0, msg.sessionRulesIncluded);
+            }
+
+            notifyToolPermissionListeners(action, msg);
+        } catch (Exception e) {
+            logger.warn("Failed to handle tool_permission message (action={}): {} - {}",
+                wsMessage.getAction(), e.getClass().getSimpleName(), e.getMessage());
+        }
+    }
+
+    public interface ToolPermissionListener {
+        void onToolPermissionMessage(String action, com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg);
+    }
+
+    private static final java.util.List<ToolPermissionListener> toolPermissionListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addToolPermissionListener(ToolPermissionListener listener) {
+        if (listener != null && !toolPermissionListeners.contains(listener)) {
+            toolPermissionListeners.add(listener);
+        }
+    }
+
+    public static void removeToolPermissionListener(ToolPermissionListener listener) {
+        toolPermissionListeners.remove(listener);
+    }
+
+    private static void notifyToolPermissionListeners(
+            String action, com.skax.davis.ui.chat.protocol.ToolPermissionMessage msg) {
+        for (ToolPermissionListener listener : toolPermissionListeners) {
+            try {
+                listener.onToolPermissionMessage(action, msg);
+            } catch (Exception e) {
+                logger.warn("ToolPermissionListener 처리 실패: {}", e.getMessage());
             }
         }
     }

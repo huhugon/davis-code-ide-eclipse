@@ -28,6 +28,7 @@ import org.osgi.framework.FrameworkUtil;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.status.RuntimeHealthSnapshot;
 import com.skax.davis.runtime.status.RuntimeStatusEvaluator;
+import com.skax.davis.runtime.update.VersionLabels;
 import com.skax.davis.ui.statusline.StatusLineRuntimeContribution.RuntimeStatus;
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
@@ -196,7 +197,7 @@ public class AboutDialogHandler extends AbstractHandler {
             boldFont = new Font(parent.getDisplay(), fontData);
 
             // 플러그인 정보 섹션
-            createSectionHeader(composite, "플러그인 정보");
+            createSectionHeader(composite, VersionLabels.PLUGIN_INFO_TITLE);
             Composite pluginSection = createSection(composite);
             createInfoRow(pluginSection, "이름", bundleDisplayName != null ? bundleDisplayName : "AXGentic Code Eclipse Plugin");
             createInfoRow(pluginSection, "버전", pluginVersion != null ? pluginVersion : "알 수 없음");
@@ -208,7 +209,7 @@ public class AboutDialogHandler extends AbstractHandler {
             }
 
             // Runtime 정보 섹션 — Matrix: version/date/Connection/LLM only when RUNNING and health OK (optionally DEGRADED)
-            createSectionHeader(composite, "Runtime 정보");
+            createSectionHeader(composite, VersionLabels.PRODUCT_INFO_TITLE);
             Composite runtimeSection = createSection(composite);
             boolean showFullInfo = runtimeInfo.healthCheckOk;
             String statusText = runtimeInfo.status != null ? runtimeInfo.status.getDisplayText() : "알 수 없음";

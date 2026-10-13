@@ -7,7 +7,9 @@
       "field": "query",
       "reason": "Empty query not allowed"
     },
-    "message": "Invalid chat data"
+    "interruptId": null,
+    "message": "Invalid chat data",
+    "reason": null
   },
   "kind": "chat",
   "replyTo": "req-fixture-0001",

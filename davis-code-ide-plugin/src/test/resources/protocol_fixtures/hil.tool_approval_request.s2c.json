@@ -6,14 +6,18 @@
       "command": "ls -la"
     },
     "displayName": null,
+    "isReplay": false,
     "message": "",
     "messageType": "tool_approval_request",
     "primaryText": null,
+    "readAccess": null,
     "reason": "High-risk shell command requires approval",
     "requestId": "req-tool-approval-fixture",
+    "safetyCheck": null,
     "streamRole": null,
     "taskId": null,
-    "toolName": "run_command"
+    "toolName": "run_command",
+    "writeAccess": null
   },
   "kind": "chat",
   "replyTo": "req-fixture-0001",

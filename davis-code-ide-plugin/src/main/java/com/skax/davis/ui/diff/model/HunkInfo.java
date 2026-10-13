@@ -3,11 +3,13 @@ package com.skax.davis.ui.diff.model;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * 표시 전용 hunk (ADR-038 §1) — 결정 상태를 갖지 않는 렌더링/네비게이션 데이터.
+ */
 public class HunkInfo {
     private String id;
     private HunkHeaderInfo header;
     private List<ChangeInfo> changes = new ArrayList<>();
-    private String status = "pending"; // "pending" | "accepted" | "rejected"
 
     public HunkInfo() {}
 
@@ -33,13 +35,5 @@ public class HunkInfo {
 
     public void setChanges(List<ChangeInfo> changes) {
         this.changes = changes;
-    }
-
-    public String getStatus() {
-        return status;
-    }
-
-    public void setStatus(String status) {
-        this.status = status;
     }
 }

@@ -249,12 +249,6 @@ public class TurnReviewTest {
     }
 
     @Test
-    public void isTerminal_resolvedManuallyStatus_returnsTrue() {
-        turnReview.setStatus("RESOLVED_MANUALLY");
-        assertTrue(turnReview.isTerminal());
-    }
-
-    @Test
     public void isTerminal_pendingDecisionStatus_returnsFalse() {
         turnReview.setStatus("PENDING_DECISION");
         assertFalse(turnReview.isTerminal());

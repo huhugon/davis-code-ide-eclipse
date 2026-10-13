@@ -1,7 +1,6 @@
 package com.skax.davis.runtime;
 
 import java.io.BufferedReader;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -9,7 +8,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
@@ -121,7 +119,7 @@ public class RuntimeDownloader {
             logger.debug("Manifest response code: " + responseCode);
 
             if (responseCode >= 400) {
-                String errorMessage = readErrorStream(conn);
+                String errorMessage = ResumableDownload.readErrorStream(conn);
                 logger.error("Manifest fetch failed with HTTP " + responseCode + ": " + errorMessage);
                 throw new IOException("Manifest 조회 실패 (HTTP " + responseCode + "): " + errorMessage);
             }
@@ -169,7 +167,7 @@ public class RuntimeDownloader {
         logger.debug("Download URL: " + downloadUrl);
         logger.debug("Target path: " + targetPath);
         logger.debug("Target path (absolute): " + targetPath.toAbsolutePath());
-        logger.debug("File size: " + formatBytes(fileSize));
+        logger.debug("File size: " + ResumableDownload.formatBytes(fileSize));
 
         monitor.beginTask("Runtime 다운로드 중...", 100);
 
@@ -192,93 +190,10 @@ public class RuntimeDownloader {
             }
         }
 
-        // 임시 파일로 다운로드
-        Path tempPath = parentDir.resolve(targetPath.getFileName() + ".tmp");
-        logger.debug("Temp file path: " + tempPath);
-
-        // 재개 다운로드 지원 (Range 헤더)
-        long existingSize = 0;
-        if (Files.exists(tempPath)) {
-            existingSize = Files.size(tempPath);
-            logger.debug("Resuming download from: " + formatBytes(existingSize));
-            monitor.subTask("다운로드 재개: " + formatBytes(existingSize) + "/" + formatBytes(fileSize));
-        }
-
-        HttpURLConnection conn = null;
+        // 임시 파일로 받고 같은 URL일 때만 이어 받는다. 크기 검증 후 대상 경로로 옮긴다.
         try {
-            logger.debug("Creating URL object...");
-            URL url = new URL(downloadUrl);
-            logger.debug("URL created: host=" + url.getHost() + ", port=" + url.getPort() + ", path=" + url.getPath());
-
-            logger.debug("Opening HTTP connection...");
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(CONNECT_TIMEOUT);
-            conn.setReadTimeout(READ_TIMEOUT);
-
-            if (existingSize > 0) {
-                conn.setRequestProperty("Range", "bytes=" + existingSize + "-");
-            }
-
-            logger.debug("Getting response code...");
-            int responseCode = conn.getResponseCode();
-            logger.debug("HTTP Response: " + responseCode + " " + conn.getResponseMessage());
-
-            if (responseCode >= 400) {
-                String errorMessage = readErrorStream(conn);
-                logger.error("Download failed with HTTP " + responseCode + ": " + errorMessage);
-                throw new IOException("다운로드 실패 (HTTP " + responseCode + "): " + errorMessage);
-            }
-
-            logger.debug("Opening streams for download...");
-            try (InputStream in = conn.getInputStream();
-                 FileOutputStream out = new FileOutputStream(tempPath.toFile(), existingSize > 0)) {
-
-                logger.debug("Streams opened successfully, starting download...");
-                byte[] buffer = new byte[BUFFER_SIZE];
-                long totalDownloaded = existingSize;
-                int bytesRead;
-                long lastUpdateTime = System.currentTimeMillis();
-                int lastProgress = 0;
-
-                while ((bytesRead = in.read(buffer)) != -1) {
-                    if (monitor.isCanceled()) {
-                        logger.warn("Download cancelled by user");
-                        throw new IOException("다운로드가 취소되었습니다");
-                    }
-
-                    out.write(buffer, 0, bytesRead);
-                    totalDownloaded += bytesRead;
-
-                    long currentTime = System.currentTimeMillis();
-                    if (currentTime - lastUpdateTime > 500) {
-                        int progress = (int) ((totalDownloaded * 100) / fileSize);
-
-                        if (progress > lastProgress) {
-                            monitor.worked(progress - lastProgress);
-                            lastProgress = progress;
-
-                            monitor.subTask(String.format(
-                                "다운로드: %s / %s (%.1f%%)",
-                                formatBytes(totalDownloaded),
-                                formatBytes(fileSize),
-                                (totalDownloaded * 100.0) / fileSize
-                            ));
-
-                            logger.debug("Download progress: " + progress + "%");
-                        }
-
-                        lastUpdateTime = currentTime;
-                    }
-                }
-
-                if (lastProgress < 100) {
-                    monitor.worked(100 - lastProgress);
-                }
-
-                logger.debug("Download completed: " + formatBytes(totalDownloaded));
-            }
-
+            ResumableDownload.download(downloadUrl, targetPath, fileSize,
+                    CONNECT_TIMEOUT, READ_TIMEOUT, monitor, message -> logger.debug(message));
         } catch (java.net.MalformedURLException e) {
             logger.error("Invalid URL: " + e.getMessage(), e);
             throw new IOException("잘못된 다운로드 URL: " + e.getMessage(), e);
@@ -294,20 +209,6 @@ public class RuntimeDownloader {
         } catch (IOException e) {
             logger.error("Download IO error: " + e.getClass().getName() + " - " + e.getMessage(), e);
             throw new IOException("다운로드 중 오류 (" + e.getClass().getSimpleName() + "): " + e.getMessage(), e);
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
-        }
-
-        // 다운로드 완료 후 원래 파일명으로 이동
-        logger.debug("Moving temp file to target...");
-        try {
-            Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
-            logger.debug("File moved successfully to: " + targetPath);
-        } catch (IOException e) {
-            logger.error("Failed to move file: " + e.getMessage(), e);
-            throw new IOException("파일 이동 실패: " + e.getMessage(), e);
         }
 
         monitor.done();
@@ -354,51 +255,5 @@ public class RuntimeDownloader {
         logger.debug("Checksum match: " + matches);
 
         return matches;
-    }
-
-    /**
-     * 바이트를 읽기 쉬운 형식으로 변환
-     */
-    private String formatBytes(long bytes) {
-        if (bytes < 1024) {
-            return bytes + " B";
-        } else if (bytes < 1024 * 1024) {
-            return String.format("%.1f KB", bytes / 1024.0);
-        } else {
-            return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
-        }
-    }
-
-    /**
-     * HTTP 에러 응답 스트림에서 에러 메시지 읽기
-     */
-    private String readErrorStream(HttpURLConnection conn) {
-        try {
-            InputStream errorStream = conn.getErrorStream();
-            if (errorStream == null) {
-                return "Unknown error";
-            }
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(errorStream))) {
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                String errorBody = sb.toString();
-                // JSON 응답에서 detail 필드 추출 시도
-                if (errorBody.contains("\"detail\"")) {
-                    int start = errorBody.indexOf("\"detail\"");
-                    int colonIdx = errorBody.indexOf(":", start);
-                    int valueStart = errorBody.indexOf("\"", colonIdx);
-                    int valueEnd = errorBody.indexOf("\"", valueStart + 1);
-                    if (valueStart >= 0 && valueEnd > valueStart) {
-                        return errorBody.substring(valueStart + 1, valueEnd);
-                    }
-                }
-                return errorBody.length() > 200 ? errorBody.substring(0, 200) + "..." : errorBody;
-            }
-        } catch (Exception e) {
-            return "Failed to read error: " + e.getMessage();
-        }
     }
 }

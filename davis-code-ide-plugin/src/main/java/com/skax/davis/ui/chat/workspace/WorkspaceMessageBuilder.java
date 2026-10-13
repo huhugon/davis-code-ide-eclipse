@@ -158,7 +158,14 @@ public class WorkspaceMessageBuilder {
 
     // Private helper methods
 
-    private static String getWorkspacePath() {
+    /**
+     * Workspace root path as sent in workspace_sync.
+     *
+     * 슬래시 자동완성(SkillsSearchProvider)도 이 값을 그대로 실어 보낸다 — 런타임이 들고
+     * 있는 문자열과 어긋나면 매칭에 실패해 워크스페이스 로컬 스킬이 통째로 빠진다.
+     * 값이 갈라지지 않도록 출처를 하나로 둔다.
+     */
+    public static String getWorkspacePath() {
         try {
             IWorkspaceRoot root = ResourcesPlugin.getWorkspace().getRoot();
             return root.getLocation().toString();

@@ -65,4 +65,63 @@ class ErrorMessageResolverTest {
 		assertNotNull(title);
 		assertFalse("개인 LLM 설정 필요".equals(title));
 	}
+
+	@Test
+	@DisplayName("OPENAI_* 는 표에서 AI 모델 서버(llm_server) 출처로 분류된다")
+	void openaiCodes_areLlmServerSource() {
+		for (String code : new String[] {"OPENAI_BADREQUEST", "OPENAI_TOO_MANY_REQUESTS",
+				"OPENAI_HTTPCORE_READTIMEOUT", "OPENAI_APICONNECTIONERROR", "OPENAI_INTERNAL_SERVER_ERROR",
+				"OPENAI_UNKNOWN_ERROR"}) {
+			assertEquals(ErrorMessageResolver.SOURCE_LLM_SERVER, ErrorMessageResolver.getSource(code), code);
+		}
+	}
+
+	@Test
+	@DisplayName("표에 없는 OPENAI_* 코드도 접두로 llm_server 로 추정한다")
+	void unknownOpenaiCode_isInferredAsLlmServer() {
+		assertEquals(ErrorMessageResolver.SOURCE_LLM_SERVER, ErrorMessageResolver.getSource("OPENAI_SOMETHING_NEW"));
+		assertFalse(ErrorMessageResolver.isRetryable("OPENAI_SOMETHING_NEW"));
+	}
+
+	@Test
+	@DisplayName("런타임·인증 코드는 자기 출처를 유지하고 모르는 코드는 runtime 이다")
+	void nonLlmCodes_keepTheirSource() {
+		assertEquals("runtime", ErrorMessageResolver.getSource("INTERNAL_ERROR"));
+		assertEquals("auth", ErrorMessageResolver.getSource("AUTH_INVALID_KEY"));
+		assertEquals("runtime", ErrorMessageResolver.getSource("SOME_UNKNOWN_CODE"));
+		assertEquals("runtime", ErrorMessageResolver.getSource(null));
+	}
+
+	@Test
+	@DisplayName("일시 오류(한도·시간 초과·연결·500)만 재시도 가능이고 나머지는 아니다")
+	void retryable_onlyForTransientLlmFailures() {
+		assertTrue(ErrorMessageResolver.isRetryable("OPENAI_TOO_MANY_REQUESTS"));
+		assertTrue(ErrorMessageResolver.isRetryable("OPENAI_HTTPCORE_CONNECTTIMEOUT"));
+		assertTrue(ErrorMessageResolver.isRetryable("OPENAI_APICONNECTIONERROR"));
+		assertTrue(ErrorMessageResolver.isRetryable("OPENAI_INTERNAL_SERVER_ERROR"));
+		assertFalse(ErrorMessageResolver.isRetryable("OPENAI_BADREQUEST_CONTEXT_EXCEEDED"));
+		assertFalse(ErrorMessageResolver.isRetryable("PERSONAL_LLM_REQUIRED"));
+		assertFalse(ErrorMessageResolver.isRetryable(null));
+	}
+
+	@Test
+	@DisplayName("resolve() 는 출처·재시도 여부를 함께 돌려준다")
+	void resolve_carriesSourceAndRetryable() {
+		ErrorMessageResolver.ErrorInfo info = ErrorMessageResolver.resolve("OPENAI_TOO_MANY_REQUESTS");
+		assertEquals(ErrorMessageResolver.SOURCE_LLM_SERVER, info.source);
+		assertTrue(info.retryable);
+		ErrorMessageResolver.ErrorInfo runtime = ErrorMessageResolver.resolve("INTERNAL_ERROR");
+		assertEquals("runtime", runtime.source);
+		assertFalse(runtime.retryable);
+	}
+	@Test
+	@DisplayName("INTERRUPT_NOT_PENDING 은 이미 끝난 확인 요청 전용 문구 — 잘못된 요청·알 수 없는 오류가 아니다")
+	void interruptNotPending_hasDedicatedMessage() {
+		ErrorMessageResolver.ErrorInfo info = ErrorMessageResolver.resolve("INTERRUPT_NOT_PENDING");
+		assertEquals("이미 끝난 확인 요청", info.title);
+		assertEquals("응답 시간이 지나 자동으로 취소되었거나 이미 처리된 요청입니다.", info.message);
+		assertEquals("warning", info.severity);
+		assertEquals("runtime", info.source);
+		assertFalse(info.retryable);
+	}
 }

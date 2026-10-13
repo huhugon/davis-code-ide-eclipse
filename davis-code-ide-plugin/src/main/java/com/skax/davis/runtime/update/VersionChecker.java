@@ -1,16 +1,14 @@
 package com.skax.davis.runtime.update;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.FileReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.skax.davis.runtime.RuntimeLayout;
 import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -155,22 +153,13 @@ public class VersionChecker {
     }
 
     /**
-     * 로컬 .version 파일에서 버전 조회
+     * 설치본의 .version 에서 버전 조회 (설치 위치 해석은 RuntimeManager 가 한다)
      */
     private VersionInfo getVersionFromLocalFile() {
         try {
-            String userHome = System.getProperty("user.home");
-            Path versionFilePath = Path.of(userHome, ".davis-code", "runtime", ".version");
-            File versionFile = versionFilePath.toFile();
-
-            if (!versionFile.exists()) {
-                logger.debug("Local .version file not found: " + versionFilePath);
-                return null;
-            }
-
-            String version = Files.readString(versionFilePath).trim();
-            if (version.isEmpty()) {
-                logger.debug("Local .version file is empty");
+            String version = RuntimeManager.getInstance().getInstalledVersion();
+            if (version == null || RuntimeLayout.MANUAL_VERSION.equals(version)) {
+                logger.debug("Local .version file not found");
                 return null;
             }
 
@@ -293,7 +282,7 @@ public class VersionChecker {
 
         // manifest에서 최신 버전을 찾았으므로 비교
         int cmp = compareVersions(latest.version, current.version);
-        boolean updateAvailable = cmp > 0;  // latest > current이면 업데이트 필요
+        boolean updateAvailable = cmp != 0;  // 서버가 가리키는 버전과 다르면 업데이트 필요 (되돌리기 포함)
 
         logger.debug("Version check via legacy manifest: current=" + current.version +
                     ", latest=" + latest.version + ", updateAvailable=" + updateAvailable);
@@ -365,7 +354,7 @@ public class VersionChecker {
      * Backend check-update 엔드포인트 호출
      *
      * POST {adminApiUrl}/deployments/runtime/check-update
-     * Request JSON: {"current_version": String, "channel": "dev"|"stable", "platform": String|null}
+     * Request JSON: {"current_version": String, "channel": "latest"|"stable", "platform": String|null}
      * Response JSON: {"update_available": boolean, "current_version": String, "latest_version": String|null, ...}
      *
      * @param currentVersion 현재 설치된 Runtime 버전
@@ -379,14 +368,16 @@ public class VersionChecker {
             return null;
         }
 
-        String checkUpdateUrl = adminApiUrl + "deployments/runtime/check-update";
+        String checkUpdateUrl = UpdateEndpoints.checkUpdate(adminApiUrl);
         logger.debug("Calling Backend check-update: " + checkUpdateUrl);
 
         HttpURLConnection conn = null;
         try {
             // 1. 요청 JSON 생성
             boolean stableOnly = RuntimeManager.getInstance().isStableOnly();
-            String channel = stableOnly ? "stable" : "dev";
+            // 갱신 채널 이름은 다른 경로와 동일하게 "latest" 를 쓴다.
+            // Backend 는 "stable" 인지만 비교하므로 비-stable 쪽 이름은 동작에 영향이 없다.
+            String channel = stableOnly ? "stable" : "latest";
 
             String requestJson = buildCheckUpdateRequest(currentVersion, channel, platform);
             byte[] requestBytes = requestJson.getBytes("UTF-8");
@@ -395,6 +386,8 @@ public class VersionChecker {
             URL url = new URL(checkUpdateUrl);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
+            // 본문을 쓰려면 출력 모드를 켜야 한다 — 끄면 getOutputStream() 이 ProtocolException 을 던진다
+            conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Content-Length", String.valueOf(requestBytes.length));
             conn.setConnectTimeout(CONNECT_TIMEOUT);

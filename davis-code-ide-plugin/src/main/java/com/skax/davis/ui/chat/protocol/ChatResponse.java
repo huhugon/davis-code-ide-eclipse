@@ -57,16 +57,6 @@ public class ChatResponse {
     private String additionalErrorMessage;
 
 
-    // code_diff-related fields
-    @JsonProperty("filePath")
-    private String filePath;
-    @JsonProperty("modifiedCode")
-    private String modifiedCode;
-    @JsonProperty("originalCode")
-    private String originalCode;
-    @JsonProperty("diff")
-    private String diff;
-
     // agent_task-related fields (formerly loading)
     @JsonProperty("taskId")
     private String taskId;
@@ -108,6 +98,10 @@ public class ChatResponse {
     // DC-1019: token usage 및 context breakdown (stream_end의 data.tokenUsage에서 추출)
     @JsonProperty("tokenUsage")
     private TokenUsage tokenUsage;
+
+    // 대화 턴 한도 사용량 (stream_end의 data.turnUsage에서 추출, 무제한이면 없음)
+    @JsonProperty("turnUsage")
+    private TurnUsage turnUsage;
 
     // data object (wildcard)
     @JsonProperty("data")
@@ -220,39 +214,6 @@ public class ChatResponse {
 		this.additionalErrorMessage = additionalErrorMessage;
 	}
 	
-	// code_diff getters/setters
-	public String getFilePath() {
-		return filePath;
-	}
-
-	public void setFilePath(String filePath) {
-		this.filePath = filePath;
-	}
-
-	public String getModifiedCode() {
-		return modifiedCode;
-	}
-
-	public void setModifiedCode(String modifiedCode) {
-		this.modifiedCode = modifiedCode;
-	}
-
-	public String getOriginalCode() {
-		return originalCode;
-	}
-
-	public void setOriginalCode(String originalCode) {
-		this.originalCode = originalCode;
-	}
-
-	public String getDiff() {
-		return diff;
-	}
-
-	public void setDiff(String diff) {
-		this.diff = diff;
-	}
-
 	// agent_task getters/setters
 	public String getTaskId() {
 		return taskId;
@@ -384,6 +345,14 @@ public class ChatResponse {
 		this.tokenUsage = tokenUsage;
 	}
 
+	public TurnUsage getTurnUsage() {
+		return turnUsage;
+	}
+
+	public void setTurnUsage(TurnUsage turnUsage) {
+		this.turnUsage = turnUsage;
+	}
+
 	// DC-822: semantic message metadata getters/setters
 	public String getSemanticType() {
 		return semanticType;
@@ -444,13 +413,13 @@ public class ChatResponse {
 
 	public static class Type {
         public static final String CHAT_REQUEST = "chat_request";
+        public static final String RETRY_STATUS = "retry_status";
         public static final String CHAT_MESSAGE = "chat_message";
         public static final String STREAM_START = "stream_start";
         public static final String STREAM_END = "stream_end";
         public static final String TOOL_CALL = "tool_call";
         public static final String ERROR = "error";
 
-        public static final String CODE_DIFF = "code_diff";
         public static final String AGENT_TASK_START = "agent_task_start";
         public static final String AGENT_TASK_END = "agent_task_end";
 
@@ -464,6 +433,11 @@ public class ChatResponse {
         // 추론(reasoning) 델타 — stream_chunk + messageType=thinking 으로 도착.
         // start/end 프레임은 없다: 첫 청크가 블록을 열고, 다음 턴 노드가 붙으면 닫힌다.
         public static final String THINKING_CHUNK = "thinking_chunk";
+
+        // 턴 도중 입력(ADR-071) — 큐잉 결과 ack(chat/ack 의 data.queued)와
+        // 반영 통지(stream_chunk + messageType=user_message_injected)
+        public static final String MIDTURN_QUEUE_ACK = "midturn_queue_ack";
+        public static final String USER_MESSAGE_INJECTED = "user_message_injected";
 
         // workspace state
         public static final String WORKSPACE_STATE = "workspace_state";
@@ -492,8 +466,15 @@ public class ChatResponse {
         // DC-776 HIL — 계획 카드 사용자 승인 요청 (propose_plan)
         public static final String PLAN_APPROVAL = "plan_approval";
 
+        /** Runtime 이 응답 없이 끝낸 확인 요청 알림 (data.interruptIds, data.reason) */
+        public static final String INTERRUPT_EXPIRED = "interrupt_expired";
+
         // Permission mode changed (DC-654)
         public static final String PERMISSION_MODE_CHANGED = "permission_mode_changed";
+
+        // Agent config — 설정 새로고침 결과 / 반영 시점 조회 (DC-1929)
+        public static final String CONFIG_RELOAD = "config_reload";
+        public static final String CONFIG_STATUS = "config_status";
     }
 
     /** Auth state values (auth_state response: valid | invalid | expired). Protocol / VS Code parity. */

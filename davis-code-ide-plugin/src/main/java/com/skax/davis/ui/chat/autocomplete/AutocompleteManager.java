@@ -1,11 +1,9 @@
 package com.skax.davis.ui.chat.autocomplete;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.BiConsumer;
 
 import org.eclipse.swt.SWT;
@@ -341,17 +339,36 @@ public class AutocompleteManager {
 
 	private void pushRegistryNow(List<AutocompleteItem> skills) {
 		try {
-			List<Map<String, String>> reg = new ArrayList<>();
-			Set<String> seen = new HashSet<>();
+			List<Map<String, String>> builtins = new ArrayList<>();
+			// builtin: /loop — 1단계(카테고리 레벨) topLevel 커맨드. 채팅 컨텍스트 조작이
+			// 아닌 독립 기능이라 /command 하위가 아니라 카테고리와 나란히 노출한다.
+			// 인터셉트 없음 — 일반 chat 텍스트로 전송되고 Runtime 슬래시 커맨드가 파싱한다.
+			// 설명은 런타임이 같은 항목을 보내면 런타임 것으로 바뀐다(SlashRegistryMerge).
+			Map<String, String> loopCmd = new LinkedHashMap<>();
+			loopCmd.put("name", "loop");
+			loopCmd.put("description", "세션 루프 시작 — /loop [간격(예: 5m)] [횟수(예: 5회)] 반복할 지시");
+			loopCmd.put("type", "command");
+			loopCmd.put("topLevel", "true");
+			builtins.add(loopCmd);
+			// builtin: /schedule — 같은 topLevel 커맨드. /loop 과 성격이 갈린다:
+			// 루프는 이 세션 안에서 반복하고, 예약은 세션·런타임을 넘어 살아남아
+			// 사용자가 없는 시각에 스스로 실행된다. 파싱은 Runtime 단일 정본.
+			Map<String, String> scheduleCmd = new LinkedHashMap<>();
+			scheduleCmd.put("name", "schedule");
+			scheduleCmd.put("description", "예약 실행 — /schedule <cron(예: 0 9 * * 1-5)|지연(예: 10m)> 지시 · list 목록 · delete <ID> 삭제");
+			scheduleCmd.put("type", "command");
+			scheduleCmd.put("topLevel", "true");
+			builtins.add(scheduleCmd);
 			for (AutocompleteItem b : builtinRegistryCommands()) {
-				addRegistryItem(reg, seen, b);
+				addRegistryItem(builtins, b);
 			}
+			List<Map<String, String>> runtimeItems = new ArrayList<>();
 			if (skills != null) {
 				for (AutocompleteItem s : skills) {
-					addRegistryItem(reg, seen, s);
+					addRegistryItem(runtimeItems, s);
 				}
 			}
-			String json = mapper.writeValueAsString(reg);
+			String json = mapper.writeValueAsString(SlashRegistryMerge.merge(builtins, runtimeItems));
 			if (browser == null || browser.isDisposed()) return;
 			Display.getDefault().asyncExec(() -> {
 				if (browser == null || browser.isDisposed()) return;
@@ -363,13 +380,11 @@ public class AutocompleteManager {
 		}
 	}
 
-	private void addRegistryItem(List<Map<String, String>> reg, Set<String> seen, AutocompleteItem it) {
+	private void addRegistryItem(List<Map<String, String>> reg, AutocompleteItem it) {
 		String cat = typeToCategory(it.getType());
 		if (cat == null) return; // FILE/DIRECTORY 제외
 		String name = it.getDisplayName(); // canonical(와이어)명
 		if (name == null || name.isEmpty()) return;
-		String key = cat + " " + name;
-		if (!seen.add(key)) return; // builtin/runtime 중복 제거
 		Map<String, String> m = new LinkedHashMap<>();
 		m.put("name", name);
 		m.put("description", it.getDescription() == null ? "" : it.getDescription());

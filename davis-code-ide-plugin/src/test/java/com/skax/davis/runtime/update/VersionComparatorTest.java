@@ -72,4 +72,18 @@ class VersionComparatorTest {
         // 가드 덕분에 사전식 비교('202606…' > '202605…')로 폴백된다.
         assertTrue(VersionComparator.compareVersions("3.2.0-dev.202606xyz", "3.2.0-dev.202605000000") > 0);
     }
+
+    @Test
+    @DisplayName("되돌리기: 서버가 설치본보다 낮은 버전을 가리켜도 판정은 0이 아니다")
+    void downgradeIsNotTreatedAsUpToDate() {
+        // 관리자가 최신 Stable 표시를 풀면 목표가 낮은 버전으로 내려간다.
+        // 판정 지점(UpdateManager / UpdateScheduler / VersionChecker)은 "> 0"이 아니라
+        // "!= 0" 을 쓰므로, 아래 음수 결과가 업데이트 제안으로 이어진다.
+        int cmp = VersionComparator.compareVersions("3.4.3-staging.202608180929", "3.5.0");
+        assertTrue(cmp < 0);
+        assertTrue(cmp != 0, "낮은 목표 버전도 '설치본과 다름'으로 판정돼야 되돌리기가 성립한다");
+
+        // 같은 버전일 때만 "최신입니다" 여야 한다.
+        assertEquals(0, VersionComparator.compareVersions("3.5.0", "3.5.0"));
+    }
 }
