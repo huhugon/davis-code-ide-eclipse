@@ -7712,7 +7712,17 @@ function setModeNotice(text) {
 
 function setBypassConfirmVisible(show) {
     var panel = document.getElementById('bypass-confirm');
-    if (panel) panel.style.display = show ? '' : 'none';
+    if (!panel) return;
+    panel.style.display = show ? '' : 'none';
+    // 확인 창은 모드 팝업 안에 있다. Shift+Tab 으로 들어오면 팝업이 닫혀 있어, 열어 주지
+    // 않으면 확인 창이 보이지 않고 전환도 되지 않아 아무 일도 없는 것처럼 보인다.
+    var popup = document.getElementById('permissionModePopup');
+    if (show && popup) popup.style.display = '';
+    if (show) {
+        // 거절 쪽에 초점을 둔다 — Enter 가 바로 켜지 않게.
+        var cancelBtn = panel.querySelector('.bypass-confirm-cancel');
+        if (cancelBtn) cancelBtn.focus();
+    }
 }
 
 function cancelBypassConfirm() {
@@ -7841,7 +7851,11 @@ window.davisOnPermissionModeChanged = function(mode) {
     // to avoid echo loop (runtime already confirmed the change).
     currentPermissionMode = mode;
     confirmedPermissionMode = mode;
-    if (mode !== 'bypassPermissions') setModeNotice(null);
+    if (mode !== 'bypassPermissions') {
+        setModeNotice(null);
+        // bypass 에서 벗어나면 확인 기록도 지운다 — 다시 켤 때 한 번 더 묻는다.
+        bypassAcknowledged = false;
+    }
     var meta = PERMISSION_MODE_META[mode];
 
     var iconEl = document.getElementById('permission-mode-icon');
@@ -7890,7 +7904,20 @@ document.addEventListener('click', function(e) {
     var btn = document.getElementById('permission-mode-btn');
     if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
         popup.style.display = 'none';
+        // 확인 창을 열어 둔 채 닫으면 다음에 팝업을 열자마자 확인 창이 다시 보인다.
+        var panel = document.getElementById('bypass-confirm');
+        if (panel) panel.style.display = 'none';
     }
+});
+
+// Esc 로도 닫는다 — 확인 창이 떠 있으면 함께 접는다.
+document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape') return;
+    var popup = document.getElementById('permissionModePopup');
+    if (!popup || popup.style.display === 'none') return;
+    popup.style.display = 'none';
+    var panel = document.getElementById('bypass-confirm');
+    if (panel) panel.style.display = 'none';
 });
 
 // ========== 이미지 미지원 모델 학습 ==========

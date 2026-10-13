@@ -36,7 +36,9 @@ function fakeElement(id) {
     },
     setAttribute(k, v) { this.attrs[k] = v; },
     getAttribute(k) { return this.attrs[k]; },
-    querySelector() { return null; },
+    focused: false,
+    focus() { this.focused = true; },
+    querySelector() { return this._child || (this._child = fakeElement('child')); },
     insertBefore(child) { this.children.push(child); return child; },
     removeChild(child) { this.children = this.children.filter((c) => c !== child); },
     children: [],
@@ -55,6 +57,10 @@ function makeContext() {
     'bypass-confirm': fakeElement(),
   };
   Object.values(els).forEach((el) => { el.classList._owner = el; });
+  // 실제 마크업의 초기 상태 — 팝업·확인 창은 닫혀 있고 bypass 선택지는 숨겨져 있다.
+  els['permissionModePopup'].style.display = 'none';
+  els['bypass-confirm'].style.display = 'none';
+  els['permission-mode-option-bypass'].style.display = 'none';
 
   const sent = [];
   const sandbox = {
@@ -159,6 +165,56 @@ test('목록에 없는 모드에서 순환하면 맨 앞으로 간다', () => {
 
   // 관리자가 허용을 껐다 — 표시는 기본 모드로 돌아간다.
   sandbox.window.davisOnBypassAllowedChanged(false);
+
+  assert.equal(sandbox.currentPermissionMode, 'default');
+});
+
+test('Shift+Tab 순환으로 bypass 에 닿아도 확인을 받고, 확인 창이 보이게 팝업을 연다', () => {
+  // 확인 창은 모드 팝업 안에 있다 — 팝업을 열지 않으면 확인 창이 보이지 않고 전환도 되지
+  // 않아 아무 일도 없는 것처럼 보인다.
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+
+  sandbox.cyclePermissionMode();
+
+  assert.equal(els['bypass-confirm'].style.display, '');
+  assert.equal(els['permissionModePopup'].style.display, '');
+  assert.equal(sandbox.currentPermissionMode, 'acceptEdits');
+  assert.deepEqual(sent, []);
+});
+
+test('확인 창이 열리면 거절 쪽에 초점이 간다', () => {
+  const {sandbox, els} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+
+  sandbox.selectPermissionMode('bypassPermissions');
+
+  assert.equal(els['bypass-confirm'].querySelector().focused, true);
+});
+
+test('bypass 에서 벗어나면 확인 기록을 지워 다시 묻는다', () => {
+  const {sandbox, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.selectPermissionMode('bypassPermissions');
+  sandbox.acceptBypassConfirm();
+  sandbox.window.davisOnPermissionModeChanged('bypassPermissions');
+
+  sandbox.window.davisOnPermissionModeChanged('plan');
+  sent.length = 0;
+  sandbox.selectPermissionMode('bypassPermissions');
+
+  assert.deepEqual(sent, []);
+  assert.equal(sandbox.currentPermissionMode, 'plan');
+});
+
+test('허용이 꺼진 뒤 온 거부는 bypass 를 되살리지 않는다', () => {
+  const {sandbox} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('bypassPermissions');
+
+  sandbox.window.davisOnBypassAllowedChanged(false);
+  sandbox.window.davisOnPermissionModeRejected('bypass_not_allowed', '쓸 수 없습니다');
 
   assert.equal(sandbox.currentPermissionMode, 'default');
 });
