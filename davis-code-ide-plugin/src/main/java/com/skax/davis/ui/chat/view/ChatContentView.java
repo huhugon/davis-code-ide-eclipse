@@ -162,6 +162,13 @@ public class ChatContentView implements
 		ChatResourceOperations {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
+
+	/**
+	 * bypass 전환이 거부될 때 Runtime 이 오류 응답에 싣는 {@code reason}.
+	 * 문구로 분기하지 않는다 — 문구는 바뀌고, 이 거부만 다른 처리가 필요하다.
+	 * 정본은 Runtime 의 {@code policy/boundaries.py} 다.
+	 */
+	private static final String BYPASS_NOT_ALLOWED_REASON = "bypass_not_allowed";
 	/** 검증 왕복 중 같은 명령을 다시 클릭했을 때. IntelliJ {@code CommandActionCoordinator.DUPLICATE_MESSAGE} 와 동일 문구. */
 	private static final String COMMAND_DUPLICATE_MESSAGE = "이미 검증 중인 명령입니다.";
 
@@ -4661,6 +4668,12 @@ public class ChatContentView implements
 			}
 
 			case ChatResponse.Type.ERROR: {
+				// bypass 전환 거부는 일반 오류와 다루는 방식이 다르다 — 선택지를 감추고 이전 모드로
+				// 되돌린다. 문구가 아니라 Runtime 이 함께 싣는 reason 으로 가른다(문구는 바뀐다).
+				if (BYPASS_NOT_ALLOWED_REASON.equals(chatResponse.getBypassRejectReason())) {
+					handlePermissionModeRejected(BYPASS_NOT_ALLOWED_REASON, chatResponse.getMessage());
+					break;
+				}
 				// 경로 B 요청에 대한 에러면 추적을 푼다. 이게 없으면 tool_result 만 기다리다가
 				// 30초 상한까지 키가 잠긴 채로 남고, 그 사이 같은 명령을 재실행할 수 없다.
 				RunAndSendTracker.Completion failedRunAndSend = completeRunAndSend(chatResponse.getReplyTo());
@@ -5188,6 +5201,12 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.WORKSPACE_STATE:
 			//case ChatResponse.Type.WORKSPACE_SYNC:
+				// 이 프로젝트에서 bypass 를 쓸 수 있는지는 workspace_sync 응답이 알린다.
+				// 값을 싣지 않는(옛) Runtime 은 null 이라 선택지를 바꾸지 않는다.
+				Boolean bypassAllowed = chatResponse.getBypassAllowed();
+				if (bypassAllowed != null) {
+					handleBypassAllowedChanged(bypassAllowed.booleanValue());
+				}
 				String workspaceState = chatResponse.getState();
 				logger.debug("🔍 workspace sync state : {}", workspaceState);
 
@@ -5428,6 +5447,33 @@ public class ChatContentView implements
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (browser != null && !browser.isDisposed()) {
 				browser.execute("if (typeof window.davisOnPermissionModeChanged === 'function') { window.davisOnPermissionModeChanged('" + escapedMode + "'); }");
+			}
+		}, browser);
+	}
+
+	/**
+	 * 이 프로젝트에서 bypass 모드를 쓸 수 있는지 웹뷰에 알린다 — 선택지 노출을 정한다.
+	 *
+	 * <p>관리자 설정이라 세션 도중에도 바뀔 수 있다. 꺼지면 Runtime 도 그 호출부터 기본 모드로
+	 * 판정하고 permission_mode_changed 를 보내지만, 화면은 그보다 먼저 되돌린다.
+	 */
+	private void handleBypassAllowedChanged(boolean allowed) {
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnBypassAllowedChanged === 'function') { window.davisOnBypassAllowedChanged("
+					+ (allowed ? "true" : "false") + "); }");
+			}
+		}, browser);
+	}
+
+	/** Runtime 이 권한 모드 전환을 거부했음을 웹뷰에 알린다 — 사유를 보이고 이전 모드로 되돌린다. */
+	private void handlePermissionModeRejected(String reason, String message) {
+		String escapedReason = StringEscapeUtil.escapeJavaScript(reason == null ? "" : reason);
+		String escapedMessage = StringEscapeUtil.escapeJavaScript(message == null ? "" : message);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnPermissionModeRejected === 'function') { window.davisOnPermissionModeRejected('"
+					+ escapedReason + "','" + escapedMessage + "'); }");
 			}
 		}, browser);
 	}

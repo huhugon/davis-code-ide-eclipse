@@ -1032,6 +1032,36 @@ pre code {
     animation: none;
 }
 
+/* bypass — 승인 창이 없는 모드라 다른 모드보다 눈에 띄게 둔다 */
+#input-container.permission-mode-bypassPermissions {
+    border-color: rgba(245, 158, 11, 0.55);
+}
+#input-container.permission-mode-bypassPermissions:focus-within {
+    border-color: rgba(245, 158, 11, 0.9);
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25);
+}
+#input-container.permission-mode-bypassPermissions #send-btn:not(:disabled) {
+    background-color: #f59e0b;
+    color: #1f1300;
+    animation: none;
+}
+.bypass-banner {
+    background: rgba(245, 158, 11, 0.16);
+    color: #f59e0b;
+}
+.mode-notice {
+    background: rgba(190, 17, 0, 0.18);
+    color: #ff9492;
+}
+.bypass-confirm-actions button {
+    border: 1px solid var(--border-strong, #444c56);
+    background: transparent;
+    color: inherit;
+}
+.bypass-confirm-ok {
+    background: rgba(245, 158, 11, 0.25);
+}
+
 .toolbar-separator {
     color: var(--border-strong, #444c56);
     font-size: 12px;

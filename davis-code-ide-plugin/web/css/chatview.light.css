@@ -3160,6 +3160,36 @@ table tbody tr:hover {
     animation: none;
 }
 
+/* bypass — 승인 창이 없는 모드라 다른 모드보다 눈에 띄게 둔다 (light) */
+#input-container.permission-mode-bypassPermissions {
+    border-color: rgba(180, 83, 9, 0.45);
+}
+#input-container.permission-mode-bypassPermissions:focus-within {
+    border-color: rgba(180, 83, 9, 0.75);
+    box-shadow: 0 0 0 1px rgba(180, 83, 9, 0.15);
+}
+#input-container.permission-mode-bypassPermissions #send-btn:not(:disabled) {
+    background-color: #b45309;
+    color: #ffffff;
+    animation: none;
+}
+.bypass-banner {
+    background: rgba(180, 83, 9, 0.12);
+    color: #b45309;
+}
+.mode-notice {
+    background: rgba(190, 17, 0, 0.1);
+    color: #a40e26;
+}
+.bypass-confirm-actions button {
+    border: 1px solid var(--border-strong, #d0d7de);
+    background: transparent;
+    color: inherit;
+}
+.bypass-confirm-ok {
+    background: rgba(180, 83, 9, 0.18);
+}
+
 /* Message Streaming Indicator */
 .message-streaming-indicator {
     display: flex;

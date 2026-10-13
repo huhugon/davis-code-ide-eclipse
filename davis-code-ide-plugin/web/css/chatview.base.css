@@ -977,3 +977,54 @@ hr {
     margin-top: 4px;
     padding: 2px 0;
 }
+
+
+/* bypass 권한 모드 — 구조 규칙만 여기 둔다. 색은 테마 파일에 있다. */
+.bypass-banner {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    margin-bottom: 4px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.mode-notice {
+    padding: 4px 8px;
+    margin-bottom: 4px;
+    border-radius: 4px;
+    font-size: 11px;
+}
+
+.bypass-confirm {
+    padding: 8px 10px;
+    border-top: 1px solid var(--border-strong, #444c56);
+}
+
+.bypass-confirm-title {
+    font-weight: 600;
+    font-size: 12px;
+    margin-bottom: 4px;
+}
+
+.bypass-confirm-body {
+    font-size: 11px;
+    line-height: 1.5;
+    opacity: 0.9;
+    margin-bottom: 8px;
+}
+
+.bypass-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.bypass-confirm-actions button {
+    padding: 3px 10px;
+    border-radius: 3px;
+    font-size: 11px;
+    cursor: pointer;
+}

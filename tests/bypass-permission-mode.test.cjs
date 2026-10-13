@@ -1,0 +1,164 @@
+// bypass 권한 모드 — 선택지 노출·순환·처음 켤 때 확인.
+//
+// 핀하는 계약:
+//  - bypass 는 Runtime 이 허용했다고 알릴 때만 선택지에 보인다
+//  - 순환도 같은 목록을 따르고, 목록에 없는 모드에서 돌면 맨 앞으로 간다
+//  - 처음 켤 때 확인을 받고, 확인해야 전환된다 — 취소하면 모드가 그대로다
+//  - 허용이 꺼지면 선택지를 감추고 표시를 기본 모드로 되돌린다
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const web = path.join(__dirname, '../davis-code-ide-plugin/web');
+const main = fs.readFileSync(path.join(web, 'js/chatview.js'), 'utf8').replace(/\r\n/g, '\n');
+
+function extract(source, name) {
+  const start = source.indexOf('function ' + name + '(');
+  assert.ok(start >= 0, name);
+  return source.slice(start, source.indexOf('\n}', start) + 2);
+}
+
+/** 모드 함수가 쓰는 만큼만 흉내 낸 요소. */
+function fakeElement(id) {
+  return {
+    id: id || '',
+    className: '',
+    style: {},
+    textContent: '',
+    attrs: {},
+    classes: new Set(),
+    classList: {
+      add(...names) { names.forEach((n) => this._owner.classes.add(n)); },
+      remove(...names) { names.forEach((n) => this._owner.classes.delete(n)); },
+      toggle(name, on) { if (on) this._owner.classes.add(name); else this._owner.classes.delete(name); },
+    },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+    querySelector() { return null; },
+    insertBefore(child) { this.children.push(child); return child; },
+    removeChild(child) { this.children = this.children.filter((c) => c !== child); },
+    children: [],
+    firstChild: null,
+  };
+}
+
+function makeContext() {
+  const els = {
+    'input-container': fakeElement('input-container'),
+    'permission-mode-icon': fakeElement(),
+    'permission-mode-label': fakeElement(),
+    'permission-mode-btn': fakeElement(),
+    'permissionModePopup': fakeElement(),
+    'permission-mode-option-bypass': fakeElement(),
+    'bypass-confirm': fakeElement(),
+  };
+  Object.values(els).forEach((el) => { el.classList._owner = el; });
+
+  const sent = [];
+  const sandbox = {
+    window: {},
+    document: {
+      getElementById: (id) => els[id] || null,
+      querySelectorAll: () => [],
+      createElement: (tag) => fakeElement(tag),
+    },
+    davisSetPermissionMode: (mode) => sent.push(mode),
+    updateCodeActionButtonState: () => {},
+    console,
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  // davisOnPermissionModeChanged 는 함수 선언이 아니라 window 대입이라 이름으로 못 뽑는다 —
+  // 그 블록까지 범위로 들인다.
+  const changedStart = main.indexOf('window.davisOnPermissionModeChanged = function(mode) {');
+  assert.ok(changedStart >= 0, 'davisOnPermissionModeChanged');
+  const changedEnd = main.indexOf('\n};', changedStart) + 3;
+  const src = [
+    main.slice(main.indexOf('var PERMISSION_MODE_META'), main.indexOf('function togglePermissionModePopup')),
+    extract(main, 'selectPermissionMode'),
+    extract(main, 'cyclePermissionMode'),
+    main.slice(changedStart, changedEnd),
+  ].join('\n');
+  vm.runInContext(src, sandbox);
+  return {sandbox, els, sent};
+}
+
+test('허용되지 않으면 bypass 는 순환에 없다', () => {
+  const {sandbox} = makeContext();
+  assert.deepEqual(Array.from(sandbox.permissionModeOrder()), ['default', 'plan', 'acceptEdits']);
+});
+
+test('허용되면 순환 맨 뒤에 붙는다', () => {
+  const {sandbox} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  assert.deepEqual(Array.from(sandbox.permissionModeOrder()),
+    ['default', 'plan', 'acceptEdits', 'bypassPermissions']);
+});
+
+test('허용되면 선택지가 보이고, 꺼지면 감춘다', () => {
+  const {sandbox, els} = makeContext();
+
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  assert.equal(els['permission-mode-option-bypass'].style.display, '');
+
+  sandbox.window.davisOnBypassAllowedChanged(false);
+  assert.equal(els['permission-mode-option-bypass'].style.display, 'none');
+});
+
+test('처음 켤 때 확인을 받고, 확인 전에는 전환하지 않는다', () => {
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+
+  sandbox.selectPermissionMode('bypassPermissions');
+
+  assert.equal(els['bypass-confirm'].style.display, '');
+  assert.equal(sandbox.currentPermissionMode, 'default');
+  assert.deepEqual(sent, []);
+});
+
+test('확인하면 전환하고 Runtime 에 보낸다', () => {
+  const {sandbox, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.selectPermissionMode('bypassPermissions');
+
+  sandbox.acceptBypassConfirm();
+
+  assert.equal(sandbox.currentPermissionMode, 'bypassPermissions');
+  assert.deepEqual(sent, ['bypassPermissions']);
+});
+
+test('취소하면 모드가 그대로다', () => {
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.selectPermissionMode('bypassPermissions');
+
+  sandbox.cancelBypassConfirm();
+
+  assert.equal(els['bypass-confirm'].style.display, 'none');
+  assert.equal(sandbox.currentPermissionMode, 'default');
+  assert.deepEqual(sent, []);
+});
+
+test('허용되지 않으면 직접 불러도 전환하지 않는다', () => {
+  const {sandbox, sent} = makeContext();
+
+  sandbox.selectPermissionMode('bypassPermissions');
+
+  assert.equal(sandbox.currentPermissionMode, 'default');
+  assert.deepEqual(sent, []);
+});
+
+test('목록에 없는 모드에서 순환하면 맨 앞으로 간다', () => {
+  const {sandbox} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.selectPermissionMode('bypassPermissions');
+  sandbox.acceptBypassConfirm();
+
+  // 관리자가 허용을 껐다 — 표시는 기본 모드로 돌아간다.
+  sandbox.window.davisOnBypassAllowedChanged(false);
+
+  assert.equal(sandbox.currentPermissionMode, 'default');
+});

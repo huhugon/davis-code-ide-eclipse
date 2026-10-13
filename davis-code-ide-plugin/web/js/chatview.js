@@ -7659,9 +7659,101 @@ function removeDavisingIndicator(messageElement) {
 var PERMISSION_MODE_META = {
     'default':     { icon: '⚡', label: 'default',     desc: '편집 전 승인을 요청' },
     'plan':        { icon: '🔒', label: 'plan',        desc: '코드를 탐색하고 편집 전 계획을 수립' },
-    'acceptEdits': { icon: '</>', label: 'acceptEdits', desc: '파일 편집 도구를 자동으로 승인' }
+    'acceptEdits': { icon: '</>', label: 'acceptEdits', desc: '파일 편집 도구를 자동으로 승인' },
+    'bypassPermissions': { icon: '⚠', label: 'bypass', desc: '승인 창 없이 진행 (관리자 경계는 그대로)' }
 };
 var currentPermissionMode = 'default';
+// Runtime 이 workspace_sync 응답으로 알린다. 모르는 동안은 쓸 수 없는 것으로 본다.
+var bypassAllowed = false;
+// 승인 창이 없는 모드라 처음 켤 때 한 번 확인을 받는다. 뷰 수명 동안만 기억한다.
+var bypassAcknowledged = false;
+// Runtime 이 확정한 마지막 모드 — 전환이 거부되면 이 값으로 되돌린다.
+var confirmedPermissionMode = 'default';
+
+function permissionModeOrder() {
+    return bypassAllowed
+        ? ['default', 'plan', 'acceptEdits', 'bypassPermissions']
+        : ['default', 'plan', 'acceptEdits'];
+}
+
+function setBypassBanner(show) {
+    var container = document.getElementById('input-container');
+    if (!container) return;
+    var banner = document.getElementById('bypass-banner');
+    if (show && !banner) {
+        banner = document.createElement('div');
+        banner.id = 'bypass-banner';
+        banner.className = 'bypass-banner';
+        banner.setAttribute('role', 'status');
+        banner.innerHTML = '<span aria-hidden="true">⚠</span><span>bypass 모드 — 승인 창 없이 실행합니다</span>';
+        container.insertBefore(banner, container.firstChild);
+    } else if (!show && banner && banner.parentNode) {
+        banner.parentNode.removeChild(banner);
+    }
+}
+
+function setModeNotice(text) {
+    var container = document.getElementById('input-container');
+    if (!container) return;
+    var notice = document.getElementById('mode-notice');
+    if (text && !notice) {
+        notice = document.createElement('div');
+        notice.id = 'mode-notice';
+        notice.className = 'mode-notice';
+        notice.setAttribute('role', 'alert');
+        container.insertBefore(notice, container.firstChild);
+    }
+    if (text && notice) {
+        notice.textContent = text;
+    } else if (!text && notice && notice.parentNode) {
+        notice.parentNode.removeChild(notice);
+    }
+}
+
+function setBypassConfirmVisible(show) {
+    var panel = document.getElementById('bypass-confirm');
+    if (panel) panel.style.display = show ? '' : 'none';
+}
+
+function cancelBypassConfirm() {
+    setBypassConfirmVisible(false);
+    var popup = document.getElementById('permissionModePopup');
+    if (popup) popup.style.display = 'none';
+}
+
+function acceptBypassConfirm() {
+    bypassAcknowledged = true;
+    setBypassConfirmVisible(false);
+    selectPermissionMode('bypassPermissions');
+}
+
+// Called from Java (ChatContentView) when runtime reports whether bypass is allowed
+window.davisOnBypassAllowedChanged = function(allowed) {
+    bypassAllowed = allowed === true;
+    var option = document.getElementById('permission-mode-option-bypass');
+    if (option) option.style.display = bypassAllowed ? '' : 'none';
+    if (bypassAllowed) return;
+    // 허용이 꺼졌는데 bypass 로 보이고 있으면 표시를 먼저 되돌린다 — Runtime 도 그 호출부터
+    // 기본 모드로 판정하고 permission_mode_changed 를 보내지만 그 사이를 비워 두지 않는다.
+    bypassAcknowledged = false;
+    setBypassConfirmVisible(false);
+    if (currentPermissionMode === 'bypassPermissions') {
+        window.davisOnPermissionModeChanged('default');
+    }
+};
+
+// Called from Java when runtime refuses a permission mode change
+window.davisOnPermissionModeRejected = function(reason, message) {
+    setModeNotice(message || '권한 모드를 바꾸지 못했습니다.');
+    if (reason === 'bypass_not_allowed') {
+        bypassAllowed = false;
+        bypassAcknowledged = false;
+        var option = document.getElementById('permission-mode-option-bypass');
+        if (option) option.style.display = 'none';
+    }
+    setBypassConfirmVisible(false);
+    window.davisOnPermissionModeChanged(confirmedPermissionMode);
+};
 
 function togglePermissionModePopup() {
     var popup = document.getElementById('permissionModePopup');
@@ -7671,6 +7763,15 @@ function togglePermissionModePopup() {
 
 function selectPermissionMode(mode) {
     if (!PERMISSION_MODE_META[mode]) return;
+    if (mode === 'bypassPermissions') {
+        if (!bypassAllowed) return;
+        if (!bypassAcknowledged) {
+            // 승인 창이 없는 모드라 책임 확인을 먼저 받는다.
+            setBypassConfirmVisible(true);
+            return;
+        }
+    }
+    setModeNotice(null);
     currentPermissionMode = mode;
 
     // Update button label and icon
@@ -7683,7 +7784,8 @@ function selectPermissionMode(mode) {
     // Update button active state
     var btn = document.getElementById('permission-mode-btn');
     if (btn) {
-        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan', 'permission-mode-active-acceptEdits');
+        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan',
+            'permission-mode-active-acceptEdits', 'permission-mode-active-bypassPermissions');
         if (mode !== 'default') {
             btn.classList.add('permission-mode-active', 'permission-mode-active-' + mode);
         }
@@ -7692,10 +7794,12 @@ function selectPermissionMode(mode) {
     // Update input-container class for border/send-btn color
     var container = document.getElementById('input-container');
     if (container) {
-        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits');
+        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits',
+            'permission-mode-bypassPermissions');
         if (mode !== 'default') {
             container.classList.add('permission-mode-' + mode);
         }
+        setBypassBanner(mode === 'bypassPermissions');
     }
 
     // Update checkmarks in popup
@@ -7724,10 +7828,10 @@ function selectPermissionMode(mode) {
 }
 
 function cyclePermissionMode() {
-    var order = ['default', 'plan', 'acceptEdits'];
+    var order = permissionModeOrder();
     var idx = order.indexOf(currentPermissionMode);
-    var nextMode = order[(idx + 1) % order.length];
-    selectPermissionMode(nextMode);
+    // 선택지에 없는 모드(허용이 꺼진 뒤의 bypass)에서는 맨 앞으로 돌아간다.
+    selectPermissionMode(idx < 0 ? order[0] : order[(idx + 1) % order.length]);
 }
 
 // Called from Java (ChatContentView) when runtime confirms permission_mode_changed
@@ -7736,6 +7840,8 @@ window.davisOnPermissionModeChanged = function(mode) {
     // Delegate to selectPermissionMode but skip the davisSetPermissionMode call
     // to avoid echo loop (runtime already confirmed the change).
     currentPermissionMode = mode;
+    confirmedPermissionMode = mode;
+    if (mode !== 'bypassPermissions') setModeNotice(null);
     var meta = PERMISSION_MODE_META[mode];
 
     var iconEl = document.getElementById('permission-mode-icon');
@@ -7745,7 +7851,8 @@ window.davisOnPermissionModeChanged = function(mode) {
 
     var btn = document.getElementById('permission-mode-btn');
     if (btn) {
-        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan', 'permission-mode-active-acceptEdits');
+        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan',
+            'permission-mode-active-acceptEdits', 'permission-mode-active-bypassPermissions');
         if (mode !== 'default') {
             btn.classList.add('permission-mode-active', 'permission-mode-active-' + mode);
         }
@@ -7753,10 +7860,12 @@ window.davisOnPermissionModeChanged = function(mode) {
 
     var container = document.getElementById('input-container');
     if (container) {
-        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits');
+        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits',
+            'permission-mode-bypassPermissions');
         if (mode !== 'default') {
             container.classList.add('permission-mode-' + mode);
         }
+        setBypassBanner(mode === 'bypassPermissions');
     }
 
     var options = document.querySelectorAll('#permissionModePopup .permission-mode-option');
