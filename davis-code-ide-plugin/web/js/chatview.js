@@ -7922,27 +7922,32 @@ window.davisOnPermissionModeChanged = function(mode) {
     updateCodeActionButtonState();
 };
 
+/** 확인 창이 떠 있으면 거절로, 아니면 팝업만 닫는다 — 네 클라이언트가 같은 규칙이다. */
+function dismissPermissionModePopup() {
+    var popup = document.getElementById('permissionModePopup');
+    if (!popup || popup.style.display === 'none') return;
+    var panel = document.getElementById('bypass-confirm');
+    if (panel && panel.style.display !== 'none') {
+        cancelBypassConfirm();
+        return;
+    }
+    popup.style.display = 'none';
+}
+
 // Close permission mode popup on outside click
 document.addEventListener('click', function(e) {
     var popup = document.getElementById('permissionModePopup');
     if (!popup || popup.style.display === 'none') return;
     var btn = document.getElementById('permission-mode-btn');
     if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
-        popup.style.display = 'none';
-        // 확인 창을 열어 둔 채 닫으면 다음에 팝업을 열자마자 확인 창이 다시 보인다.
-        var panel = document.getElementById('bypass-confirm');
-        if (panel) panel.style.display = 'none';
+        dismissPermissionModePopup();
     }
 });
 
-// Esc 로도 닫는다 — 확인 창이 떠 있으면 함께 접는다.
+// Esc 로도 닫는다 — 확인 창이 떠 있으면 거절로 본다.
 document.addEventListener('keydown', function(e) {
     if (e.key !== 'Escape') return;
-    var popup = document.getElementById('permissionModePopup');
-    if (!popup || popup.style.display === 'none') return;
-    popup.style.display = 'none';
-    var panel = document.getElementById('bypass-confirm');
-    if (panel) panel.style.display = 'none';
+    dismissPermissionModePopup();
 });
 
 // ========== 이미지 미지원 모델 학습 ==========

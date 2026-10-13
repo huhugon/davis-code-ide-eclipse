@@ -87,6 +87,7 @@ function makeContext() {
     main.slice(main.indexOf('var PERMISSION_MODE_META'), main.indexOf('function togglePermissionModePopup')),
     extract(main, 'selectPermissionMode'),
     extract(main, 'cyclePermissionMode'),
+    extract(main, 'dismissPermissionModePopup'),
     main.slice(changedStart, changedEnd),
   ].join('\n');
   vm.runInContext(src, sandbox);
@@ -279,4 +280,32 @@ test('거부는 Runtime 이 확정한 모드로 되돌린다', () => {
   sandbox.window.davisOnPermissionModeRejected('bypass_not_allowed', '쓸 수 없습니다');
 
   assert.equal(sandbox.currentPermissionMode, 'plan');
+});
+
+test('Esc·바깥 클릭도 거절이다 — 순환으로 들어왔으면 다음 모드로 넘긴다', () => {
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  sandbox.cyclePermissionMode();
+  sent.length = 0;
+
+  sandbox.dismissPermissionModePopup();
+
+  assert.deepEqual(Array.from(sent), ['default']);
+  assert.equal(sandbox.currentPermissionMode, 'default');
+  assert.equal(els['bypass-confirm'].style.display, 'none');
+});
+
+test('확인 창이 없으면 팝업만 닫는다', () => {
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  els['permissionModePopup'].style.display = '';
+  sent.length = 0;
+
+  sandbox.dismissPermissionModePopup();
+
+  assert.deepEqual(Array.from(sent), []);
+  assert.equal(sandbox.currentPermissionMode, 'acceptEdits');
+  assert.equal(els['permissionModePopup'].style.display, 'none');
 });
