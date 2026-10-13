@@ -104,6 +104,7 @@ function makeContext() {
   const src = [
     extract(main, 'insertAboveInputContainer'),
     main.slice(main.indexOf('var PERMISSION_MODE_META'), main.indexOf('function togglePermissionModePopup')),
+    extract(main, 'selectPermissionModeFromMenu'),
     extract(main, 'selectPermissionMode'),
     extract(main, 'cyclePermissionMode'),
     extract(main, 'dismissPermissionModePopup'),
@@ -453,4 +454,82 @@ test('팝업을 토글로 닫으면 확인 창과 순환 표시를 함께 지운
   sandbox.cancelBypassConfirm();
   assert.deepEqual(Array.from(sent), []);
   assert.equal(sandbox.currentPermissionMode, 'acceptEdits');
+});
+
+test('메뉴 항목은 전용 진입점을 부른다', () => {
+  // 순환 표시를 지우는 자리라 markup 이 이 함수를 가리켜야 의미가 있다.
+  const html = fs.readFileSync(path.join(web, 'html/chatview.html'), 'utf8');
+  for (const mode of ['default', 'plan', 'acceptEdits', 'bypassPermissions']) {
+    assert.ok(html.includes("onclick=\"selectPermissionModeFromMenu('" + mode + "')\""), mode);
+  }
+  assert.ok(!html.includes('onclick="selectPermissionMode(\''));
+});
+
+test('순환 확인 중 메뉴에서 bypass 를 다시 눌러도 순환 거절로 읽히지 않는다', () => {
+  // 메뉴로 다시 고른 것이 마지막 조작이다 — Esc 로 닫았다고 모드가 넘어가면 안 된다.
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  sandbox.cyclePermissionMode();                 // 순환으로 확인 창이 뜬다
+  sent.length = 0;
+
+  sandbox.selectPermissionModeFromMenu('bypassPermissions');   // 메뉴에서 다시 누른다
+  assert.equal(els['bypass-confirm'].style.display, '');
+  assert.deepEqual(Array.from(sent), []);
+
+  sandbox.dismissPermissionModePopup();          // Esc·바깥 클릭
+
+  assert.deepEqual(Array.from(sent), []);
+  assert.equal(sandbox.currentPermissionMode, 'acceptEdits');
+  assert.equal(els['bypass-confirm'].style.display, 'none');
+});
+
+test('메뉴 진입점을 거쳐도 순환 거절은 그대로 다음 모드로 넘긴다', () => {
+  // 순환은 표시를 세운 직후 selectPermissionMode 를 부른다 — 그 경로가 지워지면 안 된다.
+  const {sandbox, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  sandbox.cyclePermissionMode();
+  sent.length = 0;
+
+  sandbox.cancelBypassConfirm();
+
+  assert.deepEqual(Array.from(sent), ['default']);
+});
+
+test('허용 꺼짐 판정은 확정 모드로 한다', () => {
+  // 보냈지만 아직 확정되지 않은 값으로 판정하면, 확정된 다른 모드를 기본으로 바꿔 버린다.
+  const {sandbox, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('plan');   // 확정 모드 = plan
+  sandbox.selectPermissionModeFromMenu('bypassPermissions');
+  sandbox.acceptBypassConfirm();                         // 표시만 bypass — 확정은 아직 plan
+  assert.deepEqual(Array.from(sent), ['bypassPermissions']);
+  sent.length = 0;
+
+  sandbox.window.davisOnBypassAllowedChanged(false);
+
+  assert.deepEqual(Array.from(sent), []);
+  assert.equal(sandbox.currentPermissionMode, 'bypassPermissions');
+});
+
+test('띠와 안내의 좌우 여백은 입력창과 같다', () => {
+  // 입력창 밖 형제로 붙으므로 좌우 여백을 맞추지 않으면 가장자리가 어긋난다.
+  const base = fs.readFileSync(path.join(web, 'css/chatview.base.css'), 'utf8');
+  for (const selector of ['.bypass-banner', '.mode-notice']) {
+    const start = base.indexOf(selector + ' {');
+    assert.ok(start >= 0, selector);
+    const block = base.slice(start, base.indexOf('}', start));
+    assert.ok(block.includes('margin: 8px 12px 0;'), selector);
+  }
+  const dark = fs.readFileSync(path.join(web, 'css/chatview.css'), 'utf8');
+  const light = fs.readFileSync(path.join(web, 'css/chatview.light.css'), 'utf8');
+  // 구조는 base 한 곳에만 둔다 — 테마 파일에 두면 반대 테마에서 조용히 빠진다.
+  for (const theme of [dark, light]) {
+    for (const selector of ['.bypass-banner', '.mode-notice']) {
+      const start = theme.indexOf(selector + ' {');
+      assert.ok(start >= 0, selector);
+      assert.ok(!theme.slice(start, theme.indexOf('}', start)).includes('margin'), selector);
+    }
+  }
 });

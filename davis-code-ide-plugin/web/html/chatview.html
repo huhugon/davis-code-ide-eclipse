@@ -176,7 +176,7 @@
 			<span class="permission-mode-hint">⇧ + Tab</span>
 		</div>
 		<div class="permission-mode-divider"></div>
-		<div class="permission-mode-option permission-mode-selected" data-mode="default" onclick="selectPermissionMode('default')">
+		<div class="permission-mode-option permission-mode-selected" data-mode="default" onclick="selectPermissionModeFromMenu('default')">
 			<span class="permission-mode-option-icon">⚡</span>
 			<span class="permission-mode-option-text">
 				<span class="permission-mode-option-title">default</span>
@@ -184,7 +184,7 @@
 			</span>
 			<span class="permission-mode-check">✓</span>
 		</div>
-		<div class="permission-mode-option" data-mode="plan" onclick="selectPermissionMode('plan')">
+		<div class="permission-mode-option" data-mode="plan" onclick="selectPermissionModeFromMenu('plan')">
 			<span class="permission-mode-option-icon">🔒</span>
 			<span class="permission-mode-option-text">
 				<span class="permission-mode-option-title">plan</span>
@@ -192,7 +192,7 @@
 			</span>
 			<span class="permission-mode-check" style="visibility:hidden;">✓</span>
 		</div>
-		<div class="permission-mode-option" data-mode="acceptEdits" onclick="selectPermissionMode('acceptEdits')">
+		<div class="permission-mode-option" data-mode="acceptEdits" onclick="selectPermissionModeFromMenu('acceptEdits')">
 			<span class="permission-mode-option-icon">&lt;/&gt;</span>
 			<span class="permission-mode-option-text">
 				<span class="permission-mode-option-title">acceptEdits</span>
@@ -202,7 +202,7 @@
 		</div>
 		<!-- bypass 는 Runtime 이 "이 프로젝트에서 쓸 수 있다" 고 알릴 때만 보인다. -->
 		<div class="permission-mode-option" id="permission-mode-option-bypass" data-mode="bypassPermissions"
-		     style="display:none;" onclick="selectPermissionMode('bypassPermissions')">
+		     style="display:none;" onclick="selectPermissionModeFromMenu('bypassPermissions')">
 			<span class="permission-mode-option-icon">⚠</span>
 			<span class="permission-mode-option-text">
 				<span class="permission-mode-option-title">bypass</span>

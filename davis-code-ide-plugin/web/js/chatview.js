@@ -7810,6 +7810,20 @@ function togglePermissionModePopup() {
     }
 }
 
+/**
+ * 메뉴에서 모드를 골랐다. 순환으로 떠 있던 확인은 그 경로가 끝난 것으로 본다.
+ *
+ * 순환(Shift+Tab)으로 bypass 확인이 뜬 뒤 같은 bypass 항목을 메뉴에서 다시 누르면 확인만
+ * 다시 뜨고 순환 표시는 남는다. 그 상태에서 Esc·바깥 클릭으로 닫으면 순환 거절로 읽혀
+ * 모드가 다음 자리로 넘어간다 — 사용자가 고른 것은 bypass 인데.
+ * 표시를 지우는 자리는 `selectPermissionMode` 가 아니라 여기다: 순환은 표시를 세운 직후
+ * 그 함수를 부르므로, 그 안에서 지우면 순환 거절이 통째로 동작하지 않는다.
+ */
+function selectPermissionModeFromMenu(mode) {
+    bypassConfirmFromCycle = false;
+    selectPermissionMode(mode);
+}
+
 function selectPermissionMode(mode) {
     if (!PERMISSION_MODE_META[mode]) return;
     if (mode === 'bypassPermissions') {
