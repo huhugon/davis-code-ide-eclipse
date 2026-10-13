@@ -7667,6 +7667,8 @@ var currentPermissionMode = 'default';
 var bypassAllowed = false;
 // 승인 창이 없는 모드라 처음 켤 때 한 번 확인을 받는다. 뷰 수명 동안만 기억한다.
 var bypassAcknowledged = false;
+// 확인 창이 순환(Shift+Tab)으로 떴는지 — 거절했을 때 어디로 갈지를 가른다.
+var bypassConfirmFromCycle = false;
 // Runtime 이 확정한 마지막 모드 — 전환이 거부되면 이 값으로 되돌린다.
 var confirmedPermissionMode = 'default';
 
@@ -7725,14 +7727,28 @@ function setBypassConfirmVisible(show) {
     }
 }
 
+/**
+ * 확인을 거절했다. 순환으로 들어왔으면 bypass 자리를 건너뛰어 다음 모드로 넘긴다.
+ *
+ * 제자리에 두면 자동수락에서 Shift+Tab 을 눌러도 확인 창만 다시 떠, bypass 를 받아들이지
+ * 않는 한 기본·계획으로 갈 수 없다. 확인 기록은 수락할 때만 남기므로 다음 바퀴에서 다시 묻는다.
+ */
 function cancelBypassConfirm() {
+    var fromCycle = bypassConfirmFromCycle;
+    bypassConfirmFromCycle = false;
     setBypassConfirmVisible(false);
     var popup = document.getElementById('permissionModePopup');
     if (popup) popup.style.display = 'none';
+    if (fromCycle) {
+        var order = permissionModeOrder();
+        var idx = order.indexOf('bypassPermissions');
+        selectPermissionMode(idx < 0 ? order[0] : order[(idx + 1) % order.length]);
+    }
 }
 
 function acceptBypassConfirm() {
     bypassAcknowledged = true;
+    bypassConfirmFromCycle = false;
     setBypassConfirmVisible(false);
     selectPermissionMode('bypassPermissions');
 }
@@ -7744,6 +7760,11 @@ window.davisOnBypassAllowedChanged = function(allowed) {
     if (option) option.style.display = bypassAllowed ? '' : 'none';
     if (bypassAllowed) return;
     bypassAcknowledged = false;
+    var confirmPanel = document.getElementById('bypass-confirm');
+    if (confirmPanel && confirmPanel.style.display !== 'none') {
+        // 확인 창이 떠 있었다면 더 물을 것이 없다 — 거절과 같게 처리한다.
+        cancelBypassConfirm();
+    }
     setBypassConfirmVisible(false);
     // 표시만 되돌리지 않는다 — Runtime 세션은 아직 bypass 라, 화면만 기본 모드로 바꾸면
     // 승인 없이 실행되는데 기본 모드로 보이는 상태가 된다. 전환을 실제로 요청하고
@@ -7842,7 +7863,10 @@ function cyclePermissionMode() {
     var order = permissionModeOrder();
     var idx = order.indexOf(currentPermissionMode);
     // 선택지에 없는 모드(허용이 꺼진 뒤의 bypass)에서는 맨 앞으로 돌아간다.
-    selectPermissionMode(idx < 0 ? order[0] : order[(idx + 1) % order.length]);
+    var next = idx < 0 ? order[0] : order[(idx + 1) % order.length];
+    // 확인 창이 뜨면 거절했을 때 bypass 자리를 건너뛰어야 한다 — 들어온 경로를 남긴다.
+    bypassConfirmFromCycle = next === 'bypassPermissions' && !bypassAcknowledged;
+    selectPermissionMode(next);
 }
 
 // Called from Java (ChatContentView) when runtime confirms permission_mode_changed

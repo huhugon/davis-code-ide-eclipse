@@ -82,6 +82,7 @@ function makeContext() {
   const changedStart = main.indexOf('window.davisOnPermissionModeChanged = function(mode) {');
   assert.ok(changedStart >= 0, 'davisOnPermissionModeChanged');
   const changedEnd = main.indexOf('\n};', changedStart) + 3;
+  vm.runInContext('var bypassConfirmFromCycle = false;', sandbox);
   const src = [
     main.slice(main.indexOf('var PERMISSION_MODE_META'), main.indexOf('function togglePermissionModePopup')),
     extract(main, 'selectPermissionMode'),
@@ -166,7 +167,7 @@ test('확인하면 전환하고 Runtime 에 보낸다', () => {
   assert.deepEqual(sent, ['bypassPermissions']);
 });
 
-test('취소하면 모드가 그대로다', () => {
+test('메뉴에서 거절하면 모드가 그대로다', () => {
   const {sandbox, els, sent} = makeContext();
   sandbox.window.davisOnBypassAllowedChanged(true);
   sandbox.selectPermissionMode('bypassPermissions');
@@ -175,7 +176,37 @@ test('취소하면 모드가 그대로다', () => {
 
   assert.equal(els['bypass-confirm'].style.display, 'none');
   assert.equal(sandbox.currentPermissionMode, 'default');
-  assert.deepEqual(sent, []);
+  assert.deepEqual(Array.from(sent), []);
+});
+
+test('순환에서 거절하면 bypass 자리를 건너뛰어 다음 모드로 넘긴다', () => {
+  // 제자리에 두면 자동수락에서 Shift+Tab 을 눌러도 확인 창만 다시 떠, bypass 를
+  // 받아들이지 않는 한 기본·계획으로 갈 수 없다.
+  const {sandbox, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  sandbox.cyclePermissionMode();
+  sent.length = 0;
+
+  sandbox.cancelBypassConfirm();
+
+  assert.deepEqual(Array.from(sent), ['default']);
+  assert.equal(sandbox.currentPermissionMode, 'default');
+});
+
+test('거절은 확인 기록을 남기지 않는다 — 다음 바퀴에서 다시 묻는다', () => {
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  sandbox.cyclePermissionMode();
+  sandbox.cancelBypassConfirm();
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  sent.length = 0;
+
+  sandbox.cyclePermissionMode();
+
+  assert.deepEqual(Array.from(sent), []);
+  assert.equal(els['bypass-confirm'].style.display, '');
 });
 
 test('허용되지 않으면 직접 불러도 전환하지 않는다', () => {
