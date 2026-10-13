@@ -1000,7 +1000,8 @@ hr {
 
 .bypass-confirm {
     padding: 8px 10px;
-    border-top: 1px solid var(--border-strong, #444c56);
+    border-top-width: 1px;
+    border-top-style: solid;
 }
 
 .bypass-confirm-title {

@@ -169,6 +169,14 @@ public class ChatContentView implements
 	 * 정본은 Runtime 의 {@code policy/boundaries.py} 다.
 	 */
 	private static final String BYPASS_NOT_ALLOWED_REASON = "bypass_not_allowed";
+
+	/**
+	 * Runtime 이 마지막으로 알린 bypass 허용 여부. 받은 적이 없으면 {@code null}.
+	 *
+	 * <p>웹뷰 준비 전에 온 값은 JS 함수가 없어 사라지고, 웹뷰를 다시 열면 JS 상태가 초기값으로
+	 * 돌아간다. 둘 다 "허용인데 선택지가 없는" 상태를 만들므로 값을 들고 있다가 다시 보낸다.
+	 */
+	private volatile Boolean lastBypassAllowed = null;
 	/** 검증 왕복 중 같은 명령을 다시 클릭했을 때. IntelliJ {@code CommandActionCoordinator.DUPLICATE_MESSAGE} 와 동일 문구. */
 	private static final String COMMAND_DUPLICATE_MESSAGE = "이미 검증 중인 명령입니다.";
 
@@ -3743,6 +3751,9 @@ public class ChatContentView implements
 		this.browserInitCompleted = true;
 		logger.debug("Browser init completed (csid={})", this.csid);
 
+		// 웹뷰 준비 전에 온 bypass 허용 값을 지금 보낸다 — 선택지 노출이 그 값으로 정해진다.
+		pushBypassAllowedToBrowser();
+
 		// External Runtime 모드 상태를 JS에 전달
 		boolean isExternal = DavisPreferenceUtil.isRuntimeExternal();
 		browser.execute("setExternalMode(" + isExternal + ");");
@@ -5458,10 +5469,22 @@ public class ChatContentView implements
 	 * 판정하고 permission_mode_changed 를 보내지만, 화면은 그보다 먼저 되돌린다.
 	 */
 	private void handleBypassAllowedChanged(boolean allowed) {
+		// 웹뷰가 준비되기 전에 오면 JS 함수가 아직 없어 그대로 사라진다 — 마지막 값을 들고
+		// 있다가 준비된 뒤 다시 보낸다(`pushBypassAllowedToBrowser`).
+		this.lastBypassAllowed = Boolean.valueOf(allowed);
+		pushBypassAllowedToBrowser();
+	}
+
+	/** 보관한 허용 값을 웹뷰에 보낸다. 값을 받은 적이 없으면 아무것도 하지 않는다. */
+	private void pushBypassAllowedToBrowser() {
+		Boolean allowed = this.lastBypassAllowed;
+		if (allowed == null) {
+			return;
+		}
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (browser != null && !browser.isDisposed()) {
 				browser.execute("if (typeof window.davisOnBypassAllowedChanged === 'function') { window.davisOnBypassAllowedChanged("
-					+ (allowed ? "true" : "false") + "); }");
+					+ (allowed.booleanValue() ? "true" : "false") + "); }");
 			}
 		}, browser);
 	}

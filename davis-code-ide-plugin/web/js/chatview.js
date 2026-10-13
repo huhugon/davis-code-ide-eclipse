@@ -7678,9 +7678,20 @@ function permissionModeOrder() {
         : ['default', 'plan', 'acceptEdits'];
 }
 
-function setBypassBanner(show) {
+/**
+ * 입력창 바로 위에 끼워 넣는다 — `#input-container` 안이 아니라 그 앞이다.
+ *
+ * 입력창은 textarea 위에 `.chat-input-highlight` 미러를 absolute top:0 으로 겹친 2겹
+ * 구조라, 컨테이너 안에 요소를 넣으면 textarea 만 밀려 글자와 커서가 어긋난다.
+ */
+function insertAboveInputContainer(el) {
     var container = document.getElementById('input-container');
-    if (!container) return;
+    if (!container || !container.parentNode) return false;
+    container.parentNode.insertBefore(el, container);
+    return true;
+}
+
+function setBypassBanner(show) {
     var banner = document.getElementById('bypass-banner');
     if (show && !banner) {
         banner = document.createElement('div');
@@ -7688,22 +7699,21 @@ function setBypassBanner(show) {
         banner.className = 'bypass-banner';
         banner.setAttribute('role', 'status');
         banner.innerHTML = '<span aria-hidden="true">⚠</span><span>bypass 모드 — 승인 창 없이 실행합니다</span>';
-        container.insertBefore(banner, container.firstChild);
+        insertAboveInputContainer(banner);
     } else if (!show && banner && banner.parentNode) {
         banner.parentNode.removeChild(banner);
     }
 }
 
 function setModeNotice(text) {
-    var container = document.getElementById('input-container');
-    if (!container) return;
     var notice = document.getElementById('mode-notice');
     if (text && !notice) {
         notice = document.createElement('div');
         notice.id = 'mode-notice';
         notice.className = 'mode-notice';
         notice.setAttribute('role', 'alert');
-        container.insertBefore(notice, container.firstChild);
+        // 띠와 같은 이유로 입력창 밖에 둔다(2겹 구조를 건드리지 않는다).
+        insertAboveInputContainer(notice);
     }
     if (text && notice) {
         notice.textContent = text;
@@ -7769,7 +7779,7 @@ window.davisOnBypassAllowedChanged = function(allowed) {
     // 표시만 되돌리지 않는다 — Runtime 세션은 아직 bypass 라, 화면만 기본 모드로 바꾸면
     // 승인 없이 실행되는데 기본 모드로 보이는 상태가 된다. 전환을 실제로 요청하고
     // 표시는 Runtime 이 확정한 permission_mode_changed 를 따른다.
-    if (currentPermissionMode === 'bypassPermissions' && typeof davisSetPermissionMode === 'function') {
+    if (confirmedPermissionMode === 'bypassPermissions' && typeof davisSetPermissionMode === 'function') {
         davisSetPermissionMode('default');
     }
 };
@@ -7784,7 +7794,8 @@ window.davisOnPermissionModeRejected = function(reason, message) {
         if (option) option.style.display = 'none';
     }
     setBypassConfirmVisible(false);
-    window.davisOnPermissionModeChanged(confirmedPermissionMode);
+    // 되돌리면서 안내를 지우지 않는다 — 사용자가 사유를 읽기 전에 사라진다.
+    window.davisOnPermissionModeChanged(confirmedPermissionMode, true);
 };
 
 function togglePermissionModePopup() {
@@ -7802,6 +7813,11 @@ function selectPermissionMode(mode) {
             setBypassConfirmVisible(true);
             return;
         }
+    } else {
+        // 다른 모드를 고르면 떠 있던 확인은 끝난 것이다. 남겨 두면 나중에 그 확인을
+        // 닫을 때(Esc·바깥 클릭) 순환 거절로 읽혀 방금 고른 모드가 기본으로 바뀐다.
+        bypassConfirmFromCycle = false;
+        setBypassConfirmVisible(false);
     }
     setModeNotice(null);
     currentPermissionMode = mode;
@@ -7870,14 +7886,20 @@ function cyclePermissionMode() {
 }
 
 // Called from Java (ChatContentView) when runtime confirms permission_mode_changed
-window.davisOnPermissionModeChanged = function(mode) {
+/**
+ * Runtime 이 확정한 모드를 반영한다.
+ *
+ * `keepNotice` 는 거부 처리가 이전 모드로 되돌릴 때 쓴다 — 되돌리면서 안내를 지우면
+ * 방금 보여 준 거부 사유가 그대로 사라진다.
+ */
+window.davisOnPermissionModeChanged = function(mode, keepNotice) {
     if (!PERMISSION_MODE_META[mode]) return;
     // Delegate to selectPermissionMode but skip the davisSetPermissionMode call
     // to avoid echo loop (runtime already confirmed the change).
     currentPermissionMode = mode;
     confirmedPermissionMode = mode;
     if (mode !== 'bypassPermissions') {
-        setModeNotice(null);
+        if (!keepNotice) setModeNotice(null);
         // bypass 에서 벗어나면 확인 기록도 지운다 — 다시 켤 때 한 번 더 묻는다.
         bypassAcknowledged = false;
     }

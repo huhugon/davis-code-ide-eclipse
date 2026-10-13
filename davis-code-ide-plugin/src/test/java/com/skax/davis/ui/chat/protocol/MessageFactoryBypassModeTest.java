@@ -72,7 +72,7 @@ class MessageFactoryBypassModeTest {
 	@Test
 	@DisplayName("전환 거부의 reason 을 읽는다 — 문구로 분기하지 않는다")
 	void readsRejectionReason() {
-		String json = "{\"kind\":\"system\",\"action\":\"error\",\"reqId\":\"r1\","
+		String json = "{\"kind\":\"workspace\",\"action\":\"error\",\"reqId\":\"r1\","
 				+ "\"timestamp\":\"2026-01-01T00:00:00Z\",\"data\":{\"code\":\"BAD_REQUEST\","
 				+ "\"message\":\"이 프로젝트에서는 bypass 모드가 허용되지 않았습니다.\","
 				+ "\"reason\":\"bypass_not_allowed\"}}";
@@ -86,7 +86,7 @@ class MessageFactoryBypassModeTest {
 	@Test
 	@DisplayName("reason 이 없는 오류는 null 이다")
 	void errorWithoutReason() {
-		String json = "{\"kind\":\"system\",\"action\":\"error\",\"reqId\":\"r1\","
+		String json = "{\"kind\":\"workspace\",\"action\":\"error\",\"reqId\":\"r1\","
 				+ "\"timestamp\":\"2026-01-01T00:00:00Z\",\"data\":{\"code\":\"BAD_REQUEST\","
 				+ "\"message\":\"무슨 오류\"}}";
 

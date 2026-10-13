@@ -1053,6 +1053,9 @@ pre code {
     background: rgba(190, 17, 0, 0.18);
     color: #ff9492;
 }
+.bypass-confirm {
+    border-top-color: var(--border-strong, #444c56);
+}
 .bypass-confirm-actions button {
     border: 1px solid var(--border-strong, #444c56);
     background: transparent;
