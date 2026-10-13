@@ -114,6 +114,36 @@ test('허용되면 선택지가 보이고, 꺼지면 감춘다', () => {
   assert.equal(els['permission-mode-option-bypass'].style.display, 'none');
 });
 
+test('허용이 꺼지면 표시만 바꾸지 않고 전환을 실제로 보낸다', () => {
+  // 표시만 바꾸면 Runtime 은 아직 bypass 인데 화면은 기본 모드로 보인다 — 승인 없이
+  // 실행되는 쪽으로 어긋난다.
+  const {sandbox, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('bypassPermissions');
+  sent.length = 0;
+
+  sandbox.window.davisOnBypassAllowedChanged(false);
+
+  assert.deepEqual(Array.from(sent), ['default']);
+  // Runtime 이 확정하기 전까지 표시는 그대로다.
+  assert.equal(sandbox.currentPermissionMode, 'bypassPermissions');
+
+  sandbox.window.davisOnPermissionModeChanged('default');
+  assert.equal(sandbox.currentPermissionMode, 'default');
+});
+
+test('bypass 가 아니었으면 전환을 보내지 않는다', () => {
+  const {sandbox, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('plan');
+  sent.length = 0;
+
+  sandbox.window.davisOnBypassAllowedChanged(false);
+
+  assert.deepEqual(Array.from(sent), []);
+  assert.equal(sandbox.currentPermissionMode, 'plan');
+});
+
 test('처음 켤 때 확인을 받고, 확인 전에는 전환하지 않는다', () => {
   const {sandbox, els, sent} = makeContext();
   sandbox.window.davisOnBypassAllowedChanged(true);
@@ -163,10 +193,12 @@ test('목록에 없는 모드에서 순환하면 맨 앞으로 간다', () => {
   sandbox.selectPermissionMode('bypassPermissions');
   sandbox.acceptBypassConfirm();
 
-  // 관리자가 허용을 껐다 — 표시는 기본 모드로 돌아간다.
+  // 관리자가 허용을 껐고 Runtime 이 기본 모드로 확정했다 — 그 뒤 순환은 맨 앞부터다.
   sandbox.window.davisOnBypassAllowedChanged(false);
+  sandbox.window.davisOnPermissionModeChanged('default');
 
   assert.equal(sandbox.currentPermissionMode, 'default');
+  assert.deepEqual(Array.from(sandbox.permissionModeOrder()), ['default', 'plan', 'acceptEdits']);
 });
 
 test('Shift+Tab 순환으로 bypass 에 닿아도 확인을 받고, 확인 창이 보이게 팝업을 연다', () => {
@@ -208,13 +240,12 @@ test('bypass 에서 벗어나면 확인 기록을 지워 다시 묻는다', () =
   assert.equal(sandbox.currentPermissionMode, 'plan');
 });
 
-test('허용이 꺼진 뒤 온 거부는 bypass 를 되살리지 않는다', () => {
+test('거부는 Runtime 이 확정한 모드로 되돌린다', () => {
   const {sandbox} = makeContext();
   sandbox.window.davisOnBypassAllowedChanged(true);
-  sandbox.window.davisOnPermissionModeChanged('bypassPermissions');
+  sandbox.window.davisOnPermissionModeChanged('plan');
 
-  sandbox.window.davisOnBypassAllowedChanged(false);
   sandbox.window.davisOnPermissionModeRejected('bypass_not_allowed', '쓸 수 없습니다');
 
-  assert.equal(sandbox.currentPermissionMode, 'default');
+  assert.equal(sandbox.currentPermissionMode, 'plan');
 });

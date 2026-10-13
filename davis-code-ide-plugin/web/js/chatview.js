@@ -7743,12 +7743,13 @@ window.davisOnBypassAllowedChanged = function(allowed) {
     var option = document.getElementById('permission-mode-option-bypass');
     if (option) option.style.display = bypassAllowed ? '' : 'none';
     if (bypassAllowed) return;
-    // 허용이 꺼졌는데 bypass 로 보이고 있으면 표시를 먼저 되돌린다 — Runtime 도 그 호출부터
-    // 기본 모드로 판정하고 permission_mode_changed 를 보내지만 그 사이를 비워 두지 않는다.
     bypassAcknowledged = false;
     setBypassConfirmVisible(false);
-    if (currentPermissionMode === 'bypassPermissions') {
-        window.davisOnPermissionModeChanged('default');
+    // 표시만 되돌리지 않는다 — Runtime 세션은 아직 bypass 라, 화면만 기본 모드로 바꾸면
+    // 승인 없이 실행되는데 기본 모드로 보이는 상태가 된다. 전환을 실제로 요청하고
+    // 표시는 Runtime 이 확정한 permission_mode_changed 를 따른다.
+    if (currentPermissionMode === 'bypassPermissions' && typeof davisSetPermissionMode === 'function') {
+        davisSetPermissionMode('default');
     }
 };
 
