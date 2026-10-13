@@ -107,6 +107,7 @@ function makeContext() {
     extract(main, 'selectPermissionMode'),
     extract(main, 'cyclePermissionMode'),
     extract(main, 'dismissPermissionModePopup'),
+    extract(main, 'togglePermissionModePopup'),
     main.slice(changedStart, changedEnd),
   ].join('\n');
   vm.runInContext(src, sandbox);
@@ -418,4 +419,38 @@ test('허용이 켜져도 bypass 표시와 확인 기록은 그대로다', () =>
   // 확인 기록이 남아 있어 다시 고를 때 묻지 않는다.
   sandbox.window.davisOnPermissionModeChanged('plan');
   sandbox.window.davisOnPermissionModeChanged('bypassPermissions');
+});
+
+test('확인 중 허용이 꺼지면 창만 접고 모드는 그대로다', () => {
+  // 사용자가 고른 것이 아니라 관리자가 끈 것이다 — 확정된 모드를 조용히 바꾸지 않는다.
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  sandbox.cyclePermissionMode();
+  sent.length = 0;
+
+  sandbox.window.davisOnBypassAllowedChanged(false);
+
+  assert.deepEqual(Array.from(sent), []);
+  assert.equal(sandbox.currentPermissionMode, 'acceptEdits');
+  assert.equal(els['bypass-confirm'].style.display, 'none');
+
+  sandbox.cancelBypassConfirm();
+  assert.deepEqual(Array.from(sent), []);
+});
+
+test('팝업을 토글로 닫으면 확인 창과 순환 표시를 함께 지운다', () => {
+  const {sandbox, els, sent} = makeContext();
+  sandbox.window.davisOnBypassAllowedChanged(true);
+  sandbox.window.davisOnPermissionModeChanged('acceptEdits');
+  sandbox.cyclePermissionMode();
+  sent.length = 0;
+
+  sandbox.togglePermissionModePopup();            // 모드 버튼으로 닫는다
+
+  assert.equal(els['bypass-confirm'].style.display, 'none');
+  sandbox.selectPermissionMode('bypassPermissions');
+  sandbox.cancelBypassConfirm();
+  assert.deepEqual(Array.from(sent), []);
+  assert.equal(sandbox.currentPermissionMode, 'acceptEdits');
 });

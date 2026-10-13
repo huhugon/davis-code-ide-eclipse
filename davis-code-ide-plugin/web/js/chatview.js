@@ -7770,11 +7770,10 @@ window.davisOnBypassAllowedChanged = function(allowed) {
     if (option) option.style.display = bypassAllowed ? '' : 'none';
     if (bypassAllowed) return;
     bypassAcknowledged = false;
-    var confirmPanel = document.getElementById('bypass-confirm');
-    if (confirmPanel && confirmPanel.style.display !== 'none') {
-        // 확인 창이 떠 있었다면 더 물을 것이 없다 — 거절과 같게 처리한다.
-        cancelBypassConfirm();
-    }
+    // 확인 창이 떠 있었다면 더 물을 것이 없다 — 창을 접고 순환 표시를 지운다. 모드는
+    // 바꾸지 않는다: 사용자가 고른 것이 아니라 관리자가 허용을 끈 것이고, 확정된 모드가
+    // bypass 면 아래에서 그 전환을 따로 보낸다.
+    bypassConfirmFromCycle = false;
     setBypassConfirmVisible(false);
     // 표시만 되돌리지 않는다 — Runtime 세션은 아직 bypass 라, 화면만 기본 모드로 바꾸면
     // 승인 없이 실행되는데 기본 모드로 보이는 상태가 된다. 전환을 실제로 요청하고
@@ -7801,7 +7800,14 @@ window.davisOnPermissionModeRejected = function(reason, message) {
 function togglePermissionModePopup() {
     var popup = document.getElementById('permissionModePopup');
     if (!popup) return;
-    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+    var opening = popup.style.display === 'none';
+    popup.style.display = opening ? '' : 'none';
+    if (!opening) {
+        // 확인 창을 띄운 채 팝업을 닫으면 순환 표시가 남아, 나중에 메뉴로 띄운 확인을
+        // 닫을 때 순환 거절로 읽힌다. 닫을 때 함께 정리한다.
+        bypassConfirmFromCycle = false;
+        setBypassConfirmVisible(false);
+    }
 }
 
 function selectPermissionMode(mode) {
