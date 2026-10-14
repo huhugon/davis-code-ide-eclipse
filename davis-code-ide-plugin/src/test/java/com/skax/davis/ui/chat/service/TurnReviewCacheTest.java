@@ -101,4 +101,66 @@ class TurnReviewCacheTest {
         // 파일 열기 경로(shouldShowInlineDiffForOpen)는 files 유무로 판단 — 파일은 보존된다.
         assertFalse(cached.getFilesUnmodifiable().isEmpty());
     }
+
+    // ── DC-2861: 과거 턴 줄 위치 이동용 도착 순서 ─────────────────────
+
+    @Test
+    @DisplayName("DC-2861 reviewsAfter — 접근 순서와 무관하게 도착 순서로 그 턴 뒤의 review 를 준다")
+    void reviewsAfter_arrivalOrderNotAccessOrder() {
+        TurnReviewCache cache = new TurnReviewCache();
+        TurnReview t1 = review("turn-1");
+        TurnReview t2 = review("turn-2");
+        TurnReview t3 = review("turn-3");
+        cache.put(t1);
+        cache.put(t2);
+        cache.put(t3);
+        // 접근 순서를 뒤섞는다 — LRU 순회 순서가 바뀌어도 결과는 도착 순서여야 한다.
+        cache.get("turn-2");
+        cache.get("turn-1");
+
+        assertEquals(java.util.Arrays.asList(t2, t3), cache.reviewsAfter("turn-1"));
+        assertEquals(java.util.Collections.singletonList(t3), cache.reviewsAfter("turn-2"));
+        assertTrue(cache.reviewsAfter("turn-3").isEmpty());
+        assertTrue(cache.reviewsAfter("unknown").isEmpty());
+    }
+
+    @Test
+    @DisplayName("DC-2861 reviewsAfter — 같은 턴이 다시 와도(상태 갱신) 처음 도착 순번을 유지한다")
+    void reviewsAfter_rePutKeepsArrival() {
+        TurnReviewCache cache = new TurnReviewCache();
+        TurnReview t1 = review("turn-1");
+        TurnReview t2 = review("turn-2");
+        cache.put(t1);
+        cache.put(t2);
+        cache.put(t1);
+
+        assertEquals(java.util.Collections.singletonList(t2), cache.reviewsAfter("turn-1"));
+    }
+
+    @Test
+    @DisplayName("DC-2861 removeFrom — 되감기 대상 턴과 그 뒤 턴을 지우고, 같은 알림이 다시 와도 남은 턴은 유지한다")
+    void removeFrom_dropsTargetAndLaterIdempotent() {
+        TurnReviewCache cache = new TurnReviewCache();
+        cache.put(review("turn-1"));
+        cache.put(review("turn-2"));
+        cache.put(review("turn-3"));
+
+        cache.removeFrom("turn-2");
+        assertEquals(1, cache.size());
+        assertTrue(cache.get("turn-1") != null);
+
+        cache.removeFrom("turn-2"); // broadcast 로 한 번 더
+        assertEquals(1, cache.size());
+    }
+
+    @Test
+    @DisplayName("DC-2861 removeFrom — 모르는 대상(밀려남)이면 남은 review 가 모두 그 뒤이므로 전부 지운다")
+    void removeFrom_unknownTargetClears() {
+        TurnReviewCache cache = new TurnReviewCache();
+        cache.put(review("turn-5"));
+        cache.put(review("turn-6"));
+
+        cache.removeFrom("turn-1");
+        assertEquals(0, cache.size());
+    }
 }

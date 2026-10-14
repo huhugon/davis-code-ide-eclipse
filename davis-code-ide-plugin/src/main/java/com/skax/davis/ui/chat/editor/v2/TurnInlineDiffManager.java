@@ -73,6 +73,11 @@ public class TurnInlineDiffManager {
     private final Map<String, EditorState> states = new HashMap<>();
     private IPartListener2 partListener;
     private final List<TurnFileChange> deferredFiles = new ArrayList<>();
+    /**
+     * DC-2861 — 경로별 "이 턴 이후 턴들의 변경 블록"(오래된 순). 과거 턴을 다시 열 때 hunk 줄 번호를
+     * 현재 문서 위치로 옮기는 데 쓴다. 활성 턴 부착(attachAll)은 비어 있어 기존과 같다.
+     */
+    private final Map<String, List<List<TurnLineShift.LineBlock>>> laterTurnsByPath = new HashMap<>();
     /** detachAll 호출 후 set. 이후 attach 호출은 모두 무시 — race 방지. */
     private volatile boolean disposed = false;
 
@@ -82,6 +87,22 @@ public class TurnInlineDiffManager {
 
     public String getTurnId() {
         return turnId;
+    }
+
+    /**
+     * DC-2861 — 과거 턴 파일 부착. {@code laterTurns} 는 이 턴 이후 같은 파일을 고친 턴들의 변경 블록
+     * (오래된 순)이며, hunk 줄 번호를 그만큼 옮겨 현재 문서에 칠한다. 비어 있으면 {@link #attach(ITextEditor, TurnFileChange)} 와 같다.
+     */
+    public void attach(ITextEditor editor, TurnFileChange file, List<List<TurnLineShift.LineBlock>> laterTurns) {
+        if (disposed || file == null || file.getPath() == null) return;
+        synchronized (this) {
+            if (laterTurns == null || laterTurns.isEmpty()) {
+                laterTurnsByPath.remove(file.getPath());
+            } else {
+                laterTurnsByPath.put(file.getPath(), laterTurns);
+            }
+        }
+        attach(editor, file);
     }
 
     public void attach(ITextEditor editor, TurnFileChange file) {
@@ -137,6 +158,20 @@ public class TurnInlineDiffManager {
         }
         logger.info("V2 inline diff source: path=" + path + " structured=" + structured
             + " hunks=" + hunks.size());
+
+        // DC-2861 — 과거 턴이면 이후 턴들의 변경만큼 줄 번호를 현재 문서 위치로 옮긴다.
+        List<List<TurnLineShift.LineBlock>> laterTurns;
+        synchronized (this) {
+            laterTurns = laterTurnsByPath.get(path);
+        }
+        if (laterTurns != null && !laterTurns.isEmpty()) {
+            int lineCount = viewer.getDocument() != null
+                ? viewer.getDocument().getNumberOfLines() : widget.getLineCount();
+            hunks = TurnLineShift.shiftHunks(hunks, laterTurns, lineCount);
+            logger.info("[DC-2861] past turn shifted: turn=" + turnId + " path=" + path
+                + " laterTurns=" + laterTurns.size() + " hunks=" + hunks.size());
+            if (hunks.isEmpty()) return;
+        }
 
         EditorState state = new EditorState(editor, viewer, widget, path);
         // [V2 debug] widget vs viewer 정보

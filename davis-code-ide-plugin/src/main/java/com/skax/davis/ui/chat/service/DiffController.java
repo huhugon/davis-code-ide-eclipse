@@ -55,6 +55,11 @@ public class DiffController implements DiffEngineListener {
     // onTurnStatus 의 in-place 갱신(finalized/status)이 캐시에도 반영되며 (확정 상태 표시 의도),
     // 표시 여부는 조회처의 shouldShowInlineDiffForOpen(files 유무)으로 검증한다.
     private final TurnReviewCache turnReviewCache = new TurnReviewCache();
+    /**
+     * DC-2861 — 되돌린 (턴, 파일). 되돌려도 캐시된 review 의 파일 목록은 그대로라, 과거 턴 줄 위치를
+     * 옮길 때 이 파일의 변경은 디스크에 없으므로 빼야 한다.
+     */
+    private final java.util.Set<String> revertedTurnFiles = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private volatile List<CheckpointInfo> lastCheckpoints = java.util.Collections.emptyList();
 
@@ -416,6 +421,10 @@ public class DiffController implements DiffEngineListener {
             notif.getFilesRestored() != null ? notif.getFilesRestored().size() : 0,
             notif.getRewoundMessageCount());
 
+        // DC-2861 — 되감기는 대상 턴 직전 상태로 복원한다. 대상 턴과 그 뒤 턴의 review 를 캐시에서 빼야
+        // 남은 과거 턴을 다시 열 때 사라진 변경으로 줄 위치를 옮기지 않는다.
+        turnReviewCache.removeFrom(notif.getTargetTurnId());
+
         // 활성 turn이 rewind 대상이거나 그 이후 turn이면 inline diff/패널 정리.
         if (activeTurnReview != null
                 && notif.getChatId() != null
@@ -547,6 +556,7 @@ public class DiffController implements DiffEngineListener {
                     turnId, result.get("filesRestored"), result.get("toolMessagesPatched"));
                 // 실제로 복원한 파일만 디스크와 동기화한다 (parity §3.2).
                 Object filesObj = result.get("filesRestored");
+                recordRevertedFiles(turnId, filesObj);
                 if (filesObj instanceof java.util.List) {
                     for (Object f : (java.util.List<?>) filesObj) {
                         if (f instanceof String) {
@@ -853,6 +863,7 @@ public class DiffController implements DiffEngineListener {
 
             // 디스크 파일 refresh
             Object filesObj = result.get("filesRestored");
+            recordRevertedFiles(turnId, filesObj);
             if (filesObj instanceof java.util.List) {
                 for (Object f : (java.util.List<?>) filesObj) {
                     if (f instanceof String) {
@@ -1164,11 +1175,18 @@ public class DiffController implements DiffEngineListener {
                         // 요청한 turnId 의 review 를 캐시에서 조회(활성/과거/확정 무관) → 첫 변경
                         // 위치로 이동 후 inline diff 부착. 파일클릭 경로는 확정된 턴도 표시(read-only 시각화).
                         TurnReview reviewForTurn = resolveReviewForTurn(turnId);
-                        revealFirstChange(part, reviewForTurn, absolutePath);
+                        // DC-2861 — 과거 턴이면 이후 턴들의 변경만큼 줄 번호를 현재 문서 위치로 옮긴다.
+                        com.skax.davis.ui.chat.editor.v2.TurnLineShift.LaterTurns later = collectLaterTurns(reviewForTurn, absolutePath);
+                        if (later.replaced) {
+                            logger.info("[DC-2861] openTurnReviewFile: later turn replaced file — no inline diff turn={} path={}",
+                                turnId, absolutePath);
+                            return;
+                        }
+                        revealFirstChange(part, reviewForTurn, absolutePath, later.blocks);
                         // 구조화 페이로드의 대용량 ref(baseline)가 필요하면 해석 후 부착.
                         // 부착은 activeTurnInlineDiff 를 만지므로 UI 스레드로 되돌린다.
                         resolveStructuredRefsThen(reviewForTurn, () -> display.asyncExec(() ->
-                            attachInlineDiffForOpenedFile(part, absolutePath, reviewForTurn)));
+                            attachInlineDiffForOpenedFile(part, absolutePath, reviewForTurn, later.blocks)));
                     }
                 } catch (Exception e) {
                     logger.error("[DiffCtrl] openTurnReviewFile failed for {}: {}", absolutePath, e.getMessage());
@@ -1237,27 +1255,71 @@ public class DiffController implements DiffEngineListener {
     }
 
     /**
+     * DC-2861 — {@code review} 이후 턴들이 같은 파일에 남긴 변경 블록(오래된 순). 되돌린 파일과 거부된 턴은 뺀다.
+     * 최신 턴이면 비어 있어 기존과 같다.
+     */
+    private com.skax.davis.ui.chat.editor.v2.TurnLineShift.LaterTurns collectLaterTurns(TurnReview review, String absolutePath) {
+        java.util.List<TurnReview> laterReviews = review != null
+            ? turnReviewCache.reviewsAfter(review.getTurnId()) : java.util.Collections.emptyList();
+        com.skax.davis.ui.chat.editor.v2.TurnLineShift.LaterTurns later =
+            com.skax.davis.ui.chat.editor.v2.TurnLineShift.collectLaterTurns(laterReviews, absolutePath,
+                (turnId, path) -> revertedTurnFiles.contains(revertedKey(turnId, path)));
+        if (!later.blocks.isEmpty() || later.replaced) {
+            logger.info("[DC-2861] later turns for path={} turn={} laterReviews={} shiftingTurns={} replaced={}",
+                absolutePath, review != null ? review.getTurnId() : null, laterReviews.size(),
+                later.blocks.size(), later.replaced);
+        }
+        return later;
+    }
+
+    /** DC-2861 — 되돌린 (턴, 파일) 기록 키. 경로는 구분자·대소문자를 맞춘다. */
+    private static String revertedKey(String turnId, String path) {
+        return turnId + "\n" + (path != null ? path.replace('\\', '/').toLowerCase(java.util.Locale.ROOT) : "");
+    }
+
+    /** DC-2861 — 되돌리기 결과의 filesRestored 를 그 턴의 되돌린 파일로 기록한다. */
+    private void recordRevertedFiles(String turnId, Object filesRestored) {
+        if (turnId == null || !(filesRestored instanceof java.util.List)) return;
+        for (Object f : (java.util.List<?>) filesRestored) {
+            if (f instanceof String) revertedTurnFiles.add(revertedKey(turnId, (String) f));
+        }
+    }
+
+    /**
      * 파일을 연 직후 첫 변경 hunk 위치로 커서/스크롤을 이동한다. 변경이 파일 아래쪽
      * 수천 줄에 있어도 바로 변경점이 보이게 한다. 데이터가 없거나 실패하면 최상단 유지(no-op).
+     * DC-2861 — {@code laterTurns} 가 있으면 첫 변경 줄도 현재 문서 위치로 옮겨 계산한다.
      */
-    private void revealFirstChange(org.eclipse.ui.IEditorPart part, TurnReview review, String absolutePath) {
+    private void revealFirstChange(org.eclipse.ui.IEditorPart part, TurnReview review, String absolutePath,
+                                   java.util.List<java.util.List<com.skax.davis.ui.chat.editor.v2.TurnLineShift.LineBlock>> laterTurns) {
         if (!(part instanceof org.eclipse.ui.texteditor.ITextEditor) || review == null) return;
         com.skax.davis.ui.diff.model.TurnFileChange match = null;
         for (com.skax.davis.ui.diff.model.TurnFileChange f : review.getFilesUnmodifiable()) {
             if (absolutePath.equals(f.getPath())) { match = f; break; }
         }
         if (match == null) return;
-        // 구조화 변경 블록이 있으면 직접 소비, 없으면 diffText 파싱으로 폴백.
-        int firstLine0 = com.skax.davis.ui.chat.editor.v2.StructuredChangeMapper.firstChangeLine0(match);
-        if (firstLine0 < 0) {
-            firstLine0 = computeFirstChangeLine0(match.getDiffText());
-        }
-        if (firstLine0 < 0) return;
         org.eclipse.ui.texteditor.ITextEditor textEditor = (org.eclipse.ui.texteditor.ITextEditor) part;
         try {
             org.eclipse.jface.text.IDocument doc =
                 textEditor.getDocumentProvider().getDocument(textEditor.getEditorInput());
             if (doc == null) return;
+            int firstLine0;
+            if (laterTurns != null && !laterTurns.isEmpty()) {
+                java.util.List<com.skax.davis.ui.diff.model.HunkInfo> hunks =
+                    com.skax.davis.ui.chat.editor.v2.StructuredChangeMapper.toHunks(match);
+                if (hunks.isEmpty()) {
+                    hunks = com.skax.davis.ui.chat.editor.v2.UnifiedDiffParser.parseHunks(match.getDiffText());
+                }
+                firstLine0 = com.skax.davis.ui.chat.editor.v2.TurnLineShift.firstChangeLine0(
+                    com.skax.davis.ui.chat.editor.v2.TurnLineShift.shiftHunks(hunks, laterTurns, doc.getNumberOfLines()));
+            } else {
+                // 구조화 변경 블록이 있으면 직접 소비, 없으면 diffText 파싱으로 폴백.
+                firstLine0 = com.skax.davis.ui.chat.editor.v2.StructuredChangeMapper.firstChangeLine0(match);
+                if (firstLine0 < 0) {
+                    firstLine0 = computeFirstChangeLine0(match.getDiffText());
+                }
+            }
+            if (firstLine0 < 0) return;
             int line = Math.min(firstLine0, Math.max(0, doc.getNumberOfLines() - 1));
             int offset = doc.getLineOffset(line);
             textEditor.selectAndReveal(offset, 0);
@@ -1291,7 +1353,8 @@ public class DiffController implements DiffEngineListener {
      * V2 후속 (DC-603): turn review 활성 + 파일이 review에 포함된 경우, 열린 ITextEditor에
      * inline diff 시각화를 부착한다. activeTurnReview가 없거나 파일이 review 외이면 no-op.
      */
-    private void attachInlineDiffForOpenedFile(org.eclipse.ui.IEditorPart part, String absolutePath, TurnReview review) {
+    private void attachInlineDiffForOpenedFile(org.eclipse.ui.IEditorPart part, String absolutePath, TurnReview review,
+                                               java.util.List<java.util.List<com.skax.davis.ui.chat.editor.v2.TurnLineShift.LineBlock>> laterTurns) {
         // 파일클릭으로 여는 경로는 확정된(finalized) 턴도 표시한다. TurnInlineDiffManager 는
         // hunk Accept/Reject 버튼 없이 +/- 시각화만 하므로 확정 후 read-only 표시로 안전하다.
         if (!shouldShowInlineDiffForOpen(review)) {
@@ -1328,8 +1391,9 @@ public class DiffController implements DiffEngineListener {
                 if (activeTurnInlineDiff != null) activeTurnInlineDiff.detachAll();
                 activeTurnInlineDiff = new com.skax.davis.ui.chat.editor.v2.TurnInlineDiffManager(review.getTurnId());
             }
-            logger.info("[DC-603-IDE] inline attach opened: turn={} path={}", review.getTurnId(), absolutePath);
-            activeTurnInlineDiff.attach((org.eclipse.ui.texteditor.ITextEditor) part, match);
+            logger.info("[DC-603-IDE] inline attach opened: turn={} path={} laterTurns={}", review.getTurnId(), absolutePath,
+                laterTurns != null ? laterTurns.size() : 0);
+            activeTurnInlineDiff.attach((org.eclipse.ui.texteditor.ITextEditor) part, match, laterTurns);
         } catch (Exception e) {
             logger.warn("[DiffCtrl] V2 inline diff attach 실패: {}", e.getMessage());
         }
