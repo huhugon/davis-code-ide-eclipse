@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.skax.davis.ui.feedback.FeedbackErrorCodeUtil;
 import com.skax.davis.ui.feedback.FeedbackEnvInfoUtil;
+import com.skax.davis.ui.feedback.FeedbackService;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
@@ -64,7 +65,7 @@ public class BugReportFunction extends BrowserFunction {
 
 			String jsonBody = mapper.writeValueAsString(body);
 
-			URL url = new URL(adminUrl + "/api/feedback/");
+			URL url = new URL(FeedbackService.normalizeAdminUrl(adminUrl) + "/feedback/");
 			HttpURLConnection conn = (HttpURLConnection) url.openConnection();
 			conn.setRequestMethod("POST");
 			conn.setDoOutput(true);
