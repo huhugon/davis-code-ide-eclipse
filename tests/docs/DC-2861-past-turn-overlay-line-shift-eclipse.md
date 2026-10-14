@@ -37,7 +37,8 @@
 - **재발 방지 대상**: `DiffController.openTurnReviewFile` 이 현재 파일을 연 뒤 그 턴의 hunk 줄 번호(턴 직후 기준)를 그대로 칠했다. 이제 `collectLaterTurns` 로 이후 턴 블록을 모아 `TurnInlineDiffManager.attach(editor, file, laterTurns)` 로 넘기고, 칠하기 직전에 `TurnLineShift.shiftHunks` 로 옮긴다.
 - `TurnReviewCache` 는 접근 순서 LRU 라 순회 순서가 시간 순이 아니다. 도착 순번을 따로 두고 `reviewsAfter(turnId)` 로 이후 턴을 고른다. 같은 턴이 다시 와도 순번은 유지된다.
 - 되돌리기는 캐시된 review 의 파일 목록을 바꾸지 않으므로, 되돌리기 결과의 `filesRestored` 를 (턴, 파일) 단위로 기록해 계산에서 뺀다. `REJECTED`/`REJECTING` 턴도 뺀다.
-- 되감기(`onChatRewound`)는 대상 턴 직전 상태로 복원하므로 대상 턴과 그 뒤 review 를 캐시에서 지운다. 알림이 RPC 응답과 broadcast 로 두 번 와도 남은 review 를 지우지 않는다.
+- 되감기(`onChatRewound`)는 대상 턴 직전 상태로 복원하므로 대상 턴과 **같은 대화**의 그 뒤 review 를 캐시에서 지운다. 되감기 알림은 같은 워크스페이스의 모든 세션에 오므로, 대상 턴을 모르면(다른 대화·다른 창, 이미 지움) 아무것도 지우지 않는다.
+- 캐시는 대화를 바꿔도 비워지지 않아 예전 대화를 열면 그 대화의 과거 턴이 나중에 도착한 것처럼 보인다. 위치 계산에는 **같은 대화의 이후 턴만** 쓴다(다른 대화에서 같은 파일을 고친 경우는 반영되지 않음 — VSCode 와 같은 한계).
 - 이후 턴이 같은 파일을 새로 만들거나(`create`) 지웠으면(`delete`) 앞선 턴 강조는 표시하지 않는다. 이후 턴의 변경 범위를 알 수 없으면 옮기지 않고 기존처럼 표시한다.
 - 활성 턴 자동 부착(`attachInlineDiffsForReview`)은 이후 턴이 없어 기존과 같다.
 - 알려진 한계: 턴 사이에 사용자가 직접 편집한 내용은 어느 턴 기록에도 없어 위치가 어긋날 수 있다.
@@ -51,7 +52,8 @@
 | TC-02 | `TurnLineShiftTest::shiftHunks_noLaterTurns` |
 | TC-04, TC-05 | `TurnLineShiftTest::shiftLine_replaceAndDelete`, `shiftHunks_multiTurnDropAndClamp` |
 | TC-06 | `TurnLineShiftTest::collectLaterTurns_filters` (되돌린 파일·거부된 턴 제외) |
-| TC-07 | `TurnReviewCacheTest::removeFrom_dropsTargetAndLaterIdempotent`, `removeFrom_unknownTargetClears` |
+| TC-07 | `TurnReviewCacheTest::removeFrom_dropsTargetAndLaterIdempotent`, `removeFrom_unknownOrNullTargetNoOp`, `removeFrom_keepsOtherChats` |
+| (회귀) | `TurnLineShiftTest::collectLaterTurns_otherChatSkipped` — 다른 대화 turn 으로 옮기지 않음 |
 | TC-08 | `TurnLineShiftTest::shiftHunks_largeInput` |
 | (경계) | `TurnLineShiftTest` — 변경 블록 추출(changeBlocks·diffText), 삭제 위치 이동, 파일 재생성(replaced), 범위 불명 · `TurnReviewCacheTest::reviewsAfter_*` |
 | TC-03 | 수동 |
@@ -60,6 +62,6 @@
 
 | TC ID | 결과 | 비고 |
 |---|---|---|
-| 자동화 | ✅ Pass | `TurnLineShiftTest` 15건, `TurnReviewCacheTest` 9건(신규 4), `StructuredChangeMapperTest` 17건 통과 |
+| 자동화 | ✅ Pass | `TurnLineShiftTest` 16건, `TurnReviewCacheTest` 10건(신규 5), `StructuredChangeMapperTest` 17건 통과 |
 | 전체 `mvnw.cmd -pl davis-code-ide-plugin test` | ⚠️ | 1289건 중 3건 실패 — `ArchiveExtractorTest` 2건(Windows 심볼릭 링크), `E2eReplayFramesTmpTest`(git 에 없는 다른 세션의 잔여 클래스). 이번 변경과 무관 |
 | TC-01 ~ TC-08 | 미실시 | 수동 검증 필요 |

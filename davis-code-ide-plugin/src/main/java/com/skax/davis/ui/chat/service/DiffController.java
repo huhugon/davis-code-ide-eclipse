@@ -1263,6 +1263,7 @@ public class DiffController implements DiffEngineListener {
             ? turnReviewCache.reviewsAfter(review.getTurnId()) : java.util.Collections.emptyList();
         com.skax.davis.ui.chat.editor.v2.TurnLineShift.LaterTurns later =
             com.skax.davis.ui.chat.editor.v2.TurnLineShift.collectLaterTurns(laterReviews, absolutePath,
+                review != null ? review.getChatId() : null,
                 (turnId, path) -> revertedTurnFiles.contains(revertedKey(turnId, path)));
         if (!later.blocks.isEmpty() || later.replaced) {
             logger.info("[DC-2861] later turns for path={} turn={} laterReviews={} shiftingTurns={} replaced={}",

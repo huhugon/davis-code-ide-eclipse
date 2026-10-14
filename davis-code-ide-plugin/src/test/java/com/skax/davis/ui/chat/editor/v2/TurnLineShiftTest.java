@@ -261,7 +261,7 @@ class TurnLineShiftTest {
             review("t4", "ACCEPTED", file("modify", block("insert", 1, 0, 1, 2))),
             review("t5", "ACCEPTED", other));
 
-        TurnLineShift.LaterTurns got = TurnLineShift.collectLaterTurns(later, "d:/ws/calc.py",
+        TurnLineShift.LaterTurns got = TurnLineShift.collectLaterTurns(later, "d:/ws/calc.py", null,
             (turnId, path) -> "t4".equals(turnId));
         assertEquals(1, got.blocks.size());
         assertEquals("[[6,5→6,10]]", got.blocks.get(0).toString());
@@ -273,7 +273,7 @@ class TurnLineShiftTest {
     void collectLaterTurns_replaced() {
         TurnLineShift.LaterTurns got = TurnLineShift.collectLaterTurns(
             Collections.singletonList(review("t2", "ACCEPTED", file("create", block("insert", 1, 0, 1, 4)))),
-            PATH, null);
+            PATH, null, null);
         assertTrue(got.replaced);
     }
 
@@ -285,8 +285,26 @@ class TurnLineShiftTest {
         unknown.setOperation("modify");
         TurnLineShift.LaterTurns got = TurnLineShift.collectLaterTurns(Arrays.asList(
             review("t2", "ACCEPTED", file("modify", block("insert", 6, 5, 6, 10))),
-            review("t3", "ACCEPTED", unknown)), PATH, null);
+            review("t3", "ACCEPTED", unknown)), PATH, null, null);
         assertTrue(got.blocks.isEmpty());
         assertTrue(!got.replaced);
+    }
+
+    @Test
+    @DisplayName("다른 대화의 턴은 뒤에 도착했어도 위치 계산에 쓰지 않는다 (예전 대화 재전달 순서 오인 방지)")
+    void collectLaterTurns_otherChatSkipped() {
+        TurnReview sameChat = review("a2", "ACCEPTED", file("modify", block("insert", 6, 5, 6, 10)));
+        sameChat.setChatId("chat-A");
+        TurnReview otherChat = review("b1", "ACCEPTED", file("modify", block("insert", 1, 0, 1, 3)));
+        otherChat.setChatId("chat-B");
+
+        TurnLineShift.LaterTurns got = TurnLineShift.collectLaterTurns(
+            Arrays.asList(otherChat, sameChat), PATH, "chat-A", null);
+        assertEquals(1, got.blocks.size());
+        assertEquals("[[6,5→6,10]]", got.blocks.get(0).toString());
+
+        TurnLineShift.LaterTurns none = TurnLineShift.collectLaterTurns(
+            Collections.singletonList(otherChat), PATH, "chat-A", null);
+        assertTrue(none.blocks.isEmpty());
     }
 }

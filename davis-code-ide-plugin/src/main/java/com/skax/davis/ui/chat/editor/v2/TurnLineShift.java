@@ -77,17 +77,22 @@ public final class TurnLineShift {
      * 그 턴 뒤에 도착한 review 들(오래된 순)에서 같은 파일을 고친 변경 블록을 모은다.
      *
      * <ul>
+     *   <li>다른 대화의 턴은 뺀다 — 캐시는 대화를 바꿔도 비워지지 않아, 예전 대화를 열면 그 대화의 과거 턴이
+     *       재전달되며 나중에 도착한 것처럼 보인다. 도착 순서가 시간 순서인 것은 같은 대화 안에서뿐이다.</li>
      *   <li>REJECTED/REJECTING 턴과 {@code isReverted(turnId, path)} 가 true 인 파일(되돌림)은 뺀다.</li>
      *   <li>이후 턴이 파일을 새로 만들거나(create) 지웠으면(delete) {@code replaced}.</li>
      *   <li>이후 턴의 변경 범위를 알 수 없으면 옮기지 않는다(빈 blocks) — 기존 표시를 유지한다.</li>
      * </ul>
+     *
+     * @param chatId 그 턴의 대화. null 이면 대화로 거르지 않는다.
      */
-    public static LaterTurns collectLaterTurns(List<TurnReview> laterReviews, String absolutePath,
+    public static LaterTurns collectLaterTurns(List<TurnReview> laterReviews, String absolutePath, String chatId,
                                                BiPredicate<String, String> isReverted) {
         List<List<LineBlock>> out = new ArrayList<>();
         if (laterReviews == null || absolutePath == null) return new LaterTurns(out, false);
         for (TurnReview review : laterReviews) {
             if (review == null) continue;
+            if (chatId != null && review.getChatId() != null && !chatId.equals(review.getChatId())) continue;
             String st = review.getStatus();
             if ("REJECTED".equals(st) || "REJECTING".equals(st)) continue;
             TurnFileChange match = null;

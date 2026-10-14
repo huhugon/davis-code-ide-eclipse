@@ -32,8 +32,6 @@ public final class TurnReviewCache {
      */
     private final Map<String, Long> arrival = new HashMap<>();
     private long nextArrival = 0;
-    /** DC-2861 — 되감기로 지운 turnId. 같은 되감기 알림이 다시 와도 남은 review 를 지우지 않게 한다. */
-    private final java.util.Set<String> rewound = new java.util.HashSet<>();
 
     public TurnReviewCache() {
         this(DEFAULT_MAX_ENTRIES);
@@ -82,29 +80,29 @@ public final class TurnReviewCache {
     }
 
     /**
-     * DC-2861 — 대화 되감기: {@code turnId} 와 그 뒤에 도착한 review 를 지운다(되감기는 대상 턴 직전
-     * 상태로 복원한다). 그 턴을 모르면(이미 밀려났거나 받은 적 없음) 남은 것이 모두 그 뒤이므로 전부 지운다.
+     * DC-2861 — 대화 되감기: {@code turnId} 와 같은 대화에서 그 뒤에 도착한 review 를 지운다(되감기는
+     * 대상 턴 직전 상태로 복원한다).
+     *
+     * <p>되감기 알림은 같은 워크스페이스의 모든 세션에 오므로 다른 대화·다른 창의 되감기일 수 있다.
+     * 대상 턴을 모르면(다른 대화, 이미 지움, 밀려남) 아무것도 지우지 않는다 — RPC 응답과 broadcast 로
+     * 두 번 와도 두 번째는 대상이 이미 없어 그대로다. 다른 대화의 review 는 지우지 않는다.</p>
      */
     public void removeFrom(String turnId) {
+        if (turnId == null) return;
         synchronized (cache) {
-            // 되감기 알림은 RPC 응답과 broadcast 로 두 번 올 수 있다 — 이미 지운 대상이면 다시 지우지 않는다.
-            if (turnId != null && rewound.contains(turnId)) return;
-            Long from = turnId != null ? arrival.get(turnId) : null;
-            if (from == null) {
-                rewound.addAll(cache.keySet());
-                cache.clear();
-                arrival.clear();
-            } else {
-                arrival.entrySet().removeIf(e -> {
-                    boolean drop = e.getValue() >= from;
-                    if (drop) {
-                        cache.remove(e.getKey());
-                        rewound.add(e.getKey());
-                    }
-                    return drop;
-                });
-            }
-            if (turnId != null) rewound.add(turnId);
+            Long from = arrival.get(turnId);
+            TurnReview target = cache.get(turnId);
+            if (from == null || target == null) return;
+            String chatId = target.getChatId();
+            arrival.entrySet().removeIf(e -> {
+                if (e.getValue() < from) return false;
+                TurnReview r = cache.get(e.getKey());
+                if (r != null && chatId != null && r.getChatId() != null && !chatId.equals(r.getChatId())) {
+                    return false;
+                }
+                cache.remove(e.getKey());
+                return true;
+            });
         }
     }
 

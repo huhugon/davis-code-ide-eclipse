@@ -154,13 +154,33 @@ class TurnReviewCacheTest {
     }
 
     @Test
-    @DisplayName("DC-2861 removeFrom — 모르는 대상(밀려남)이면 남은 review 가 모두 그 뒤이므로 전부 지운다")
-    void removeFrom_unknownTargetClears() {
+    @DisplayName("DC-2861 removeFrom — 모르는 대상(다른 대화·다른 창의 되감기, 비어 있음)이면 아무것도 지우지 않는다")
+    void removeFrom_unknownOrNullTargetNoOp() {
         TurnReviewCache cache = new TurnReviewCache();
         cache.put(review("turn-5"));
         cache.put(review("turn-6"));
 
-        cache.removeFrom("turn-1");
-        assertEquals(0, cache.size());
+        cache.removeFrom("turn-of-other-chat");
+        cache.removeFrom(null);
+        assertEquals(2, cache.size());
+    }
+
+    @Test
+    @DisplayName("DC-2861 removeFrom — 뒤에 도착했어도 다른 대화의 review 는 지우지 않는다")
+    void removeFrom_keepsOtherChats() {
+        TurnReviewCache cache = new TurnReviewCache();
+        TurnReview a1 = review("a1");
+        a1.setChatId("chat-A");
+        TurnReview a2 = review("a2");
+        a2.setChatId("chat-A");
+        TurnReview b1 = review("b1");
+        b1.setChatId("chat-B");
+        cache.put(a1);
+        cache.put(b1);
+        cache.put(a2);
+
+        cache.removeFrom("a1");
+        assertEquals(1, cache.size());
+        assertSame(b1, cache.get("b1"));
     }
 }
