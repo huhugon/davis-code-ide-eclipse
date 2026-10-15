@@ -7664,13 +7664,15 @@ var PERMISSION_MODE_META = {
 };
 var currentPermissionMode = 'default';
 // Runtime 이 workspace_sync 응답으로 알린다. 모르는 동안은 쓸 수 없는 것으로 본다.
+// 진입 확인(첫 켜기 시 책임 확인)은 Java 쪽(SetPermissionModeFunction)이 네이티브
+// 다이얼로그로 프로세스(IDE 세션)당 한 번 받는다. 웹뷰는 Java·Runtime 이 거절하면
+// 되돌리는 역할만 한다.
 var bypassAllowed = false;
-// 승인 창이 없는 모드라 처음 켤 때 한 번 확인을 받는다. 뷰 수명 동안만 기억한다.
-var bypassAcknowledged = false;
-// 확인 창이 순환(Shift+Tab)으로 떴는지 — 거절했을 때 어디로 갈지를 가른다.
-var bypassConfirmFromCycle = false;
 // Runtime 이 확정한 마지막 모드 — 전환이 거부되면 이 값으로 되돌린다.
 var confirmedPermissionMode = 'default';
+// 지금 보낸 bypass 전환이 순환(Shift+Tab)에서 왔는지 — 확인 거절 시 bypass 자리를
+// 건너뛰고 다음 모드로 넘어가야 하는지를 가른다.
+var bypassTransitionFromCycle = false;
 
 function permissionModeOrder() {
     return bypassAllowed
@@ -7722,59 +7724,13 @@ function setModeNotice(text) {
     }
 }
 
-function setBypassConfirmVisible(show) {
-    var panel = document.getElementById('bypass-confirm');
-    if (!panel) return;
-    panel.style.display = show ? '' : 'none';
-    // 확인 창은 모드 팝업 안에 있다. Shift+Tab 으로 들어오면 팝업이 닫혀 있어, 열어 주지
-    // 않으면 확인 창이 보이지 않고 전환도 되지 않아 아무 일도 없는 것처럼 보인다.
-    var popup = document.getElementById('permissionModePopup');
-    if (show && popup) popup.style.display = '';
-    if (show) {
-        // 거절 쪽에 초점을 둔다 — Enter 가 바로 켜지 않게.
-        var cancelBtn = panel.querySelector('.bypass-confirm-cancel');
-        if (cancelBtn) cancelBtn.focus();
-    }
-}
-
-/**
- * 확인을 거절했다. 순환으로 들어왔으면 bypass 자리를 건너뛰어 다음 모드로 넘긴다.
- *
- * 제자리에 두면 자동수락에서 Shift+Tab 을 눌러도 확인 창만 다시 떠, bypass 를 받아들이지
- * 않는 한 기본·계획으로 갈 수 없다. 확인 기록은 수락할 때만 남기므로 다음 바퀴에서 다시 묻는다.
- */
-function cancelBypassConfirm() {
-    var fromCycle = bypassConfirmFromCycle;
-    bypassConfirmFromCycle = false;
-    setBypassConfirmVisible(false);
-    var popup = document.getElementById('permissionModePopup');
-    if (popup) popup.style.display = 'none';
-    if (fromCycle) {
-        var order = permissionModeOrder();
-        var idx = order.indexOf('bypassPermissions');
-        selectPermissionMode(idx < 0 ? order[0] : order[(idx + 1) % order.length]);
-    }
-}
-
-function acceptBypassConfirm() {
-    bypassAcknowledged = true;
-    bypassConfirmFromCycle = false;
-    setBypassConfirmVisible(false);
-    selectPermissionMode('bypassPermissions');
-}
-
 // Called from Java (ChatContentView) when runtime reports whether bypass is allowed
 window.davisOnBypassAllowedChanged = function(allowed) {
     bypassAllowed = allowed === true;
     var option = document.getElementById('permission-mode-option-bypass');
     if (option) option.style.display = bypassAllowed ? '' : 'none';
     if (bypassAllowed) return;
-    bypassAcknowledged = false;
-    // 확인 창이 떠 있었다면 더 물을 것이 없다 — 창을 접고 순환 표시를 지운다. 모드는
-    // 바꾸지 않는다: 사용자가 고른 것이 아니라 관리자가 허용을 끈 것이고, 확정된 모드가
-    // bypass 면 아래에서 그 전환을 따로 보낸다.
-    bypassConfirmFromCycle = false;
-    setBypassConfirmVisible(false);
+    bypassTransitionFromCycle = false;
     // 표시만 되돌리지 않는다 — Runtime 세션은 아직 bypass 라, 화면만 기본 모드로 바꾸면
     // 승인 없이 실행되는데 기본 모드로 보이는 상태가 된다. 전환을 실제로 요청하고
     // 표시는 Runtime 이 확정한 permission_mode_changed 를 따른다.
@@ -7783,16 +7739,25 @@ window.davisOnBypassAllowedChanged = function(allowed) {
     }
 };
 
-// Called from Java when runtime refuses a permission mode change
+// Called from Java — Runtime 이 거부했을 때, 또는 Java 쪽 게이트(화이트리스트·관리자
+// 허용·진입 확인)가 거부했을 때
 window.davisOnPermissionModeRejected = function(reason, message) {
+    // 진입 확인을 거절했다: 순환으로 왔으면 bypass 자리를 건너뛰어 다음 모드로 넘긴다.
+    // 제자리에 두면 Shift+Tab 이 매번 bypass 에 걸려 같은 거절만 반복된다.
+    if (reason === 'bypass_confirm_declined' && bypassTransitionFromCycle) {
+        bypassTransitionFromCycle = false;
+        var order = permissionModeOrder();
+        var idx = order.indexOf('bypassPermissions');
+        selectPermissionModeFromMenu(idx < 0 ? order[0] : order[(idx + 1) % order.length]);
+        return;
+    }
+    bypassTransitionFromCycle = false;
     setModeNotice(message || '권한 모드를 바꾸지 못했습니다.');
     if (reason === 'bypass_not_allowed') {
         bypassAllowed = false;
-        bypassAcknowledged = false;
         var option = document.getElementById('permission-mode-option-bypass');
         if (option) option.style.display = 'none';
     }
-    setBypassConfirmVisible(false);
     // 되돌리면서 안내를 지우지 않는다 — 사용자가 사유를 읽기 전에 사라진다.
     window.davisOnPermissionModeChanged(confirmedPermissionMode, true);
 };
@@ -7802,42 +7767,25 @@ function togglePermissionModePopup() {
     if (!popup) return;
     var opening = popup.style.display === 'none';
     popup.style.display = opening ? '' : 'none';
-    if (!opening) {
-        // 확인 창을 띄운 채 팝업을 닫으면 순환 표시가 남아, 나중에 메뉴로 띄운 확인을
-        // 닫을 때 순환 거절로 읽힌다. 닫을 때 함께 정리한다.
-        bypassConfirmFromCycle = false;
-        setBypassConfirmVisible(false);
-    }
 }
 
 /**
- * 메뉴에서 모드를 골랐다. 순환으로 떠 있던 확인은 그 경로가 끝난 것으로 본다.
- *
- * 순환(Shift+Tab)으로 bypass 확인이 뜬 뒤 같은 bypass 항목을 메뉴에서 다시 누르면 확인만
- * 다시 뜨고 순환 표시는 남는다. 그 상태에서 Esc·바깥 클릭으로 닫으면 순환 거절로 읽혀
- * 모드가 다음 자리로 넘어간다 — 사용자가 고른 것은 bypass 인데.
- * 표시를 지우는 자리는 `selectPermissionMode` 가 아니라 여기다: 순환은 표시를 세운 직후
- * 그 함수를 부르므로, 그 안에서 지우면 순환 거절이 통째로 동작하지 않는다.
+ * 메뉴에서 모드를 골랐다. 순환으로 보냈던 bypass 전환의 기록은 그 경로가 끝난 것으로
+ * 본다 — 메뉴 선택이 마지막 의사 표시다.
  */
 function selectPermissionModeFromMenu(mode) {
-    bypassConfirmFromCycle = false;
+    bypassTransitionFromCycle = false;
     selectPermissionMode(mode);
 }
 
 function selectPermissionMode(mode) {
     if (!PERMISSION_MODE_META[mode]) return;
-    if (mode === 'bypassPermissions') {
-        if (!bypassAllowed) return;
-        if (!bypassAcknowledged) {
-            // 승인 창이 없는 모드라 책임 확인을 먼저 받는다.
-            setBypassConfirmVisible(true);
-            return;
-        }
-    } else {
-        // 다른 모드를 고르면 떠 있던 확인은 끝난 것이다. 남겨 두면 나중에 그 확인을
-        // 닫을 때(Esc·바깥 클릭) 순환 거절로 읽혀 방금 고른 모드가 기본으로 바뀐다.
-        bypassConfirmFromCycle = false;
-        setBypassConfirmVisible(false);
+    // Runtime 이 허용한다고 말한 경우만 선택 가능 — 최종 권한은 Java 쪽 게이트다.
+    if (mode === 'bypassPermissions' && !bypassAllowed) return;
+    if (mode !== 'bypassPermissions') {
+        // 다른 모드를 고르면 보냈던 bypass 전환의 기록은 끝난 것이다. 남아 있으면
+        // 늦게 도착한 거절을 순환 거절로 읽혀 방금 고른 모드가 되돌려진다.
+        bypassTransitionFromCycle = false;
     }
     setModeNotice(null);
     currentPermissionMode = mode;
@@ -7889,7 +7837,9 @@ function selectPermissionMode(mode) {
 
     updateCodeActionButtonState();
 
-    // Notify Java side to send workspace/set_permission_mode to runtime
+    // Java 쪽(SetPermissionModeFunction)이 화이트리스트·관리자 허용·진입 확인을 거쳐
+    // Runtime 으로 workspace/set_permission_mode 를 보낸다. 거부되면
+    // davisOnPermissionModeRejected 로 와 화면을 되돌린다.
     if (typeof davisSetPermissionMode === 'function') {
         davisSetPermissionMode(mode);
     }
@@ -7900,8 +7850,9 @@ function cyclePermissionMode() {
     var idx = order.indexOf(currentPermissionMode);
     // 선택지에 없는 모드(허용이 꺼진 뒤의 bypass)에서는 맨 앞으로 돌아간다.
     var next = idx < 0 ? order[0] : order[(idx + 1) % order.length];
-    // 확인 창이 뜨면 거절했을 때 bypass 자리를 건너뛰어야 한다 — 들어온 경로를 남긴다.
-    bypassConfirmFromCycle = next === 'bypassPermissions' && !bypassAcknowledged;
+    // 보낸 전환이 거절(진입 확인 거절)되면 bypass 자리를 건너뛰어야 하므로
+    // 들어온 경로를 남긴다.
+    bypassTransitionFromCycle = (next === 'bypassPermissions');
     selectPermissionMode(next);
 }
 
@@ -7918,10 +7869,8 @@ window.davisOnPermissionModeChanged = function(mode, keepNotice) {
     // to avoid echo loop (runtime already confirmed the change).
     currentPermissionMode = mode;
     confirmedPermissionMode = mode;
-    if (mode !== 'bypassPermissions') {
-        if (!keepNotice) setModeNotice(null);
-        // bypass 에서 벗어나면 확인 기록도 지운다 — 다시 켤 때 한 번 더 묻는다.
-        bypassAcknowledged = false;
+    if (mode !== 'bypassPermissions' && !keepNotice) {
+        setModeNotice(null);
     }
     var meta = PERMISSION_MODE_META[mode];
 
@@ -7964,15 +7913,10 @@ window.davisOnPermissionModeChanged = function(mode, keepNotice) {
     updateCodeActionButtonState();
 };
 
-/** 확인 창이 떠 있으면 거절로, 아니면 팝업만 닫는다 — 네 클라이언트가 같은 규칙이다. */
+/** 팝업을 닫는다 — Esc·바깥 클릭 모두 같은 규칙이다. */
 function dismissPermissionModePopup() {
     var popup = document.getElementById('permissionModePopup');
     if (!popup || popup.style.display === 'none') return;
-    var panel = document.getElementById('bypass-confirm');
-    if (panel && panel.style.display !== 'none') {
-        cancelBypassConfirm();
-        return;
-    }
     popup.style.display = 'none';
 }
 
@@ -7986,7 +7930,7 @@ document.addEventListener('click', function(e) {
     }
 });
 
-// Esc 로도 닫는다 — 확인 창이 떠 있으면 거절로 본다.
+// Esc 로도 닫는다
 document.addEventListener('keydown', function(e) {
     if (e.key !== 'Escape') return;
     dismissPermissionModePopup();

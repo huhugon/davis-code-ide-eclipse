@@ -5475,6 +5475,15 @@ public class ChatContentView implements
 		pushBypassAllowedToBrowser();
 	}
 
+	/**
+	 * 이 프로젝트에서 bypass 를 쓸 수 있는지(관리자 권한) — Runtime 이 알려 준 게이트.
+	 * 아직 듣지 못하면 허용하지 않는다(fail-closed).
+	 */
+	public boolean isBypassAllowed() {
+		Boolean allowed = this.lastBypassAllowed;
+		return allowed != null && allowed.booleanValue();
+	}
+
 	/** 보관한 허용 값을 웹뷰에 보낸다. 값을 받은 적이 없으면 아무것도 하지 않는다. */
 	private void pushBypassAllowedToBrowser() {
 		Boolean allowed = this.lastBypassAllowed;
@@ -5489,8 +5498,13 @@ public class ChatContentView implements
 		}, browser);
 	}
 
-	/** Runtime 이 권한 모드 전환을 거부했음을 웹뷰에 알린다 — 사유를 보이고 이전 모드로 되돌린다. */
-	private void handlePermissionModeRejected(String reason, String message) {
+	/**
+	 * 권한 모드 전환이 거부됐음을 웹뷰에 알린다 — 사유를 보이고 이전 모드로 되돌린다.
+	 *
+	 * <p>Runtime 거부뿐 아니라 Java 측 게이트(SetPermissionModeFunction)의 거부
+	 * (모드 화이트리스트·관리자 허용·진입 확인)에서도 사용된다.
+	 */
+	public void handlePermissionModeRejected(String reason, String message) {
 		String escapedReason = StringEscapeUtil.escapeJavaScript(reason == null ? "" : reason);
 		String escapedMessage = StringEscapeUtil.escapeJavaScript(message == null ? "" : message);
 		SwtUtils.invokeOnDisplayThread(() -> {

@@ -3181,17 +3181,7 @@ table tbody tr:hover {
     background: rgba(190, 17, 0, 0.1);
     color: #a40e26;
 }
-.bypass-confirm {
-    border-top-color: var(--border-strong, #d0d7de);
-}
-.bypass-confirm-actions button {
-    border: 1px solid var(--border-strong, #d0d7de);
-    background: transparent;
-    color: inherit;
-}
-.bypass-confirm-ok {
-    background: rgba(180, 83, 9, 0.18);
-}
+
 
 /* Message Streaming Indicator */
 .message-streaming-indicator {

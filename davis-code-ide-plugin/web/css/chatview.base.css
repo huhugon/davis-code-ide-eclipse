@@ -1000,34 +1000,4 @@ hr {
     font-size: 11px;
 }
 
-.bypass-confirm {
-    padding: 8px 10px;
-    border-top-width: 1px;
-    border-top-style: solid;
-}
 
-.bypass-confirm-title {
-    font-weight: 600;
-    font-size: 12px;
-    margin-bottom: 4px;
-}
-
-.bypass-confirm-body {
-    font-size: 11px;
-    line-height: 1.5;
-    opacity: 0.9;
-    margin-bottom: 8px;
-}
-
-.bypass-confirm-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-}
-
-.bypass-confirm-actions button {
-    padding: 3px 10px;
-    border-radius: 3px;
-    font-size: 11px;
-    cursor: pointer;
-}
