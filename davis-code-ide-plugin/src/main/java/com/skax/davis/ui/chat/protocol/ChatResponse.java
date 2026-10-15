@@ -82,6 +82,15 @@ public class ChatResponse {
     @JsonProperty("state")
     private String state;
 
+    /**
+     * workspace_state — 이 프로젝트에서 bypass 권한 모드를 쓸 수 있는가.
+     * 값을 싣지 않는(옛) Runtime 과 "쓸 수 없음" 을 가르려고 Boolean 이다.
+     */
+    private Boolean bypassAllowed;
+
+    /** 오류 응답의 분기 값. 같은 code 아래 상황을 가른다(예: bypass_not_allowed). */
+    private String bypassRejectReason;
+
     // auth error code (A-4: Backend 에러 코드 분리)
     @JsonProperty("authErrorCode")
     private String authErrorCode;
@@ -312,6 +321,22 @@ public class ChatResponse {
 		this.images = images;
 	}
 	
+    public Boolean getBypassAllowed() {
+        return bypassAllowed;
+    }
+
+    public void setBypassAllowed(Boolean bypassAllowed) {
+        this.bypassAllowed = bypassAllowed;
+    }
+
+    public String getBypassRejectReason() {
+        return bypassRejectReason;
+    }
+
+    public void setBypassRejectReason(String bypassRejectReason) {
+        this.bypassRejectReason = bypassRejectReason;
+    }
+
     public String getState() {
 		return state;
 	}

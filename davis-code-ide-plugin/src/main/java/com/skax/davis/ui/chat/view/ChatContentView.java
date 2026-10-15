@@ -162,6 +162,21 @@ public class ChatContentView implements
 		ChatResourceOperations {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
+
+	/**
+	 * bypass 전환이 거부될 때 Runtime 이 오류 응답에 싣는 {@code reason}.
+	 * 문구로 분기하지 않는다 — 문구는 바뀌고, 이 거부만 다른 처리가 필요하다.
+	 * 정본은 Runtime 의 {@code policy/boundaries.py} 다.
+	 */
+	private static final String BYPASS_NOT_ALLOWED_REASON = "bypass_not_allowed";
+
+	/**
+	 * Runtime 이 마지막으로 알린 bypass 허용 여부. 받은 적이 없으면 {@code null}.
+	 *
+	 * <p>웹뷰 준비 전에 온 값은 JS 함수가 없어 사라지고, 웹뷰를 다시 열면 JS 상태가 초기값으로
+	 * 돌아간다. 둘 다 "허용인데 선택지가 없는" 상태를 만들므로 값을 들고 있다가 다시 보낸다.
+	 */
+	private volatile Boolean lastBypassAllowed = null;
 	/** 검증 왕복 중 같은 명령을 다시 클릭했을 때. IntelliJ {@code CommandActionCoordinator.DUPLICATE_MESSAGE} 와 동일 문구. */
 	private static final String COMMAND_DUPLICATE_MESSAGE = "이미 검증 중인 명령입니다.";
 
@@ -3736,6 +3751,9 @@ public class ChatContentView implements
 		this.browserInitCompleted = true;
 		logger.debug("Browser init completed (csid={})", this.csid);
 
+		// 웹뷰 준비 전에 온 bypass 허용 값을 지금 보낸다 — 선택지 노출이 그 값으로 정해진다.
+		pushBypassAllowedToBrowser();
+
 		// External Runtime 모드 상태를 JS에 전달
 		boolean isExternal = DavisPreferenceUtil.isRuntimeExternal();
 		browser.execute("setExternalMode(" + isExternal + ");");
@@ -4661,6 +4679,12 @@ public class ChatContentView implements
 			}
 
 			case ChatResponse.Type.ERROR: {
+				// bypass 전환 거부는 일반 오류와 다루는 방식이 다르다 — 선택지를 감추고 이전 모드로
+				// 되돌린다. 문구가 아니라 Runtime 이 함께 싣는 reason 으로 가른다(문구는 바뀐다).
+				if (BYPASS_NOT_ALLOWED_REASON.equals(chatResponse.getBypassRejectReason())) {
+					handlePermissionModeRejected(BYPASS_NOT_ALLOWED_REASON, chatResponse.getMessage());
+					break;
+				}
 				// 경로 B 요청에 대한 에러면 추적을 푼다. 이게 없으면 tool_result 만 기다리다가
 				// 30초 상한까지 키가 잠긴 채로 남고, 그 사이 같은 명령을 재실행할 수 없다.
 				RunAndSendTracker.Completion failedRunAndSend = completeRunAndSend(chatResponse.getReplyTo());
@@ -5188,6 +5212,12 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.WORKSPACE_STATE:
 			//case ChatResponse.Type.WORKSPACE_SYNC:
+				// 이 프로젝트에서 bypass 를 쓸 수 있는지는 workspace_sync 응답이 알린다.
+				// 값을 싣지 않는(옛) Runtime 은 null 이라 선택지를 바꾸지 않는다.
+				Boolean bypassAllowed = chatResponse.getBypassAllowed();
+				if (bypassAllowed != null) {
+					handleBypassAllowedChanged(bypassAllowed.booleanValue());
+				}
 				String workspaceState = chatResponse.getState();
 				logger.debug("🔍 workspace sync state : {}", workspaceState);
 
@@ -5428,6 +5458,59 @@ public class ChatContentView implements
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (browser != null && !browser.isDisposed()) {
 				browser.execute("if (typeof window.davisOnPermissionModeChanged === 'function') { window.davisOnPermissionModeChanged('" + escapedMode + "'); }");
+			}
+		}, browser);
+	}
+
+	/**
+	 * 이 프로젝트에서 bypass 모드를 쓸 수 있는지 웹뷰에 알린다 — 선택지 노출을 정한다.
+	 *
+	 * <p>관리자 설정이라 세션 도중에도 바뀔 수 있다. 꺼지면 Runtime 도 그 호출부터 기본 모드로
+	 * 판정하고 permission_mode_changed 를 보내지만, 화면은 그보다 먼저 되돌린다.
+	 */
+	private void handleBypassAllowedChanged(boolean allowed) {
+		// 웹뷰가 준비되기 전에 오면 JS 함수가 아직 없어 그대로 사라진다 — 마지막 값을 들고
+		// 있다가 준비된 뒤 다시 보낸다(`pushBypassAllowedToBrowser`).
+		this.lastBypassAllowed = Boolean.valueOf(allowed);
+		pushBypassAllowedToBrowser();
+	}
+
+	/**
+	 * 이 프로젝트에서 bypass 를 쓸 수 있는지(관리자 권한) — Runtime 이 알려 준 게이트.
+	 * 아직 듣지 못하면 허용하지 않는다(fail-closed).
+	 */
+	public boolean isBypassAllowed() {
+		Boolean allowed = this.lastBypassAllowed;
+		return allowed != null && allowed.booleanValue();
+	}
+
+	/** 보관한 허용 값을 웹뷰에 보낸다. 값을 받은 적이 없으면 아무것도 하지 않는다. */
+	private void pushBypassAllowedToBrowser() {
+		Boolean allowed = this.lastBypassAllowed;
+		if (allowed == null) {
+			return;
+		}
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnBypassAllowedChanged === 'function') { window.davisOnBypassAllowedChanged("
+					+ (allowed.booleanValue() ? "true" : "false") + "); }");
+			}
+		}, browser);
+	}
+
+	/**
+	 * 권한 모드 전환이 거부됐음을 웹뷰에 알린다 — 사유를 보이고 이전 모드로 되돌린다.
+	 *
+	 * <p>Runtime 거부뿐 아니라 Java 측 게이트(SetPermissionModeFunction)의 거부
+	 * (모드 화이트리스트·관리자 허용·진입 확인)에서도 사용된다.
+	 */
+	public void handlePermissionModeRejected(String reason, String message) {
+		String escapedReason = StringEscapeUtil.escapeJavaScript(reason == null ? "" : reason);
+		String escapedMessage = StringEscapeUtil.escapeJavaScript(message == null ? "" : message);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnPermissionModeRejected === 'function') { window.davisOnPermissionModeRejected('"
+					+ escapedReason + "','" + escapedMessage + "'); }");
 			}
 		}, browser);
 	}

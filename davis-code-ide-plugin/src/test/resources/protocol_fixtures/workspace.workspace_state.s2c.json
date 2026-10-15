@@ -2,6 +2,7 @@
   "action": "workspace_state",
   "chatId": null,
   "data": {
+    "bypassAllowed": false,
     "checkpointRollbackAvailable": true,
     "checkpointRollbackError": null,
     "message": "Workspace ready",
