@@ -92,6 +92,17 @@
     },
     {
       "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
+      "name": "forced_end.content_filter.BLOCKED_UNVERIFIED_REASON",
+      "source": "content_filter._BLOCKED_UNVERIFIED_REASON",
+      "verification": {
+        "basis": null,
+        "commands": [],
+        "reason": "\uc785\ub825\uc774 \ubcf4\uc548 \uc815\ucc45\uc5d0 \uc758\ud574 \ucc28\ub2e8\ub3fc \ud134\uc774 \uac15\uc81c \uc885\ub8cc\ub3fc \uac80\uc99d \uae30\ud68c\uac00 \uc5c6\uc5c8\uc2b5\ub2c8\ub2e4",
+        "status": "unverified"
+      }
+    },
+    {
+      "expectedNote": "\uac80\uc99d \uc804 \uc911\ub2e8",
       "name": "forced_end.limit_notice.TOOL_UNVERIFIED_REASON",
       "source": "limit_notice._TOOL_UNVERIFIED_REASON",
       "verification": {
