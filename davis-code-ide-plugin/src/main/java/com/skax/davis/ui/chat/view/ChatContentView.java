@@ -3774,6 +3774,11 @@ public class ChatContentView implements
 		// 웹뷰 준비 전에 온 bypass 허용 값을 지금 보낸다 — 선택지 노출이 그 값으로 정해진다.
 		pushBypassAllowedToBrowser();
 
+		// 웹뷰(재)로드 — JS 가 새로 뜨므로, 선택 기억이 살아 있어도 push 가 없으면
+		// 버튼만 숨겨진 채(요청은 계속 기억값을 싣는 상태)로 남는다. 현재 상태를
+		// 한 번 더 push 한다(중복 제거 키는 로드마다 리셋되므로 이번엔 실제로 나간다).
+		pushReasoningEffortStateToBrowser();
+
 		// External Runtime 모드 상태를 JS에 전달
 		boolean isExternal = DavisPreferenceUtil.isRuntimeExternal();
 		browser.execute("setExternalMode(" + isExternal + ");");
@@ -5547,11 +5552,7 @@ public class ChatContentView implements
 			return;
 		}
 		com.skax.davis.ui.chat.service.ReasoningEffortState state = this.websocketManager.getReasoningEffortState();
-		java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
-		payload.put("efforts", state.supported());
-		payload.put("default", state.defaultEffort());
-		payload.put("selected", state.getForChat(this.chatSessionId));
-		String json = JsonUtil.toJsonString(payload);
+		String json = JsonUtil.toJsonString(state.statePayload(this.chatSessionId));
 		if (json == null) {
 			return;
 		}
@@ -8824,6 +8825,10 @@ public class ChatContentView implements
 		    ChatResponse.Type.CHAT_HISTORY_REMOVE.equals(type) ||
 		    ChatResponse.Type.CHAT_HISTORY_TITLE.equals(type) ||
 		    ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE.equals(type) ||
+		    // 히스토리 복원 프레임(옛 대화를 열 때만 옴) — 회수로 임시 선택을
+		    // 옛 대화에 이관하면 안 된다. switch 의 CHAT_REQUEST 분기가
+		    // 폐기·세션 전환을 책임진다.
+		    ChatResponse.Type.CHAT_REQUEST.equals(type) ||
 		    ChatResponse.Type.ERROR.equals(type) ||
 		    ChatResponse.Type.INTERRUPT_EXPIRED.equals(type) ||
 		    ChatResponse.Type.AUTH_STATE.equals(type) ||

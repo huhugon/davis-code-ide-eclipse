@@ -2,6 +2,7 @@ package com.skax.davis.ui.chat.service;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -133,6 +134,20 @@ public final class ReasoningEffortState {
     /** 공식 값 목록(런타임이 준 그대로의 복사본). */
     public synchronized List<String> supported() {
         return new ArrayList<>(supported);
+    }
+
+    /**
+     * 웹뷰 push 페이로드 — 공식 값 목록, 기본값(표시용), 현재 대화의 선택.
+     * 모든 push — 웹뷰 (재)로드 직후의 첫 push 포함 — 가 이것을 쓰므로,
+     * 재로드된 웹뷰가 선택 상태를 다시 렌더한다. (선택은 살아 있는데 push 가 없으면
+     * 버튼은 숨겨진 채 요청만 계속 기억값을 싣는 증상이 된다.)
+     */
+    public synchronized Map<String, Object> statePayload(String chatId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("efforts", supported());
+        payload.put("default", defaultEffort());
+        payload.put("selected", getForChat(chatId));
+        return payload;
     }
 
     /** 기본값(표시용). 목록이 비거나 값이 없으면 {@code null}. */

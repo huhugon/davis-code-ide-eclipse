@@ -2852,6 +2852,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * Send history load message
      */
     public void sendChatHistoryLoad(String chatSessionId) {
+        // 히스토리 로드 시작 시점에 임시 선택(chatId 확정 전)을 먼저 버린다 —
+        // 히스토리로 옛 대화를 여는 순간 끝나지 않은 새 대화는 없고, 그 선택이
+        // 옛 대화의 복원 프레임에 실려서 넘어가는 일이 없어야 한다.
+        reasoningEffortState.clearPendingSelection();
         WebSocketMessage message = MessageFactory.createChatHistoryLoad(chatSessionId);
         this.pendingHistoryLoadReqId = message.getReqId();
         sendWebSocketMessage(message);

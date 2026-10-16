@@ -186,6 +186,36 @@ class ReasoningEffortStateTest {
     }
 
     @Test
+    @DisplayName("새 채팅에서 선택 → 전송 없이 옛 대화 열기 → 첫 복원 프레임 처리 뒤에도 옛 대화 선택 없음")
+    void pending_cleared_when_history_load_starts() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        // 새 채팅에서 고름 — chatId 아직 확정 전
+        assertEquals("xhigh", state.select("", "xhigh"));
+        // 히스토리로 옛 대화를 여는 시작점(sendChatHistoryLoad) — 임시 선택을 먼저 버린다
+        state.clearPendingSelection();
+        // 첫 복원 프레임(CHAT_REQUEST)이 도착 — 회수가 이걸 이관시키면 안 된다
+        state.adoptPendingForChat("chat-old");
+        assertNull(state.getForChat("chat-old"), "옛 대화는 새 채팅의 임시 선택을 이관받아서는 안 된다");
+        assertNull(state.getForChat(""));
+    }
+
+    @Test
+    @DisplayName("웹뷰 재로드(뷰 상태 재초기화) 후에도 push 페이로드에 선택이 든다 — 상태는 Java 에 있다")
+    void state_payload_survives_webview_reload() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        state.select("chat-a", "xhigh");
+        // 뷰 재로드 = JS 상태가 사라지는 것일 뿐 Java 상태에는 손이 가지 않는다 —
+        // 재로드 직후의 첫 push 는 선택을 담아야 버튼이 다시 렌더된다.
+        Map<String, Object> payload = state.statePayload("chat-a");
+        assertEquals("xhigh", payload.get("selected"));
+        assertEquals(QWEN, payload.get("efforts"));
+        assertEquals("xhigh", payload.get("default"));
+        assertNull(state.statePayload("chat-b").get("selected"), "선택이 없는 대화는 null");
+    }
+
+    @Test
     @DisplayName("chatId 확정 전 고른 값도 새 목록 기준에서 검증된다")
     void pending_selection_is_pruned_by_new_list() {
         ReasoningEffortState state = new ReasoningEffortState();
