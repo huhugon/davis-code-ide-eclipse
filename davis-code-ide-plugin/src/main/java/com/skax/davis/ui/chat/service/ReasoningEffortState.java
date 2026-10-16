@@ -1,0 +1,140 @@
+package com.skax.davis.ui.chat.service;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 대화별 생각 강도(reasoningEffort) 상태 — 순수 로직, OSGi 의존성 없음(유닛 테스트 대상).
+ *
+ * <p>Runtim 은 {@code workspace_state.data.reasoningEfforts}(공식 값 목록, 자유 문자열)와
+ * {@code data.defaultReasoningEffort}(사용자가 골라놓지 않은 상태에 해당하는 공식 값)를
+ * 알려 준다. 클라이언트는 값 집합을 하나도 몰른다 — 값은 그대로 표시하고, 사용자가 고른
+ * 값만 {@code chat_request.data.reasoningEffort} 에 그대로 싣는다. 사용자가 고르지 않은
+ * 대화는 필드 자체를 빼 요청을 바쁘지 않게 한다. 선택은 대화(chatId)별로 기억하며, 기억한
+ * 값이 새 목록에 없으면(모델 변경 등) 기억을 지우고 기본 상태(=필드 없음)로 돌아간다.</p>
+ *
+ * <p>static 로거를 두지 않는다(스태틱 필드에 로거를 두면 클래스로더가 이중 로드된다 —
+ * agent-gotchas/protocol-models.md 함정 11).</p>
+ */
+public final class ReasoningEffortState {
+
+    private final Map<String, String> selectedByChatId = new HashMap<>();
+    private List<String> supported = new ArrayList<>();
+    private String defaultEffort = null;
+
+    /**
+     * 새로 받은 공식 값 목록을 적용한다.
+     *
+     * @param rawEfforts {@code data.reasoningEfforts} — {@code null} 이면 필드가 없는
+     *                   legacy 런타임이므로 기존 상태를 건드리지 않는다. 목록은 비어도
+     *                   괜찮고(=구분 단계 없음), 그 외 원소는 전부 필터링된다.
+     * @param rawDefault {@code data.defaultReasoningEffort} — 표시용 정보일 뿐 요청에는
+     *                   싣지 않는다. 목록이 비면 의미가 없어 함께 버린다.
+     */
+    public synchronized void updateSupport(List<?> rawEfforts, Object rawDefault) {
+        if (rawEfforts == null) {
+            return;
+        }
+        List<String> next = new ArrayList<>();
+        for (Object value : rawEfforts) {
+            if (value instanceof String && !((String) value).isBlank()) {
+                next.add((String) value);
+            }
+        }
+        supported = next;
+        if (next.isEmpty()) {
+            // 구분할 단계가 없으면 고를 것이 없다 — 모든 기억을 지우고 UI 도 숨긴다.
+            defaultEffort = null;
+            selectedByChatId.clear();
+            return;
+        }
+        defaultEffort = (rawDefault instanceof String && !((String) rawDefault).isBlank())
+                ? (String) rawDefault : null;
+        // 새 목록에 없는 기억(모델이 바뀌었을 수 있다)은 지운다 — 그러면 자동으로
+        // 기본값 상태(요청에 필드 없음)로 돌아간다. 목록 밖 값을 싣는 일은 일어나지 않는다.
+        selectedByChatId.entrySet().removeIf(entry -> !next.contains(entry.getValue()));
+    }
+
+    /** 임시 키 — chatId 가 정해지기 전(새 대화, 첫 전송 전)의 선택이 머무는 자리. */
+    private static final String PENDING_KEY = "__pending__";
+
+    private static String keyOf(String chatId) {
+        return chatId == null || chatId.isBlank() ? PENDING_KEY : chatId;
+    }
+
+    /**
+     * 대화 하나에 선택을 기억한다. 공식 값 목록 안의 값만 받는다 — 목록 밖 값은 절대 싣지 않는다.
+     * chatId 가 아직 정해지지 않았다면(새 대화, 첫 전송 전) 선택은 임시 키로 보관됐다가
+     * id 가 정해지는 순간 {@link #adoptPendingForChat} 이 해당 대화로 옮겨 놓는다.
+     *
+     * @return 기억한 값. 거부되면 {@code null} (값이 비거나 목록에 없거나)
+     */
+    public synchronized String select(String chatId, String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        if (!supported.contains(value)) {
+            return null;
+        }
+        selectedByChatId.put(keyOf(chatId), value);
+        return value;
+    }
+
+    /**
+     * chatId 가 확정되면 임시 키의 선택을 그 대화로 옮긴다 —
+     * 새 대화에서 첫 전송 전에 고른 값이 id 확정 후의 전송에도 계속 싣히도록.
+     */
+    public synchronized void adoptPendingForChat(String chatId) {
+        if (chatId == null || chatId.isBlank()) {
+            return;
+        }
+        String pending = selectedByChatId.remove(PENDING_KEY);
+        if (pending != null) {
+            selectedByChatId.put(keyOf(chatId), pending);
+        }
+    }
+
+    /** 대화의 선택 기억을 지운다. */
+    public synchronized void clearSelection(String chatId) {
+        selectedByChatId.remove(keyOf(chatId));
+    }
+
+    /**
+     * 대화의 선택. {@code null} 이면 사용자가 고르지 않은 것 — 요청에서는 필드 자체가 없다.
+     * chatId 가 비면(아직 정해지기 전) 임시 키의 선택을 돌려준다.
+     */
+    public synchronized String getForChat(String chatId) {
+        return selectedByChatId.get(keyOf(chatId));
+    }
+
+    /** 공식 값 목록(런타임이 준 그대로의 복사본). */
+    public synchronized List<String> supported() {
+        return new ArrayList<>(supported);
+    }
+
+    /** 기본값(표시용). 목록이 비거나 값이 없으면 {@code null}. */
+    public synchronized String defaultEffort() {
+        return defaultEffort;
+    }
+
+    /** 고를 공식 값이 있는지 — 없으면 UI 를 숨긴다. */
+    public synchronized boolean hasSupportedLevels() {
+        return !supported.isEmpty();
+    }
+
+    /**
+     * 대화의 선택이 있으면 {@code chat_request} data 맵에 그대로 싣는다.
+     * 고르지 않은 대화는 맵을 그대로 둔다(요청이 지금과 완전히 같은 형태).
+     */
+    public synchronized void applyToChatRequestData(Map<String, Object> data, String chatId) {
+        if (data == null) {
+            return;
+        }
+        String value = getForChat(chatId);
+        if (value != null && !value.isBlank()) {
+            data.put("reasoningEffort", value);
+        }
+    }
+}

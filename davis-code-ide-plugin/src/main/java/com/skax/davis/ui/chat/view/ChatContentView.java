@@ -1537,6 +1537,26 @@ public class ChatContentView implements
 		// Register all browser functions using the centralized registry
 		BrowserFunctionRegistry.register(this.browser, this);
 
+		// 웹뷰가 새로 로드되는 시점마다 push 중복 제거 키를 리셋해 현재 상태를 한 번 push 한다.
+		this.lastPushedReasoningEffortJson = null;
+
+		// 생각 강도 선택 — JS 가 고른 공식 값을 보내면 현재 대화로 기억한다.
+		// 기억 상태의 주인은 Java 이므로 push 로 되돌려 주고 JS 는 그 값만 렌더한다.
+		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisSelectReasoningEffort") {
+			@Override
+			public Object function(Object[] arguments) {
+				final String value = (arguments.length > 0 && arguments[0] instanceof String)
+						? (String) arguments[0] : null;
+				Display.getDefault().asyncExec(() -> {
+					if (websocketManager != null) {
+						websocketManager.getReasoningEffortState().select(ChatContentView.this.chatSessionId, value);
+						pushReasoningEffortStateToBrowser();
+					}
+				});
+				return null;
+			}
+		};
+
 		// DOMContentLoaded → Java: ProgressAdapter.completed 미발화(뷰 재오픈) 폴백
 		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisNotifyBrowserReady") {
 			@Override
@@ -5212,14 +5232,21 @@ public class ChatContentView implements
 
 			case ChatResponse.Type.WORKSPACE_STATE:
 			//case ChatResponse.Type.WORKSPACE_SYNC:
-				// 이 프로젝트에서 bypass 를 쓸 수 있는지는 workspace_sync 응답이 알린다.
-				// 값을 싣지 않는(옛) Runtime 은 null 이라 선택지를 바꾸지 않는다.
-				Boolean bypassAllowed = chatResponse.getBypassAllowed();
-				if (bypassAllowed != null) {
-					handleBypassAllowedChanged(bypassAllowed.booleanValue());
-				}
-				String workspaceState = chatResponse.getState();
-				logger.debug("🔍 workspace sync state : {}", workspaceState);
+			// 이 프로젝트에서 bypass 를 쓸 수 있는지는 workspace_sync 응답이 알린다.
+			// 값을 싣지 않는(옛) Runtime 은 null 이라 선택지를 바꾸지 않는다.
+			Boolean bypassAllowed = chatResponse.getBypassAllowed();
+			if (bypassAllowed != null) {
+				handleBypassAllowedChanged(bypassAllowed.booleanValue());
+			}
+			// 생각 강도 — 런타임이 프로젝트 기본 모델의 공식 값 목록을 알린다(sync 응답·이후 push).
+			// null = 필드가 없는(옛) 런타임이라 상태에 손을 대지 않는다. 빈 목록 = 구분 단계
+			// 없음 — 기억을 지우고 UI 를 숨긴다. 새 목록에 없는 기억값도 여기서 지워진다.
+			if (chatResponse.getReasoningEfforts() != null && this.websocketManager != null) {
+				this.websocketManager.getReasoningEffortState().updateSupport(
+						chatResponse.getReasoningEfforts(), chatResponse.getDefaultReasoningEffort());
+				pushReasoningEffortStateToBrowser();
+			}
+			String workspaceState = chatResponse.getState();				logger.debug("🔍 workspace sync state : {}", workspaceState);
 
 				// 재인증 뒤 workspace 준비 완료 — 인증으로 거부됐던 요청을 한 번 다시 보낸다
 				if ("ready".equals(workspaceState)) {
@@ -5494,6 +5521,43 @@ public class ChatContentView implements
 			if (browser != null && !browser.isDisposed()) {
 				browser.execute("if (typeof window.davisOnBypassAllowedChanged === 'function') { window.davisOnBypassAllowedChanged("
 					+ (allowed.booleanValue() ? "true" : "false") + "); }");
+			}
+		}, browser);
+	}
+
+	/** 마지막으로 웹뷰에 push 한 생각 강도 상태(중복 제거 키) — 값이 바뀐 통지만 보낸다. */
+	private volatile String lastPushedReasoningEffortJson = null;
+
+	/**
+	 * 생각 강도 상태(공식 값 목록, 기본값, 현재 대화의 선택)를 웹뷰에 push 한다.
+	 *
+	 * <p>클라이언트는 상태를 가졌지 않다 — 목록과 대화별 기억은 전부 Java 에 있고,
+	 * 웹뷰는 push 된 값만 렌더한다. 기본값(default)은 표시용 정보일 뿐 선택으로
+	 * 저장되지 않고 요청에도 싣지 않는다 — 고르지 않은 대화는 필드 자체가 없어야
+	 * 요청이 지금과 동일하기 때문이다.
+	 */
+	private void pushReasoningEffortStateToBrowser() {
+		if (this.websocketManager == null) {
+			return;
+		}
+		com.skax.davis.ui.chat.service.ReasoningEffortState state = this.websocketManager.getReasoningEffortState();
+		java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+		payload.put("efforts", state.supported());
+		payload.put("default", state.defaultEffort());
+		payload.put("selected", state.getForChat(this.chatSessionId));
+		String json = JsonUtil.toJsonString(payload);
+		if (json == null) {
+			return;
+		}
+		if (json.equals(this.lastPushedReasoningEffortJson)) {
+			return;
+		}
+		this.lastPushedReasoningEffortJson = json;
+		final String script = "if (typeof window.davisOnReasoningEffortState === 'function') { window.davisOnReasoningEffortState('"
+				+ StringEscapeUtil.escapeJavaScript(json) + "'); }";
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute(script);
 			}
 		}, browser);
 	}
@@ -6165,6 +6229,13 @@ public class ChatContentView implements
 	private void applyChatSessionId(String nextChatSessionId) {
 		String previous = this.chatSessionId;
 		this.chatSessionId = nextChatSessionId != null ? nextChatSessionId : "";
+		// chatId 확정 시점 — 확정 전(새 대화 첫 전송 전)에 고른 선택은 임시 키에 머물러 있다.
+		// 새 대화 id 로 옮겨 놓아야 그 이후 전송에도 같은 값이 계속 싣힌다. 대화별 기억이므로
+		// 바뀐 대화의 선택 상태도 웹뷰에 다시 push 한다(push 는 값 변화 시에만 실제로 나간다).
+		if (this.websocketManager != null) {
+			this.websocketManager.getReasoningEffortState().adoptPendingForChat(this.chatSessionId);
+			pushReasoningEffortStateToBrowser();
+		}
 		if (!RunAndSendTracker.isDiscardingSwitch(previous, this.chatSessionId)) {
 			return;
 		}

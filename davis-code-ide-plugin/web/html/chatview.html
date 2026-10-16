@@ -101,6 +101,9 @@
 				<!-- DC-1322: 채팅 요청별 모델 오버라이드 — 소스(개인/프로젝트) 판단 전까지, 또는 프로젝트 모드에서
 				     허용 목록이 비어있으면(fail-closed) JS가 이 버튼을 숨긴다(초기값 display:none). -->
 				<button id="model-selector-btn" class="model-selector-btn" onclick="toggleModelSelectorPopup()" title="다른 모델로 계속 대화하기 — 다시 바꿀 때까지 유지" aria-label="모델 선택" style="display:none;"><span id="model-selector-label"></span></button>
+				<!-- 생각 강도 — 런타임이 workspace_state 로 알려 준 공식 값 목록을 그대로 쓰는 드롭다운.
+				     목록이 없거나 비어 있으면(legacy 런타임 포함) JS 가 숨긴다(초기값 display:none). -->
+				<button id="reasoning-effort-btn" class="reasoning-effort-btn" onclick="toggleReasoningEffortPopup()" title="생각 강도 전환 — 다시 바꿀 때까지 유지" aria-label="생각 강도" style="display:none;"><span id="reasoning-effort-label">생각</span></button>
 				<button id="permission-mode-btn" class="permission-mode-btn" onclick="togglePermissionModePopup()" title="퍼미션 모드 전환" aria-label="퍼미션 모드 전환"><span id="permission-mode-icon">⚡</span> <span id="permission-mode-label">default</span></button>
 				<button id="send-btn" title="메시지 전송 (Enter)" aria-label="메시지 전송" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a.5.5 0 0 0 .5-.5V5.707l2.146 2.147a.5.5 0 0 0 .708-.708l-3-3a.5.5 0 0 0-.708 0l-3 3a.5.5 0 1 0 .708.708L7.5 5.707V11.5a.5.5 0 0 0 .5.5z"/></svg></button>
 			</div>
@@ -220,6 +223,17 @@
 		<div class="model-selector-divider"></div>
 		<div id="modelSelectorList" class="model-selector-list">
 			<!-- JS(renderModelSelectorPopup)가 소스(개인/프로젝트)에 따라 항목을 동적으로 채운다 -->
+		</div>
+	</div>
+
+	<!-- Reasoning Effort Popup (생각 강도) — 런타임이 알려 준 공식 값만 표시한다 -->
+	<div id="reasoningEffortPopup" class="reasoning-effort-popup" style="display:none;">
+		<div class="reasoning-effort-popup-header">
+			<span>생각 강도</span>
+		</div>
+		<div class="model-selector-divider"></div>
+		<div id="reasoningEffortList" class="reasoning-effort-list">
+			<!-- JS(renderReasoningEffortPopup)가 받은 공식 값을 그대로 동적으로 채운다 -->
 		</div>
 	</div>
 

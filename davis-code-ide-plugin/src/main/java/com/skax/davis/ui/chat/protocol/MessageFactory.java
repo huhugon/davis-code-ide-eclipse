@@ -343,13 +343,36 @@ public class MessageFactory {
         	if (bypassAllowed instanceof Boolean) {
         		response.setBypassAllowed((Boolean) bypassAllowed);
         	}
+            fillReasoningEffort(response, message);
             return response;
         } else if(ChatResponse.Type.WORKSPACE_SYNC.equals(message.getAction())) {
         	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
         	response.setState(message.getDataString("state"));
+            fillReasoningEffort(response, message);
             return response;
         } else {
             return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of workspace state");
+        }
+    }
+
+    /**
+     * 생각 강도 통지 — workspace_state(sync 응답·이후 push) data 에서 공식 값 목록과
+     * 기본값을 싣는다. 필드 부재(legacy Runtime) 는 null 이고, 목록은 문자열만 받아들인다.
+     */
+    private static void fillReasoningEffort(ChatResponse response, WebSocketMessage message) {
+        Object rawEfforts = message.getDataValue("reasoningEfforts");
+        if (rawEfforts instanceof List) {
+            java.util.ArrayList<String> efforts = new java.util.ArrayList<>();
+            for (Object value : (List<?>) rawEfforts) {
+                if (value instanceof String && !((String) value).isBlank()) {
+                    efforts.add((String) value);
+                }
+            }
+            response.setReasoningEfforts(efforts);
+        }
+        Object rawDefault = message.getDataValue("defaultReasoningEffort");
+        if (rawDefault instanceof String && !((String) rawDefault).isBlank()) {
+            response.setDefaultReasoningEffort((String) rawDefault);
         }
     }
     
