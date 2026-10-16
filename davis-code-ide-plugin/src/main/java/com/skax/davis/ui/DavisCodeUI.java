@@ -82,9 +82,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		// ChatView HTML 템플릿 캐시 초기화 (운영 모드에서만 실행됨)
 		ChatViewHtmlLoader.initializeCache();
 
-		// 최근 수정 파일 트래커 시작
-		com.skax.davis.util.RecentFileTracker.getInstance().start();
-
 		// Runtime 자동 시작 (백그라운드)
 		startRuntimeInBackground();
 	}
@@ -92,9 +89,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	@Override
 	public void stop(BundleContext context) throws Exception {
 		logger.debug("Shutting down DavisCode UI plugin...");
-
-		// 최근 수정 파일 트래커 중지
-		com.skax.davis.util.RecentFileTracker.getInstance().stop();
 
 		// 자기 WebSocket 연결을 먼저 닫는다 — Runtime 의 연결 수에서 이 Eclipse 가 빠진 뒤에 정지를 판정한다(ADR-063)
 		try {

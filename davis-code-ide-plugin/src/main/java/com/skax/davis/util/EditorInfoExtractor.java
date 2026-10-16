@@ -5,25 +5,29 @@ import java.util.List;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
-import org.eclipse.jface.text.ITextSelection;
-import org.eclipse.jface.viewers.ISelectionProvider;
 import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.IEditorReference;
 import org.eclipse.ui.IFileEditorInput;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
-import org.eclipse.ui.texteditor.ITextEditor;
+import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
 /**
- * 현재 에디터 상태 정보를 추출하는 유틸리티
+ * 현재 에디터 상태 정보를 추출하는 유틸리티.
+ *
+ * <p>포커스된 에디터의 파일·선택 영역은 대화에 싣지 않는다. 대화에 들어가는 파일은
+ * 사용자가 직접 첨부한 것({@link ContextFile})뿐이다.</p>
  */
 public class EditorInfoExtractor {
 
     private static final Logger logger = LoggerFactory.getLogger(EditorInfoExtractor.class);
 
+    /**
+     * 줄 범위(1부터, 양 끝 포함). 필드 이름은 런타임 프로토콜(Selection)을 따라 offset 이지만 값은 줄 번호다.
+     */
     public static class Selection {
         public int start_offset;
         public int end_offset;
@@ -36,18 +40,6 @@ public class EditorInfoExtractor {
         @Override
         public String toString() {
             return "Selection{start_offset=" + start_offset + ", end_offset=" + end_offset + "}";
-        }
-    }
-
-    public static class ActiveEditor {
-        public String filePath;
-        public Selection selection;
-        public IProject project;
-
-        @Override
-        public String toString() {
-            String projectName = project != null ? project.getName() : "null";
-            return "ActiveEditor{filePath='" + filePath + "', selection=" + selection + ", project='" + projectName + "'}";
         }
     }
 
@@ -67,23 +59,42 @@ public class EditorInfoExtractor {
     public static class ContextFile {
         public String filePath;
         public String type;  // "file" or "dir"
+        /** 사용자가 고른 줄 범위. 없으면 null. */
+        public Selection selection;
 
         public ContextFile(String filePath, String type) {
+            this(filePath, type, null);
+        }
+
+        public ContextFile(String filePath, String type, Selection selection) {
             this.filePath = filePath;
             this.type = type != null ? type : "file";
+            this.selection = selection;
+        }
+
+        /** 사용자가 직접 첨부한 리소스를 요청에 실을 항목으로 바꾼다. 선택 줄 범위가 있으면 함께 싣는다. */
+        public static ContextFile fromResource(ChatTargetResourceItem resource) {
+            String type = resource.getType() == ChatTargetResourceItem.ResourceType.FILE ? "file" : "dir";
+            Selection selection = resource.hasSelection()
+                ? new Selection(resource.getSelectionStart(), resource.getSelectionEnd())
+                : null;
+            return new ContextFile(resource.getAbsolutePath(), type, selection);
         }
 
         @Override
         public String toString() {
-            return "ContextFile{filePath='" + filePath + "', type='" + type + "'}";
+            return "ContextFile{filePath='" + filePath + "', type='" + type + "', selection=" + selection + "}";
         }
     }
 
     public static class EditorInfo {
-        public ActiveEditor activeEditor;
+        /**
+         * 포커스된 에디터가 속한 프로젝트. 프로젝트 이름 힌트와 코드 블록 실행의 대상 프로젝트를
+         * 정하는 데만 쓰고, 요청에 싣지 않는다.
+         */
+        public IProject focusedEditorProject;
         public List<OpenEditor> openEditors;
         public List<ContextFile> contextFiles;
-        public List<ContextFile> autoContext;
         public String activeProject;
         public List<String> openProjects;
         /**
@@ -99,7 +110,6 @@ public class EditorInfoExtractor {
         public EditorInfo() {
             this.openEditors = new ArrayList<>();
             this.contextFiles = new ArrayList<>();
-            this.autoContext = new ArrayList<>();
             this.openProjects = new ArrayList<>();
             this.dirtyFiles = new ArrayList<>();
         }
@@ -107,9 +117,8 @@ public class EditorInfoExtractor {
         @Override
         public String toString() {
             return "EditorInfo{" +
-                "activeEditor=" + activeEditor +
+                "focusedEditorProject=" + (focusedEditorProject != null ? focusedEditorProject.getName() : "null") +
                 ", openEditors=" + openEditors +
-                ", autoContext=" + autoContext +
                 ", activeProject='" + activeProject + '\'' +
                 ", openProjects=" + openProjects +
                 ", dirtyFiles=" + dirtyFiles +
@@ -134,38 +143,14 @@ public class EditorInfoExtractor {
                 return info;
             }
 
-            // 현재 활성 에디터 정보 추출
+            // 포커스된 에디터가 속한 프로젝트만 구한다 — 파일 경로·선택 영역은 읽지 않는다.
             IEditorPart activeEditor = activePage.getActiveEditor();
             if (activeEditor != null && activeEditor.getEditorInput() instanceof IFileEditorInput) {
-                IFileEditorInput input = (IFileEditorInput) activeEditor.getEditorInput();
-                IFile file = input.getFile();
-                if (file != null && file.getLocation() != null) {
-                    info.activeEditor = new ActiveEditor();
-                    info.activeEditor.filePath = file.getLocation().toOSString().replace('\\', '/');
-
-                    // 프로젝트 정보 설정
-                    if (file.getProject() != null) {
-                        info.activeEditor.project = file.getProject();
-                        // activeProject도 함께 설정
-                        info.activeProject = file.getProject().getName();
-                    }
-
-                    // 텍스트 선택 정보 추출
-                    if (activeEditor instanceof ITextEditor) {
-                        ITextEditor textEditor = (ITextEditor) activeEditor;
-                        ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
-                        if (selectionProvider != null && selectionProvider.getSelection() instanceof ITextSelection) {
-                            ITextSelection textSelection = (ITextSelection) selectionProvider.getSelection();
-
-                            // 실제 선택이 있을 때만 Selection 객체 생성
-                            if (textSelection.getLength() > 0) {
-                                info.activeEditor.selection = new Selection(
-                                    textSelection.getStartLine()+1,
-                                    textSelection.getEndLine()+1
-                                );
-                            }
-                        }
-                    }
+                IFile file = ((IFileEditorInput) activeEditor.getEditorInput()).getFile();
+                if (file != null && file.getLocation() != null && file.getProject() != null) {
+                    info.focusedEditorProject = file.getProject();
+                    // activeProject도 함께 설정
+                    info.activeProject = file.getProject().getName();
                 }
             }
 
@@ -198,19 +183,12 @@ public class EditorInfoExtractor {
     /**
      * currentSelectedResource를 이용해 activeProject 설정하고 openProjects 추출
      * @param currentSelectedResource 현재 선택된 리소스
-     * @param activeEditorEnabled activeEditor 기능 활성화 여부
      */
-    public static EditorInfo extractEditorInfoWithCurrentResource(org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled) {
+    public static EditorInfo extractEditorInfoWithCurrentResource(org.eclipse.core.resources.IResource currentSelectedResource) {
         EditorInfo info = extractEditorInfo();
 
         try {
-            // activeEditorEnabled가 false이면 activeEditor 정보 제거
-            if (!activeEditorEnabled) {
-                logger.debug("activeEditorEnabled is false, removing activeEditor info");
-                info.activeEditor = null;
-            }
-
-            // currentSelectedResource에서 activeProject 추출 (activeEditor와 독립적)
+            // currentSelectedResource에서 activeProject 추출
             if (currentSelectedResource != null && currentSelectedResource.getProject() != null) {
                 info.activeProject = currentSelectedResource.getProject().getName();
             }
@@ -220,15 +198,6 @@ public class EditorInfoExtractor {
         }
 
         return info;
-    }
-
-    /**
-     * currentSelectedResource를 이용해 activeProject 설정하고 openProjects 추출 (하위 호환용)
-     * @deprecated Use {@link #extractEditorInfoWithCurrentResource(IResource, boolean)} instead
-     */
-    @Deprecated
-    public static EditorInfo extractEditorInfoWithCurrentResource(org.eclipse.core.resources.IResource currentSelectedResource) {
-        return extractEditorInfoWithCurrentResource(currentSelectedResource, currentSelectedResource != null);
     }
 
     /**
@@ -255,7 +224,7 @@ public class EditorInfoExtractor {
     public static void printCurrentEditorInfo() {
         EditorInfo info = extractEditorInfo();
         logger.debug("=== Current Editor Info ===");
-        logger.debug("Active Editor: " + info.activeEditor);
+        logger.debug("Focused Editor Project: " + info.focusedEditorProject);
         logger.debug("Open Editors (" + info.openEditors.size() + "):");
         for (int i = 0; i < info.openEditors.size(); i++) {
             logger.debug("  " + (i + 1) + ". " + info.openEditors.get(i));

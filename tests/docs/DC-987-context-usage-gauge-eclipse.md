@@ -22,7 +22,7 @@ Eclipse는 DC-987을 "입력창 위 고정 바"(`updateSessionContextUsage`, #31
 
 | ID | 시나리오 | 입력 / 절차 | 기대 결과 | 유형 | 우선순위 |
 |---|---|---|---|---|---|
-| TC-01 | 게이지 렌더 위치 | 채팅 입력창을 연다. | `#image-btn`(이미지 첨부) 다음, `#selected-resource`(파일 칩) 앞에 도넛 게이지가 보인다. | 정상 | High |
+| TC-01 | 게이지 렌더 위치 | 채팅 입력창을 연다. | `#image-btn`(이미지 첨부) 다음, `#runtime-status`(런타임 상태 점) 앞에 도넛 게이지가 보인다. 그 사이에 열린 파일 칩은 없다. | 정상 | High |
 | TC-02 | hover 툴팁 | 게이지에 마우스를 올린다. | "{percent}% context used" 툴팁이 뜬다. | 정상 | High |
 | TC-03 | click 팝오버 | 게이지를 클릭한다. | 토큰 분해(시스템 프롬프트/에이전트/메모리/스킬/대화/도구 결과) 팝오버가 게이지 위로 열리고, 다시 클릭하면 닫힌다. | 정상 | High |
 | TC-04 | 색상 — 80% 미만 | `percent < 80`. | 링 색이 `var(--accent-blue)`(다크 `#58a6ff`/라이트 `#0969da`, 전송 버튼과 동일)로 표시된다. | 정상 | Mid |
@@ -45,7 +45,7 @@ Eclipse는 DC-987을 "입력창 위 고정 바"(`updateSessionContextUsage`, #31
 - `_contextDangerBannerShown`(위험 배너를 세션당 1회만 표시하는 플래그)는 새 채팅으로도 리셋되지 않는 기존 동작을 그대로 유지했다 — 이번 포팅에서 고친 범위가 아니므로 "새 채팅 후에도 위험 배너가 다시 안 뜬다"는 건 버그가 아니라 기존 동작이다.
 - 색상 임계값(80%/100%)은 프론트에서 `percent = round(inputTokens/contextLength*100)`로 직접 계산한 값 기준이며, 백엔드 `usageWarningLevel`(caution/danger)의 임계값과는 별개 체계다.
 - 라이트 테마 `#send-btn`이 하드코딩된 `#0969da`에서 `var(--accent-blue)`로 바뀌었다 — 라이트 `:root`에 `--accent-blue: #0969da;`를 새로 추가했으니, 전송 버튼 색이 라이트 테마에서 시각적으로 달라지지 않았는지 함께 확인.
-- **실측 발견·수정된 버그**: 최초 구현에서는 hover 툴팁·click 팝오버가 `position: absolute`였는데, 부모 `#input-toolbar-left`에 `overflow: hidden`(파일칩 말줄임 표시용, 기존부터 있던 규칙)이 걸려 있어서 위로 뜨는 툴팁·팝오버가 그 안에 잘려 아예 안 보이는 문제가 있었다. `position: fixed` + JS `getBoundingClientRect()`로 뷰포트 기준 좌표를 직접 계산해(`positionAboveTrigger()`) 이 클리핑을 피하도록 수정했다 — TC-02/TC-03이 이 회귀를 커버한다. 윈도우 리사이즈 등으로 트리거 위치가 바뀌어도 자동으로 재계산되지는 않는다(다음 렌더 또는 팝오버를 다시 열 때만 재계산) — 알려진 한계.
+- **실측 발견·수정된 버그**: 최초 구현에서는 hover 툴팁·click 팝오버가 `position: absolute`였는데, 부모 `#input-toolbar-left`에 `overflow: hidden`(툴바 말줄임 표시용, 기존부터 있던 규칙)이 걸려 있어서 위로 뜨는 툴팁·팝오버가 그 안에 잘려 아예 안 보이는 문제가 있었다. `position: fixed` + JS `getBoundingClientRect()`로 뷰포트 기준 좌표를 직접 계산해(`positionAboveTrigger()`) 이 클리핑을 피하도록 수정했다 — TC-02/TC-03이 이 회귀를 커버한다. 윈도우 리사이즈 등으로 트리거 위치가 바뀌어도 자동으로 재계산되지는 않는다(다음 렌더 또는 팝오버를 다시 열 때만 재계산) — 알려진 한계.
 
 ## 5. 자동화 테스트 매핑
 

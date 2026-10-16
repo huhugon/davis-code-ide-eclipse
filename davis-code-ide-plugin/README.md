@@ -287,7 +287,6 @@ handleSendMessage("사용자 메시지");
 String reqId = this.websocketManager.sendChatMessageWithCurrentResource(
     message,
     currentResource,
-    activeEditorEnabled,
     resourceRepository
 );
 ```

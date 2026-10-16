@@ -34,9 +34,6 @@ public class DavisPreferenceInitializer extends AbstractPreferenceInitializer {
 		// 기본값: 켬. 켰을 때 시작 시 동작은 채팅 화면의 버전 안내 배너(비모달) 하나뿐이다.
 		store.setDefault(DavisPreferenceConstants.RUNTIME_AUTO_UPDATE_CHECK, true);
 
-		// 자동 컨텍스트 수집 (기본 활성화)
-		store.setDefault(DavisPreferenceConstants.AUTO_CONTEXT_ENABLED, true);
-
 		// Diff Engine & External Runtime
 		store.setDefault(DavisPreferenceConstants.RUNTIME_EXTERNAL, false);
 

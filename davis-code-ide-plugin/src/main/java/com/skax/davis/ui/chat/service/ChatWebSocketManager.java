@@ -15,7 +15,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -65,7 +64,6 @@ import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.ProjectChangeMonitor;
-import com.skax.davis.util.RecentFileTracker;
 
 public class ChatWebSocketManager implements IPropertyChangeListener, AutoCloseable {
 
@@ -684,11 +682,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보 추출 (기본 메서드 사용)
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfo();
 
-        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
-        if (DavisPreferenceUtil.isAutoContextEnabled()) {
-            collectAutoContext(editorInfo);
-        }
-
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
@@ -779,29 +772,23 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         this.nextReviewMode = reviewMode;
     }
 
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
-        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, null);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, repository, null);
     }
 
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
-        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, images, false);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, repository, images, false);
     }
 
     /** midTurnInject=true 이면 진행 중인 턴에 입력을 실어 보낸다(ADR-071, data.midTurnInject). */
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
-        // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
-        EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
+        // currentSelectedResource를 활용한 에디터 정보 추출
+        EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource);
 
-        // 리소스 목록 추가
+        // 사용자가 직접 첨부한 리소스 목록 추가 (선택 줄 범위 포함)
         java.util.List<com.skax.davis.ui.chat.model.ChatTargetResourceItem> resources = repository.getAllResources();
         for (com.skax.davis.ui.chat.model.ChatTargetResourceItem resource : resources) {
-            String type = resource.getType() == com.skax.davis.ui.chat.model.ChatTargetResourceItem.ResourceType.FILE ? "file" : "dir";
-            editorInfo.contextFiles.add(new EditorInfoExtractor.ContextFile(resource.getAbsolutePath(), type));
-        }
-
-        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
-        if (DavisPreferenceUtil.isAutoContextEnabled()) {
-            collectAutoContext(editorInfo);
+            editorInfo.contextFiles.add(EditorInfoExtractor.ContextFile.fromResource(resource));
         }
 
         // 에디터 정보를 포함한 chat request 생성 (이미지 포함)
@@ -875,59 +862,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("Context files sent and cleared: {} files", resources.size());
 
         return chatRequest.getReqId();
-    }
-
-    /**
-     * 자동 컨텍스트 수집: 최근 수정된 파일을 editorInfo.autoContext에 추가.
-     * 이미 contextFiles에 포함된 파일은 제외하고, 활성 프로젝트 범위로 제한.
-     */
-    private void collectAutoContext(EditorInfoExtractor.EditorInfo editorInfo) {
-        try {
-            RecentFileTracker tracker = RecentFileTracker.getInstance();
-
-            // 이미 포함된 파일 경로 수집 (contextFiles + openEditors의 파일)
-            java.util.List<String> excludePaths = new java.util.ArrayList<>();
-            if (editorInfo.contextFiles != null) {
-                for (EditorInfoExtractor.ContextFile cf : editorInfo.contextFiles) {
-                    excludePaths.add(cf.filePath);
-                }
-            }
-            if (editorInfo.activeEditor != null && editorInfo.activeEditor.filePath != null) {
-                excludePaths.add(editorInfo.activeEditor.filePath);
-            }
-
-            // 활성 프로젝트 결정 (DC-505):
-            //   1순위: activeEditor.project (편집 중인 파일의 프로젝트)
-            //   2순위: editorInfo.activeProject (프로젝트 탐색기 등에서 선택된 프로젝트)
-            // 둘 다 null이면 unfiltered (모든 프로젝트의 최근 파일 반환).
-            IProject activeProject = null;
-            if (editorInfo.activeEditor != null && editorInfo.activeEditor.project != null) {
-                activeProject = editorInfo.activeEditor.project;
-            } else if (editorInfo.activeProject != null && !editorInfo.activeProject.isEmpty()) {
-                try {
-                    IProject byName = ResourcesPlugin
-                        .getWorkspace().getRoot().getProject(editorInfo.activeProject);
-                    if (byName != null && byName.exists()) {
-                        activeProject = byName;
-                    }
-                } catch (Exception e) {
-                    logger.debug("activeProject lookup failed for '{}': {}",
-                        editorInfo.activeProject, e.getMessage());
-                }
-            }
-
-            java.util.List<String> recentFiles = tracker.getRecentFiles(activeProject, excludePaths);
-
-            for (String filePath : recentFiles) {
-                editorInfo.autoContext.add(new EditorInfoExtractor.ContextFile(filePath, "file"));
-            }
-
-            if (!recentFiles.isEmpty()) {
-                logger.debug("Auto context collected: {} recently modified files", recentFiles.size());
-            }
-        } catch (Exception e) {
-            logger.debug("Failed to collect auto context: {}", e.getMessage());
-        }
     }
 
     /** 관리 서버 연결 실패로 인증 대기 중 — auth 외 요청을 보내지 않는다. 대기를 관리하는 화면이 켜고 끈다. */
