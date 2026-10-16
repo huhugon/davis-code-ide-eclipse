@@ -875,19 +875,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     /**
      * 자동 컨텍스트 수집: 최근 수정된 파일을 editorInfo.autoContext에 추가.
-     * 이미 contextFiles에 포함된 파일은 제외하고, 활성 프로젝트 범위로 제한.
+     * 이미 contextFiles에 포함된 파일과 포커스된 에디터의 파일은 제외하고, 활성 프로젝트 범위로 제한.
      */
     private void collectAutoContext(EditorInfoExtractor.EditorInfo editorInfo) {
         try {
             RecentFileTracker tracker = RecentFileTracker.getInstance();
 
-            // 이미 포함된 파일 경로 수집 (contextFiles + openEditors의 파일)
-            java.util.List<String> excludePaths = new java.util.ArrayList<>();
-            if (editorInfo.contextFiles != null) {
-                for (EditorInfoExtractor.ContextFile cf : editorInfo.contextFiles) {
-                    excludePaths.add(cf.filePath);
-                }
-            }
+            // 제외할 파일 경로 수집 (직접 첨부한 contextFiles + 포커스된 에디터의 파일)
+            java.util.List<String> excludePaths = editorInfo.autoContextExcludePaths();
 
             // 활성 프로젝트 결정 (DC-505):
             //   1순위: focusedEditorProject (포커스된 에디터의 프로젝트)

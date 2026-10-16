@@ -1,10 +1,10 @@
 package com.skax.davis.util;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.resources.IFile;
@@ -174,7 +174,7 @@ public class RecentFileTracker implements IResourceChangeListener {
      * 특정 프로젝트 범위로 제한하고, 이미 contextFiles에 포함된 파일은 제외한다.
      *
      * @param activeProject 활성 프로젝트 (null이면 모든 프로젝트)
-     * @param excludePaths 제외할 파일 경로 목록 (이미 수동으로 추가된 contextFiles)
+     * @param excludePaths 제외할 파일 경로 목록 (이미 수동으로 추가된 contextFiles, 포커스된 에디터의 파일)
      * @return 최근 수정된 파일 경로 목록
      */
     public synchronized List<String> getRecentFiles(IProject activeProject, List<String> excludePaths) {
@@ -189,26 +189,10 @@ public class RecentFileTracker implements IResourceChangeListener {
             projectPath = activeProject.getLocation().toOSString().replace('\\', '/');
         }
 
-        List<String> result = new ArrayList<>();
-        // 최신 순으로 반환하기 위해 역순으로 순회
-        List<Map.Entry<String, Long>> entries = new ArrayList<>(recentFiles.entrySet());
-        for (int i = entries.size() - 1; i >= 0 && result.size() < MAX_AUTO_CONTEXT_FILES; i--) {
-            String filePath = entries.get(i).getKey();
-
-            // 프로젝트 범위 제한
-            if (projectPath != null && !filePath.startsWith(projectPath)) {
-                continue;
-            }
-
-            // 이미 포함된 파일 제외
-            if (excludePaths != null && excludePaths.contains(filePath)) {
-                continue;
-            }
-
-            result.add(filePath);
-        }
-
-        return result;
+        // 최신 순으로 반환하기 위해 역순으로 넘긴다
+        List<String> newestFirst = new ArrayList<>(recentFiles.keySet());
+        Collections.reverse(newestFirst);
+        return RecentFileSelector.select(newestFirst, projectPath, excludePaths, MAX_AUTO_CONTEXT_FILES);
     }
 
     /**
