@@ -237,4 +237,94 @@ class ReasoningEffortStateTest {
         state.applyToChatRequestData(data, "chat-a");
         assertFalse(data.containsKey("reasoningEffort"));
     }
+
+    @Test
+    @DisplayName("모델 오버라이드가 없으면 기존과 같다 — 숨김 없음, 고른 값은 싣고 고르지 않으면 필드 없음")
+    void without_model_override_behaves_as_before() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        state.select("chat-a", "xhigh");
+        state.setModelOverride(null);
+        state.setModelOverride("  ");
+
+        assertFalse(state.hasModelOverride());
+        assertEquals(Boolean.FALSE, state.statePayload("chat-a").get("hidden"));
+        Map<String, Object> selected = new HashMap<>();
+        state.applyToChatRequestData(selected, "chat-a");
+        assertEquals("xhigh", selected.get("reasoningEffort"));
+        Map<String, Object> unselected = new HashMap<>();
+        state.applyToChatRequestData(unselected, "chat-c");
+        assertFalse(unselected.containsKey("reasoningEffort"));
+    }
+
+    @Test
+    @DisplayName("모델 오버라이드가 있으면 push 로 숨기고, 고른 값이 있어도 요청에 싣지 않는다")
+    void model_override_hides_ui_and_omits_field_even_with_selection() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        state.select("chat-a", "xhigh");
+        state.setModelOverride("other-model");
+
+        assertTrue(state.hasModelOverride());
+        Map<String, Object> payload = state.statePayload("chat-a");
+        assertEquals(Boolean.TRUE, payload.get("hidden"));
+        assertEquals(QWEN, payload.get("efforts"));
+        Map<String, Object> data = new HashMap<>();
+        state.applyToChatRequestData(data, "chat-a");
+        assertFalse(data.containsKey("reasoningEffort"));
+
+        // 고르지 않은 대화도 같다 — 필드가 없다
+        Map<String, Object> other = new HashMap<>();
+        state.applyToChatRequestData(other, "chat-c");
+        assertFalse(other.containsKey("reasoningEffort"));
+    }
+
+    @Test
+    @DisplayName("오버라이드를 해제하면 다시 보이고, 앞서 고른 값이 다시 실린다")
+    void clearing_model_override_restores_ui_and_previous_selection() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        state.select("chat-a", "low");
+        state.setModelOverride("other-model");
+        state.setModelOverride(null);
+
+        assertFalse(state.hasModelOverride());
+        Map<String, Object> payload = state.statePayload("chat-a");
+        assertEquals(Boolean.FALSE, payload.get("hidden"));
+        assertEquals("low", payload.get("selected"));
+        Map<String, Object> data = new HashMap<>();
+        state.applyToChatRequestData(data, "chat-a");
+        assertEquals("low", data.get("reasoningEffort"));
+    }
+
+    @Test
+    @DisplayName("오버라이드 중에 목록이 갱신돼도 기억은 같은 규칙으로 유지·정리된다")
+    void model_override_does_not_change_pruning_rules() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        state.select("chat-a", "xhigh");
+        state.setModelOverride("other-model");
+        state.updateSupport(QWEN, "xhigh"); // 같은 목록 — 기억 유지
+        assertEquals("xhigh", state.getForChat("chat-a"));
+        state.updateSupport(Arrays.asList("low", "high", "max"), "low"); // 목록 밖 — 정리
+        assertNull(state.getForChat("chat-a"));
+    }
+
+    @Test
+    @DisplayName("오버라이드 중 새 대화(chatId 확정 전)도 싣지 않고, 해제하면 임시 선택이 다시 실린다")
+    void model_override_applies_to_new_chat_before_id_is_known() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        state.select("", "medium");
+        state.setModelOverride("other-model");
+
+        Map<String, Object> hidden = new HashMap<>();
+        state.applyToChatRequestData(hidden, "");
+        assertFalse(hidden.containsKey("reasoningEffort"));
+
+        state.setModelOverride(null);
+        Map<String, Object> restored = new HashMap<>();
+        state.applyToChatRequestData(restored, "");
+        assertEquals("medium", restored.get("reasoningEffort"));
+    }
 }
