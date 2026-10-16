@@ -1557,6 +1557,18 @@ public class ChatContentView implements
 			}
 		};
 
+		// 모델 선택 — 웹뷰가 고른 모델(해제는 null)을 알려 주면 Java 가 생각 강도 노출 여부를
+		// 다시 판정해 push 한다. 모델 선택은 웹뷰 상태이고 Java 는 전송 직전에도 받으므로 같은 경로를 쓴다.
+		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisSelectModelOverride") {
+			@Override
+			public Object function(Object[] arguments) {
+				final String model = (arguments.length > 0 && arguments[0] instanceof String)
+						? (String) arguments[0] : null;
+				Display.getDefault().asyncExec(() -> setSelectedModel(model));
+				return null;
+			}
+		};
+
 		// DOMContentLoaded → Java: ProgressAdapter.completed 미발화(뷰 재오픈) 폴백
 		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisNotifyBrowserReady") {
 			@Override
@@ -3777,6 +3789,11 @@ public class ChatContentView implements
 		// 웹뷰(재)로드 — JS 가 새로 뜨므로, 선택 기억이 살아 있어도 push 가 없으면
 		// 버튼만 숨겨진 채(요청은 계속 기억값을 싣는 상태)로 남는다. 현재 상태를
 		// 한 번 더 push 한다(중복 제거 키는 로드마다 리셋되므로 이번엔 실제로 나간다).
+		// 웹뷰의 모델 선택은 새 JS 에서 비어 시작하므로, 재사용된 매니저가 이전 모델 오버라이드를
+		// 들고 있어 선택 UI 가 숨겨진 채 시작하는 일이 없게 먼저 맞춘다.
+		if (this.websocketManager != null) {
+			this.websocketManager.setSelectedModel(this.selectedModel);
+		}
 		pushReasoningEffortStateToBrowser();
 
 		// External Runtime 모드 상태를 JS에 전달
@@ -6529,6 +6546,12 @@ public class ChatContentView implements
 	/** DC-1322: 채팅 요청별 모델 오버라이드 설정 (HtmlSendMessageFunction 이 매 전송 직전 호출). */
 	public void setSelectedModel(String model) {
 		this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+		// 모델을 따로 고르면 생각 강도 선택 UI 를 숨기고, 해제하면 다시 보인다 — 매니저가 같은
+		// 판정으로 요청에서도 뺀다. 상태가 바뀐 경우에만 push 가 나간다(중복 제거).
+		if (this.websocketManager != null) {
+			this.websocketManager.setSelectedModel(this.selectedModel);
+			pushReasoningEffortStateToBrowser();
+		}
 	}
 
 	public String getSelectedModel() {

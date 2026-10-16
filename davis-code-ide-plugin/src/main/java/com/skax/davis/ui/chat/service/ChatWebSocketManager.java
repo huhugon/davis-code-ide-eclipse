@@ -742,6 +742,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     /** DC-1322: 요청별 모델 오버라이드 설정. null 또는 공백이면 오버라이드 해제(기본값 사용). */
     public void setSelectedModel(String model) {
         this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+        // 모델을 따로 고른 대화는 생각 강도를 싣지 않는다 — data.model 을 싣는 기준과 같은 값을 넘긴다.
+        this.reasoningEffortState.setModelOverride(this.selectedModel);
     }
 
     public String getSelectedModel() {
@@ -752,7 +754,8 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     // 대화(chatId)별 사용자 선택 기억. 사용자가 명시적으로 고른 값만 chat_request.data 에
     // 싣는다 — 고르지 않은 대화는 필드 자체를 빼야 요청이 지금과 동일하기 때문이다.
     // 표시(화면)와 전송(값)은 이 상태 안에 분리돼 있다: defaultEffort 는 표시용 정보일 뿐
-    // 선택으로 저장되지 않는다.
+    // 선택으로 저장되지 않는다. 대화에서 모델을 따로 고른 동안(selectedModel 이 있는 동안)은
+    // 어느 전송 경로에서도 싣지 않는다 — setSelectedModel 이 같은 값을 이 상태에 넘긴다.
     private final ReasoningEffortState reasoningEffortState = new ReasoningEffortState();
 
     public ReasoningEffortState getReasoningEffortState() {

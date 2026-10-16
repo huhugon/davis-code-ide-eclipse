@@ -16,6 +16,12 @@ import java.util.Map;
  * 대화는 필드 자체를 빼 요청을 바쁘지 않게 한다. 선택은 대화(chatId)별로 기억하며, 기억한
  * 값이 새 목록에 없으면(모델 변경 등) 기억을 지우고 기본 상태(=필드 없음)로 돌아간다.</p>
  *
+ * <p>대화에서 모델을 따로 고른 상태(모델 오버라이드)에서는 선택 UI 를 숨기고 요청에도 싣지
+ * 않는다 — 런타임의 생각 강도 목록은 프로젝트 설정 모델 기준이라 다른 모델에는 맞지 않기
+ * 때문이다. 이 판정은 {@link #hasModelOverride()} 하나이고 화면 push({@link #statePayload})와
+ * 모든 전송 경로({@link #applyToChatRequestData})가 같은 값을 쓴다. 앞서 고른 값은 지우지
+ * 않으므로 오버라이드를 해제하면 그 값이 다시 보이고 다시 실린다.</p>
+ *
  * <p>static 로거를 두지 않는다(스태틱 필드에 로거를 두면 클래스로더가 이중 로드된다 —
  * agent-gotchas/protocol-models.md 함정 11).</p>
  */
@@ -24,6 +30,7 @@ public final class ReasoningEffortState {
     private final Map<String, String> selectedByChatId = new HashMap<>();
     private List<String> supported = new ArrayList<>();
     private String defaultEffort = null;
+    private String modelOverride = null;
 
     /**
      * 새로 받은 공식 값 목록을 적용한다.
@@ -69,6 +76,20 @@ public final class ReasoningEffortState {
         }
         updateSupport(rawEfforts, rawDefault);
         return true;
+    }
+
+    /**
+     * 대화에서 따로 고른 모델을 반영한다 — {@code chat_request.data.model} 을 싣는 상태와 같은
+     * 기준이다. {@code null}·공백이면 오버라이드 없음(해제). 고른 생각 강도 기억은 건드리지
+     * 않는다.
+     */
+    public synchronized void setModelOverride(String model) {
+        modelOverride = (model != null && !model.isBlank()) ? model : null;
+    }
+
+    /** 대화에서 모델을 따로 골랐는지 — 이 동안 생각 강도 선택 UI 는 숨기고 요청에 싣지 않는다. */
+    public synchronized boolean hasModelOverride() {
+        return modelOverride != null;
     }
 
     /** 임시 키 — chatId 가 정해지기 전(새 대화, 첫 전송 전)의 선택이 머무는 자리. */
@@ -140,13 +161,15 @@ public final class ReasoningEffortState {
      * 웹뷰 push 페이로드 — 공식 값 목록, 기본값(표시용), 현재 대화의 선택.
      * 모든 push — 웹뷰 (재)로드 직후의 첫 push 포함 — 가 이것을 쓰므로,
      * 재로드된 웹뷰가 선택 상태를 다시 렌더한다. (선택은 살아 있는데 push 가 없으면
-     * 버튼은 숨겨진 채 요청만 계속 기억값을 싣는 증상이 된다.)
+     * 버튼은 숨겨진 채 요청만 계속 기억값을 싣는 증상이 된다.) {@code hidden} 은 모델
+     * 오버라이드 판정이다 — true 면 웹뷰는 목록이 있어도 선택 UI 를 숨긴다.
      */
     public synchronized Map<String, Object> statePayload(String chatId) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("efforts", supported());
         payload.put("default", defaultEffort());
         payload.put("selected", getForChat(chatId));
+        payload.put("hidden", hasModelOverride());
         return payload;
     }
 
@@ -163,9 +186,10 @@ public final class ReasoningEffortState {
     /**
      * 대화의 선택이 있으면 {@code chat_request} data 맵에 그대로 싣는다.
      * 고르지 않은 대화는 맵을 그대로 둔다(요청이 지금과 완전히 같은 형태).
+     * 모델 오버라이드가 있으면 고른 값이 있어도 싣지 않는다 — 전송 경로마다 이 메서드 하나만 쓴다.
      */
     public synchronized void applyToChatRequestData(Map<String, Object> data, String chatId) {
-        if (data == null) {
+        if (data == null || hasModelOverride()) {
             return;
         }
         String value = getForChat(chatId);

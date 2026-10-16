@@ -8153,6 +8153,10 @@ function toggleModelSelectorPopup() {
 
 function selectModel(model) {
     currentSelectedModel = model || null;
+    // 모델을 따로 고르면 Java 가 생각 강도 선택 UI 를 숨기고 요청에서 뺀다(해제하면 다시 보임).
+    if (typeof davisSelectModelOverride === 'function') {
+        davisSelectModelOverride(currentSelectedModel);
+    }
 
     var btn = document.getElementById('model-selector-btn');
     updateModelSelectorButtonLabel();
@@ -8215,8 +8219,9 @@ function tryHandleModelSlashSubmit(wire) {
 // JS 는 push 된 값만 렌더할 뿐 상태의 주인은 아니다.
 var reasoningEffortOptions = [];   // 공식 값 목록 (비어 있으면 버튼 숨김)
 var reasoningEffortSelected = null; // 현재 대화의 선택 (Java 의 echo, null = 미선택)
+var reasoningEffortHidden = false;  // 대화에서 모델을 따로 골랐으면 true (Java 의 판정, 버튼 숨김)
 
-/** Java → JS: 생각 강도 상태 (JSON 문자열) — {efforts: [...], default: ..., selected: ...} */
+/** Java → JS: 생각 강도 상태 (JSON 문자열) — {efforts: [...], default: ..., selected: ..., hidden: ...} */
 window.davisOnReasoningEffortState = function(stateJson) {
     var state = null;
     try { state = JSON.parse(stateJson); } catch (e) { return; }
@@ -8229,6 +8234,7 @@ window.davisOnReasoningEffortState = function(stateJson) {
     }
     reasoningEffortOptions = next;
     reasoningEffortSelected = (typeof state.selected === 'string' && state.selected) ? state.selected : null;
+    reasoningEffortHidden = state.hidden === true;
     updateReasoningEffortButton();
     renderReasoningEffortPopup();
 };
@@ -8236,7 +8242,13 @@ window.davisOnReasoningEffortState = function(stateJson) {
 function updateReasoningEffortButton() {
     var btn = document.getElementById('reasoning-effort-btn');
     if (!btn) return;
-    btn.style.display = reasoningEffortOptions.length > 0 ? '' : 'none';
+    var visible = reasoningEffortOptions.length > 0 && !reasoningEffortHidden;
+    btn.style.display = visible ? '' : 'none';
+    if (!visible) {
+        // 버튼과 함께 열려 있던 팝업도 닫는다 — 숨겨진 버튼의 팝업만 남지 않게.
+        var popup = document.getElementById('reasoningEffortPopup');
+        if (popup) popup.style.display = 'none';
+    }
     var labelEl = document.getElementById('reasoning-effort-label');
     if (labelEl) {
         // 미선택은 중립 문구('생각'), 선택이 있으면 공식 값을 그대로(라벨 매핑 없음).
