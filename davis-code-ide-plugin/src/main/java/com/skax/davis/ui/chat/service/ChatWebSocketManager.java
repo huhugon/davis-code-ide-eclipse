@@ -697,6 +697,12 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             chatRequest.getData().put("model", this.selectedModel);
         }
 
+        // 생각 강도 — 사용자가 이 대화에서 명시적으로 고른 값만 그대로 싣는다.
+        // 고르지 않은 대화는 맵을 그대로 둔다(요청이 지금과 동일한 형태).
+        if (chatRequest.getData() != null) {
+            reasoningEffortState.applyToChatRequestData(chatRequest.getData(), this.chatSessionId);
+        }
+
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
         	if (historyManager != null) {
@@ -740,6 +746,17 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 
     public String getSelectedModel() {
         return this.selectedModel;
+    }
+
+    // 생각 강도(reasoningEffort) — 런타임이 workspace_state 로 알려 준 공식 값 목록과,
+    // 대화(chatId)별 사용자 선택 기억. 사용자가 명시적으로 고른 값만 chat_request.data 에
+    // 싣는다 — 고르지 않은 대화는 필드 자체를 빼야 요청이 지금과 동일하기 때문이다.
+    // 표시(화면)와 전송(값)은 이 상태 안에 분리돼 있다: defaultEffort 는 표시용 정보일 뿐
+    // 선택으로 저장되지 않는다.
+    private final ReasoningEffortState reasoningEffortState = new ReasoningEffortState();
+
+    public ReasoningEffortState getReasoningEffortState() {
+        return reasoningEffortState;
     }
 
     /**
@@ -831,6 +848,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 사용자가 다시 바꾸거나 새 채팅을 시작하기 전까지 매 요청에 계속 실려야 한다.
         if (chatRequest.getData() != null && this.selectedModel != null && !this.selectedModel.isBlank()) {
             chatRequest.getData().put("model", this.selectedModel);
+        }
+
+        // 생각 강도 — 사용자가 이 대화에서 명시적으로 고른 값만 그대로 싣는다.
+        // 턴 도중 입력(midTurnInject) 요청에는 싣지 않는다 — 그 요청은 진행 중인 턴에
+        // 추가하는 것이라 강도 변경 대상이 아니라 다음 정규 턴부터 적용되는 것이 원칙이다.
+        if (!midTurnInject && chatRequest.getData() != null) {
+            reasoningEffortState.applyToChatRequestData(chatRequest.getData(), this.chatSessionId);
         }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
@@ -2828,6 +2852,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * Send history load message
      */
     public void sendChatHistoryLoad(String chatSessionId) {
+        // 히스토리 로드 시작 시점에 임시 선택(chatId 확정 전)을 먼저 버린다 —
+        // 히스토리로 옛 대화를 여는 순간 끝나지 않은 새 대화는 없고, 그 선택이
+        // 옛 대화의 복원 프레임에 실려서 넘어가는 일이 없어야 한다.
+        reasoningEffortState.clearPendingSelection();
         WebSocketMessage message = MessageFactory.createChatHistoryLoad(chatSessionId);
         this.pendingHistoryLoadReqId = message.getReqId();
         sendWebSocketMessage(message);

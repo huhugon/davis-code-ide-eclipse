@@ -8209,6 +8209,93 @@ function tryHandleModelSlashSubmit(wire) {
     return true;
 }
 
+// ========== Reasoning Effort (생각 강도) ==========
+// 런타임이 workspace_state 로 공식 값 목록(그대로의 문자열)을 알려 준다 — 클라이언트는
+// 값 집합을 갖고 있지 않다. 받은 값을 그대로 표시하고, 선택은 Java 가 대화별로 기억한다.
+// JS 는 push 된 값만 렌더할 뿐 상태의 주인은 아니다.
+var reasoningEffortOptions = [];   // 공식 값 목록 (비어 있으면 버튼 숨김)
+var reasoningEffortSelected = null; // 현재 대화의 선택 (Java 의 echo, null = 미선택)
+
+/** Java → JS: 생각 강도 상태 (JSON 문자열) — {efforts: [...], default: ..., selected: ...} */
+window.davisOnReasoningEffortState = function(stateJson) {
+    var state = null;
+    try { state = JSON.parse(stateJson); } catch (e) { return; }
+    if (!state || typeof state !== 'object') state = {};
+    var next = [];
+    if (Array.isArray(state.efforts)) {
+        for (var i = 0; i < state.efforts.length; i++) {
+            if (typeof state.efforts[i] === 'string' && state.efforts[i]) next.push(state.efforts[i]);
+        }
+    }
+    reasoningEffortOptions = next;
+    reasoningEffortSelected = (typeof state.selected === 'string' && state.selected) ? state.selected : null;
+    updateReasoningEffortButton();
+    renderReasoningEffortPopup();
+};
+
+function updateReasoningEffortButton() {
+    var btn = document.getElementById('reasoning-effort-btn');
+    if (!btn) return;
+    btn.style.display = reasoningEffortOptions.length > 0 ? '' : 'none';
+    var labelEl = document.getElementById('reasoning-effort-label');
+    if (labelEl) {
+        // 미선택은 중립 문구('생각'), 선택이 있으면 공식 값을 그대로(라벨 매핑 없음).
+        labelEl.textContent = reasoningEffortSelected || '생각';
+    }
+    if (reasoningEffortSelected) {
+        btn.classList.add('reasoning-effort-active');
+        btn.title = reasoningEffortSelected + ' 으로 대화 진행 중 — 다시 바꿀 때까지 유지';
+    } else {
+        btn.classList.remove('reasoning-effort-active');
+        btn.title = '생각 강도 전환 — 다시 바꿀 때까지 유지';
+    }
+}
+
+function renderReasoningEffortPopup() {
+    var list = document.getElementById('reasoningEffortList');
+    if (!list) return;
+    list.innerHTML = '';
+    reasoningEffortOptions.forEach(function(value) {
+        var row = document.createElement('div');
+        row.className = 'reasoning-effort-option' + (value === reasoningEffortSelected ? ' reasoning-effort-selected' : '');
+        row.onclick = function() { selectReasoningEffort(value); };
+        var textEl = document.createElement('span');
+        textEl.className = 'reasoning-effort-option-title';
+        textEl.textContent = value; // 공식 값 그대로 — 라벨 매핑 없음.
+        row.appendChild(textEl);
+        var checkEl = document.createElement('span');
+        checkEl.className = 'reasoning-effort-check';
+        checkEl.textContent = value === reasoningEffortSelected ? '✓' : '';
+        row.appendChild(checkEl);
+        list.appendChild(row);
+    });
+}
+
+function toggleReasoningEffortPopup() {
+    var popup = document.getElementById('reasoningEffortPopup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+/** 사용자가 옵션을 클릭하면 Java 가 현재 대화로 기억하고 상태를 push 로 되돌려 준다. */
+function selectReasoningEffort(value) {
+    var popup = document.getElementById('reasoningEffortPopup');
+    if (popup) popup.style.display = 'none';
+    if (typeof davisSelectReasoningEffort === 'function') {
+        davisSelectReasoningEffort(value);
+    }
+}
+
+// Close reasoning effort popup on outside click
+document.addEventListener('click', function(e) {
+    var popup = document.getElementById('reasoningEffortPopup');
+    if (!popup || popup.style.display === 'none') return;
+    var btn = document.getElementById('reasoning-effort-btn');
+    if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
+        popup.style.display = 'none';
+    }
+});
+
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
 
 var UNIFIED_MODES = {

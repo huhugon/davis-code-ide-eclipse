@@ -3709,6 +3709,47 @@ table tbody tr:hover {
     font-style: italic;
 }
 
+/* Reasoning effort (생각 강도) — shape/layout 은 chatview.base.css, 여기는 색만 (dark) */
+.reasoning-effort-btn {
+    background: none;
+    color: #8b949e;
+}
+
+.reasoning-effort-btn:hover {
+    background-color: rgba(139, 148, 158, 0.12);
+    color: #c9d1d9;
+}
+
+.reasoning-effort-btn.reasoning-effort-active {
+    color: #c9d1d9;
+}
+
+.reasoning-effort-popup {
+    background-color: #1c2128;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.reasoning-effort-popup-header {
+    color: #8b949e;
+}
+
+.reasoning-effort-option:hover {
+    background-color: rgba(139, 148, 158, 0.08);
+}
+
+.reasoning-effort-option.reasoning-effort-selected {
+    background-color: rgba(56, 139, 253, 0.15);
+}
+
+.reasoning-effort-option-title {
+    color: #e6edf3;
+}
+
+.reasoning-effort-check {
+    color: #58a6ff;
+}
+
 /* Message Streaming Indicator */
 .message-streaming-indicator {
     display: flex;
