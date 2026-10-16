@@ -29,6 +29,7 @@
     "query": "Fix the failing test",
     "questionId": null,
     "reason": null,
+    "reasoningEffort": null,
     "requestId": null,
     "writeAccessVersion": null
   },

@@ -29,6 +29,7 @@
     "query": null,
     "questionId": null,
     "reason": null,
+    "reasoningEffort": null,
     "requestId": "req-merge-decision-001",
     "writeAccessVersion": null
   },
