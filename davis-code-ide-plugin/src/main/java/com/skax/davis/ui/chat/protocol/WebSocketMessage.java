@@ -200,6 +200,13 @@ public class WebSocketMessage {
                 Map<String, Object> fileData = new HashMap<>();
                 fileData.put("filePath", contextFile.filePath);
                 fileData.put("type", contextFile.type);
+                // 사용자가 고른 줄 범위 — 런타임 Selection 형식(start_offset/end_offset, 값은 줄 번호)
+                if (contextFile.selection != null) {
+                    Map<String, Integer> selectionData = new HashMap<>();
+                    selectionData.put("start_offset", contextFile.selection.start_offset);
+                    selectionData.put("end_offset", contextFile.selection.end_offset);
+                    fileData.put("selection", selectionData);
+                }
                 contextFilesData.add(fileData);
             }
             builder.addData("contextFiles", contextFilesData);

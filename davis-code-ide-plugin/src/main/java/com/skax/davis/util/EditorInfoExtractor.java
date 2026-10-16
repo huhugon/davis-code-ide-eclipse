@@ -11,6 +11,7 @@ import org.eclipse.ui.IFileEditorInput;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
+import com.skax.davis.ui.chat.model.ChatTargetResourceItem;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 
@@ -23,6 +24,24 @@ import com.skax.davis.ui.logger.LoggerFactory;
 public class EditorInfoExtractor {
 
     private static final Logger logger = LoggerFactory.getLogger(EditorInfoExtractor.class);
+
+    /**
+     * 줄 범위(1부터, 양 끝 포함). 필드 이름은 런타임 프로토콜(Selection)을 따라 offset 이지만 값은 줄 번호다.
+     */
+    public static class Selection {
+        public int start_offset;
+        public int end_offset;
+
+        public Selection(int startOffset, int endOffset) {
+            this.start_offset = startOffset;
+            this.end_offset = endOffset;
+        }
+
+        @Override
+        public String toString() {
+            return "Selection{start_offset=" + start_offset + ", end_offset=" + end_offset + "}";
+        }
+    }
 
     public static class OpenEditor {
         public String filePath;
@@ -40,15 +59,31 @@ public class EditorInfoExtractor {
     public static class ContextFile {
         public String filePath;
         public String type;  // "file" or "dir"
+        /** 사용자가 고른 줄 범위. 없으면 null. */
+        public Selection selection;
 
         public ContextFile(String filePath, String type) {
+            this(filePath, type, null);
+        }
+
+        public ContextFile(String filePath, String type, Selection selection) {
             this.filePath = filePath;
             this.type = type != null ? type : "file";
+            this.selection = selection;
+        }
+
+        /** 사용자가 직접 첨부한 리소스를 요청에 실을 항목으로 바꾼다. 선택 줄 범위가 있으면 함께 싣는다. */
+        public static ContextFile fromResource(ChatTargetResourceItem resource) {
+            String type = resource.getType() == ChatTargetResourceItem.ResourceType.FILE ? "file" : "dir";
+            Selection selection = resource.hasSelection()
+                ? new Selection(resource.getSelectionStart(), resource.getSelectionEnd())
+                : null;
+            return new ContextFile(resource.getAbsolutePath(), type, selection);
         }
 
         @Override
         public String toString() {
-            return "ContextFile{filePath='" + filePath + "', type='" + type + "'}";
+            return "ContextFile{filePath='" + filePath + "', type='" + type + "', selection=" + selection + "}";
         }
     }
 

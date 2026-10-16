@@ -789,11 +789,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // currentSelectedResource를 활용한 에디터 정보 추출
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource);
 
-        // 리소스 목록 추가
+        // 사용자가 직접 첨부한 리소스 목록 추가 (선택 줄 범위 포함)
         java.util.List<com.skax.davis.ui.chat.model.ChatTargetResourceItem> resources = repository.getAllResources();
         for (com.skax.davis.ui.chat.model.ChatTargetResourceItem resource : resources) {
-            String type = resource.getType() == com.skax.davis.ui.chat.model.ChatTargetResourceItem.ResourceType.FILE ? "file" : "dir";
-            editorInfo.contextFiles.add(new EditorInfoExtractor.ContextFile(resource.getAbsolutePath(), type));
+            editorInfo.contextFiles.add(EditorInfoExtractor.ContextFile.fromResource(resource));
         }
 
         // 자동 컨텍스트 수집 (설정이 활성화된 경우)
