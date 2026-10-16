@@ -163,9 +163,9 @@ public class WebSocketMessage {
     /**
      * chat_request 의 data 에 IDE 쪽 컨텍스트(열린 에디터·프로젝트 힌트·첨부·dirty 파일)를 싣는다.
      *
-     * <p>activeEditor 는 싣지 않는다 — 포커스된 에디터의 파일·선택 영역이 자동으로 대화에 들어가면
-     * 사용자가 모르는 사이에 질문이 그 파일에 묶인다. 대화에 들어가는 파일은 사용자가 직접 첨부한
-     * contextFiles 뿐이다.</p>
+     * <p>activeEditor 와 autoContext 는 싣지 않는다 — 포커스된 에디터의 파일·선택 영역이나 최근 수정 파일
+     * 목록이 자동으로 대화에 들어가면 사용자가 모르는 사이에 질문이 그 파일에 묶인다. 대화에 들어가는
+     * 파일은 사용자가 직접 첨부한 contextFiles 뿐이다.</p>
      */
     static void addEditorInfoData(Builder builder, EditorInfoExtractor.EditorInfo editorInfo) {
         // openEditors 추가 (optional)
@@ -210,18 +210,6 @@ public class WebSocketMessage {
                 contextFilesData.add(fileData);
             }
             builder.addData("contextFiles", contextFilesData);
-        }
-
-        // autoContext 추가 (optional) - 자동 수집된 최근 수정 파일
-        if (editorInfo.autoContext != null && !editorInfo.autoContext.isEmpty()) {
-            List<Map<String, Object>> autoContextData = new ArrayList<>();
-            for (EditorInfoExtractor.ContextFile contextFile : editorInfo.autoContext) {
-                Map<String, Object> fileData = new HashMap<>();
-                fileData.put("filePath", contextFile.filePath);
-                fileData.put("type", contextFile.type);
-                autoContextData.add(fileData);
-            }
-            builder.addData("autoContext", autoContextData);
         }
 
         // dirtyFiles 추가 (DC-603 V2 dirty editor guard).

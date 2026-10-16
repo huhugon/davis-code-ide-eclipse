@@ -116,15 +116,18 @@ class ChatRequestEditorContextTest {
 	}
 
 	@Test
-	@DisplayName("자동 컨텍스트 항목에는 selection 을 싣지 않는다")
-	void autoContextHasNoSelection() throws Exception {
+	@DisplayName("최근 수정 파일·열린 탭 경로 목록(autoContext)은 싣지 않는다")
+	void autoContextIsNeverSent() throws Exception {
 		EditorInfoExtractor.EditorInfo info = new EditorInfoExtractor.EditorInfo();
-		info.autoContext.add(new EditorInfoExtractor.ContextFile("/w/app/src/Recent.java", "file"));
+		info.openEditors.add(new EditorInfoExtractor.OpenEditor("/w/app/src/A.java"));
+		info.contextFiles.add(EditorInfoExtractor.ContextFile.fromResource(file("/w/app/src/B.java", 3, 4)));
 
-		JsonNode first = wireData(info).get("autoContext").get(0);
+		JsonNode data = wireData(info);
 
-		assertEquals("/w/app/src/Recent.java", first.get("filePath").asText());
-		assertFalse(first.has("selection"));
+		assertFalse(data.has("autoContext"));
+		// 열린 에디터 목록과 직접 첨부는 그대로 실린다
+		assertEquals(1, data.get("openEditors").size());
+		assertEquals(1, data.get("contextFiles").size());
 	}
 
 	@Test

@@ -19,7 +19,7 @@ import com.skax.davis.ui.logger.LoggerFactory;
  * 현재 에디터 상태 정보를 추출하는 유틸리티.
  *
  * <p>포커스된 에디터의 파일·선택 영역은 대화에 싣지 않는다. 대화에 들어가는 파일은
- * 사용자가 직접 첨부한 것({@link ContextFile})뿐이다. 포커스된 파일은 자동 컨텍스트에서도 뺀다.</p>
+ * 사용자가 직접 첨부한 것({@link ContextFile})뿐이다.</p>
  */
 public class EditorInfoExtractor {
 
@@ -89,17 +89,12 @@ public class EditorInfoExtractor {
 
     public static class EditorInfo {
         /**
-         * 포커스된 에디터가 속한 프로젝트. 프로젝트 이름 힌트와 자동 컨텍스트·코드 블록 실행의 대상 프로젝트를
+         * 포커스된 에디터가 속한 프로젝트. 프로젝트 이름 힌트와 코드 블록 실행의 대상 프로젝트를
          * 정하는 데만 쓰고, 요청에 싣지 않는다.
          */
         public IProject focusedEditorProject;
-        /**
-         * 포커스된 에디터의 파일 경로. 요청에 싣지 않고, 자동 컨텍스트에서 이 파일을 빼는 데만 쓴다.
-         */
-        public String focusedEditorFilePath;
         public List<OpenEditor> openEditors;
         public List<ContextFile> contextFiles;
-        public List<ContextFile> autoContext;
         public String activeProject;
         public List<String> openProjects;
         /**
@@ -115,25 +110,8 @@ public class EditorInfoExtractor {
         public EditorInfo() {
             this.openEditors = new ArrayList<>();
             this.contextFiles = new ArrayList<>();
-            this.autoContext = new ArrayList<>();
             this.openProjects = new ArrayList<>();
             this.dirtyFiles = new ArrayList<>();
-        }
-
-        /**
-         * 자동 컨텍스트에서 뺄 파일 경로: 사용자가 직접 첨부한 파일과 포커스된 에디터의 파일.
-         */
-        public List<String> autoContextExcludePaths() {
-            List<String> paths = new ArrayList<>();
-            if (contextFiles != null) {
-                for (ContextFile cf : contextFiles) {
-                    paths.add(cf.filePath);
-                }
-            }
-            if (focusedEditorFilePath != null && !focusedEditorFilePath.isEmpty()) {
-                paths.add(focusedEditorFilePath);
-            }
-            return paths;
         }
 
         @Override
@@ -141,7 +119,6 @@ public class EditorInfoExtractor {
             return "EditorInfo{" +
                 "focusedEditorProject=" + (focusedEditorProject != null ? focusedEditorProject.getName() : "null") +
                 ", openEditors=" + openEditors +
-                ", autoContext=" + autoContext +
                 ", activeProject='" + activeProject + '\'' +
                 ", openProjects=" + openProjects +
                 ", dirtyFiles=" + dirtyFiles +
@@ -166,17 +143,14 @@ public class EditorInfoExtractor {
                 return info;
             }
 
-            // 포커스된 에디터의 프로젝트와 파일 경로만 구한다 — 선택 영역은 읽지 않고, 요청에 싣지 않는다.
+            // 포커스된 에디터가 속한 프로젝트만 구한다 — 파일 경로·선택 영역은 읽지 않는다.
             IEditorPart activeEditor = activePage.getActiveEditor();
             if (activeEditor != null && activeEditor.getEditorInput() instanceof IFileEditorInput) {
                 IFile file = ((IFileEditorInput) activeEditor.getEditorInput()).getFile();
-                if (file != null && file.getLocation() != null) {
-                    info.focusedEditorFilePath = file.getLocation().toOSString().replace('\\', '/');
-                    if (file.getProject() != null) {
-                        info.focusedEditorProject = file.getProject();
-                        // activeProject도 함께 설정
-                        info.activeProject = file.getProject().getName();
-                    }
+                if (file != null && file.getLocation() != null && file.getProject() != null) {
+                    info.focusedEditorProject = file.getProject();
+                    // activeProject도 함께 설정
+                    info.activeProject = file.getProject().getName();
                 }
             }
 
