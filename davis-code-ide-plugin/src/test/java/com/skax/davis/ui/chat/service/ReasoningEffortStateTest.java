@@ -146,6 +146,46 @@ class ReasoningEffortStateTest {
     }
 
     @Test
+    @DisplayName("통지(·sync 응답)로 목록이 갱신되고, 필드가 없으면(legacy) 상태를 건드리지 않는다")
+    void notification_updates_state_and_absent_notification_keeps_it() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        assertFalse(state.updateFromNotification(null, null), "통지를 받은 적이 없으면 무응답");
+        assertTrue(state.updateFromNotification(QWEN, "xhigh"));
+        assertEquals(QWEN, state.supported());
+        state.select("chat-a", "xhigh");
+        // legacy 런타임의 응답(필드 부재)이어도 기억은 그대로 유지된다
+        assertFalse(state.updateFromNotification(null, null));
+        assertEquals("xhigh", state.getForChat("chat-a"));
+        // 목록이 갱신되면(모델 변경 등) 목록 밖 기억값은 선택을 지운다
+        assertTrue(state.updateFromNotification(Arrays.asList("low", "high", "max"), "low"));
+        assertNull(state.getForChat("chat-a"));
+    }
+
+    @Test
+    @DisplayName("히스토리로 옛 대화를 열면 임시 선택은 그 대화로 넘어가지 않는다")
+    void pending_is_discarded_when_opening_another_chat() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        assertEquals("xhigh", state.select("", "xhigh"));
+        // 복원 프레임의 chat_id 로 옛 대화를 여는 시점 — 임시 선택은 폐기된다
+        state.clearPendingSelection();
+        state.adoptPendingForChat("chat-old");
+        assertNull(state.getForChat("chat-old"), "임시 선택은 옛 대화로 이관되어서는 안 된다");
+        assertNull(state.getForChat(""));
+    }
+
+    @Test
+    @DisplayName("임시 선택은 새 대화가 처음 받는 chatId 로만 이관된다")
+    void pending_moves_only_to_the_new_chats_first_id() {
+        ReasoningEffortState state = new ReasoningEffortState();
+        state.updateSupport(QWEN, "xhigh");
+        assertEquals("xhigh", state.select("", "xhigh"));
+        state.adoptPendingForChat("chat-new");
+        assertEquals("xhigh", state.getForChat("chat-new"));
+        assertNull(state.getForChat(""), "이관 후에는 임시 키에 남지 않아야 한다");
+    }
+
+    @Test
     @DisplayName("chatId 확정 전 고른 값도 새 목록 기준에서 검증된다")
     void pending_selection_is_pruned_by_new_list() {
         ReasoningEffortState state = new ReasoningEffortState();

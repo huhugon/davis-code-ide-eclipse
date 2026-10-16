@@ -3934,12 +3934,16 @@ public class ChatContentView implements
 				}
 				setInputEnabled(false);
 				
-				String sessionReqChatId = chatResponse.getChatId();
-				if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
-					applyChatSessionId(sessionReqChatId);
-					this.websocketManager.setChatSessionId(sessionReqChatId);
-					this.isChatSessionReady = true;
-					// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
+			String sessionReqChatId = chatResponse.getChatId();
+			if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
+				// 히스토리로 옛 대화를 여는 복원 프레임 — 끝나지 않은 새 대화가 가진 임시
+				// 선택을 이 대화로 넘겨주지 않는다(폐기).
+				if (this.websocketManager != null) {
+					this.websocketManager.getReasoningEffortState().clearPendingSelection();
+				}
+				applyChatSessionId(sessionReqChatId);
+				this.websocketManager.setChatSessionId(sessionReqChatId);
+				this.isChatSessionReady = true;					// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
 					pushLoopStateToBrowser();
 				}
 				
@@ -5231,21 +5235,14 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.WORKSPACE_STATE:
-			//case ChatResponse.Type.WORKSPACE_SYNC:
 			// 이 프로젝트에서 bypass 를 쓸 수 있는지는 workspace_sync 응답이 알린다.
 			// 값을 싣지 않는(옛) Runtime 은 null 이라 선택지를 바꾸지 않는다.
 			Boolean bypassAllowed = chatResponse.getBypassAllowed();
 			if (bypassAllowed != null) {
 				handleBypassAllowedChanged(bypassAllowed.booleanValue());
 			}
-			// 생각 강도 — 런타임이 프로젝트 기본 모델의 공식 값 목록을 알린다(sync 응답·이후 push).
-			// null = 필드가 없는(옛) 런타임이라 상태에 손을 대지 않는다. 빈 목록 = 구분 단계
-			// 없음 — 기억을 지우고 UI 를 숨긴다. 새 목록에 없는 기억값도 여기서 지워진다.
-			if (chatResponse.getReasoningEfforts() != null && this.websocketManager != null) {
-				this.websocketManager.getReasoningEffortState().updateSupport(
-						chatResponse.getReasoningEfforts(), chatResponse.getDefaultReasoningEffort());
-				pushReasoningEffortStateToBrowser();
-			}
+			// 생각 강도 공식 값 통지는 workspace_state · workspace_sync 두 갈래로 온다 — 둘 다 반영한다.
+			handleReasoningEffortNotification(chatResponse);
 			String workspaceState = chatResponse.getState();				logger.debug("🔍 workspace sync state : {}", workspaceState);
 
 				// 재인증 뒤 workspace 준비 완료 — 인증으로 거부됐던 요청을 한 번 다시 보낸다
@@ -5265,7 +5262,13 @@ public class ChatContentView implements
 					registerChatSessionRequestTimeout();
 				}
 				break;
-				
+
+			case ChatResponse.Type.WORKSPACE_SYNC:
+				// sync 응답 — ready·세션 요청 같은 워크플로 처리는 workspace_state 전용이므로
+				// 여기서는 생각 강도 통지만 반영한다(공식 값 목록·기본값 갱신).
+				handleReasoningEffortNotification(chatResponse);
+				break;
+
 			case ChatResponse.Type.CHAT_HISTORY_LIST:
 				Map<String, Object> data = chatResponse.getData();
 				logger.debug("🔍 list chat session : {}", data);
@@ -5333,11 +5336,14 @@ public class ChatContentView implements
 					setInputEnabled(false);
 					break;
 				}
-				chatId = chatId.trim();
-				applyChatSessionId(chatId);
-				this.websocketManager.setChatSessionId(chatSessionId);
-				this.isChatSessionReady = true;
-				// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
+			chatId = chatId.trim();
+			// 이 새 대화가 처음 받는 chatId — 확정 전 고른 선택(임시 키)은 여기에서만 이관한다.
+			if (this.websocketManager != null) {
+				this.websocketManager.getReasoningEffortState().adoptPendingForChat(chatId);
+			}
+			applyChatSessionId(chatId);
+			this.websocketManager.setChatSessionId(chatSessionId);
+			this.isChatSessionReady = true;				// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
 				pushLoopStateToBrowser();
 
 				// RUNNING(health=healthy) 상태일 때만 입력 활성화
@@ -5560,6 +5566,24 @@ public class ChatContentView implements
 				browser.execute(script);
 			}
 		}, browser);
+	}
+
+	/**
+	 * 런타임의 생각 강도 통지(workspace_state · workspace_sync 응답)를 상태에 반영한다.
+	 *
+	 * <p>{@code null} = 필드가 없는(옛) 런타임이라 상태에 손을 대지 않는다. 빈 목록 =
+	 * 구분 단계 없음 — 기억을 지우고 UI 를 숨긴다. 새 목록에 없는 기억값도 여기서 지워진다
+	 * (기본값으로 덮어쓰지 않는다). 값이 실제로 바뀌지 않으면 push 는 나가지 않는다.
+	 */
+	private void handleReasoningEffortNotification(ChatResponse chatResponse) {
+		if (this.websocketManager == null) {
+			return;
+		}
+		com.skax.davis.ui.chat.service.ReasoningEffortState state = this.websocketManager.getReasoningEffortState();
+		if (state.updateFromNotification(chatResponse.getReasoningEfforts(),
+				chatResponse.getDefaultReasoningEffort())) {
+			pushReasoningEffortStateToBrowser();
+		}
 	}
 
 	/**
@@ -6229,13 +6253,11 @@ public class ChatContentView implements
 	private void applyChatSessionId(String nextChatSessionId) {
 		String previous = this.chatSessionId;
 		this.chatSessionId = nextChatSessionId != null ? nextChatSessionId : "";
-		// chatId 확정 시점 — 확정 전(새 대화 첫 전송 전)에 고른 선택은 임시 키에 머물러 있다.
-		// 새 대화 id 로 옮겨 놓아야 그 이후 전송에도 같은 값이 계속 싣힌다. 대화별 기억이므로
-		// 바뀐 대화의 선택 상태도 웹뷰에 다시 push 한다(push 는 값 변화 시에만 실제로 나간다).
-		if (this.websocketManager != null) {
-			this.websocketManager.getReasoningEffortState().adoptPendingForChat(this.chatSessionId);
-			pushReasoningEffortStateToBrowser();
-		}
+		// 대화별 기억 — 바뀐 대화의 선택 상태를 웹뷰에 다시 push 한다(값 변화 시에만 나간다).
+		// 임시 키(chatId 확정 전 선택)의 이관·폐기는 호출부가 결정한다 — 새 대화가 처음
+		// 받는 chatId(CHAT_HISTORY_ADD)일 때만 이관하고, 히스토리 복원·다른 대화 전환 시
+		// 버려야 이 선택이 남의 대화로 넘어가는 일이 없다.
+		pushReasoningEffortStateToBrowser();
 		if (!RunAndSendTracker.isDiscardingSwitch(previous, this.chatSessionId)) {
 			return;
 		}
@@ -8811,7 +8833,12 @@ public class ChatContentView implements
 		    ChatResponse.Type.PERMISSION_MODE_CHANGED.equals(type)) {
 			return;
 		}
-		// 활성 응답이면 chatId 회수 + 입력 활성화
+		// 활성 응답이면 chatId 회수 + 입력 활성화 — 잃어버렸던 자기 대화의 id 를 되찾는
+		// 것이므로 확정 전 선택(임시 키)은 이 id 로 이관한다(새 대화 첫 chatId 와 동일).
+		// 이 경로는 chatSessionId 가 비어 있을 때만 일어난다(위 조기에 return).
+		if (this.websocketManager != null) {
+			this.websocketManager.getReasoningEffortState().adoptPendingForChat(chatId.trim());
+		}
 		applyChatSessionId(chatId.trim());
 		this.websocketManager.setChatSessionId(this.chatSessionId);
 		this.isChatSessionReady = true;

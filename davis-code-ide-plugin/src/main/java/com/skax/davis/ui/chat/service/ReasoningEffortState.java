@@ -53,8 +53,21 @@ public final class ReasoningEffortState {
         defaultEffort = (rawDefault instanceof String && !((String) rawDefault).isBlank())
                 ? (String) rawDefault : null;
         // 새 목록에 없는 기억(모델이 바뀌었을 수 있다)은 지운다 — 그러면 자동으로
-        // 기본값 상태(요청에 필드 없음)로 돌아간다. 목록 밖 값을 싣는 일은 일어나지 않는다.
+        // 기본값 상태(요청에 필드 없음)으로 돌아간다. 목록 밖 값을 싣는 일은 일어나지 않는다.
         selectedByChatId.entrySet().removeIf(entry -> !next.contains(entry.getValue()));
+    }
+
+    /**
+     * 생각 강도 통지(workspace_state · workspace_sync 응답)를 받아들인다.
+     * 필드가 없는({@code null}) legacy 런타임 응답이면 {@code false} 를 돌려주고
+     * 상태를 그대로 둔다; 목록이 있으면 적용하고 {@code true} 를 돌려준다.
+     */
+    public synchronized boolean updateFromNotification(List<?> rawEfforts, Object rawDefault) {
+        if (rawEfforts == null) {
+            return false;
+        }
+        updateSupport(rawEfforts, rawDefault);
+        return true;
     }
 
     /** 임시 키 — chatId 가 정해지기 전(새 대화, 첫 전송 전)의 선택이 머무는 자리. */
@@ -94,6 +107,14 @@ public final class ReasoningEffortState {
         if (pending != null) {
             selectedByChatId.put(keyOf(chatId), pending);
         }
+    }
+
+    /**
+     * chatId 확정 전의 임시 선택을 버린다 —
+     * 히스토리에서 옛 대화를 여는 등 이 새 대화가 아니게 됐을 때.
+     */
+    public synchronized void clearPendingSelection() {
+        selectedByChatId.remove(PENDING_KEY);
     }
 
     /** 대화의 선택 기억을 지운다. */
