@@ -29,6 +29,7 @@
     "query": null,
     "questionId": null,
     "reason": null,
+    "reasoningEffort": null,
     "requestId": "req-external-write-fixture",
     "writeAccessVersion": 1
   },

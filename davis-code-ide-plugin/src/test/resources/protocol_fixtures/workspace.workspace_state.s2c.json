@@ -5,7 +5,13 @@
     "bypassAllowed": false,
     "checkpointRollbackAvailable": true,
     "checkpointRollbackError": null,
+    "defaultReasoningEffort": "low",
     "message": "Workspace ready",
+    "reasoningEfforts": [
+      "low",
+      "high",
+      "max"
+    ],
     "state": "ready",
     "workspacePath": "/home/fixture/workspace"
   },
