@@ -477,7 +477,6 @@ public class ChatView extends ViewPart {
 			ChatContentView activeView = getActiveContentView();
 			if (activeView != null) {
 				activeView.refreshLayout();
-				activeView.onTabActivated(); // Update active editor display
 				// Defer setFocus to next UI tick. Running setFocus in the same
 				// dispatch as refreshLayout (which calls browser.setBounds →
 				// Cocoa layout) can trigger a Shell.becomeKeyWindow →

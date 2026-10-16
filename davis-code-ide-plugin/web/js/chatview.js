@@ -2517,7 +2517,7 @@ var _contextUsageGaugeDetailsOpen = false;
 var GAUGE_RADIUS = 7;
 var GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS;
 
-// DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라, 그 안에 있는 게이지에서
+// DC-987: #input-toolbar-left가 overflow:hidden(툴바 말줄임용)이라, 그 안에 있는 게이지에서
 // position:absolute로 위쪽에 띄우면 그 overflow에 잘려 안 보인다. position:fixed + 뷰포트 기준
 // 좌표(getBoundingClientRect)로 직접 계산해 이 클리핑을 피한다.
 function positionAboveTrigger(triggerEl, targetEl, centerHorizontally) {
@@ -4029,10 +4029,6 @@ document.addEventListener('DOMContentLoaded', function() {
 // 리소스 관리 팝업 관련 전역 변수
 var currentResources = [];
 
-// Active editor 관련 전역 변수
-var activeEditorEnabled = true; // 기본 on 상태
-var currentEditorInfo = null; // { fileName, filePath, selectionStart, selectionEnd }
-
 // 리소스 관리 팝업 함수들
 function showResourcePopup() {
     document.getElementById('resourceOverlay').style.display = 'block';
@@ -4301,134 +4297,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 });
-
-// Functions to handle selected-resource display
-function updateSelectedResource(resourceName, resourcePath, selectionStart, selectionEnd) {
-    var selectedResourceElement = document.getElementById('selected-resource');
-    if (selectedResourceElement) {
-        // 에디터 정보 저장
-        currentEditorInfo = {
-            fileName: resourceName,
-            filePath: resourcePath,
-            selectionStart: selectionStart,
-            selectionEnd: selectionEnd
-        };
-
-        // 표시 텍스트 생성
-        var displayText = resourceName;
-        if (selectionStart !== undefined && selectionEnd !== undefined && selectionStart !== null && selectionEnd !== null) {
-            displayText = resourceName + ':' + selectionStart + ':' + selectionEnd;
-        }
-
-        selectedResourceElement.textContent = displayText;
-        selectedResourceElement.title = '클릭: 토글 (on/off) | 더블클릭: 리소스 목록에 추가 - ' + resourcePath;
-        selectedResourceElement.classList.add('visible');
-
-        // 토글 상태 반영
-        if (activeEditorEnabled) {
-            selectedResourceElement.classList.remove('disabled');
-            selectedResourceElement.classList.add('enabled');
-        } else {
-            selectedResourceElement.classList.remove('enabled');
-            selectedResourceElement.classList.add('disabled');
-        }
-
-        // Remove existing listeners if any
-        selectedResourceElement.onclick = null;
-        selectedResourceElement.ondblclick = null;
-
-        var clickTimer = null;
-
-        // Single click handler - toggle on/off
-        selectedResourceElement.onclick = function() {
-            if (clickTimer !== null) {
-                // This is part of a double click, ignore single click
-                return;
-            }
-
-            clickTimer = setTimeout(function() {
-                toggleActiveEditor();
-                clickTimer = null;
-            }, 300); // 300ms delay to check for double click
-        };
-
-        // Double click handler - add to resource list
-        // DC-527: 9d0544db("feat: SoC")에서 의도치 않게 주석 처리되어 더블클릭 동작이
-        // 비활성화돼 있었음. tooltip은 "더블클릭: 리소스 목록에 추가"를 안내하므로
-        // 주석을 해제해 원래 의도된 동작을 복원.
-        selectedResourceElement.ondblclick = function() {
-            if (clickTimer !== null) {
-                clearTimeout(clickTimer);
-                clickTimer = null;
-            }
-            addSelectedResourceToList(resourcePath);
-        };
-
-        console.debug('Updated selected resource display:', displayText, 'enabled:', activeEditorEnabled);
-    }
-}
-
-function clearSelectedResource() {
-    var selectedResourceElement = document.getElementById('selected-resource');
-    if (selectedResourceElement) {
-        selectedResourceElement.textContent = '';
-        selectedResourceElement.title = '';
-        selectedResourceElement.classList.remove('visible', 'enabled', 'disabled');
-        selectedResourceElement.onclick = null;
-        selectedResourceElement.ondblclick = null;
-
-        // 상태 초기화 - activeEditorEnabled는 유지 (이전 토글 상태 보존)
-        // activeEditorEnabled = true;  // 제거: 토글 상태를 항상 유지
-        currentEditorInfo = null;
-
-        console.debug('Cleared selected resource display (toggle state preserved)');
-    }
-}
-
-function toggleActiveEditor() {
-    activeEditorEnabled = !activeEditorEnabled;
-    var selectedResourceElement = document.getElementById('selected-resource');
-
-    if (selectedResourceElement) {
-        if (activeEditorEnabled) {
-            selectedResourceElement.classList.remove('disabled');
-            selectedResourceElement.classList.add('enabled');
-            console.debug('Active editor enabled');
-        } else {
-            selectedResourceElement.classList.remove('enabled');
-            selectedResourceElement.classList.add('disabled');
-            console.debug('Active editor disabled');
-        }
-    }
-}
-
-
-function addSelectedResourceToList(resourcePath) {
-    // Call Java function to add resource to list
-    if (typeof addResourceByPath === 'function') {
-        addResourceByPath(resourcePath);
-        console.debug('Adding resource to list:', resourcePath);
-
-        // Show brief feedback
-        var selectedResourceElement = document.getElementById('selected-resource');
-        if (selectedResourceElement) {
-            var originalText = selectedResourceElement.textContent;
-            var originalTitle = selectedResourceElement.title;
-
-            // Show added feedback
-            selectedResourceElement.textContent = '✓ 추가됨';
-            selectedResourceElement.style.color = '#10b981';
-
-            setTimeout(function() {
-                selectedResourceElement.textContent = originalText;
-                selectedResourceElement.title = originalTitle;
-                selectedResourceElement.style.color = '';
-            }, 1000);
-        }
-    } else {
-        console.error('addResourceByPath function not available');
-    }
-}
 
 // Detect programming language from file path
 function detectLanguageFromPath(path) {

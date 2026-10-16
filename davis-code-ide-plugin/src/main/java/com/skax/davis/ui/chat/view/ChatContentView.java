@@ -26,12 +26,8 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
-import org.eclipse.jface.text.ITextSelection;
 import org.eclipse.jface.viewers.ISelection;
-import org.eclipse.jface.viewers.ISelectionChangedListener;
-import org.eclipse.jface.viewers.ISelectionProvider;
 import org.eclipse.jface.viewers.IStructuredSelection;
-import org.eclipse.jface.viewers.SelectionChangedEvent;
 import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.window.Window;
 import org.eclipse.jface.wizard.WizardDialog;
@@ -68,18 +64,13 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Text;
-import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.IMemento;
-import org.eclipse.ui.IPartListener;
 import org.eclipse.ui.ISelectionService;
 import org.eclipse.ui.IWorkbenchPage;
-import org.eclipse.ui.IWorkbenchPart;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
-import org.eclipse.ui.part.FileEditorInput;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
-import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.runtime.update.VersionLabels;
@@ -371,14 +362,6 @@ public class ChatContentView implements
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 	private final java.util.Set<String> cancelledStreamIds =
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
-
-	private IPartListener partListener;
-
-	// Track current active editor and its selection listener
-	// volatile for thread-safe access from multiple threads (UI thread, dispose, etc.)
-	private volatile ITextEditor currentActiveEditor;
-	private volatile IFile currentActiveFile;  // Track file associated with currentActiveEditor
-	private volatile ISelectionChangedListener currentSelectionListener;
 
 	// Resource selection manager for tracking current selection
 	private ResourceSelectionManager resourceSelectionManager;
@@ -756,11 +739,6 @@ public class ChatContentView implements
 			this.resourceSelectionManager.addListener(this);
 		}
 
-		// Setup part listener for active editor tracking
-		setupPartListener();
-
-		// 기존 selection listener 로직은 ResourceSelectionManager가 담당
-
 		// Note: We don't immediately handle auth status here to avoid overriding welcome message
 		// Auth status changes will be handled through listener callbacks
 	}
@@ -779,87 +757,6 @@ public class ChatContentView implements
 		}
 	}
 	*/
-
-	private void setupPartListener() {
-		try {
-			IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-
-			// Create part listener to track active editor changes
-			partListener = new IPartListener() {
-				@Override
-				public void partActivated(IWorkbenchPart part) {
-					logger.debug("partActivated: {} (class: {})",
-						part.getTitle(), part.getClass().getSimpleName());
-					updateLastSelectedFileFromEditor(part);
-				}
-
-				@Override
-				public void partOpened(IWorkbenchPart part) {
-					logger.debug("partOpened: {} (class: {})",
-						part.getTitle(), part.getClass().getSimpleName());
-					updateLastSelectedFileFromEditor(part);
-				}
-
-				@Override
-				public void partBroughtToTop(IWorkbenchPart part) {
-					logger.debug("partBroughtToTop: {} (class: {})",
-						part.getTitle(), part.getClass().getSimpleName());
-					updateLastSelectedFileFromEditor(part);
-				}
-
-				@Override
-				public void partClosed(IWorkbenchPart part) {
-					// When an editor is closed, check if it's the current tracked editor
-					if (part instanceof ITextEditor) {
-						// If the closed editor is the one we're tracking, remove its listener
-						if (part == currentActiveEditor) {
-							removeSelectionListener();
-							logger.debug("Removed selection listener from closed editor: {}", part.getTitle());
-						}
-
-						// Update display based on current active editor
-						try {
-							IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-							if (page != null) {
-								IEditorPart activeEditor = page.getActiveEditor();
-								if (activeEditor instanceof ITextEditor) {
-									// Another editor is active, update to it
-									updateLastSelectedFileFromEditor(activeEditor);
-								} else {
-									// No text editor is active, clear display
-									clearActiveEditorDisplay();
-									logger.debug("Cleared active editor display as no text editor is active");
-								}
-							}
-						} catch (Exception e) {
-							logger.error("Failed to update display after editor closed", e);
-						}
-					}
-				}
-
-				@Override
-				public void partDeactivated(IWorkbenchPart part) {
-					// No action needed
-				}
-			};
-
-			// Register the listener
-			page.addPartListener(partListener);
-
-			// Initialize with current active editor if available
-			// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
-			IEditorPart activeEditor = page.getActiveEditor();
-			if (activeEditor instanceof ITextEditor) {
-				updateLastSelectedFileFromEditor(activeEditor);
-				logger.debug("Initialized with active editor: {}", activeEditor.getTitle());
-			} else {
-				logger.debug("No text editor active during initialization");
-			}
-
-		} catch (Exception e) {
-			logger.error("Failed to setup part listener", e);
-		}
-	}
 
 	/**
 	 * Create browser with Edge WebView2 preference on Windows
@@ -1236,228 +1133,6 @@ public class ChatContentView implements
 		}
 	}
 
-	private void updateLastSelectedFileFromEditor(IWorkbenchPart part) {
-		// Only update if part is a text editor
-		if (part instanceof ITextEditor) {
-			ITextEditor textEditor = (ITextEditor) part;
-			if (textEditor.getEditorInput() instanceof FileEditorInput) {
-				FileEditorInput fileInput = (FileEditorInput) textEditor.getEditorInput();
-				IFile file = fileInput.getFile();
-
-				// Register selection listener for this editor if it's a new editor
-				registerSelectionListener(textEditor, file);
-
-				// Update JavaScript display
-				updateActiveEditorDisplay(file, textEditor);
-
-				logger.debug("Active editor changed to: {}", file.getName());
-			}
-		} else {
-			logger.debug("Part is not ITextEditor ({}), ignoring", part.getClass().getSimpleName());
-		}
-		// If not a text editor (e.g., ChatView, other views), do nothing
-		// Clear only happens when editor is explicitly closed (in partClosed)
-	}
-
-	/**
-	 * Register selection listener for the given editor
-	 * Synchronized to prevent concurrent access during editor switching and disposal
-	 */
-	private synchronized void registerSelectionListener(ITextEditor textEditor, IFile file) {
-		// If same editor, no need to re-register
-		if (currentActiveEditor == textEditor) {
-			return;
-		}
-
-		// Remove listener from previous editor
-		removeSelectionListener();
-
-		// Register listener for new editor
-		try {
-			ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
-			if (selectionProvider != null) {
-				currentSelectionListener = new ISelectionChangedListener() {
-					@Override
-					public void selectionChanged(SelectionChangedEvent event) {
-						// Update display when selection changes
-						updateActiveEditorDisplay(file, textEditor);
-						logger.debug("Selection changed in: {}", file.getName());
-					}
-				};
-				selectionProvider.addSelectionChangedListener(currentSelectionListener);
-				currentActiveEditor = textEditor;
-				currentActiveFile = file;  // Track file for later use when ChatView is activated
-				logger.debug("Registered selection listener for: {}", file.getName());
-			}
-		} catch (Exception e) {
-			logger.error("Failed to register selection listener", e);
-		}
-	}
-
-	/**
-	 * Remove selection listener from current active editor
-	 * Synchronized to prevent concurrent access during editor switching and disposal
-	 */
-	private synchronized void removeSelectionListener() {
-		if (currentActiveEditor != null && currentSelectionListener != null) {
-			try {
-				ISelectionProvider selectionProvider =
-					currentActiveEditor.getSelectionProvider();
-				if (selectionProvider != null) {
-					selectionProvider.removeSelectionChangedListener(currentSelectionListener);
-					logger.debug("Removed selection listener from previous editor");
-				}
-			} catch (Exception e) {
-				logger.debug("Failed to remove selection listener (editor may be disposed): {}", e.getMessage());
-			}
-			currentActiveEditor = null;
-			currentActiveFile = null;
-			currentSelectionListener = null;
-		}
-	}
-
-	/**
-	 * Call js function to handle selected-resource display
-	 * 
-	 * @param file
-	 * @param textEditor
-	 */
-	private void updateActiveEditorDisplay(IFile file, ITextEditor textEditor) {
-		// Only update if this is the active tab
-		if (!isActiveTab()) {
-			return;
-		}
-
-		if (browser != null && !browser.isDisposed()) {
-			Display.getDefault().syncExec(() -> {
-				if (browser != null && !browser.isDisposed()) {
-					try {
-						String fileName = file.getName();
-						String filePath = file.getFullPath().toString();
-
-						// Try to get selection info
-						ITextSelection selection = null;
-						try {
-							ISelection sel = textEditor.getSelectionProvider().getSelection();
-							if (sel instanceof ITextSelection) {
-								selection = (ITextSelection) sel;
-							}
-						} catch (Exception e) {
-							// Selection not available
-						}
-
-						String jsCall;
-						if (selection != null && selection.getLength() > 0) {
-							//int start = selection.getOffset();
-							//int end = start + selection.getLength();
-							int start = selection.getStartLine()+1;
-							int end = selection.getEndLine()+1;
-							jsCall = String.format("updateSelectedResource('%s', '%s', %d, %d);",
-								StringEscapeUtil.escapeJavaScript(fileName),
-								StringEscapeUtil.escapeJavaScript(filePath),
-								start, end);
-						} else {
-							jsCall = String.format("updateSelectedResource('%s', '%s', null, null);",
-								StringEscapeUtil.escapeJavaScript(fileName),
-								StringEscapeUtil.escapeJavaScript(filePath));
-						}
-
-						executeJavaScript(jsCall);
-					} catch (Exception e) {
-						logger.error("Failed to update active editor display", e);
-					}
-				}
-			});
-		}
-	}
-
-	private void clearActiveEditorDisplay() {
-		// Only update if this is the active tab
-		if (!isActiveTab()) {
-			logger.debug("Not active tab, skip clear");
-			return;
-		}
-
-		logger.debug("Clearing active editor display");
-		if (browser != null && !browser.isDisposed()) {
-			Display.getDefault().syncExec(() -> {
-				if (browser != null && !browser.isDisposed()) {
-					try {
-						browser.execute("clearSelectedResource();");
-					} catch (Exception e) {
-						logger.error("Failed to clear active editor display", e);
-					}
-				}
-			});
-		}
-	}
-
-	private boolean isActiveEditorEnabled() {
-		if (browser != null && !browser.isDisposed()) {
-			try {
-				Object result = browser.evaluate("return activeEditorEnabled;");
-				logger.debug("JavaScript activeEditorEnabled value: {} (type: {})",
-					result, result != null ? result.getClass().getSimpleName() : "null");
-				if (result instanceof Boolean) {
-					boolean enabled = (Boolean) result;
-					logger.debug("Returning activeEditorEnabled: {}", enabled);
-					return enabled;
-				}
-			} catch (Exception e) {
-				logger.error("Failed to get activeEditorEnabled state", e);
-			}
-		}
-		logger.debug("Defaulting to enabled (browser not available)");
-		return true; // Default to enabled
-	}
-
-	/**
-	 * Check if this ChatContentView is the currently active tab
-	 */
-	private boolean isActiveTab() {
-		if (parentView == null) {
-			return true; // If no parent, assume active
-		}
-		ChatContentView activeView = parentView.getActiveContentView();
-		return activeView == this;
-	}
-
-	/**
-	 * Called when this tab becomes active
-	 * Updates the active editor display
-	 */
-	public void onTabActivated() {
-		// Update active editor display when tab is activated
-		try {
-			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-			if (window != null) {
-				IWorkbenchPage page = window.getActivePage();
-				if (page != null) {
-					// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
-					IEditorPart activeEditor = page.getActiveEditor();
-					if (activeEditor instanceof ITextEditor) {
-						updateLastSelectedFileFromEditor(activeEditor);
-						logger.debug("Tab activated, updated with active editor: {}", activeEditor.getTitle());
-					} else {
-						// No text editor currently active (e.g., ChatView is active)
-						// Use the last tracked editor if available and still valid
-						if (currentActiveEditor != null && currentActiveFile != null
-								&& currentActiveEditor.getSite() != null
-								&& currentActiveEditor.getSite().getShell() != null
-								&& !currentActiveEditor.getSite().getShell().isDisposed()) {
-							updateActiveEditorDisplay(currentActiveFile, currentActiveEditor);
-							logger.debug("Tab activated, restored last tracked editor: {}", currentActiveFile.getName());
-						} else {
-							logger.debug("Tab activated, but no text editor active and no tracked editor available");
-						}
-					}
-				}
-			}
-		} catch (Exception e) {
-			logger.error("Failed to update active editor on tab activation", e);
-		}
-	}
-	
 	/**
 	 * WebView2 controller 준비 이후에 BrowserFunction 등록 + 실 HTML 로드를 진행한다.
 	 * <p>{@code new Browser(SWT.EDGE)} 직후엔 WebView2 controller 초기화가 async 로 진행 중이라,
@@ -2339,18 +2014,12 @@ public class ChatContentView implements
 				this.setProcessingInputState();
 			}, this.inputArea);
 
-			// Check activeEditorEnabled from JavaScript
-			boolean activeEditorEnabled = isActiveEditorEnabled();
-			logger.debug("activeEditorEnabled state: {}", activeEditorEnabled);
-
-			// Generate reqId first
+			// 프로젝트 이름 힌트에만 쓴다 — 이 리소스를 대화에 싣지 않는다
 			IResource currentResource = null;
-			if (activeEditorEnabled && this.resourceSelectionManager != null) {
+			if (this.resourceSelectionManager != null) {
 				currentResource = this.resourceSelectionManager.getCurrentSelectedResource();
 				logger.debug("Using current resource: {}",
 					currentResource != null ? currentResource.getName() : "null");
-			} else {
-				logger.debug("activeEditorEnabled is false, not using current resource");
 			}
 
 			// IMPORTANT: Add user message to chat BEFORE sending to websocket
@@ -2394,7 +2063,7 @@ public class ChatContentView implements
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
-			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository, imagesToSend);
+			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, resourceRepository, imagesToSend);
 			this.stateManager.setCurrentReqId(reqId);
 			return reqId;
 		}
@@ -2564,8 +2233,7 @@ public class ChatContentView implements
 	 * 전송~요청 id 기록을 대기열 락으로 묶어, 빠른 ack 가 id 기록 전에 처리되는 경합을 막는다.
 	 */
 	private void sendMidTurnInput(QueuedChatMessage queued) {
-		boolean activeEditorEnabled = isActiveEditorEnabled();
-		IResource currentResource = activeEditorEnabled && this.resourceSelectionManager != null
+		IResource currentResource = this.resourceSelectionManager != null
 			? this.resourceSelectionManager.getCurrentSelectedResource() : null;
 		List<ImageAttachmentItem> images = queued.images.isEmpty() ? null : new ArrayList<>(queued.images);
 		this.websocketManager.setChatMode(this.currentMode);
@@ -2573,7 +2241,7 @@ public class ChatContentView implements
 		this.websocketManager.setSelectedModel(this.selectedModel);
 		synchronized (queuedMessages) {
 			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(
-				queued.wire, currentResource, activeEditorEnabled, resourceRepository, images, true);
+				queued.wire, currentResource, resourceRepository, images, true);
 			int index = indexOfQueued(queued.id);
 			if (reqId != null && index >= 0) {
 				queuedMessages.set(index, queuedMessages.get(index).withMidTurnReqId(reqId));
@@ -3536,20 +3204,6 @@ public class ChatContentView implements
 			this.resourceSelectionManager.removeListener(this);
 		}
 
-		// Remove selection listener from current active editor (BEFORE removing part listener)
-		removeSelectionListener();
-
-		// Remove part listener
-		if (partListener != null) {
-			try {
-				IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-				page.removePartListener(partListener);
-				partListener = null;
-			} catch (Exception e) {
-				logger.error("Failed to remove part listener", e);
-			}
-		}
-
 		// Cancel any pending refreshLayout timer so it doesn't fire after
 		// dispose and touch freed widgets.
 		if (this.refreshLayoutDeferredTask != null) {
@@ -3825,13 +3479,6 @@ public class ChatContentView implements
 			requestLlmConfigStatusForModelSwitcher();
 		}
 
-		// Initialize active editor display with delay to ensure JavaScript is ready
-		Display.getDefault().timerExec(200, () -> {
-			if (browser != null && !browser.isDisposed()) {
-				initializeActiveEditorDisplay();
-			}
-		});
-
 		// DC-980: webview 준비 후 슬래시 2단계 레지스트리 prewarm push(§6). JS 브릿지 정의 보장을 위해 약간 지연.
 		Display.getDefault().timerExec(300, () -> {
 			if (autocompleteManager != null && browser != null && !browser.isDisposed()) {
@@ -3876,27 +3523,6 @@ public class ChatContentView implements
 		Display.getDefault().timerExec(500, attempt);
 	}
 
-	private void initializeActiveEditorDisplay() {
-		try {
-			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-			if (window != null) {
-				IWorkbenchPage page = window.getActivePage();
-				if (page != null) {
-					// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
-					IEditorPart activeEditor = page.getActiveEditor();
-					if (activeEditor instanceof ITextEditor) {
-						updateLastSelectedFileFromEditor(activeEditor);
-						logger.debug("Initialized display with active editor: {}", activeEditor.getTitle());
-					} else {
-						logger.debug("No text editor active during display initialization");
-					}
-				}
-			}
-		} catch (Exception e) {
-			logger.error("Failed to initialize active editor display", e);
-		}
-	}
-	
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
 		// DC-2648: 재생이 이어지는 동안은 완료 판정을 미룬다 — 마지막 프레임부터 다시 잰다.
@@ -7193,9 +6819,6 @@ public class ChatContentView implements
 	// ResourceSelectionListener 구현
 	@Override
 	public void onResourceSelectionChanged(IResource resource, IFile file) {
-		// UI 업데이트
-		//updateSelectedResourceDisplay(resource);
-
 		// 로그 출력
 		if (resource != null) {
 			logger.debug("Resource selection changed to: " + resource.getName());

@@ -1078,66 +1078,6 @@ pre code {
     color: #3fb950;
 }
 
-.selected-resource {
-    /* DC-821: 사진 버튼과 파일 chip 사이 간격 살짝 확보 */
-    margin-left: 4px;
-    font-size: 11px;
-    color: #57606a;
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: none;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    cursor: pointer;
-    padding: 2px 6px;
-    margin-right: 8px;
-    border-radius: 3px;
-    transition: all 0.2s ease;
-    border: 1px solid transparent;
-}
-
-.selected-resource.visible {
-    display: inline-block;
-}
-
-.selected-resource:hover {
-    background-color: rgba(63, 185, 80, 0.1);
-    border-color: rgba(63, 185, 80, 0.3);
-}
-
-.selected-resource::before {
-    content: "› ";
-    margin-right: 2px;
-}
-
-.selected-resource.enabled {
-    color: #3fb950;
-    border-color: rgba(63, 185, 80, 0.3);
-}
-
-.selected-resource.enabled:hover {
-    background-color: rgba(63, 185, 80, 0.1);
-    border-color: rgba(63, 185, 80, 0.5);
-    color: #3fb950;
-}
-
-.selected-resource.disabled {
-    text-decoration: line-through;
-    color: #57606a;
-}
-
-.selected-resource.disabled::before {
-    content: "∥ ";
-    margin-right: 2px;
-}
-
-.selected-resource.disabled:hover {
-    background-color: rgba(87, 96, 106, 0.1);
-    border-color: rgba(87, 96, 106, 0.3);
-    color: #57606a;
-}
-
 #file-btn.has-resources:hover {
     background-color: #d3ebe0;
 }
@@ -1659,7 +1599,7 @@ table tbody tr:hover {
     stroke: rgba(0, 0, 0, 0.12);
 }
 
-/* DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라 position:absolute로 띄우면
+/* DC-987: #input-toolbar-left가 overflow:hidden(툴바 말줄임용)이라 position:absolute로 띄우면
  * 잘려서 안 보인다 — position:fixed + JS(getBoundingClientRect)로 좌표를 직접 계산해 이 클리핑을
  * 피한다(top/left/bottom은 렌더 시점에 인라인 style로 설정, 여기선 정적 값을 두지 않는다). */
 .context-usage-gauge-tooltip {

@@ -776,18 +776,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         this.nextReviewMode = reviewMode;
     }
 
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
-        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, null);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, repository, null);
     }
 
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
-        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, images, false);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, repository, images, false);
     }
 
     /** midTurnInject=true 이면 진행 중인 턴에 입력을 실어 보낸다(ADR-071, data.midTurnInject). */
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
-        // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
-        EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
+        // currentSelectedResource를 활용한 에디터 정보 추출
+        EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource);
 
         // 리소스 목록 추가
         java.util.List<com.skax.davis.ui.chat.model.ChatTargetResourceItem> resources = repository.getAllResources();
@@ -889,17 +889,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                     excludePaths.add(cf.filePath);
                 }
             }
-            if (editorInfo.activeEditor != null && editorInfo.activeEditor.filePath != null) {
-                excludePaths.add(editorInfo.activeEditor.filePath);
-            }
 
             // 활성 프로젝트 결정 (DC-505):
-            //   1순위: activeEditor.project (편집 중인 파일의 프로젝트)
+            //   1순위: focusedEditorProject (포커스된 에디터의 프로젝트)
             //   2순위: editorInfo.activeProject (프로젝트 탐색기 등에서 선택된 프로젝트)
             // 둘 다 null이면 unfiltered (모든 프로젝트의 최근 파일 반환).
             IProject activeProject = null;
-            if (editorInfo.activeEditor != null && editorInfo.activeEditor.project != null) {
-                activeProject = editorInfo.activeEditor.project;
+            if (editorInfo.focusedEditorProject != null) {
+                activeProject = editorInfo.focusedEditorProject;
             } else if (editorInfo.activeProject != null && !editorInfo.activeProject.isEmpty()) {
                 try {
                     IProject byName = ResourcesPlugin

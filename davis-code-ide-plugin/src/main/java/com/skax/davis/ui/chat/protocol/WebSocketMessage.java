@@ -155,22 +155,19 @@ public class WebSocketMessage {
             .addData("query", query)
             .addData("retryStatusVersion", 1);
 
-        // activeEditor 추가 (optional)
-        if (editorInfo.activeEditor != null) {
-            Map<String, Object> activeEditorData = new HashMap<>();
-            activeEditorData.put("filePath", editorInfo.activeEditor.filePath);
-            if (editorInfo.activeEditor.selection != null) {
-                Map<String, Integer> selectionData = new HashMap<>();
-                selectionData.put("start_offset", editorInfo.activeEditor.selection.start_offset);
-                //selectionData.put("startOffset", editorInfo.activeEditor.selection.start_offset);	  // TODO 임시 제거대상 (2025.09.24)
-                selectionData.put("end_offset", editorInfo.activeEditor.selection.end_offset);
-                //selectionData.put("endOffset", editorInfo.activeEditor.selection.end_offset);	  // TODO 임시 제거대상 (2025.09.24)
-                activeEditorData.put("selection", selectionData);
-            }
-            //activeEditorData.put("uri", "");	// TODO 임시 제거대상 (2025.09.24)
-            builder.addData("activeEditor", activeEditorData);
-        }
+        addEditorInfoData(builder, editorInfo);
 
+        return builder.build();
+    }
+
+    /**
+     * chat_request 의 data 에 IDE 쪽 컨텍스트(열린 에디터·프로젝트 힌트·첨부·dirty 파일)를 싣는다.
+     *
+     * <p>activeEditor 는 싣지 않는다 — 포커스된 에디터의 파일·선택 영역이 자동으로 대화에 들어가면
+     * 사용자가 모르는 사이에 질문이 그 파일에 묶인다. 대화에 들어가는 파일은 사용자가 직접 첨부한
+     * contextFiles 뿐이다.</p>
+     */
+    static void addEditorInfoData(Builder builder, EditorInfoExtractor.EditorInfo editorInfo) {
         // openEditors 추가 (optional)
         if (editorInfo.openEditors != null && !editorInfo.openEditors.isEmpty()) {
             List<Map<String, Object>> openEditorsData = new ArrayList<>();
@@ -186,9 +183,9 @@ public class WebSocketMessage {
         // activeProject 추가 (optional)
         if (editorInfo.activeProject != null && !editorInfo.activeProject.trim().isEmpty()) {
             builder.addData("activeProject", editorInfo.activeProject);
-        } else if (editorInfo.activeEditor != null && editorInfo.activeEditor.project != null) {
-            // activeProject가 없을 때 activeEditor의 project를 대체로 사용
-            builder.addData("activeProject", editorInfo.activeEditor.project.getName());
+        } else if (editorInfo.focusedEditorProject != null) {
+            // activeProject가 없을 때 포커스된 에디터의 project를 대체로 사용
+            builder.addData("activeProject", editorInfo.focusedEditorProject.getName());
         }
 
         // openProjects 추가 (optional)
@@ -228,8 +225,6 @@ public class WebSocketMessage {
             dirtyFilesData.addAll(editorInfo.dirtyFiles);
         }
         builder.addData("dirtyFiles", dirtyFilesData);
-
-        return builder.build();
     }
 
     public static WebSocketMessage createChatRequestWithEditorInfo(String query, String chatId, EditorInfoExtractor.EditorInfo editorInfo, List<ImageAttachmentItem> images) {
