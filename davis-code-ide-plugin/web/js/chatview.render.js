@@ -112,10 +112,12 @@ function reviseSegmentType(messageId, segmentId, semanticType) {
  * DC-822: 스트림 종료 시 마지막 segment 의 텍스트를 풀 마크다운으로 확정 렌더.
  * throttle 로 누락된 마지막 청크를 flush 하고, 스트리밍 파서가 남긴 미완성 마크다운을 마감한다.
  *
- * 중복 버블 방지: updateLastParagraph/getOrCreateSegmentWrapper 와 달리 새 래퍼·새 블록을
- * "절대 만들지 않는다". 기존 블록을 in-place 로만 갱신하고, 대상이 없으면 no-op 으로 빠진다.
- * (과거 STREAM_END 가 updateLastParagraph(...,null) 로 새 래퍼를 만들어 도트없음/도트 두 벌이
- *  렌더되던 회귀를 막기 위함.)
+ * 기존 블록은 in-place 로만 갱신한다. segmentId 가 있는데 그 래퍼가 아직 없으면(세그먼트의 모든
+ * 청크가 throttle 에 걸려 updateLastParagraph 가 한 번도 렌더하지 않은 경우) 래퍼와 블록을 만들어
+ * 넣는다 — Java 는 이 호출 뒤 확정 커서를 전진시켜 같은 텍스트를 다시 보내지 않으므로, 여기서
+ * 버리면 답변이 화면에 영영 나오지 않는다. 내용 없는 finalHtml 과 segmentId 없는 구버전 경로에서는
+ * 만들지 않는다 — STREAM_END 가 updateLastParagraph(...,null) 로 빈 래퍼를 만들어 도트없음/도트
+ * 두 벌이 렌더되던 중복 버블을 막는 조건이다.
  *
  * @param {string} messageId  턴 컨테이너 id (reqId_ai)
  * @param {string|number|null} segmentId  대상 segment. null 이면 버블 직속 블록을 대상으로.
@@ -125,21 +127,33 @@ function finalizeLastSegment(messageId, segmentId, finalHtml) {
     var container = getTurnContainer(messageId);
     if (!container) return;
 
-    // 대상 host 결정 — segmentId 가 있으면 기존 래퍼만 찾고, 없으면 생성하지 않고 종료(중복 방지).
+    var hasContent = typeof finalHtml === 'string' && finalHtml.trim() !== '';
     var host = container;
     if (segmentId !== undefined && segmentId !== null && segmentId !== '') {
         var nodes = container.querySelectorAll(':scope > .cc-assistant-message[data-seg="' + String(segmentId) + '"]');
-        if (!nodes.length) return; // 래퍼 없음 → 만들지 않는다
-        host = nodes[nodes.length - 1];
+        if (nodes.length) {
+            host = nodes[nodes.length - 1];
+        } else if (hasContent) {
+            host = getOrCreateSegmentWrapper(container, segmentId, null);
+        } else {
+            return;
+        }
     }
 
-    // 대상 블록 — 진행 중 incomplete 우선, 없으면 host 의 마지막 text-block. 없으면 no-op.
+    // 대상 블록 — 진행 중 incomplete 우선, 없으면 host 의 마지막 text-block.
     var block = host.querySelector('.text-block.incomplete');
     if (!block) {
         var all = host.querySelectorAll('.text-block');
         block = all.length ? all[all.length - 1] : null;
     }
-    if (!block) return;
+    if (!block) {
+        // 래퍼는 있는데 블록이 없다(위에서 새로 만든 래퍼가 보통이다) — 내용이 있으면 블록을 만든다.
+        // 구버전 경로(host 가 버블)는 만들지 않는다.
+        if (host === container || !hasContent) return;
+        block = document.createElement('div');
+        block.className = 'text-block incomplete';
+        host.appendChild(block);
+    }
 
     // morphdom 으로 in-place 갱신(하이라이트된 코드 보존), 그 뒤 complete 마킹.
     if (typeof morphdom !== 'undefined') {
