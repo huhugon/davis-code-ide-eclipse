@@ -9,12 +9,25 @@ import org.junit.jupiter.api.Test;
 
 class MessageFactoryRetryStatusTest {
     private ChatResponse parse(String phase, String lane) throws Exception {
-        String resource = "/protocol_fixtures/chat.retry_status_" + phase + "_" + lane + ".s2c.json";
-        try (InputStream input = getClass().getResourceAsStream(resource)) {
+        return parseFixture("chat.retry_status_" + phase + "_" + lane + ".s2c.json");
+    }
+    private ChatResponse parseFixture(String fixtureName) throws Exception {
+        try (InputStream input = getClass().getResourceAsStream("/protocol_fixtures/" + fixtureName)) {
             assertNotNull(input);
             WebSocketMessage message = new ObjectMapper().readValue(input, WebSocketMessage.class);
             return MessageFactory.toLegacyChatResponse(null, message);
         }
+    }
+    @Test void emptyMessageStatusChunksAreDroppedInsteadOfBecomingText() throws Exception {
+        // 상태 전용 청크(표시 본문 없음)가 텍스트 메시지로 변환되면 채팅 뷰의 텍스트 렌더 경로가
+        // 빈 렌더와 스로틀 기준 시각을 소비해, 직후에 오는 답변 청크가 화면에 나오지 않는다.
+        for (String fixture : new String[]{"chat.context_status.usage.s2c.json", "chat.tool_call_progress.s2c.json"}) {
+            assertNull(parseFixture(fixture), fixture);
+        }
+        // 대조군: 본문이 있는 text 청크는 텍스트 메시지다.
+        ChatResponse text = parseFixture("chat.stream_chunk.s2c.json");
+        assertEquals(ChatResponse.Type.CHAT_MESSAGE, text.getType());
+        assertFalse(text.getMessage().isEmpty());
     }
     @Test void generatedLifecycleFixturesPreserveEnvelopeAndNeverBecomeText() throws Exception {
         for (String phase : new String[]{"waiting", "retrying", "recovered", "exhausted"}) {

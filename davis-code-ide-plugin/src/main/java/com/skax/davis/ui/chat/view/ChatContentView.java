@@ -2511,8 +2511,8 @@ public class ChatContentView implements
 	 * 래퍼가 생겨 도구 그룹과 레일 마커가 어긋난다.
 	 *
 	 * <p>finalizeLastSegment 가 아니라 updateLastParagraph + completeParagraph 를 쓰는 이유는
-	 * lane 강등 경로와 같다 — finalizeLastSegment 는 대상 블록이 없으면 no-op 라, 첫 렌더 전에
-	 * 도구가 도착한 짧은 텍스트가 통째로 사라진다.
+	 * lane 강등 경로와 같다 — segmentId 가 없는 구버전 런타임에서는 finalizeLastSegment 가 블록을
+	 * 만들지 않아, 첫 렌더 전에 도구가 도착한 짧은 텍스트가 통째로 사라진다.
 	 *
 	 * @param targetReplyTo 도구 블록이 붙을 버블. 현재 스트림 버블이 아닐 때는 건드리지 않는다.
 	 */
@@ -2562,8 +2562,9 @@ public class ChatContentView implements
 			return;
 		}
 		// 미확정 꼬리 확정 렌더 — 외부 lane 종료 렌더와 동일하게 updateLastParagraph 로
-		// 마지막(미확정) 블록을 풀 마크다운으로 치환 후 마감한다 (finalizeLastSegment 는
-		// 블록이 없으면 no-op 라 도구 행만 있던 버블에서 텍스트가 유실될 수 있다).
+		// 마지막(미확정) 블록을 풀 마크다운으로 치환 후 마감한다 (segmentId 가 없는 구버전
+		// 런타임에서는 finalizeLastSegment 가 블록을 만들지 않아 도구 행만 있던 버블에서
+		// 텍스트가 유실될 수 있다).
 		String buf = this.stateManager.getCurrentAiMessage().toString();
 		String tail = buf.substring(Math.min(this.lastConfirmedPosition, buf.length()));
 		final String dMsgId = curReq + "_ai";
@@ -3729,10 +3730,13 @@ public class ChatContentView implements
 				String streamReplyTo = streamReplyToForStart;
 				if (streamReplyTo != null) {
 					String aiMessageId = aiMessageIdForStart;
-					// turn resume: DOM의 complete 블록은 유지되므로 버퍼·확정 커서도 유지
+					// turn resume: DOM의 complete 블록은 유지되므로 버퍼·확정 커서·현재 segment 도 유지
 					if (!isTurnStreamResume) {
 						this.stateManager.clearCurrentAiMessage();
 						this.lastConfirmedPosition = 0;
+						// 이전 턴의 segmentId 가 남으면 이 턴의 segmentId 없는 첫 렌더(질문 카드 뒤 개행 등)가
+						// 그 번호의 래퍼로 가 내용 없는 세그먼트 래퍼를 만든다.
+						this.currentSegmentId = null;
 					}
 					appendAiMessage(aiMessageId, "", chatResponse.getStreamId());
 					this.lastRenderedAiMessageId = aiMessageId;
@@ -4029,9 +4033,10 @@ public class ChatContentView implements
 							final boolean fTerm = fTerminal;
 							SwtUtils.invokeOnDisplayThread(() -> {
 								if (fHtml != null) {
-									// finalizeLastSegment 는 기존 블록 갱신 전용(없으면 no-op)이라
-									// 도구 행만 있던 lane 버블에서는 텍스트가 통째로 유실된다 —
-									// 블록을 생성하는 updateLastParagraph 로 렌더 후 마감한다.
+									// lane 버블에는 segmentId 가 없을 수 있고(구버전 런타임) 그때
+									// finalizeLastSegment 는 블록을 만들지 않아 도구 행만 있던 버블에서
+									// 텍스트가 통째로 유실된다 — 블록을 생성하는 updateLastParagraph 로
+									// 렌더 후 마감한다. finalizeLastSegment 와 달리 semanticType 도 함께 넘길 수 있다.
 									// segmentId 를 전달해 segment 래퍼를 만들어야 타임라인 레일
 									// 노드가 생긴다 (bare block 은 레일 CSS 대상이 아님).
 									this.browser.execute("updateLastParagraph('" + fMsgId + "', '"
@@ -4231,8 +4236,9 @@ public class ChatContentView implements
 								// Incremental 모드: 마지막 확정 위치 이후의 텍스트만 파싱 후 확정
 								// throttle 로 누락된 마지막 청크 flush + 스트리밍 파서가 남긴 미완성 마크다운(### 헤딩 등) 마감.
 								// 스트림 완료 시점이라 미완성 코드펜스가 없으므로 parseStreamingToHtml 대신 풀 parseToHtml 사용.
-								// 중복 버블 방지: 새 래퍼를 만드는 updateLastParagraph 대신, 기존 블록만 in-place 갱신하는
-								// finalizeLastSegment 사용(과거 도트없음/도트 두 벌 회귀 차단).
+								// 기존 블록은 in-place 갱신하는 finalizeLastSegment 사용(과거 도트없음/도트 두 벌 회귀 차단).
+								// 스로틀로 한 번도 렌더되지 않은 세그먼트는 그쪽이 래퍼·블록을 만들어 넣는다 —
+								// 이 호출 뒤 확정 커서가 전진하므로 여기서 놓친 텍스트는 다시 보내지 않는다.
 								int tailStart = Math.min(this.lastConfirmedPosition, finalMessage.length());
 								String tail = finalMessage.substring(tailStart);
 								if (!tail.isEmpty()) {

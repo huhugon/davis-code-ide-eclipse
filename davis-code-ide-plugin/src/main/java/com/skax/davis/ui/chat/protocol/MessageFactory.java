@@ -588,7 +588,14 @@ public class MessageFactory {
             return response;
 
         } else {
-            ChatResponse fallback = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, message.getDataString("message"));
+            String fallbackMessage = message.getDataString("message");
+            // 본문 없는 알 수 없는 청크(context_status·tool_call_progress 같은 상태 전용 청크)는 버린다 —
+            // 텍스트 메시지로 넘기면 채팅 뷰의 텍스트 경로가 빈 렌더 한 번과 스로틀 기준 시각을 소비해,
+            // 스로틀 간격 안에 오는 답변 청크가 렌더되지 않는다. 본문이 있는 알 수 없는 청크는 텍스트 메시지로 보여 준다.
+            if (fallbackMessage == null || fallbackMessage.isEmpty()) {
+                return null;
+            }
+            ChatResponse fallback = new ChatResponse(ChatResponse.Type.CHAT_MESSAGE, fallbackMessage);
             applyStreamChunkLaneFields(message, fallback);
             return fallback;
         }
