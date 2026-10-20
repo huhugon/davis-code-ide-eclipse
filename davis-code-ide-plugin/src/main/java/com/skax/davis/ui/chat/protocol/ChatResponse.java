@@ -82,6 +82,28 @@ public class ChatResponse {
     @JsonProperty("state")
     private String state;
 
+    /**
+     * workspace_state — 이 프로젝트에서 bypass 권한 모드를 쓸 수 있는가.
+     * 값을 싣지 않는(옛) Runtime 과 "쓸 수 없음" 을 가르려고 Boolean 이다.
+     */
+    private Boolean bypassAllowed;
+
+    /**
+     * workspace_state — 프로젝트 기본 모델의 생각 강도 공식 값 목록(그대로의 문자열).
+     * {@code null} 은 필드가 없는(옛) Runtime, 빈 목록은 구분 단계 없음(UI 숨김).
+     * 클라이언트는 값 집합을 몰라야 한다 — 받은 값을 그대로 표시하고 그대로 전하나 하면 된다.
+     */
+    private List<String> reasoningEfforts;
+
+    /**
+     * workspace_state — 사용자가 강도를 골라놓지 않은 상태에 해당하는 공식 값.
+     * 표시용 정보일 뿐 요청에는 싣지 않는다(고르지 않은 요청은 필드 자체를 빼야 하니까).
+     */
+    private String defaultReasoningEffort;
+
+    /** 오류 응답의 분기 값. 같은 code 아래 상황을 가른다(예: bypass_not_allowed). */
+    private String bypassRejectReason;
+
     // auth error code (A-4: Backend 에러 코드 분리)
     @JsonProperty("authErrorCode")
     private String authErrorCode;
@@ -312,6 +334,38 @@ public class ChatResponse {
 		this.images = images;
 	}
 	
+    public Boolean getBypassAllowed() {
+        return bypassAllowed;
+    }
+
+    public void setBypassAllowed(Boolean bypassAllowed) {
+        this.bypassAllowed = bypassAllowed;
+    }
+
+    public List<String> getReasoningEfforts() {
+        return reasoningEfforts;
+    }
+
+    public void setReasoningEfforts(List<String> reasoningEfforts) {
+        this.reasoningEfforts = reasoningEfforts;
+    }
+
+    public String getDefaultReasoningEffort() {
+        return defaultReasoningEffort;
+    }
+
+    public void setDefaultReasoningEffort(String defaultReasoningEffort) {
+        this.defaultReasoningEffort = defaultReasoningEffort;
+    }
+
+    public String getBypassRejectReason() {
+        return bypassRejectReason;
+    }
+
+    public void setBypassRejectReason(String bypassRejectReason) {
+        this.bypassRejectReason = bypassRejectReason;
+    }
+
     public String getState() {
 		return state;
 	}

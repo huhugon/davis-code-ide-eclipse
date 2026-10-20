@@ -1078,66 +1078,6 @@ pre code {
     color: #3fb950;
 }
 
-.selected-resource {
-    /* DC-821: 사진 버튼과 파일 chip 사이 간격 살짝 확보 */
-    margin-left: 4px;
-    font-size: 11px;
-    color: #57606a;
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: none;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    cursor: pointer;
-    padding: 2px 6px;
-    margin-right: 8px;
-    border-radius: 3px;
-    transition: all 0.2s ease;
-    border: 1px solid transparent;
-}
-
-.selected-resource.visible {
-    display: inline-block;
-}
-
-.selected-resource:hover {
-    background-color: rgba(63, 185, 80, 0.1);
-    border-color: rgba(63, 185, 80, 0.3);
-}
-
-.selected-resource::before {
-    content: "› ";
-    margin-right: 2px;
-}
-
-.selected-resource.enabled {
-    color: #3fb950;
-    border-color: rgba(63, 185, 80, 0.3);
-}
-
-.selected-resource.enabled:hover {
-    background-color: rgba(63, 185, 80, 0.1);
-    border-color: rgba(63, 185, 80, 0.5);
-    color: #3fb950;
-}
-
-.selected-resource.disabled {
-    text-decoration: line-through;
-    color: #57606a;
-}
-
-.selected-resource.disabled::before {
-    content: "∥ ";
-    margin-right: 2px;
-}
-
-.selected-resource.disabled:hover {
-    background-color: rgba(87, 96, 106, 0.1);
-    border-color: rgba(87, 96, 106, 0.3);
-    color: #57606a;
-}
-
 #file-btn.has-resources:hover {
     background-color: #d3ebe0;
 }
@@ -1659,7 +1599,7 @@ table tbody tr:hover {
     stroke: rgba(0, 0, 0, 0.12);
 }
 
-/* DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라 position:absolute로 띄우면
+/* DC-987: #input-toolbar-left가 overflow:hidden(툴바 말줄임용)이라 position:absolute로 띄우면
  * 잘려서 안 보인다 — position:fixed + JS(getBoundingClientRect)로 좌표를 직접 계산해 이 클리핑을
  * 피한다(top/left/bottom은 렌더 시점에 인라인 style로 설정, 여기선 정적 값을 두지 않는다). */
 .context-usage-gauge-tooltip {
@@ -3133,6 +3073,47 @@ table tbody tr:hover {
     font-style: italic;
 }
 
+/* Reasoning effort (생각 강도) — shape/layout 은 chatview.base.css, 여기는 색만 (light) */
+.reasoning-effort-btn {
+    background: transparent;
+    color: #57606a;
+}
+
+.reasoning-effort-btn:hover {
+    background-color: rgba(87, 96, 106, 0.08);
+    color: #24292f;
+}
+
+.reasoning-effort-btn.reasoning-effort-active {
+    color: #24292f;
+}
+
+.reasoning-effort-popup {
+    background: #ffffff;
+    border: 1px solid #d0d7de;
+    box-shadow: 0 4px 16px rgba(31, 35, 40, 0.15);
+}
+
+.reasoning-effort-popup-header {
+    color: #57606a;
+}
+
+.reasoning-effort-option:hover {
+    background-color: rgba(87, 96, 106, 0.06);
+}
+
+.reasoning-effort-option.reasoning-effort-selected {
+    background-color: rgba(9, 105, 218, 0.1);
+}
+
+.reasoning-effort-option-title {
+    color: #24292f;
+}
+
+.reasoning-effort-check {
+    color: #0969da;
+}
+
 /* DC-654: Permission mode border + send button tint (light) */
 #input-container.permission-mode-plan {
     border-color: rgba(13, 148, 136, 0.45);
@@ -3159,6 +3140,29 @@ table tbody tr:hover {
     color: #ffffff;
     animation: none;
 }
+
+/* bypass — 승인 창이 없는 모드라 다른 모드보다 눈에 띄게 둔다 (light) */
+#input-container.permission-mode-bypassPermissions {
+    border-color: rgba(180, 83, 9, 0.45);
+}
+#input-container.permission-mode-bypassPermissions:focus-within {
+    border-color: rgba(180, 83, 9, 0.75);
+    box-shadow: 0 0 0 1px rgba(180, 83, 9, 0.15);
+}
+#input-container.permission-mode-bypassPermissions #send-btn:not(:disabled) {
+    background-color: #b45309;
+    color: #ffffff;
+    animation: none;
+}
+.bypass-banner {
+    background: rgba(180, 83, 9, 0.12);
+    color: #b45309;
+}
+.mode-notice {
+    background: rgba(190, 17, 0, 0.1);
+    color: #a40e26;
+}
+
 
 /* Message Streaming Indicator */
 .message-streaming-indicator {

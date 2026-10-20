@@ -338,13 +338,41 @@ public class MessageFactory {
         if(ChatResponse.Type.WORKSPACE_STATE.equals(message.getAction())) {
         	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
         	response.setState(message.getDataString("state"));
+        	// 값을 싣지 않는 Runtime 과 "쓸 수 없음" 을 가른다 — null 이면 선택지를 바꾸지 않는다.
+        	Object bypassAllowed = message.getDataValue("bypassAllowed");
+        	if (bypassAllowed instanceof Boolean) {
+        		response.setBypassAllowed((Boolean) bypassAllowed);
+        	}
+            fillReasoningEffort(response, message);
             return response;
         } else if(ChatResponse.Type.WORKSPACE_SYNC.equals(message.getAction())) {
         	ChatResponse response = new ChatResponse(message.getAction(), message.getDataString("message"));
         	response.setState(message.getDataString("state"));
+            fillReasoningEffort(response, message);
             return response;
         } else {
             return new ChatResponse(ChatResponse.Type.ERROR, "Unidentified kind of workspace state");
+        }
+    }
+
+    /**
+     * 생각 강도 통지 — workspace_state(sync 응답·이후 push) data 에서 공식 값 목록과
+     * 기본값을 싣는다. 필드 부재(legacy Runtime) 는 null 이고, 목록은 문자열만 받아들인다.
+     */
+    private static void fillReasoningEffort(ChatResponse response, WebSocketMessage message) {
+        Object rawEfforts = message.getDataValue("reasoningEfforts");
+        if (rawEfforts instanceof List) {
+            java.util.ArrayList<String> efforts = new java.util.ArrayList<>();
+            for (Object value : (List<?>) rawEfforts) {
+                if (value instanceof String && !((String) value).isBlank()) {
+                    efforts.add((String) value);
+                }
+            }
+            response.setReasoningEfforts(efforts);
+        }
+        Object rawDefault = message.getDataValue("defaultReasoningEffort");
+        if (rawDefault instanceof String && !((String) rawDefault).isBlank()) {
+            response.setDefaultReasoningEffort((String) rawDefault);
         }
     }
     
@@ -649,6 +677,12 @@ public class MessageFactory {
         String errorCode = message.getDataString("code");
         if (errorCode != null && !errorCode.isEmpty()) {
             response.setErrorCode(errorCode);
+        }
+
+        // 같은 code 아래 상황별로 갈리는 분기 값(bypass 전환 거부 등). 문구로 분기하지 않는다.
+        String rejectReason = message.getDataString("reason");
+        if (rejectReason != null && !rejectReason.isEmpty()) {
+            response.setBypassRejectReason(rejectReason);
         }
 
         // 구조화 필드(INTERRUPT_NOT_PENDING 의 interruptId 등)를 판정에 쓰도록 data 를 그대로 넘긴다.

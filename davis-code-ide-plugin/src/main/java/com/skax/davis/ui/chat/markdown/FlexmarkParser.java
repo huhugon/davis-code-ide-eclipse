@@ -1,20 +1,39 @@
 package com.skax.davis.ui.chat.markdown;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
+import com.vladsch.flexmark.ast.HtmlBlockBase;
+import com.vladsch.flexmark.ast.HtmlInlineBase;
+import com.vladsch.flexmark.ast.Paragraph;
+import com.vladsch.flexmark.ast.Text;
 import com.vladsch.flexmark.ext.gfm.strikethrough.StrikethroughExtension;
 import com.vladsch.flexmark.ext.tables.TablesExtension;
 import com.vladsch.flexmark.html.HtmlRenderer;
 import com.vladsch.flexmark.parser.Parser;
 import com.vladsch.flexmark.util.ast.Document;
+import com.vladsch.flexmark.util.ast.Node;
 import com.vladsch.flexmark.util.data.MutableDataSet;
 
 public class FlexmarkParser {
 
-    private static final Logger logger = LoggerFactory.getLogger(FlexmarkParser.class);
+    private static final Logger logger = createLogger();
+
+    /**
+     * 단위 테스트(Eclipse Platform 부재)에서 static init 이 Platform.getLog 로 깨지지 않도록
+     * 감싼다. 프로덕션(에클립스)에서는 언제나 정상 로거가 생긴다.
+     */
+    private static Logger createLogger() {
+        try {
+            return LoggerFactory.getLogger(FlexmarkParser.class);
+        } catch (Throwable t) {
+            return new NoOpLogger();
+        }
+    }
 
     // Marker placeholder constants
     // Using a format that won't be interpreted by markdown parser
@@ -93,6 +112,7 @@ public class FlexmarkParser {
         try {
             //logger.debug("Parsing markdown: " + markdownText);
             Document document = parser.parse(markdownText);
+            neutralizeRawHtml(document);
             String html = renderer.render(document);
             //logger.debug("Rendered HTML: " + html);
 
@@ -108,6 +128,38 @@ public class FlexmarkParser {
             // Fallback to escaped plain text if parsing fails
             logger.error("FlexmarkParser error", e);
             return "<p>" + escapeHtml(markdownText) + "</p>";
+        }
+    }
+
+    /**
+     * Render the raw HTML in the markdown as escaped text instead of passing it through as-is.
+     *
+     * <p>Since the render result gets injected into the DOM (innerHTML) as-is,
+     * any tag originating from the model response (script, event attributes, etc.) executes as-is.
+     * By neutralizing it at the parse tree level, we don't touch code blocks, tables, emphasis, etc.
+     * and can display the raw HTML on screen as plain text.
+     */
+    private void neutralizeRawHtml(Document document) {
+        // Since the tree gets modified, collect first and then replace (can't modify while traversing)
+        List<Node> rawNodes = new ArrayList<>();
+        for (Node node : document.getDescendants()) {
+            if (node instanceof HtmlBlockBase || node instanceof HtmlInlineBase) {
+                rawNodes.add(node);
+            }
+        }
+        for (Node node : rawNodes) {
+            Node replacement;
+            if (node instanceof HtmlBlockBase) {
+                // Wrap block level in Paragraph so it doesn't leak out as text without a block structure
+                Paragraph block = new Paragraph();
+                block.appendChild(new Text(node.getChars().toString()));
+                replacement = block;
+            } else {
+                replacement = new Text(node.getChars().toString());
+            }
+            // insertBefore(node): node 이 전방에 replacement 를 끼운다 — this(node)는 이미 트리에 있어야 한다
+            node.insertBefore(replacement);
+            node.unlink();
         }
     }
 
@@ -212,4 +264,31 @@ public class FlexmarkParser {
                    .replace("'", "&#39;");
     }
 
+    /** Eclipse Platform 없는 환경(단위 테스트)에서 쓰는 로거. */
+    private static final class NoOpLogger implements Logger {
+        @Override public void debug(String message) {}
+        @Override public void debug(String format, Object arg) {}
+        @Override public void debug(String format, Object arg1, Object arg2) {}
+        @Override public void debug(String format, Object... arguments) {}
+        @Override public void debug(String message, Throwable t) {}
+        @Override public void info(String message) {}
+        @Override public void info(String format, Object arg) {}
+        @Override public void info(String format, Object arg1, Object arg2) {}
+        @Override public void info(String format, Object... arguments) {}
+        @Override public void info(String message, Throwable t) {}
+        @Override public void warn(String message) {}
+        @Override public void warn(String format, Object arg) {}
+        @Override public void warn(String format, Object arg1, Object arg2) {}
+        @Override public void warn(String format, Object... arguments) {}
+        @Override public void warn(String message, Throwable t) {}
+        @Override public void error(String message) {}
+        @Override public void error(String format, Object arg) {}
+        @Override public void error(String format, Object arg1, Object arg2) {}
+        @Override public void error(String format, Object... arguments) {}
+        @Override public void error(String message, Throwable t) {}
+        @Override public boolean isDebugEnabled() { return false; }
+        @Override public boolean isInfoEnabled() { return false; }
+        @Override public boolean isWarnEnabled() { return false; }
+        @Override public boolean isErrorEnabled() { return false; }
+    }
 }

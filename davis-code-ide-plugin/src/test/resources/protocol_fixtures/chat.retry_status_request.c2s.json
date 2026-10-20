@@ -29,6 +29,7 @@
     "query": "Explain the code",
     "questionId": null,
     "reason": null,
+    "reasoningEffort": null,
     "requestId": null,
     "retryStatusVersion": 1,
     "writeAccessVersion": null

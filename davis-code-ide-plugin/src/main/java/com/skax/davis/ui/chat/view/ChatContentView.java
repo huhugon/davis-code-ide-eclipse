@@ -26,12 +26,8 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
-import org.eclipse.jface.text.ITextSelection;
 import org.eclipse.jface.viewers.ISelection;
-import org.eclipse.jface.viewers.ISelectionChangedListener;
-import org.eclipse.jface.viewers.ISelectionProvider;
 import org.eclipse.jface.viewers.IStructuredSelection;
-import org.eclipse.jface.viewers.SelectionChangedEvent;
 import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.jface.window.Window;
 import org.eclipse.jface.wizard.WizardDialog;
@@ -68,18 +64,13 @@ import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Text;
-import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.IMemento;
-import org.eclipse.ui.IPartListener;
 import org.eclipse.ui.ISelectionService;
 import org.eclipse.ui.IWorkbenchPage;
-import org.eclipse.ui.IWorkbenchPart;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.ide.IDE;
-import org.eclipse.ui.part.FileEditorInput;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
-import org.eclipse.ui.texteditor.ITextEditor;
 
 import com.skax.davis.ui.DavisCodeUI;
 import com.skax.davis.runtime.update.VersionLabels;
@@ -162,6 +153,21 @@ public class ChatContentView implements
 		ChatResourceOperations {
 
 	private static final Logger logger = LoggerFactory.getLogger(ChatContentView.class);
+
+	/**
+	 * bypass 전환이 거부될 때 Runtime 이 오류 응답에 싣는 {@code reason}.
+	 * 문구로 분기하지 않는다 — 문구는 바뀌고, 이 거부만 다른 처리가 필요하다.
+	 * 정본은 Runtime 의 {@code policy/boundaries.py} 다.
+	 */
+	private static final String BYPASS_NOT_ALLOWED_REASON = "bypass_not_allowed";
+
+	/**
+	 * Runtime 이 마지막으로 알린 bypass 허용 여부. 받은 적이 없으면 {@code null}.
+	 *
+	 * <p>웹뷰 준비 전에 온 값은 JS 함수가 없어 사라지고, 웹뷰를 다시 열면 JS 상태가 초기값으로
+	 * 돌아간다. 둘 다 "허용인데 선택지가 없는" 상태를 만들므로 값을 들고 있다가 다시 보낸다.
+	 */
+	private volatile Boolean lastBypassAllowed = null;
 	/** 검증 왕복 중 같은 명령을 다시 클릭했을 때. IntelliJ {@code CommandActionCoordinator.DUPLICATE_MESSAGE} 와 동일 문구. */
 	private static final String COMMAND_DUPLICATE_MESSAGE = "이미 검증 중인 명령입니다.";
 
@@ -356,14 +362,6 @@ public class ChatContentView implements
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 	private final java.util.Set<String> cancelledStreamIds =
 		java.util.Collections.synchronizedSet(new java.util.HashSet<>());
-
-	private IPartListener partListener;
-
-	// Track current active editor and its selection listener
-	// volatile for thread-safe access from multiple threads (UI thread, dispose, etc.)
-	private volatile ITextEditor currentActiveEditor;
-	private volatile IFile currentActiveFile;  // Track file associated with currentActiveEditor
-	private volatile ISelectionChangedListener currentSelectionListener;
 
 	// Resource selection manager for tracking current selection
 	private ResourceSelectionManager resourceSelectionManager;
@@ -741,11 +739,6 @@ public class ChatContentView implements
 			this.resourceSelectionManager.addListener(this);
 		}
 
-		// Setup part listener for active editor tracking
-		setupPartListener();
-
-		// 기존 selection listener 로직은 ResourceSelectionManager가 담당
-
 		// Note: We don't immediately handle auth status here to avoid overriding welcome message
 		// Auth status changes will be handled through listener callbacks
 	}
@@ -764,87 +757,6 @@ public class ChatContentView implements
 		}
 	}
 	*/
-
-	private void setupPartListener() {
-		try {
-			IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-
-			// Create part listener to track active editor changes
-			partListener = new IPartListener() {
-				@Override
-				public void partActivated(IWorkbenchPart part) {
-					logger.debug("partActivated: {} (class: {})",
-						part.getTitle(), part.getClass().getSimpleName());
-					updateLastSelectedFileFromEditor(part);
-				}
-
-				@Override
-				public void partOpened(IWorkbenchPart part) {
-					logger.debug("partOpened: {} (class: {})",
-						part.getTitle(), part.getClass().getSimpleName());
-					updateLastSelectedFileFromEditor(part);
-				}
-
-				@Override
-				public void partBroughtToTop(IWorkbenchPart part) {
-					logger.debug("partBroughtToTop: {} (class: {})",
-						part.getTitle(), part.getClass().getSimpleName());
-					updateLastSelectedFileFromEditor(part);
-				}
-
-				@Override
-				public void partClosed(IWorkbenchPart part) {
-					// When an editor is closed, check if it's the current tracked editor
-					if (part instanceof ITextEditor) {
-						// If the closed editor is the one we're tracking, remove its listener
-						if (part == currentActiveEditor) {
-							removeSelectionListener();
-							logger.debug("Removed selection listener from closed editor: {}", part.getTitle());
-						}
-
-						// Update display based on current active editor
-						try {
-							IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-							if (page != null) {
-								IEditorPart activeEditor = page.getActiveEditor();
-								if (activeEditor instanceof ITextEditor) {
-									// Another editor is active, update to it
-									updateLastSelectedFileFromEditor(activeEditor);
-								} else {
-									// No text editor is active, clear display
-									clearActiveEditorDisplay();
-									logger.debug("Cleared active editor display as no text editor is active");
-								}
-							}
-						} catch (Exception e) {
-							logger.error("Failed to update display after editor closed", e);
-						}
-					}
-				}
-
-				@Override
-				public void partDeactivated(IWorkbenchPart part) {
-					// No action needed
-				}
-			};
-
-			// Register the listener
-			page.addPartListener(partListener);
-
-			// Initialize with current active editor if available
-			// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
-			IEditorPart activeEditor = page.getActiveEditor();
-			if (activeEditor instanceof ITextEditor) {
-				updateLastSelectedFileFromEditor(activeEditor);
-				logger.debug("Initialized with active editor: {}", activeEditor.getTitle());
-			} else {
-				logger.debug("No text editor active during initialization");
-			}
-
-		} catch (Exception e) {
-			logger.error("Failed to setup part listener", e);
-		}
-	}
 
 	/**
 	 * Create browser with Edge WebView2 preference on Windows
@@ -1221,228 +1133,6 @@ public class ChatContentView implements
 		}
 	}
 
-	private void updateLastSelectedFileFromEditor(IWorkbenchPart part) {
-		// Only update if part is a text editor
-		if (part instanceof ITextEditor) {
-			ITextEditor textEditor = (ITextEditor) part;
-			if (textEditor.getEditorInput() instanceof FileEditorInput) {
-				FileEditorInput fileInput = (FileEditorInput) textEditor.getEditorInput();
-				IFile file = fileInput.getFile();
-
-				// Register selection listener for this editor if it's a new editor
-				registerSelectionListener(textEditor, file);
-
-				// Update JavaScript display
-				updateActiveEditorDisplay(file, textEditor);
-
-				logger.debug("Active editor changed to: {}", file.getName());
-			}
-		} else {
-			logger.debug("Part is not ITextEditor ({}), ignoring", part.getClass().getSimpleName());
-		}
-		// If not a text editor (e.g., ChatView, other views), do nothing
-		// Clear only happens when editor is explicitly closed (in partClosed)
-	}
-
-	/**
-	 * Register selection listener for the given editor
-	 * Synchronized to prevent concurrent access during editor switching and disposal
-	 */
-	private synchronized void registerSelectionListener(ITextEditor textEditor, IFile file) {
-		// If same editor, no need to re-register
-		if (currentActiveEditor == textEditor) {
-			return;
-		}
-
-		// Remove listener from previous editor
-		removeSelectionListener();
-
-		// Register listener for new editor
-		try {
-			ISelectionProvider selectionProvider = textEditor.getSelectionProvider();
-			if (selectionProvider != null) {
-				currentSelectionListener = new ISelectionChangedListener() {
-					@Override
-					public void selectionChanged(SelectionChangedEvent event) {
-						// Update display when selection changes
-						updateActiveEditorDisplay(file, textEditor);
-						logger.debug("Selection changed in: {}", file.getName());
-					}
-				};
-				selectionProvider.addSelectionChangedListener(currentSelectionListener);
-				currentActiveEditor = textEditor;
-				currentActiveFile = file;  // Track file for later use when ChatView is activated
-				logger.debug("Registered selection listener for: {}", file.getName());
-			}
-		} catch (Exception e) {
-			logger.error("Failed to register selection listener", e);
-		}
-	}
-
-	/**
-	 * Remove selection listener from current active editor
-	 * Synchronized to prevent concurrent access during editor switching and disposal
-	 */
-	private synchronized void removeSelectionListener() {
-		if (currentActiveEditor != null && currentSelectionListener != null) {
-			try {
-				ISelectionProvider selectionProvider =
-					currentActiveEditor.getSelectionProvider();
-				if (selectionProvider != null) {
-					selectionProvider.removeSelectionChangedListener(currentSelectionListener);
-					logger.debug("Removed selection listener from previous editor");
-				}
-			} catch (Exception e) {
-				logger.debug("Failed to remove selection listener (editor may be disposed): {}", e.getMessage());
-			}
-			currentActiveEditor = null;
-			currentActiveFile = null;
-			currentSelectionListener = null;
-		}
-	}
-
-	/**
-	 * Call js function to handle selected-resource display
-	 * 
-	 * @param file
-	 * @param textEditor
-	 */
-	private void updateActiveEditorDisplay(IFile file, ITextEditor textEditor) {
-		// Only update if this is the active tab
-		if (!isActiveTab()) {
-			return;
-		}
-
-		if (browser != null && !browser.isDisposed()) {
-			Display.getDefault().syncExec(() -> {
-				if (browser != null && !browser.isDisposed()) {
-					try {
-						String fileName = file.getName();
-						String filePath = file.getFullPath().toString();
-
-						// Try to get selection info
-						ITextSelection selection = null;
-						try {
-							ISelection sel = textEditor.getSelectionProvider().getSelection();
-							if (sel instanceof ITextSelection) {
-								selection = (ITextSelection) sel;
-							}
-						} catch (Exception e) {
-							// Selection not available
-						}
-
-						String jsCall;
-						if (selection != null && selection.getLength() > 0) {
-							//int start = selection.getOffset();
-							//int end = start + selection.getLength();
-							int start = selection.getStartLine()+1;
-							int end = selection.getEndLine()+1;
-							jsCall = String.format("updateSelectedResource('%s', '%s', %d, %d);",
-								StringEscapeUtil.escapeJavaScript(fileName),
-								StringEscapeUtil.escapeJavaScript(filePath),
-								start, end);
-						} else {
-							jsCall = String.format("updateSelectedResource('%s', '%s', null, null);",
-								StringEscapeUtil.escapeJavaScript(fileName),
-								StringEscapeUtil.escapeJavaScript(filePath));
-						}
-
-						executeJavaScript(jsCall);
-					} catch (Exception e) {
-						logger.error("Failed to update active editor display", e);
-					}
-				}
-			});
-		}
-	}
-
-	private void clearActiveEditorDisplay() {
-		// Only update if this is the active tab
-		if (!isActiveTab()) {
-			logger.debug("Not active tab, skip clear");
-			return;
-		}
-
-		logger.debug("Clearing active editor display");
-		if (browser != null && !browser.isDisposed()) {
-			Display.getDefault().syncExec(() -> {
-				if (browser != null && !browser.isDisposed()) {
-					try {
-						browser.execute("clearSelectedResource();");
-					} catch (Exception e) {
-						logger.error("Failed to clear active editor display", e);
-					}
-				}
-			});
-		}
-	}
-
-	private boolean isActiveEditorEnabled() {
-		if (browser != null && !browser.isDisposed()) {
-			try {
-				Object result = browser.evaluate("return activeEditorEnabled;");
-				logger.debug("JavaScript activeEditorEnabled value: {} (type: {})",
-					result, result != null ? result.getClass().getSimpleName() : "null");
-				if (result instanceof Boolean) {
-					boolean enabled = (Boolean) result;
-					logger.debug("Returning activeEditorEnabled: {}", enabled);
-					return enabled;
-				}
-			} catch (Exception e) {
-				logger.error("Failed to get activeEditorEnabled state", e);
-			}
-		}
-		logger.debug("Defaulting to enabled (browser not available)");
-		return true; // Default to enabled
-	}
-
-	/**
-	 * Check if this ChatContentView is the currently active tab
-	 */
-	private boolean isActiveTab() {
-		if (parentView == null) {
-			return true; // If no parent, assume active
-		}
-		ChatContentView activeView = parentView.getActiveContentView();
-		return activeView == this;
-	}
-
-	/**
-	 * Called when this tab becomes active
-	 * Updates the active editor display
-	 */
-	public void onTabActivated() {
-		// Update active editor display when tab is activated
-		try {
-			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-			if (window != null) {
-				IWorkbenchPage page = window.getActivePage();
-				if (page != null) {
-					// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
-					IEditorPart activeEditor = page.getActiveEditor();
-					if (activeEditor instanceof ITextEditor) {
-						updateLastSelectedFileFromEditor(activeEditor);
-						logger.debug("Tab activated, updated with active editor: {}", activeEditor.getTitle());
-					} else {
-						// No text editor currently active (e.g., ChatView is active)
-						// Use the last tracked editor if available and still valid
-						if (currentActiveEditor != null && currentActiveFile != null
-								&& currentActiveEditor.getSite() != null
-								&& currentActiveEditor.getSite().getShell() != null
-								&& !currentActiveEditor.getSite().getShell().isDisposed()) {
-							updateActiveEditorDisplay(currentActiveFile, currentActiveEditor);
-							logger.debug("Tab activated, restored last tracked editor: {}", currentActiveFile.getName());
-						} else {
-							logger.debug("Tab activated, but no text editor active and no tracked editor available");
-						}
-					}
-				}
-			}
-		} catch (Exception e) {
-			logger.error("Failed to update active editor on tab activation", e);
-		}
-	}
-	
 	/**
 	 * WebView2 controller 준비 이후에 BrowserFunction 등록 + 실 HTML 로드를 진행한다.
 	 * <p>{@code new Browser(SWT.EDGE)} 직후엔 WebView2 controller 초기화가 async 로 진행 중이라,
@@ -1521,6 +1211,38 @@ public class ChatContentView implements
 	private void initializeBrowserFunctions() {
 		// Register all browser functions using the centralized registry
 		BrowserFunctionRegistry.register(this.browser, this);
+
+		// 웹뷰가 새로 로드되는 시점마다 push 중복 제거 키를 리셋해 현재 상태를 한 번 push 한다.
+		this.lastPushedReasoningEffortJson = null;
+
+		// 생각 강도 선택 — JS 가 고른 공식 값을 보내면 현재 대화로 기억한다.
+		// 기억 상태의 주인은 Java 이므로 push 로 되돌려 주고 JS 는 그 값만 렌더한다.
+		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisSelectReasoningEffort") {
+			@Override
+			public Object function(Object[] arguments) {
+				final String value = (arguments.length > 0 && arguments[0] instanceof String)
+						? (String) arguments[0] : null;
+				Display.getDefault().asyncExec(() -> {
+					if (websocketManager != null) {
+						websocketManager.getReasoningEffortState().select(ChatContentView.this.chatSessionId, value);
+						pushReasoningEffortStateToBrowser();
+					}
+				});
+				return null;
+			}
+		};
+
+		// 모델 선택 — 웹뷰가 고른 모델(해제는 null)을 알려 주면 Java 가 생각 강도 노출 여부를
+		// 다시 판정해 push 한다. 모델 선택은 웹뷰 상태이고 Java 는 전송 직전에도 받으므로 같은 경로를 쓴다.
+		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisSelectModelOverride") {
+			@Override
+			public Object function(Object[] arguments) {
+				final String model = (arguments.length > 0 && arguments[0] instanceof String)
+						? (String) arguments[0] : null;
+				Display.getDefault().asyncExec(() -> setSelectedModel(model));
+				return null;
+			}
+		};
 
 		// DOMContentLoaded → Java: ProgressAdapter.completed 미발화(뷰 재오픈) 폴백
 		new org.eclipse.swt.browser.BrowserFunction(this.browser, "davisNotifyBrowserReady") {
@@ -2304,18 +2026,12 @@ public class ChatContentView implements
 				this.setProcessingInputState();
 			}, this.inputArea);
 
-			// Check activeEditorEnabled from JavaScript
-			boolean activeEditorEnabled = isActiveEditorEnabled();
-			logger.debug("activeEditorEnabled state: {}", activeEditorEnabled);
-
-			// Generate reqId first
+			// 프로젝트 이름 힌트에만 쓴다 — 이 리소스를 대화에 싣지 않는다
 			IResource currentResource = null;
-			if (activeEditorEnabled && this.resourceSelectionManager != null) {
+			if (this.resourceSelectionManager != null) {
 				currentResource = this.resourceSelectionManager.getCurrentSelectedResource();
 				logger.debug("Using current resource: {}",
 					currentResource != null ? currentResource.getName() : "null");
-			} else {
-				logger.debug("activeEditorEnabled is false, not using current resource");
 			}
 
 			// IMPORTANT: Add user message to chat BEFORE sending to websocket
@@ -2359,7 +2075,7 @@ public class ChatContentView implements
 
 			// Send to websocket with the same reqId
 			// Note: We override the reqId in the message to match our tempReqId
-			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, activeEditorEnabled, resourceRepository, imagesToSend);
+			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(message, currentResource, resourceRepository, imagesToSend);
 			this.stateManager.setCurrentReqId(reqId);
 			return reqId;
 		}
@@ -2529,8 +2245,7 @@ public class ChatContentView implements
 	 * 전송~요청 id 기록을 대기열 락으로 묶어, 빠른 ack 가 id 기록 전에 처리되는 경합을 막는다.
 	 */
 	private void sendMidTurnInput(QueuedChatMessage queued) {
-		boolean activeEditorEnabled = isActiveEditorEnabled();
-		IResource currentResource = activeEditorEnabled && this.resourceSelectionManager != null
+		IResource currentResource = this.resourceSelectionManager != null
 			? this.resourceSelectionManager.getCurrentSelectedResource() : null;
 		List<ImageAttachmentItem> images = queued.images.isEmpty() ? null : new ArrayList<>(queued.images);
 		this.websocketManager.setChatMode(this.currentMode);
@@ -2538,7 +2253,7 @@ public class ChatContentView implements
 		this.websocketManager.setSelectedModel(this.selectedModel);
 		synchronized (queuedMessages) {
 			String reqId = this.websocketManager.sendChatMessageWithCurrentResource(
-				queued.wire, currentResource, activeEditorEnabled, resourceRepository, images, true);
+				queued.wire, currentResource, resourceRepository, images, true);
 			int index = indexOfQueued(queued.id);
 			if (reqId != null && index >= 0) {
 				queuedMessages.set(index, queuedMessages.get(index).withMidTurnReqId(reqId));
@@ -3501,20 +3216,6 @@ public class ChatContentView implements
 			this.resourceSelectionManager.removeListener(this);
 		}
 
-		// Remove selection listener from current active editor (BEFORE removing part listener)
-		removeSelectionListener();
-
-		// Remove part listener
-		if (partListener != null) {
-			try {
-				IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
-				page.removePartListener(partListener);
-				partListener = null;
-			} catch (Exception e) {
-				logger.error("Failed to remove part listener", e);
-			}
-		}
-
 		// Cancel any pending refreshLayout timer so it doesn't fire after
 		// dispose and touch freed widgets.
 		if (this.refreshLayoutDeferredTask != null) {
@@ -3736,6 +3437,19 @@ public class ChatContentView implements
 		this.browserInitCompleted = true;
 		logger.debug("Browser init completed (csid={})", this.csid);
 
+		// 웹뷰 준비 전에 온 bypass 허용 값을 지금 보낸다 — 선택지 노출이 그 값으로 정해진다.
+		pushBypassAllowedToBrowser();
+
+		// 웹뷰(재)로드 — JS 가 새로 뜨므로, 선택 기억이 살아 있어도 push 가 없으면
+		// 버튼만 숨겨진 채(요청은 계속 기억값을 싣는 상태)로 남는다. 현재 상태를
+		// 한 번 더 push 한다(중복 제거 키는 로드마다 리셋되므로 이번엔 실제로 나간다).
+		// 웹뷰의 모델 선택은 새 JS 에서 비어 시작하므로, 재사용된 매니저가 이전 모델 오버라이드를
+		// 들고 있어 선택 UI 가 숨겨진 채 시작하는 일이 없게 먼저 맞춘다.
+		if (this.websocketManager != null) {
+			this.websocketManager.setSelectedModel(this.selectedModel);
+		}
+		pushReasoningEffortStateToBrowser();
+
 		// External Runtime 모드 상태를 JS에 전달
 		boolean isExternal = DavisPreferenceUtil.isRuntimeExternal();
 		browser.execute("setExternalMode(" + isExternal + ");");
@@ -3782,13 +3496,6 @@ public class ChatContentView implements
 			requestLlmConfigStatusForModelSwitcher();
 		}
 
-		// Initialize active editor display with delay to ensure JavaScript is ready
-		Display.getDefault().timerExec(200, () -> {
-			if (browser != null && !browser.isDisposed()) {
-				initializeActiveEditorDisplay();
-			}
-		});
-
 		// DC-980: webview 준비 후 슬래시 2단계 레지스트리 prewarm push(§6). JS 브릿지 정의 보장을 위해 약간 지연.
 		Display.getDefault().timerExec(300, () -> {
 			if (autocompleteManager != null && browser != null && !browser.isDisposed()) {
@@ -3833,27 +3540,6 @@ public class ChatContentView implements
 		Display.getDefault().timerExec(500, attempt);
 	}
 
-	private void initializeActiveEditorDisplay() {
-		try {
-			IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
-			if (window != null) {
-				IWorkbenchPage page = window.getActivePage();
-				if (page != null) {
-					// Use getActiveEditor() instead of getActivePart() to avoid getting the ChatView itself
-					IEditorPart activeEditor = page.getActiveEditor();
-					if (activeEditor instanceof ITextEditor) {
-						updateLastSelectedFileFromEditor(activeEditor);
-						logger.debug("Initialized display with active editor: {}", activeEditor.getTitle());
-					} else {
-						logger.debug("No text editor active during display initialization");
-					}
-				}
-			}
-		} catch (Exception e) {
-			logger.error("Failed to initialize active editor display", e);
-		}
-	}
-	
 	@Override
 	public void onMessageReceived(ChatResponse chatResponse) {
 		// DC-2648: 재생이 이어지는 동안은 완료 판정을 미룬다 — 마지막 프레임부터 다시 잰다.
@@ -3896,12 +3582,16 @@ public class ChatContentView implements
 				}
 				setInputEnabled(false);
 				
-				String sessionReqChatId = chatResponse.getChatId();
-				if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
-					applyChatSessionId(sessionReqChatId);
-					this.websocketManager.setChatSessionId(sessionReqChatId);
-					this.isChatSessionReady = true;
-					// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
+			String sessionReqChatId = chatResponse.getChatId();
+			if(sessionReqChatId != null && sessionReqChatId.length() > 0) {
+				// 히스토리로 옛 대화를 여는 복원 프레임 — 끝나지 않은 새 대화가 가진 임시
+				// 선택을 이 대화로 넘겨주지 않는다(폐기).
+				if (this.websocketManager != null) {
+					this.websocketManager.getReasoningEffortState().clearPendingSelection();
+				}
+				applyChatSessionId(sessionReqChatId);
+				this.websocketManager.setChatSessionId(sessionReqChatId);
+				this.isChatSessionReady = true;					// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
 					pushLoopStateToBrowser();
 				}
 				
@@ -4661,6 +4351,12 @@ public class ChatContentView implements
 			}
 
 			case ChatResponse.Type.ERROR: {
+				// bypass 전환 거부는 일반 오류와 다루는 방식이 다르다 — 선택지를 감추고 이전 모드로
+				// 되돌린다. 문구가 아니라 Runtime 이 함께 싣는 reason 으로 가른다(문구는 바뀐다).
+				if (BYPASS_NOT_ALLOWED_REASON.equals(chatResponse.getBypassRejectReason())) {
+					handlePermissionModeRejected(BYPASS_NOT_ALLOWED_REASON, chatResponse.getMessage());
+					break;
+				}
 				// 경로 B 요청에 대한 에러면 추적을 푼다. 이게 없으면 tool_result 만 기다리다가
 				// 30초 상한까지 키가 잠긴 채로 남고, 그 사이 같은 명령을 재실행할 수 없다.
 				RunAndSendTracker.Completion failedRunAndSend = completeRunAndSend(chatResponse.getReplyTo());
@@ -5187,9 +4883,15 @@ public class ChatContentView implements
 				break;
 
 			case ChatResponse.Type.WORKSPACE_STATE:
-			//case ChatResponse.Type.WORKSPACE_SYNC:
-				String workspaceState = chatResponse.getState();
-				logger.debug("🔍 workspace sync state : {}", workspaceState);
+			// 이 프로젝트에서 bypass 를 쓸 수 있는지는 workspace_sync 응답이 알린다.
+			// 값을 싣지 않는(옛) Runtime 은 null 이라 선택지를 바꾸지 않는다.
+			Boolean bypassAllowed = chatResponse.getBypassAllowed();
+			if (bypassAllowed != null) {
+				handleBypassAllowedChanged(bypassAllowed.booleanValue());
+			}
+			// 생각 강도 공식 값 통지는 workspace_state · workspace_sync 두 갈래로 온다 — 둘 다 반영한다.
+			handleReasoningEffortNotification(chatResponse);
+			String workspaceState = chatResponse.getState();				logger.debug("🔍 workspace sync state : {}", workspaceState);
 
 				// 재인증 뒤 workspace 준비 완료 — 인증으로 거부됐던 요청을 한 번 다시 보낸다
 				if ("ready".equals(workspaceState)) {
@@ -5208,7 +4910,13 @@ public class ChatContentView implements
 					registerChatSessionRequestTimeout();
 				}
 				break;
-				
+
+			case ChatResponse.Type.WORKSPACE_SYNC:
+				// sync 응답 — ready·세션 요청 같은 워크플로 처리는 workspace_state 전용이므로
+				// 여기서는 생각 강도 통지만 반영한다(공식 값 목록·기본값 갱신).
+				handleReasoningEffortNotification(chatResponse);
+				break;
+
 			case ChatResponse.Type.CHAT_HISTORY_LIST:
 				Map<String, Object> data = chatResponse.getData();
 				logger.debug("🔍 list chat session : {}", data);
@@ -5276,11 +4984,14 @@ public class ChatContentView implements
 					setInputEnabled(false);
 					break;
 				}
-				chatId = chatId.trim();
-				applyChatSessionId(chatId);
-				this.websocketManager.setChatSessionId(chatSessionId);
-				this.isChatSessionReady = true;
-				// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
+			chatId = chatId.trim();
+			// 이 새 대화가 처음 받는 chatId — 확정 전 고른 선택(임시 키)은 여기에서만 이관한다.
+			if (this.websocketManager != null) {
+				this.websocketManager.getReasoningEffortState().adoptPendingForChat(chatId);
+			}
+			applyChatSessionId(chatId);
+			this.websocketManager.setChatSessionId(chatSessionId);
+			this.isChatSessionReady = true;				// 대화 확정 — 루프 패널의 "현재 대화" 필터 기준이 바뀌었으므로 재push
 				pushLoopStateToBrowser();
 
 				// RUNNING(health=healthy) 상태일 때만 입력 활성화
@@ -5428,6 +5139,110 @@ public class ChatContentView implements
 		SwtUtils.invokeOnDisplayThread(() -> {
 			if (browser != null && !browser.isDisposed()) {
 				browser.execute("if (typeof window.davisOnPermissionModeChanged === 'function') { window.davisOnPermissionModeChanged('" + escapedMode + "'); }");
+			}
+		}, browser);
+	}
+
+	/**
+	 * 이 프로젝트에서 bypass 모드를 쓸 수 있는지 웹뷰에 알린다 — 선택지 노출을 정한다.
+	 *
+	 * <p>관리자 설정이라 세션 도중에도 바뀔 수 있다. 꺼지면 Runtime 도 그 호출부터 기본 모드로
+	 * 판정하고 permission_mode_changed 를 보내지만, 화면은 그보다 먼저 되돌린다.
+	 */
+	private void handleBypassAllowedChanged(boolean allowed) {
+		// 웹뷰가 준비되기 전에 오면 JS 함수가 아직 없어 그대로 사라진다 — 마지막 값을 들고
+		// 있다가 준비된 뒤 다시 보낸다(`pushBypassAllowedToBrowser`).
+		this.lastBypassAllowed = Boolean.valueOf(allowed);
+		pushBypassAllowedToBrowser();
+	}
+
+	/**
+	 * 이 프로젝트에서 bypass 를 쓸 수 있는지(관리자 권한) — Runtime 이 알려 준 게이트.
+	 * 아직 듣지 못하면 허용하지 않는다(fail-closed).
+	 */
+	public boolean isBypassAllowed() {
+		Boolean allowed = this.lastBypassAllowed;
+		return allowed != null && allowed.booleanValue();
+	}
+
+	/** 보관한 허용 값을 웹뷰에 보낸다. 값을 받은 적이 없으면 아무것도 하지 않는다. */
+	private void pushBypassAllowedToBrowser() {
+		Boolean allowed = this.lastBypassAllowed;
+		if (allowed == null) {
+			return;
+		}
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnBypassAllowedChanged === 'function') { window.davisOnBypassAllowedChanged("
+					+ (allowed.booleanValue() ? "true" : "false") + "); }");
+			}
+		}, browser);
+	}
+
+	/** 마지막으로 웹뷰에 push 한 생각 강도 상태(중복 제거 키) — 값이 바뀐 통지만 보낸다. */
+	private volatile String lastPushedReasoningEffortJson = null;
+
+	/**
+	 * 생각 강도 상태(공식 값 목록, 기본값, 현재 대화의 선택)를 웹뷰에 push 한다.
+	 *
+	 * <p>클라이언트는 상태를 가졌지 않다 — 목록과 대화별 기억은 전부 Java 에 있고,
+	 * 웹뷰는 push 된 값만 렌더한다. 기본값(default)은 표시용 정보일 뿐 선택으로
+	 * 저장되지 않고 요청에도 싣지 않는다 — 고르지 않은 대화는 필드 자체가 없어야
+	 * 요청이 지금과 동일하기 때문이다.
+	 */
+	private void pushReasoningEffortStateToBrowser() {
+		if (this.websocketManager == null) {
+			return;
+		}
+		com.skax.davis.ui.chat.service.ReasoningEffortState state = this.websocketManager.getReasoningEffortState();
+		String json = JsonUtil.toJsonString(state.statePayload(this.chatSessionId));
+		if (json == null) {
+			return;
+		}
+		if (json.equals(this.lastPushedReasoningEffortJson)) {
+			return;
+		}
+		this.lastPushedReasoningEffortJson = json;
+		final String script = "if (typeof window.davisOnReasoningEffortState === 'function') { window.davisOnReasoningEffortState('"
+				+ StringEscapeUtil.escapeJavaScript(json) + "'); }";
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute(script);
+			}
+		}, browser);
+	}
+
+	/**
+	 * 런타임의 생각 강도 통지(workspace_state · workspace_sync 응답)를 상태에 반영한다.
+	 *
+	 * <p>{@code null} = 필드가 없는(옛) 런타임이라 상태에 손을 대지 않는다. 빈 목록 =
+	 * 구분 단계 없음 — 기억을 지우고 UI 를 숨긴다. 새 목록에 없는 기억값도 여기서 지워진다
+	 * (기본값으로 덮어쓰지 않는다). 값이 실제로 바뀌지 않으면 push 는 나가지 않는다.
+	 */
+	private void handleReasoningEffortNotification(ChatResponse chatResponse) {
+		if (this.websocketManager == null) {
+			return;
+		}
+		com.skax.davis.ui.chat.service.ReasoningEffortState state = this.websocketManager.getReasoningEffortState();
+		if (state.updateFromNotification(chatResponse.getReasoningEfforts(),
+				chatResponse.getDefaultReasoningEffort())) {
+			pushReasoningEffortStateToBrowser();
+		}
+	}
+
+	/**
+	 * 권한 모드 전환이 거부됐음을 웹뷰에 알린다 — 사유를 보이고 이전 모드로 되돌린다.
+	 *
+	 * <p>Runtime 거부뿐 아니라 Java 측 게이트(SetPermissionModeFunction)의 거부
+	 * (모드 화이트리스트·관리자 허용·진입 확인)에서도 사용된다.
+	 */
+	public void handlePermissionModeRejected(String reason, String message) {
+		String escapedReason = StringEscapeUtil.escapeJavaScript(reason == null ? "" : reason);
+		String escapedMessage = StringEscapeUtil.escapeJavaScript(message == null ? "" : message);
+		SwtUtils.invokeOnDisplayThread(() -> {
+			if (browser != null && !browser.isDisposed()) {
+				browser.execute("if (typeof window.davisOnPermissionModeRejected === 'function') { window.davisOnPermissionModeRejected('"
+					+ escapedReason + "','" + escapedMessage + "'); }");
 			}
 		}, browser);
 	}
@@ -6082,6 +5897,11 @@ public class ChatContentView implements
 	private void applyChatSessionId(String nextChatSessionId) {
 		String previous = this.chatSessionId;
 		this.chatSessionId = nextChatSessionId != null ? nextChatSessionId : "";
+		// 대화별 기억 — 바뀐 대화의 선택 상태를 웹뷰에 다시 push 한다(값 변화 시에만 나간다).
+		// 임시 키(chatId 확정 전 선택)의 이관·폐기는 호출부가 결정한다 — 새 대화가 처음
+		// 받는 chatId(CHAT_HISTORY_ADD)일 때만 이관하고, 히스토리 복원·다른 대화 전환 시
+		// 버려야 이 선택이 남의 대화로 넘어가는 일이 없다.
+		pushReasoningEffortStateToBrowser();
 		if (!RunAndSendTracker.isDiscardingSwitch(previous, this.chatSessionId)) {
 			return;
 		}
@@ -6352,6 +6172,12 @@ public class ChatContentView implements
 	/** DC-1322: 채팅 요청별 모델 오버라이드 설정 (HtmlSendMessageFunction 이 매 전송 직전 호출). */
 	public void setSelectedModel(String model) {
 		this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+		// 모델을 따로 고르면 생각 강도 선택 UI 를 숨기고, 해제하면 다시 보인다 — 매니저가 같은
+		// 판정으로 요청에서도 뺀다. 상태가 바뀐 경우에만 push 가 나간다(중복 제거).
+		if (this.websocketManager != null) {
+			this.websocketManager.setSelectedModel(this.selectedModel);
+			pushReasoningEffortStateToBrowser();
+		}
 	}
 
 	public String getSelectedModel() {
@@ -7016,9 +6842,6 @@ public class ChatContentView implements
 	// ResourceSelectionListener 구현
 	@Override
 	public void onResourceSelectionChanged(IResource resource, IFile file) {
-		// UI 업데이트
-		//updateSelectedResourceDisplay(resource);
-
 		// 로그 출력
 		if (resource != null) {
 			logger.debug("Resource selection changed to: " + resource.getName());
@@ -8648,6 +8471,10 @@ public class ChatContentView implements
 		    ChatResponse.Type.CHAT_HISTORY_REMOVE.equals(type) ||
 		    ChatResponse.Type.CHAT_HISTORY_TITLE.equals(type) ||
 		    ChatResponse.Type.CHAT_HISTORY_LOAD_COMPLETE.equals(type) ||
+		    // 히스토리 복원 프레임(옛 대화를 열 때만 옴) — 회수로 임시 선택을
+		    // 옛 대화에 이관하면 안 된다. switch 의 CHAT_REQUEST 분기가
+		    // 폐기·세션 전환을 책임진다.
+		    ChatResponse.Type.CHAT_REQUEST.equals(type) ||
 		    ChatResponse.Type.ERROR.equals(type) ||
 		    ChatResponse.Type.INTERRUPT_EXPIRED.equals(type) ||
 		    ChatResponse.Type.AUTH_STATE.equals(type) ||
@@ -8657,7 +8484,12 @@ public class ChatContentView implements
 		    ChatResponse.Type.PERMISSION_MODE_CHANGED.equals(type)) {
 			return;
 		}
-		// 활성 응답이면 chatId 회수 + 입력 활성화
+		// 활성 응답이면 chatId 회수 + 입력 활성화 — 잃어버렸던 자기 대화의 id 를 되찾는
+		// 것이므로 확정 전 선택(임시 키)은 이 id 로 이관한다(새 대화 첫 chatId 와 동일).
+		// 이 경로는 chatSessionId 가 비어 있을 때만 일어난다(위 조기에 return).
+		if (this.websocketManager != null) {
+			this.websocketManager.getReasoningEffortState().adoptPendingForChat(chatId.trim());
+		}
 		applyChatSessionId(chatId.trim());
 		this.websocketManager.setChatSessionId(this.chatSessionId);
 		this.isChatSessionReady = true;

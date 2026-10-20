@@ -40,8 +40,8 @@ public class ActiveProjectResolver {
         EditorInfoExtractor.EditorInfo info = EditorInfoExtractor.extractEditorInfo();
 
         IProject project = null;
-        if (info.activeEditor != null && info.activeEditor.project != null) {
-            project = info.activeEditor.project;
+        if (info.focusedEditorProject != null) {
+            project = info.focusedEditorProject;
         } else if (info.activeProject != null && !info.activeProject.trim().isEmpty()) {
             project = ResourcesPlugin.getWorkspace().getRoot().getProject(info.activeProject);
         }

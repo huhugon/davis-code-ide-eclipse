@@ -39,6 +39,7 @@
     "query": "Write a hello world function",
     "questionId": null,
     "reason": null,
+    "reasoningEffort": null,
     "requestId": null,
     "writeAccessVersion": null
   },

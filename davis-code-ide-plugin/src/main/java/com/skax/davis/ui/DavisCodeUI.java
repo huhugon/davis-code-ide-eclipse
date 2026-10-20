@@ -17,6 +17,7 @@ import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.ui.preference.PersonalMcpOAuthRestoreService;
+import com.skax.davis.ui.preference.UpdateSiteServerUrlAutofill;
 import com.skax.davis.ui.selection.ResourceSelectionManager;
 import com.skax.davis.util.DevelopmentMode;
 import com.skax.davis.util.ProjectChangeMonitor;
@@ -55,6 +56,15 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		// DC-450: 평문으로 저장된 라이선스 키를 OS 보안 저장소로 일회성 이전
 		com.skax.davis.ui.preference.DavisSecureStorageUtil.migrateLegacyLicenseKey();
 
+		// 서버 주소가 설정된 적 없으면 설치한 업데이트 사이트 주소로 한 번 채운다.
+		// 아래 Runtime 자동 시작보다 먼저 해야 한다 — Runtime 은 시작할 때의 서버 주소로 뜬다.
+		try {
+			UpdateSiteServerUrlAutofill.fillOnce(context, getPreferenceStore());
+		} catch (Exception | LinkageError e) {
+			// p2 번들이 없는 환경(선택 의존)이거나 p2 조회 실패 — 서버 주소는 사용자가 직접 넣는다
+			logger.warn("Admin Backend URL 자동 채움 건너뜀: " + e);
+		}
+
 		// 개발 모드 여부 초기화 (getInstance() 호출 시 자동 초기화됨)
 		DevelopmentMode devMode = DevelopmentMode.getInstance();
 		logger.debug("Development mode: " + devMode.isInDevelopmentMode());
@@ -72,9 +82,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 		// ChatView HTML 템플릿 캐시 초기화 (운영 모드에서만 실행됨)
 		ChatViewHtmlLoader.initializeCache();
 
-		// 최근 수정 파일 트래커 시작
-		com.skax.davis.util.RecentFileTracker.getInstance().start();
-
 		// Runtime 자동 시작 (백그라운드)
 		startRuntimeInBackground();
 	}
@@ -82,9 +89,6 @@ public class DavisCodeUI extends AbstractUIPlugin {
 	@Override
 	public void stop(BundleContext context) throws Exception {
 		logger.debug("Shutting down DavisCode UI plugin...");
-
-		// 최근 수정 파일 트래커 중지
-		com.skax.davis.util.RecentFileTracker.getInstance().stop();
 
 		// 자기 WebSocket 연결을 먼저 닫는다 — Runtime 의 연결 수에서 이 Eclipse 가 빠진 뒤에 정지를 판정한다(ADR-063)
 		try {

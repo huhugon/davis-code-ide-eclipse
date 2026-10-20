@@ -2517,7 +2517,7 @@ var _contextUsageGaugeDetailsOpen = false;
 var GAUGE_RADIUS = 7;
 var GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS;
 
-// DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라, 그 안에 있는 게이지에서
+// DC-987: #input-toolbar-left가 overflow:hidden(툴바 말줄임용)이라, 그 안에 있는 게이지에서
 // position:absolute로 위쪽에 띄우면 그 overflow에 잘려 안 보인다. position:fixed + 뷰포트 기준
 // 좌표(getBoundingClientRect)로 직접 계산해 이 클리핑을 피한다.
 function positionAboveTrigger(triggerEl, targetEl, centerHorizontally) {
@@ -4029,10 +4029,6 @@ document.addEventListener('DOMContentLoaded', function() {
 // 리소스 관리 팝업 관련 전역 변수
 var currentResources = [];
 
-// Active editor 관련 전역 변수
-var activeEditorEnabled = true; // 기본 on 상태
-var currentEditorInfo = null; // { fileName, filePath, selectionStart, selectionEnd }
-
 // 리소스 관리 팝업 함수들
 function showResourcePopup() {
     document.getElementById('resourceOverlay').style.display = 'block';
@@ -4301,134 +4297,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 });
-
-// Functions to handle selected-resource display
-function updateSelectedResource(resourceName, resourcePath, selectionStart, selectionEnd) {
-    var selectedResourceElement = document.getElementById('selected-resource');
-    if (selectedResourceElement) {
-        // 에디터 정보 저장
-        currentEditorInfo = {
-            fileName: resourceName,
-            filePath: resourcePath,
-            selectionStart: selectionStart,
-            selectionEnd: selectionEnd
-        };
-
-        // 표시 텍스트 생성
-        var displayText = resourceName;
-        if (selectionStart !== undefined && selectionEnd !== undefined && selectionStart !== null && selectionEnd !== null) {
-            displayText = resourceName + ':' + selectionStart + ':' + selectionEnd;
-        }
-
-        selectedResourceElement.textContent = displayText;
-        selectedResourceElement.title = '클릭: 토글 (on/off) | 더블클릭: 리소스 목록에 추가 - ' + resourcePath;
-        selectedResourceElement.classList.add('visible');
-
-        // 토글 상태 반영
-        if (activeEditorEnabled) {
-            selectedResourceElement.classList.remove('disabled');
-            selectedResourceElement.classList.add('enabled');
-        } else {
-            selectedResourceElement.classList.remove('enabled');
-            selectedResourceElement.classList.add('disabled');
-        }
-
-        // Remove existing listeners if any
-        selectedResourceElement.onclick = null;
-        selectedResourceElement.ondblclick = null;
-
-        var clickTimer = null;
-
-        // Single click handler - toggle on/off
-        selectedResourceElement.onclick = function() {
-            if (clickTimer !== null) {
-                // This is part of a double click, ignore single click
-                return;
-            }
-
-            clickTimer = setTimeout(function() {
-                toggleActiveEditor();
-                clickTimer = null;
-            }, 300); // 300ms delay to check for double click
-        };
-
-        // Double click handler - add to resource list
-        // DC-527: 9d0544db("feat: SoC")에서 의도치 않게 주석 처리되어 더블클릭 동작이
-        // 비활성화돼 있었음. tooltip은 "더블클릭: 리소스 목록에 추가"를 안내하므로
-        // 주석을 해제해 원래 의도된 동작을 복원.
-        selectedResourceElement.ondblclick = function() {
-            if (clickTimer !== null) {
-                clearTimeout(clickTimer);
-                clickTimer = null;
-            }
-            addSelectedResourceToList(resourcePath);
-        };
-
-        console.debug('Updated selected resource display:', displayText, 'enabled:', activeEditorEnabled);
-    }
-}
-
-function clearSelectedResource() {
-    var selectedResourceElement = document.getElementById('selected-resource');
-    if (selectedResourceElement) {
-        selectedResourceElement.textContent = '';
-        selectedResourceElement.title = '';
-        selectedResourceElement.classList.remove('visible', 'enabled', 'disabled');
-        selectedResourceElement.onclick = null;
-        selectedResourceElement.ondblclick = null;
-
-        // 상태 초기화 - activeEditorEnabled는 유지 (이전 토글 상태 보존)
-        // activeEditorEnabled = true;  // 제거: 토글 상태를 항상 유지
-        currentEditorInfo = null;
-
-        console.debug('Cleared selected resource display (toggle state preserved)');
-    }
-}
-
-function toggleActiveEditor() {
-    activeEditorEnabled = !activeEditorEnabled;
-    var selectedResourceElement = document.getElementById('selected-resource');
-
-    if (selectedResourceElement) {
-        if (activeEditorEnabled) {
-            selectedResourceElement.classList.remove('disabled');
-            selectedResourceElement.classList.add('enabled');
-            console.debug('Active editor enabled');
-        } else {
-            selectedResourceElement.classList.remove('enabled');
-            selectedResourceElement.classList.add('disabled');
-            console.debug('Active editor disabled');
-        }
-    }
-}
-
-
-function addSelectedResourceToList(resourcePath) {
-    // Call Java function to add resource to list
-    if (typeof addResourceByPath === 'function') {
-        addResourceByPath(resourcePath);
-        console.debug('Adding resource to list:', resourcePath);
-
-        // Show brief feedback
-        var selectedResourceElement = document.getElementById('selected-resource');
-        if (selectedResourceElement) {
-            var originalText = selectedResourceElement.textContent;
-            var originalTitle = selectedResourceElement.title;
-
-            // Show added feedback
-            selectedResourceElement.textContent = '✓ 추가됨';
-            selectedResourceElement.style.color = '#10b981';
-
-            setTimeout(function() {
-                selectedResourceElement.textContent = originalText;
-                selectedResourceElement.title = originalTitle;
-                selectedResourceElement.style.color = '';
-            }, 1000);
-        }
-    } else {
-        console.error('addResourceByPath function not available');
-    }
-}
 
 // Detect programming language from file path
 function detectLanguageFromPath(path) {
@@ -7659,18 +7527,135 @@ function removeDavisingIndicator(messageElement) {
 var PERMISSION_MODE_META = {
     'default':     { icon: '⚡', label: 'default',     desc: '편집 전 승인을 요청' },
     'plan':        { icon: '🔒', label: 'plan',        desc: '코드를 탐색하고 편집 전 계획을 수립' },
-    'acceptEdits': { icon: '</>', label: 'acceptEdits', desc: '파일 편집 도구를 자동으로 승인' }
+    'acceptEdits': { icon: '</>', label: 'acceptEdits', desc: '파일 편집 도구를 자동으로 승인' },
+    'bypassPermissions': { icon: '⚠', label: 'bypass', desc: '승인 창 없이 진행 (관리자 경계는 그대로)' }
 };
 var currentPermissionMode = 'default';
+// Runtime 이 workspace_sync 응답으로 알린다. 모르는 동안은 쓸 수 없는 것으로 본다.
+// 진입 확인(첫 켜기 시 책임 확인)은 Java 쪽(SetPermissionModeFunction)이 네이티브
+// 다이얼로그로 프로세스(IDE 세션)당 한 번 받는다. 웹뷰는 Java·Runtime 이 거절하면
+// 되돌리는 역할만 한다.
+var bypassAllowed = false;
+// Runtime 이 확정한 마지막 모드 — 전환이 거부되면 이 값으로 되돌린다.
+var confirmedPermissionMode = 'default';
+// 지금 보낸 bypass 전환이 순환(Shift+Tab)에서 왔는지 — 확인 거절 시 bypass 자리를
+// 건너뛰고 다음 모드로 넘어가야 하는지를 가른다.
+var bypassTransitionFromCycle = false;
+
+function permissionModeOrder() {
+    return bypassAllowed
+        ? ['default', 'plan', 'acceptEdits', 'bypassPermissions']
+        : ['default', 'plan', 'acceptEdits'];
+}
+
+/**
+ * 입력창 바로 위에 끼워 넣는다 — `#input-container` 안이 아니라 그 앞이다.
+ *
+ * 입력창은 textarea 위에 `.chat-input-highlight` 미러를 absolute top:0 으로 겹친 2겹
+ * 구조라, 컨테이너 안에 요소를 넣으면 textarea 만 밀려 글자와 커서가 어긋난다.
+ */
+function insertAboveInputContainer(el) {
+    var container = document.getElementById('input-container');
+    if (!container || !container.parentNode) return false;
+    container.parentNode.insertBefore(el, container);
+    return true;
+}
+
+function setBypassBanner(show) {
+    var banner = document.getElementById('bypass-banner');
+    if (show && !banner) {
+        banner = document.createElement('div');
+        banner.id = 'bypass-banner';
+        banner.className = 'bypass-banner';
+        banner.setAttribute('role', 'status');
+        banner.innerHTML = '<span aria-hidden="true">⚠</span><span>bypass 모드 — 승인 창 없이 실행합니다</span>';
+        insertAboveInputContainer(banner);
+    } else if (!show && banner && banner.parentNode) {
+        banner.parentNode.removeChild(banner);
+    }
+}
+
+function setModeNotice(text) {
+    var notice = document.getElementById('mode-notice');
+    if (text && !notice) {
+        notice = document.createElement('div');
+        notice.id = 'mode-notice';
+        notice.className = 'mode-notice';
+        notice.setAttribute('role', 'alert');
+        // 띠와 같은 이유로 입력창 밖에 둔다(2겹 구조를 건드리지 않는다).
+        insertAboveInputContainer(notice);
+    }
+    if (text && notice) {
+        notice.textContent = text;
+    } else if (!text && notice && notice.parentNode) {
+        notice.parentNode.removeChild(notice);
+    }
+}
+
+// Called from Java (ChatContentView) when runtime reports whether bypass is allowed
+window.davisOnBypassAllowedChanged = function(allowed) {
+    bypassAllowed = allowed === true;
+    var option = document.getElementById('permission-mode-option-bypass');
+    if (option) option.style.display = bypassAllowed ? '' : 'none';
+    if (bypassAllowed) return;
+    bypassTransitionFromCycle = false;
+    // 표시만 되돌리지 않는다 — Runtime 세션은 아직 bypass 라, 화면만 기본 모드로 바꾸면
+    // 승인 없이 실행되는데 기본 모드로 보이는 상태가 된다. 전환을 실제로 요청하고
+    // 표시는 Runtime 이 확정한 permission_mode_changed 를 따른다.
+    if (confirmedPermissionMode === 'bypassPermissions' && typeof davisSetPermissionMode === 'function') {
+        davisSetPermissionMode('default');
+    }
+};
+
+// Called from Java — Runtime 이 거부했을 때, 또는 Java 쪽 게이트(화이트리스트·관리자
+// 허용·진입 확인)가 거부했을 때
+window.davisOnPermissionModeRejected = function(reason, message) {
+    // 진입 확인을 거절했다: 순환으로 왔으면 bypass 자리를 건너뛰어 다음 모드로 넘긴다.
+    // 제자리에 두면 Shift+Tab 이 매번 bypass 에 걸려 같은 거절만 반복된다.
+    if (reason === 'bypass_confirm_declined' && bypassTransitionFromCycle) {
+        bypassTransitionFromCycle = false;
+        var order = permissionModeOrder();
+        var idx = order.indexOf('bypassPermissions');
+        selectPermissionModeFromMenu(idx < 0 ? order[0] : order[(idx + 1) % order.length]);
+        return;
+    }
+    bypassTransitionFromCycle = false;
+    setModeNotice(message || '권한 모드를 바꾸지 못했습니다.');
+    if (reason === 'bypass_not_allowed') {
+        bypassAllowed = false;
+        var option = document.getElementById('permission-mode-option-bypass');
+        if (option) option.style.display = 'none';
+    }
+    // 되돌리면서 안내를 지우지 않는다 — 사용자가 사유를 읽기 전에 사라진다.
+    window.davisOnPermissionModeChanged(confirmedPermissionMode, true);
+};
 
 function togglePermissionModePopup() {
     var popup = document.getElementById('permissionModePopup');
     if (!popup) return;
-    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+    var opening = popup.style.display === 'none';
+    popup.style.display = opening ? '' : 'none';
+}
+
+/**
+ * 메뉴에서 모드를 골랐다. 순환으로 보냈던 bypass 전환의 기록은 그 경로가 끝난 것으로
+ * 본다 — 메뉴 선택이 마지막 의사 표시다.
+ */
+function selectPermissionModeFromMenu(mode) {
+    bypassTransitionFromCycle = false;
+    selectPermissionMode(mode);
 }
 
 function selectPermissionMode(mode) {
     if (!PERMISSION_MODE_META[mode]) return;
+    // Runtime 이 허용한다고 말한 경우만 선택 가능 — 최종 권한은 Java 쪽 게이트다.
+    if (mode === 'bypassPermissions' && !bypassAllowed) return;
+    if (mode !== 'bypassPermissions') {
+        // 다른 모드를 고르면 보냈던 bypass 전환의 기록은 끝난 것이다. 남아 있으면
+        // 늦게 도착한 거절을 순환 거절로 읽혀 방금 고른 모드가 되돌려진다.
+        bypassTransitionFromCycle = false;
+    }
+    setModeNotice(null);
     currentPermissionMode = mode;
 
     // Update button label and icon
@@ -7683,7 +7668,8 @@ function selectPermissionMode(mode) {
     // Update button active state
     var btn = document.getElementById('permission-mode-btn');
     if (btn) {
-        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan', 'permission-mode-active-acceptEdits');
+        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan',
+            'permission-mode-active-acceptEdits', 'permission-mode-active-bypassPermissions');
         if (mode !== 'default') {
             btn.classList.add('permission-mode-active', 'permission-mode-active-' + mode);
         }
@@ -7692,10 +7678,12 @@ function selectPermissionMode(mode) {
     // Update input-container class for border/send-btn color
     var container = document.getElementById('input-container');
     if (container) {
-        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits');
+        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits',
+            'permission-mode-bypassPermissions');
         if (mode !== 'default') {
             container.classList.add('permission-mode-' + mode);
         }
+        setBypassBanner(mode === 'bypassPermissions');
     }
 
     // Update checkmarks in popup
@@ -7717,25 +7705,41 @@ function selectPermissionMode(mode) {
 
     updateCodeActionButtonState();
 
-    // Notify Java side to send workspace/set_permission_mode to runtime
+    // Java 쪽(SetPermissionModeFunction)이 화이트리스트·관리자 허용·진입 확인을 거쳐
+    // Runtime 으로 workspace/set_permission_mode 를 보낸다. 거부되면
+    // davisOnPermissionModeRejected 로 와 화면을 되돌린다.
     if (typeof davisSetPermissionMode === 'function') {
         davisSetPermissionMode(mode);
     }
 }
 
 function cyclePermissionMode() {
-    var order = ['default', 'plan', 'acceptEdits'];
+    var order = permissionModeOrder();
     var idx = order.indexOf(currentPermissionMode);
-    var nextMode = order[(idx + 1) % order.length];
-    selectPermissionMode(nextMode);
+    // 선택지에 없는 모드(허용이 꺼진 뒤의 bypass)에서는 맨 앞으로 돌아간다.
+    var next = idx < 0 ? order[0] : order[(idx + 1) % order.length];
+    // 보낸 전환이 거절(진입 확인 거절)되면 bypass 자리를 건너뛰어야 하므로
+    // 들어온 경로를 남긴다.
+    bypassTransitionFromCycle = (next === 'bypassPermissions');
+    selectPermissionMode(next);
 }
 
 // Called from Java (ChatContentView) when runtime confirms permission_mode_changed
-window.davisOnPermissionModeChanged = function(mode) {
+/**
+ * Runtime 이 확정한 모드를 반영한다.
+ *
+ * `keepNotice` 는 거부 처리가 이전 모드로 되돌릴 때 쓴다 — 되돌리면서 안내를 지우면
+ * 방금 보여 준 거부 사유가 그대로 사라진다.
+ */
+window.davisOnPermissionModeChanged = function(mode, keepNotice) {
     if (!PERMISSION_MODE_META[mode]) return;
     // Delegate to selectPermissionMode but skip the davisSetPermissionMode call
     // to avoid echo loop (runtime already confirmed the change).
     currentPermissionMode = mode;
+    confirmedPermissionMode = mode;
+    if (mode !== 'bypassPermissions' && !keepNotice) {
+        setModeNotice(null);
+    }
     var meta = PERMISSION_MODE_META[mode];
 
     var iconEl = document.getElementById('permission-mode-icon');
@@ -7745,7 +7749,8 @@ window.davisOnPermissionModeChanged = function(mode) {
 
     var btn = document.getElementById('permission-mode-btn');
     if (btn) {
-        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan', 'permission-mode-active-acceptEdits');
+        btn.classList.remove('permission-mode-active', 'permission-mode-active-plan',
+            'permission-mode-active-acceptEdits', 'permission-mode-active-bypassPermissions');
         if (mode !== 'default') {
             btn.classList.add('permission-mode-active', 'permission-mode-active-' + mode);
         }
@@ -7753,10 +7758,12 @@ window.davisOnPermissionModeChanged = function(mode) {
 
     var container = document.getElementById('input-container');
     if (container) {
-        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits');
+        container.classList.remove('permission-mode-plan', 'permission-mode-acceptEdits',
+            'permission-mode-bypassPermissions');
         if (mode !== 'default') {
             container.classList.add('permission-mode-' + mode);
         }
+        setBypassBanner(mode === 'bypassPermissions');
     }
 
     var options = document.querySelectorAll('#permissionModePopup .permission-mode-option');
@@ -7774,14 +7781,27 @@ window.davisOnPermissionModeChanged = function(mode) {
     updateCodeActionButtonState();
 };
 
+/** 팝업을 닫는다 — Esc·바깥 클릭 모두 같은 규칙이다. */
+function dismissPermissionModePopup() {
+    var popup = document.getElementById('permissionModePopup');
+    if (!popup || popup.style.display === 'none') return;
+    popup.style.display = 'none';
+}
+
 // Close permission mode popup on outside click
 document.addEventListener('click', function(e) {
     var popup = document.getElementById('permissionModePopup');
     if (!popup || popup.style.display === 'none') return;
     var btn = document.getElementById('permission-mode-btn');
     if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
-        popup.style.display = 'none';
+        dismissPermissionModePopup();
     }
+});
+
+// Esc 로도 닫는다
+document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape') return;
+    dismissPermissionModePopup();
 });
 
 // ========== 이미지 미지원 모델 학습 ==========
@@ -8001,6 +8021,10 @@ function toggleModelSelectorPopup() {
 
 function selectModel(model) {
     currentSelectedModel = model || null;
+    // 모델을 따로 고르면 Java 가 생각 강도 선택 UI 를 숨기고 요청에서 뺀다(해제하면 다시 보임).
+    if (typeof davisSelectModelOverride === 'function') {
+        davisSelectModelOverride(currentSelectedModel);
+    }
 
     var btn = document.getElementById('model-selector-btn');
     updateModelSelectorButtonLabel();
@@ -8056,6 +8080,101 @@ function tryHandleModelSlashSubmit(wire) {
     selectModel(matched); // 매칭 실패 시 null(기본값)로 — silent 무시 대신 명확한 상태로 수렴
     return true;
 }
+
+// ========== Reasoning Effort (생각 강도) ==========
+// 런타임이 workspace_state 로 공식 값 목록(그대로의 문자열)을 알려 준다 — 클라이언트는
+// 값 집합을 갖고 있지 않다. 받은 값을 그대로 표시하고, 선택은 Java 가 대화별로 기억한다.
+// JS 는 push 된 값만 렌더할 뿐 상태의 주인은 아니다.
+var reasoningEffortOptions = [];   // 공식 값 목록 (비어 있으면 버튼 숨김)
+var reasoningEffortSelected = null; // 현재 대화의 선택 (Java 의 echo, null = 미선택)
+var reasoningEffortHidden = false;  // 대화에서 모델을 따로 골랐으면 true (Java 의 판정, 버튼 숨김)
+
+/** Java → JS: 생각 강도 상태 (JSON 문자열) — {efforts: [...], default: ..., selected: ..., hidden: ...} */
+window.davisOnReasoningEffortState = function(stateJson) {
+    var state = null;
+    try { state = JSON.parse(stateJson); } catch (e) { return; }
+    if (!state || typeof state !== 'object') state = {};
+    var next = [];
+    if (Array.isArray(state.efforts)) {
+        for (var i = 0; i < state.efforts.length; i++) {
+            if (typeof state.efforts[i] === 'string' && state.efforts[i]) next.push(state.efforts[i]);
+        }
+    }
+    reasoningEffortOptions = next;
+    reasoningEffortSelected = (typeof state.selected === 'string' && state.selected) ? state.selected : null;
+    reasoningEffortHidden = state.hidden === true;
+    updateReasoningEffortButton();
+    renderReasoningEffortPopup();
+};
+
+function updateReasoningEffortButton() {
+    var btn = document.getElementById('reasoning-effort-btn');
+    if (!btn) return;
+    var visible = reasoningEffortOptions.length > 0 && !reasoningEffortHidden;
+    btn.style.display = visible ? '' : 'none';
+    if (!visible) {
+        // 버튼과 함께 열려 있던 팝업도 닫는다 — 숨겨진 버튼의 팝업만 남지 않게.
+        var popup = document.getElementById('reasoningEffortPopup');
+        if (popup) popup.style.display = 'none';
+    }
+    var labelEl = document.getElementById('reasoning-effort-label');
+    if (labelEl) {
+        // 미선택은 중립 문구('생각'), 선택이 있으면 공식 값을 그대로(라벨 매핑 없음).
+        labelEl.textContent = reasoningEffortSelected || '생각';
+    }
+    if (reasoningEffortSelected) {
+        btn.classList.add('reasoning-effort-active');
+        btn.title = reasoningEffortSelected + ' 으로 대화 진행 중 — 다시 바꿀 때까지 유지';
+    } else {
+        btn.classList.remove('reasoning-effort-active');
+        btn.title = '생각 강도 전환 — 다시 바꿀 때까지 유지';
+    }
+}
+
+function renderReasoningEffortPopup() {
+    var list = document.getElementById('reasoningEffortList');
+    if (!list) return;
+    list.innerHTML = '';
+    reasoningEffortOptions.forEach(function(value) {
+        var row = document.createElement('div');
+        row.className = 'reasoning-effort-option' + (value === reasoningEffortSelected ? ' reasoning-effort-selected' : '');
+        row.onclick = function() { selectReasoningEffort(value); };
+        var textEl = document.createElement('span');
+        textEl.className = 'reasoning-effort-option-title';
+        textEl.textContent = value; // 공식 값 그대로 — 라벨 매핑 없음.
+        row.appendChild(textEl);
+        var checkEl = document.createElement('span');
+        checkEl.className = 'reasoning-effort-check';
+        checkEl.textContent = value === reasoningEffortSelected ? '✓' : '';
+        row.appendChild(checkEl);
+        list.appendChild(row);
+    });
+}
+
+function toggleReasoningEffortPopup() {
+    var popup = document.getElementById('reasoningEffortPopup');
+    if (!popup) return;
+    popup.style.display = popup.style.display === 'none' ? '' : 'none';
+}
+
+/** 사용자가 옵션을 클릭하면 Java 가 현재 대화로 기억하고 상태를 push 로 되돌려 준다. */
+function selectReasoningEffort(value) {
+    var popup = document.getElementById('reasoningEffortPopup');
+    if (popup) popup.style.display = 'none';
+    if (typeof davisSelectReasoningEffort === 'function') {
+        davisSelectReasoningEffort(value);
+    }
+}
+
+// Close reasoning effort popup on outside click
+document.addEventListener('click', function(e) {
+    var popup = document.getElementById('reasoningEffortPopup');
+    if (!popup || popup.style.display === 'none') return;
+    var btn = document.getElementById('reasoning-effort-btn');
+    if (!popup.contains(e.target) && !(btn && btn.contains(e.target))) {
+        popup.style.display = 'none';
+    }
+});
 
 // ========== Unified Modes Popup (Edit / Quick / Agent) ==========
 

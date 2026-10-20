@@ -116,14 +116,6 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 
 		addSpacing(parent);
 
-		// 자동 컨텍스트 수집 활성화 체크박스
-		addField(new BooleanFieldEditor(
-				DavisPreferenceConstants.AUTO_CONTEXT_ENABLED,
-				"자동 컨텍스트 수집 (최근 수정 파일을 채팅 컨텍스트에 자동 포함)",
-				parent));
-
-		addSpacing(parent);
-
 		// 공지사항 푸시 알림 수신 체크박스
 		addField(new BooleanFieldEditor(
 				DavisPreferenceConstants.ANNOUNCEMENT_PUSH_ENABLED,

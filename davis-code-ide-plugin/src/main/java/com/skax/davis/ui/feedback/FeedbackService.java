@@ -94,7 +94,8 @@ public class FeedbackService {
         return new EnvInfo(hostname, osInfo, ideVersion, pluginVersion, runtimeVersion);
     }
 
-    private static String normalizeAdminUrl(String adminUrl) {
+    /** 서버 주소를 끝 슬래시 없이 {@code /api} 로 끝나게 맞춘다. 설정 값은 {@code /api} 가 있든 없든 들어온다. */
+    public static String normalizeAdminUrl(String adminUrl) {
         String normalized = adminUrl.replaceAll("/+$", "");
         if (!normalized.endsWith("/api")) {
             normalized = normalized + "/api";

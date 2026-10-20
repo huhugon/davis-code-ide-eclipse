@@ -15,7 +15,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
@@ -65,7 +64,6 @@ import com.skax.davis.ui.preference.DavisPreferenceConstants;
 import com.skax.davis.ui.preference.DavisPreferenceUtil;
 import com.skax.davis.util.EditorInfoExtractor;
 import com.skax.davis.util.ProjectChangeMonitor;
-import com.skax.davis.util.RecentFileTracker;
 
 public class ChatWebSocketManager implements IPropertyChangeListener, AutoCloseable {
 
@@ -256,6 +254,11 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	                return false;
 	            }
 	            logger.warn("License key is not configured. Showing message dialog...");
+	            // 서버 주소가 있으면(업데이트 사이트 주소로 자동 설정 포함) 라이선스 키만 넣으면 된다고 안내한다
+	            String adminUrl = DavisPreferenceUtil.getAdminBackendUrl();
+	            String licenseMessage = adminUrl != null
+	            		? "License Key가 설정되지 않았습니다.\n서버 주소(" + adminUrl + ")는 설정되어 있습니다. 설정에서 License Key만 입력해주세요."
+	            		: "License Key가 설정되지 않았습니다.\n연결을 위해 설정에서 License Key와 Admin Backend URL(서버 주소)을 입력해주세요.";
 
 	            // Show message dialog and open settings on UI thread
 	            Display.getDefault().asyncExec(() -> {
@@ -275,7 +278,7 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
 	    					PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell(),
 	                        "License Key Required",
 	    					dialogImage,
-	    					"License Key가 설정되지 않았습니다.\n연결을 위해 설정에서 License Key를 입력해주세요.",
+	    					licenseMessage,
 	    					MessageDialog.ERROR,
 	    					new String[] {"Open Settings", "Close"},
 	    					0
@@ -679,17 +682,18 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         // 에디터 정보 추출 (기본 메서드 사용)
         EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfo();
 
-        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
-        if (DavisPreferenceUtil.isAutoContextEnabled()) {
-            collectAutoContext(editorInfo);
-        }
-
         // 에디터 정보를 포함한 chat request 생성
         WebSocketMessage chatRequest = MessageFactory.createChatRequestWithEditorInfo(query, this.chatSessionId, editorInfo);
 
         // DC-1322: 요청별 모델 오버라이드 (레거시 전송 경로에도 동일 적용)
         if (chatRequest.getData() != null && this.selectedModel != null && !this.selectedModel.isBlank()) {
             chatRequest.getData().put("model", this.selectedModel);
+        }
+
+        // 생각 강도 — 사용자가 이 대화에서 명시적으로 고른 값만 그대로 싣는다.
+        // 고르지 않은 대화는 맵을 그대로 둔다(요청이 지금과 동일한 형태).
+        if (chatRequest.getData() != null) {
+            reasoningEffortState.applyToChatRequestData(chatRequest.getData(), this.chatSessionId);
         }
 
         if(!DavisPreferenceUtil.isUseServerSession()) {
@@ -731,10 +735,24 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     /** DC-1322: 요청별 모델 오버라이드 설정. null 또는 공백이면 오버라이드 해제(기본값 사용). */
     public void setSelectedModel(String model) {
         this.selectedModel = (model != null && !model.isBlank()) ? model : null;
+        // 모델을 따로 고른 대화는 생각 강도를 싣지 않는다 — data.model 을 싣는 기준과 같은 값을 넘긴다.
+        this.reasoningEffortState.setModelOverride(this.selectedModel);
     }
 
     public String getSelectedModel() {
         return this.selectedModel;
+    }
+
+    // 생각 강도(reasoningEffort) — 런타임이 workspace_state 로 알려 준 공식 값 목록과,
+    // 대화(chatId)별 사용자 선택 기억. 사용자가 명시적으로 고른 값만 chat_request.data 에
+    // 싣는다 — 고르지 않은 대화는 필드 자체를 빼야 요청이 지금과 동일하기 때문이다.
+    // 표시(화면)와 전송(값)은 이 상태 안에 분리돼 있다: defaultEffort 는 표시용 정보일 뿐
+    // 선택으로 저장되지 않는다. 대화에서 모델을 따로 고른 동안(selectedModel 이 있는 동안)은
+    // 어느 전송 경로에서도 싣지 않는다 — setSelectedModel 이 같은 값을 이 상태에 넘긴다.
+    private final ReasoningEffortState reasoningEffortState = new ReasoningEffortState();
+
+    public ReasoningEffortState getReasoningEffortState() {
+        return reasoningEffortState;
     }
 
     /**
@@ -754,29 +772,23 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         this.nextReviewMode = reviewMode;
     }
 
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository) {
-        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, null);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, repository, null);
     }
 
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
-        return sendChatMessageWithCurrentResource(query, currentSelectedResource, activeEditorEnabled, repository, images, false);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images) {
+        return sendChatMessageWithCurrentResource(query, currentSelectedResource, repository, images, false);
     }
 
     /** midTurnInject=true 이면 진행 중인 턴에 입력을 실어 보낸다(ADR-071, data.midTurnInject). */
-    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, boolean activeEditorEnabled, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
-        // currentSelectedResource와 activeEditorEnabled를 활용한 에디터 정보 추출
-        EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource, activeEditorEnabled);
+    public String sendChatMessageWithCurrentResource(String query, org.eclipse.core.resources.IResource currentSelectedResource, ChatTargetResourceRepository repository, java.util.List<ImageAttachmentItem> images, boolean midTurnInject) {
+        // currentSelectedResource를 활용한 에디터 정보 추출
+        EditorInfoExtractor.EditorInfo editorInfo = EditorInfoExtractor.extractEditorInfoWithCurrentResource(currentSelectedResource);
 
-        // 리소스 목록 추가
+        // 사용자가 직접 첨부한 리소스 목록 추가 (선택 줄 범위 포함)
         java.util.List<com.skax.davis.ui.chat.model.ChatTargetResourceItem> resources = repository.getAllResources();
         for (com.skax.davis.ui.chat.model.ChatTargetResourceItem resource : resources) {
-            String type = resource.getType() == com.skax.davis.ui.chat.model.ChatTargetResourceItem.ResourceType.FILE ? "file" : "dir";
-            editorInfo.contextFiles.add(new EditorInfoExtractor.ContextFile(resource.getAbsolutePath(), type));
-        }
-
-        // 자동 컨텍스트 수집 (설정이 활성화된 경우)
-        if (DavisPreferenceUtil.isAutoContextEnabled()) {
-            collectAutoContext(editorInfo);
+            editorInfo.contextFiles.add(EditorInfoExtractor.ContextFile.fromResource(resource));
         }
 
         // 에디터 정보를 포함한 chat request 생성 (이미지 포함)
@@ -828,6 +840,13 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
             chatRequest.getData().put("model", this.selectedModel);
         }
 
+        // 생각 강도 — 사용자가 이 대화에서 명시적으로 고른 값만 그대로 싣는다.
+        // 턴 도중 입력(midTurnInject) 요청에는 싣지 않는다 — 그 요청은 진행 중인 턴에
+        // 추가하는 것이라 강도 변경 대상이 아니라 다음 정규 턴부터 적용되는 것이 원칙이다.
+        if (!midTurnInject && chatRequest.getData() != null) {
+            reasoningEffortState.applyToChatRequestData(chatRequest.getData(), this.chatSessionId);
+        }
+
         if(!DavisPreferenceUtil.isUseServerSession()) {
         	// 히스토리 저장 (사용자 메시지)
         	if (historyManager != null) {
@@ -843,59 +862,6 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
         logger.debug("Context files sent and cleared: {} files", resources.size());
 
         return chatRequest.getReqId();
-    }
-
-    /**
-     * 자동 컨텍스트 수집: 최근 수정된 파일을 editorInfo.autoContext에 추가.
-     * 이미 contextFiles에 포함된 파일은 제외하고, 활성 프로젝트 범위로 제한.
-     */
-    private void collectAutoContext(EditorInfoExtractor.EditorInfo editorInfo) {
-        try {
-            RecentFileTracker tracker = RecentFileTracker.getInstance();
-
-            // 이미 포함된 파일 경로 수집 (contextFiles + openEditors의 파일)
-            java.util.List<String> excludePaths = new java.util.ArrayList<>();
-            if (editorInfo.contextFiles != null) {
-                for (EditorInfoExtractor.ContextFile cf : editorInfo.contextFiles) {
-                    excludePaths.add(cf.filePath);
-                }
-            }
-            if (editorInfo.activeEditor != null && editorInfo.activeEditor.filePath != null) {
-                excludePaths.add(editorInfo.activeEditor.filePath);
-            }
-
-            // 활성 프로젝트 결정 (DC-505):
-            //   1순위: activeEditor.project (편집 중인 파일의 프로젝트)
-            //   2순위: editorInfo.activeProject (프로젝트 탐색기 등에서 선택된 프로젝트)
-            // 둘 다 null이면 unfiltered (모든 프로젝트의 최근 파일 반환).
-            IProject activeProject = null;
-            if (editorInfo.activeEditor != null && editorInfo.activeEditor.project != null) {
-                activeProject = editorInfo.activeEditor.project;
-            } else if (editorInfo.activeProject != null && !editorInfo.activeProject.isEmpty()) {
-                try {
-                    IProject byName = ResourcesPlugin
-                        .getWorkspace().getRoot().getProject(editorInfo.activeProject);
-                    if (byName != null && byName.exists()) {
-                        activeProject = byName;
-                    }
-                } catch (Exception e) {
-                    logger.debug("activeProject lookup failed for '{}': {}",
-                        editorInfo.activeProject, e.getMessage());
-                }
-            }
-
-            java.util.List<String> recentFiles = tracker.getRecentFiles(activeProject, excludePaths);
-
-            for (String filePath : recentFiles) {
-                editorInfo.autoContext.add(new EditorInfoExtractor.ContextFile(filePath, "file"));
-            }
-
-            if (!recentFiles.isEmpty()) {
-                logger.debug("Auto context collected: {} recently modified files", recentFiles.size());
-            }
-        } catch (Exception e) {
-            logger.debug("Failed to collect auto context: {}", e.getMessage());
-        }
     }
 
     /** 관리 서버 연결 실패로 인증 대기 중 — auth 외 요청을 보내지 않는다. 대기를 관리하는 화면이 켜고 끈다. */
@@ -2823,6 +2789,10 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
      * Send history load message
      */
     public void sendChatHistoryLoad(String chatSessionId) {
+        // 히스토리 로드 시작 시점에 임시 선택(chatId 확정 전)을 먼저 버린다 —
+        // 히스토리로 옛 대화를 여는 순간 끝나지 않은 새 대화는 없고, 그 선택이
+        // 옛 대화의 복원 프레임에 실려서 넘어가는 일이 없어야 한다.
+        reasoningEffortState.clearPendingSelection();
         WebSocketMessage message = MessageFactory.createChatHistoryLoad(chatSessionId);
         this.pendingHistoryLoadReqId = message.getReqId();
         sendWebSocketMessage(message);

@@ -1032,6 +1032,29 @@ pre code {
     animation: none;
 }
 
+/* bypass — 승인 창이 없는 모드라 다른 모드보다 눈에 띄게 둔다 */
+#input-container.permission-mode-bypassPermissions {
+    border-color: rgba(245, 158, 11, 0.55);
+}
+#input-container.permission-mode-bypassPermissions:focus-within {
+    border-color: rgba(245, 158, 11, 0.9);
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25);
+}
+#input-container.permission-mode-bypassPermissions #send-btn:not(:disabled) {
+    background-color: #f59e0b;
+    color: #1f1300;
+    animation: none;
+}
+.bypass-banner {
+    background: rgba(245, 158, 11, 0.16);
+    color: #f59e0b;
+}
+.mode-notice {
+    background: rgba(190, 17, 0, 0.18);
+    color: #ff9492;
+}
+
+
 .toolbar-separator {
     color: var(--border-strong, #444c56);
     font-size: 12px;
@@ -1343,69 +1366,6 @@ pre code {
     background-color: rgba(16, 185, 129, 0.08);
     border-color: rgba(16, 185, 129, 0.3);
     color: #10b981;
-}
-
-.selected-resource {
-    /* DC-821: 사진 버튼과 파일 chip 사이 간격 살짝 확보 */
-    margin-left: 4px;
-    font-size: 11px;
-    color: #8b949e;
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: none;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    cursor: pointer;
-    padding: 2px 6px;
-    margin-right: 8px;
-    border-radius: 3px;
-    transition: all 0.2s ease;
-    border: 1px solid transparent;
-}
-
-.selected-resource.visible {
-    display: inline-block;
-}
-
-.selected-resource:hover {
-    background-color: rgba(56, 178, 172, 0.1);
-    border-color: rgba(56, 178, 172, 0.3);
-    /* color는 현재 상태 유지 - enabled/disabled 클래스에서 제어 */
-}
-
-.selected-resource::before {
-    content: "› ";
-    margin-right: 2px;
-}
-
-.selected-resource.enabled {
-    color: #10b981;
-    border-color: rgba(16, 185, 129, 0.3);
-}
-
-.selected-resource.enabled:hover {
-    background-color: rgba(16, 185, 129, 0.1);
-    border-color: rgba(16, 185, 129, 0.5);
-    color: #10b981;  /* hover 시에도 초록색 유지 */
-}
-
-.selected-resource.disabled {
-    /* font color는 변경하지 않고 취소선만 표시 */
-    text-decoration: line-through;
-    color: #8b949e;  /* 명시적으로 회색 지정 */
-}
-
-/* toggle off 상태일 때 */
-.selected-resource.disabled::before {
-    content: "∥ ";
-    margin-right: 2px;
-}
-
-.selected-resource.disabled:hover {
-    background-color: rgba(110, 118, 129, 0.1);
-    border-color: rgba(110, 118, 129, 0.3);
-    color: #8b949e;  /* hover 시에도 회색 유지 */
 }
 
 #file-btn.has-resources:hover {
@@ -1996,7 +1956,7 @@ table tbody tr:hover {
     stroke: rgba(110, 118, 129, 0.3);
 }
 
-/* DC-987: #input-toolbar-left가 overflow:hidden(파일칩 말줄임용)이라 position:absolute로 띄우면
+/* DC-987: #input-toolbar-left가 overflow:hidden(툴바 말줄임용)이라 position:absolute로 띄우면
  * 잘려서 안 보인다 — position:fixed + JS(getBoundingClientRect)로 좌표를 직접 계산해 이 클리핑을
  * 피한다(top/left/bottom은 렌더 시점에 인라인 style로 설정, 여기선 정적 값을 두지 않는다). */
 .context-usage-gauge-tooltip {
@@ -3684,6 +3644,47 @@ table tbody tr:hover {
     font-size: 12px;
     color: #8b949e;
     font-style: italic;
+}
+
+/* Reasoning effort (생각 강도) — shape/layout 은 chatview.base.css, 여기는 색만 (dark) */
+.reasoning-effort-btn {
+    background: none;
+    color: #8b949e;
+}
+
+.reasoning-effort-btn:hover {
+    background-color: rgba(139, 148, 158, 0.12);
+    color: #c9d1d9;
+}
+
+.reasoning-effort-btn.reasoning-effort-active {
+    color: #c9d1d9;
+}
+
+.reasoning-effort-popup {
+    background-color: #1c2128;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.reasoning-effort-popup-header {
+    color: #8b949e;
+}
+
+.reasoning-effort-option:hover {
+    background-color: rgba(139, 148, 158, 0.08);
+}
+
+.reasoning-effort-option.reasoning-effort-selected {
+    background-color: rgba(56, 139, 253, 0.15);
+}
+
+.reasoning-effort-option-title {
+    color: #e6edf3;
+}
+
+.reasoning-effort-check {
+    color: #58a6ff;
 }
 
 /* Message Streaming Indicator */
