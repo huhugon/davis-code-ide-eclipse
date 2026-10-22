@@ -290,6 +290,8 @@ public class ChatContentView implements
 	private int lastConfirmedPosition = 0;
 	/** DC-822: 현재 스트리밍 중인 main-lane text segment id. STREAM_END flush 시 segment 래퍼 타겟용. */
 	private Integer currentSegmentId = null;
+	/** DC-3038: current 버퍼의 segment 별 구간 — text_retract 가 철회된 segment 텍스트를 버퍼에서도 걷어낸다. */
+	private final SegmentTextSpans currentSegmentSpans = new SegmentTextSpans();
 
 	/** 현재 턴에 DOM에 렌더된 AI 메시지 id (예: req-xxx_ai). HIL resume STREAM_START 판별용. */
 	private String lastRenderedAiMessageId = null;
@@ -429,6 +431,7 @@ public class ChatContentView implements
 	// 타임라인 레일 노드가 생긴다 (bare block 은 레일 CSS 대상이 아님, DC-822/823 구조)
 	private final java.util.Map<String, Integer> foreignSegmentIds = new java.util.concurrent.ConcurrentHashMap<>(); // replyTo → segmentId
 	private final java.util.Map<String, String> foreignSemanticTypes = new java.util.concurrent.ConcurrentHashMap<>(); // replyTo → semanticType
+	private final java.util.Map<String, SegmentTextSpans> foreignSegmentSpans = new java.util.concurrent.ConcurrentHashMap<>(); // replyTo → lane 버퍼 segment 구간 (DC-3038 철회용)
 	private boolean isChatSessionReady = false;
 	private boolean isChatSessionRequestPending = false;
 	private boolean connectionAttempted = false;  // Tracks if connection attempt was initiated
@@ -2319,6 +2322,54 @@ public class ChatContentView implements
 		this.lastConfirmedPosition = segMsg.length();
 	}
 
+	/**
+	 * DC-3038: 미확정 꼬리에 보이는 글자가 있을 때만 {@link #confirmPendingAiText()} 로 확정한다.
+	 *
+	 * <p>공백뿐인 꼬리(재개 경계의 개행 등)를 확정하면 finalizeLastSegment 가 래퍼의 마지막 확정 블록을
+	 * 빈 내용으로 덮는다. 그런 꼬리는 그대로 두면 다음 렌더에 앞 공백으로 섞일 뿐이다.</p>
+	 */
+	private void confirmVisiblePendingAiText() {
+		StringBuilder buffer = this.stateManager.getCurrentAiMessage();
+		if (buffer == null) {
+			return;
+		}
+		int tailStart = Math.min(this.lastConfirmedPosition, buffer.length());
+		if (buffer.substring(tailStart).trim().isEmpty()) {
+			return;
+		}
+		confirmPendingAiText();
+	}
+
+	/**
+	 * DC-3038: current 응답에서 철회된 text segment 를 화면과 누적 버퍼에서 걷어낸다.
+	 *
+	 * <p>스로틀로 아직 렌더되지 않은 꼬리를 먼저 확정해 대상 래퍼가 DOM 에 있게 한 뒤, 같은 번호의 가장
+	 * 최근 래퍼를 지운다 — 한 번도 렌더되지 않은 segment 도 같은 경로로 지워진다. 버퍼에서도 같은 구간을
+	 * 잘라 외부 플러그인 결과(notifyStreamEnd)·확정 커서 계산에 철회된 답이 다시 나오지 않게 한다.
+	 * step 수·reply 선정은 DOM 노드로 세므로 래퍼 삭제로 함께 바로잡힌다.</p>
+	 */
+	private void retractCurrentSegment(int segmentId) {
+		final String reqId = this.stateManager.getCurrentReqId();
+		if (reqId == null) {
+			return;
+		}
+		confirmVisiblePendingAiText();
+		int[] removed = this.currentSegmentSpans.retract(this.stateManager.getCurrentAiMessage(), segmentId);
+		if (removed == null) {
+			// 이 스트림이 그 번호로 보낸 텍스트가 없다 — 화면의 같은 번호 래퍼는 재개 전 스트림의 것이라 건드리지 않는다.
+			return;
+		}
+		this.lastConfirmedPosition = SegmentTextSpans.shiftPosition(this.lastConfirmedPosition, removed);
+		final String msgId = reqId + "_ai";
+		Runnable retract = () -> this.browser.execute("retractSegment('" + msgId + "', " + segmentId + ");");
+		// 라이브는 텍스트 렌더와 같은 async 큐(FIFO)로 — 직전 렌더 뒤에 실행된다. 재생은 sync.
+		if (this.isHistoryLoading) {
+			SwtUtils.invokeOnDisplayThread(retract, this.browser);
+		} else {
+			SwtUtils.invokeOnDisplayThreadAsync(retract, this.browser);
+		}
+	}
+
 	/** 반영 통지 처리 — 대기열 항목을 빼고 대화에 사용자 메시지로 그린다. */
 	private void handleUserMessageInjected(ChatResponse injected) {
 		if (shouldDropStreamChunk(injected)) {
@@ -3627,6 +3678,7 @@ public class ChatContentView implements
 						this.stateManager.getCurrentReqId())) {
 					foreignStreamReqIds.put(foreignSid, foreignReplyTo);
 					foreignTextBuffers.computeIfAbsent(foreignReplyTo, k -> new StringBuilder());
+					foreignSegmentSpans.computeIfAbsent(foreignReplyTo, k -> new SegmentTextSpans()).beginStream();
 					activeStreamIds.add(foreignSid);
 					if (this.isHistoryLoading) {
 						historyReplayOpenStreams.put(foreignSid, foreignReplyTo + "_ai");
@@ -3646,6 +3698,7 @@ public class ChatContentView implements
 				// 고아가 되어 유실된다 (current 종료 flush 는 current 버퍼만 본다).
 				if (foreignReplyTo != null && foreignTextBuffers.containsKey(foreignReplyTo)) {
 					StringBuilder handoff = foreignTextBuffers.remove(foreignReplyTo);
+					foreignSegmentSpans.remove(foreignReplyTo);
 					final Integer hSeg = foreignSegmentIds.remove(foreignReplyTo);
 					final String hType = foreignSemanticTypes.remove(foreignReplyTo);
 					if (handoff != null && handoff.toString().trim().length() > 0) {
@@ -3738,6 +3791,9 @@ public class ChatContentView implements
 						// 그 번호의 래퍼로 가 내용 없는 세그먼트 래퍼를 만든다.
 						this.currentSegmentId = null;
 					}
+					// DC-3038: segmentId 는 스트림마다 1부터 다시 매겨진다 — 재개 스트림도 새 세대로 구간을 나눠
+					// 재개 전 같은 번호 구간이 합쳐지거나 철회되지 않게 한다.
+					this.currentSegmentSpans.beginStream();
 					appendAiMessage(aiMessageId, "", chatResponse.getStreamId());
 					this.lastRenderedAiMessageId = aiMessageId;
 					this.lastUpdateTime = 0;
@@ -3804,9 +3860,15 @@ public class ChatContentView implements
 				// 사용자 전송이 current 를 전환한 뒤 남은 이전 스트림 꼬리도 lazy 로 흡수.
 				if (StreamLaneUtil.isForeignChunk(chatResponse.getReplyTo(), this.stateManager.getCurrentReqId())
 						&& chatResponse.getMessage() != null) {
-					foreignTextBuffers
-						.computeIfAbsent(chatResponse.getReplyTo(), k -> new StringBuilder())
-						.append(chatResponse.getMessage());
+					StringBuilder laneBuf = foreignTextBuffers
+						.computeIfAbsent(chatResponse.getReplyTo(), k -> new StringBuilder());
+					int laneStart = laneBuf.length();
+					laneBuf.append(chatResponse.getMessage());
+					// DC-3038: segment 구간 기록 — 이 lane 의 text_retract 가 걷어낼 범위
+					Integer laneSeg = chatResponse.getSegmentId() != null
+						? chatResponse.getSegmentId() : foreignSegmentIds.get(chatResponse.getReplyTo());
+					foreignSegmentSpans.computeIfAbsent(chatResponse.getReplyTo(), k -> new SegmentTextSpans())
+						.recordAppend(laneBuf, laneSeg, laneStart, laneBuf.length());
 					// segment 메타 보존 — 렌더 시 래퍼 생성(타임라인 레일 노드) 근거
 					if (chatResponse.getSegmentId() != null) {
 						foreignSegmentIds.put(chatResponse.getReplyTo(), chatResponse.getSegmentId());
@@ -3829,6 +3891,12 @@ public class ChatContentView implements
 					String newChunk = chatResponse.getMessage();
 						// DC-822: 현재 segment 추적 (STREAM_END flush 가 올바른 segment 래퍼를 타겟하도록)
 						if (chatResponse.getSegmentId() != null) {
+							// DC-3038: 도구 없이 segment 가 바뀌면(런타임이 같은 턴 안에서 모델을 다시 부름) 앞 segment 의
+							// 미확정 꼬리를 그 래퍼에 먼저 확정한다. 안 하면 꼬리가 확정 커서 뒤에 남아 새 segment 래퍼에
+							// 함께 렌더된다. 도구 경계에서는 confirmPendingStreamTail 이 이미 확정해 두어 no-op.
+							if (this.currentSegmentId != null && !this.currentSegmentId.equals(chatResponse.getSegmentId())) {
+								confirmVisiblePendingAiText();
+							}
 							this.currentSegmentId = chatResponse.getSegmentId();
 						}
 					if (USE_INCREMENTAL_RENDERING && this.lastConfirmedPosition > 0) {
@@ -3849,7 +3917,11 @@ public class ChatContentView implements
 						}
 					}
 
-					this.stateManager.getCurrentAiMessage().append(newChunk);
+					StringBuilder aiBuffer = this.stateManager.getCurrentAiMessage();
+					int chunkStart = aiBuffer.length();
+					aiBuffer.append(newChunk);
+					// DC-3038: segment 구간 기록 — text_retract 가 철회된 segment 텍스트를 버퍼에서도 걷어낸다
+					this.currentSegmentSpans.recordAppend(aiBuffer, this.currentSegmentId, chunkStart, aiBuffer.length());
 
 					// Optimized: Update immediately for first few chunks, then throttle
 					long currentTime = System.currentTimeMillis();
@@ -3945,6 +4017,36 @@ public class ChatContentView implements
 				break;
 			}
 
+			case ChatResponse.Type.TEXT_RETRACT: {
+				// DC-3038: 앞서 보낸 text segment 철회 — 런타임이 같은 턴 안에서 모델을 다시 불러(스트리밍 도중
+				// 실패 재시도·도구 호출 형식 오류 재요청) 그 segment 를 대체했다. 대체 텍스트는 이 뒤에 새
+				// segmentId 로 와서 새 말풍선이 된다. 대상은 type_revision 과 같은 규칙(같은 번호의 가장 최근
+				// 래퍼)이고 맞는 segment 가 없으면 no-op. 구버전 런타임은 보내지 않는다.
+				// 이력 재생에는 철회 레코드도 철회된 텍스트도 실리지 않는다(런타임이 걷어냄) — 와도 같은 처리.
+				if (shouldDropStreamChunk(chatResponse)) {
+					break;
+				}
+				// 서브에이전트 lane — type_revision 과 같은 정책. segmentId 를 lane 별로 따로 매기므로 메인 버블에
+				// 적용하면 같은 번호의 메인 답변 말풍선이 지워진다. 서브 타임라인에는 segment 래퍼가 없다.
+				if (StreamLaneUtil.isSubStreamLane(chatResponse)) {
+					break;
+				}
+				if (chatResponse.getSegmentId() == null) {
+					break;
+				}
+				final int retractSeg = chatResponse.getSegmentId();
+				// 인터리브 스트림(외부 lane) — DOM 은 아직 없으니(stream_end 일괄 렌더) lane 버퍼에서만 걷어낸다.
+				if (StreamLaneUtil.isForeignChunk(chatResponse.getReplyTo(), this.stateManager.getCurrentReqId())) {
+					SegmentTextSpans laneSpans = foreignSegmentSpans.get(chatResponse.getReplyTo());
+					if (laneSpans != null) {
+						laneSpans.retract(foreignTextBuffers.get(chatResponse.getReplyTo()), retractSeg);
+					}
+					break;
+				}
+				retractCurrentSegment(retractSeg);
+				break;
+			}
+
 			case ChatResponse.Type.MIDTURN_QUEUE_ACK:
 				handleMidTurnQueueAck(chatResponse);
 				break;
@@ -4023,6 +4125,9 @@ public class ChatContentView implements
 							}
 						}
 						StringBuilder fBuf = fReq != null && fTerminal ? foreignTextBuffers.remove(fReq) : null;
+						if (fBuf != null) {
+							foreignSegmentSpans.remove(fReq);
+						}
 						if (fReq != null) {
 							final String fMsgId = fReq + "_ai";
 							// 공백뿐인 버퍼(재개 세그먼트의 개행 마커 등)는 빈 블록을 만들지 않는다
