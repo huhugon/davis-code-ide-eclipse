@@ -83,6 +83,12 @@ function getOrCreateSegmentWrapper(container, segmentId, semanticType) {
     var wrapper = document.createElement('div');
     wrapper.className = 'cc-assistant-message';
     wrapper.setAttribute('data-seg', segId);
+    // DC-3038: 래퍼를 만든 스트림 표식 — segmentId 는 스트림마다 1부터 다시 매겨지므로(HIL 재개 스트림은
+    // 같은 턴 컨테이너를 이어 쓴다) 철회가 재개 전 스트림의 같은 번호 래퍼를 지우지 않게 한다.
+    var segStream = container.getAttribute('data-stream-id');
+    if (segStream) {
+        wrapper.setAttribute('data-seg-stream', segStream);
+    }
     if (semanticType) {
         wrapper.classList.add('cc-assistant-message--' + semanticType);
     }
@@ -106,6 +112,36 @@ function reviseSegmentType(messageId, segmentId, semanticType) {
     if (!node) return;
     if (node.classList.contains('cc-assistant-message--' + semanticType)) return;
     setSegmentSemanticType(node, semanticType);    scheduleAssistantRailRefresh(container);
+}
+
+/**
+ * DC-3038: text_retract — 대상 segment 래퍼(말풍선)를 지운다. 런타임이 같은 턴 안에서 모델을 다시 불러
+ * 그 segment 를 대체했다(대체 텍스트는 뒤이어 새 segmentId 로 와서 새 래퍼가 된다).
+ * 대상 규칙은 reviseSegmentType 과 같다 — 같은 segmentId 래퍼 중 가장 최근. 대상이 없으면 no-op.
+ * 단 현재 스트림(컨테이너 data-stream-id)이 만든 래퍼만 본다 — HIL 재개 스트림은 번호를 1부터 다시 매긴다.
+ * Java 는 호출 전에 미확정 꼬리를 확정 렌더해 두므로 아직 그려지지 않은 텍스트가 뒤늦게 붙지 않는다.
+ */
+function retractSegment(messageId, segmentId) {
+    var container = getTurnContainer(messageId);
+    if (!container) return;
+    // 현재 스트림이 만든 래퍼만 대상이다 (재개 전 스트림의 같은 번호 래퍼 보호). 스트림 표식이 없는
+    // 컨테이너(구버전 경로)는 표식 없이 찾는다.
+    var stream = container.getAttribute('data-stream-id');
+    var selector = ':scope > .cc-assistant-message[data-seg="' + String(segmentId) + '"]' +
+        (stream ? '[data-seg-stream="' + stream + '"]' : '');
+    var nodes = container.querySelectorAll(selector);
+    var node = nodes.length ? nodes[nodes.length - 1] : null;
+    if (!node) return;
+    node.parentNode.removeChild(node);
+    // 지운 말풍선이 유일한 본문이었으면 빈 상태로 되돌린다 — rail 은 대체 텍스트와 함께 다시 나타난다.
+    var hasBody = container.querySelector(
+        '.text-block, .diff-engine-panel, .tool-container, .agent-task-container, .message-content, .taz-area'
+    ) || (typeof findTazAreaForMessage === 'function' && findTazAreaForMessage(container));
+    if (!hasBody) {
+        container.classList.add('ai-message-empty');
+    }
+    updateTurnHeaderMeta(container);
+    scheduleAssistantRailRefresh(container);
 }
 
 /**

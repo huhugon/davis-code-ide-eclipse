@@ -480,6 +480,9 @@ public class ChatResponse {
         // DC-822: text 버블의 semanticType 사후 정정 통보
         public static final String TYPE_REVISION = "type_revision";
 
+        // DC-3038: 앞서 보낸 text 버블(segment) 철회 통보 — 런타임이 같은 턴 안에서 모델을 다시 불러 대체했다
+        public static final String TEXT_RETRACT = "text_retract";
+
         // DC-823: turn 경계 (stream_chunk + messageType=turn_start/turn_end 으로 도착)
         public static final String TURN_START = "turn_start";
         public static final String TURN_END = "turn_end";

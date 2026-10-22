@@ -563,6 +563,15 @@ public class MessageFactory {
             applySemanticFields(message, response);
             return response;
 
+        } else if ("text_retract".equals(messageType)) {
+            // DC-3038: 앞서 보낸 text 버블(segment) 철회 통보. 런타임이 같은 턴 안에서 모델을 다시 불러
+            // (스트리밍 도중 실패 재시도·도구 호출 형식 오류 재요청) 그 segment 를 대체했다.
+            // message는 빈 문자열(""). segmentId 로 대상 버블을 지목한다 (type_revision 과 같은 타겟 규칙).
+            ChatResponse response = new ChatResponse(ChatResponse.Type.TEXT_RETRACT, message.getDataString("message"));
+            applyStreamChunkLaneFields(message, response);
+            applySemanticFields(message, response);
+            return response;
+
         } else if ("turn_start".equals(messageType)) {
             // DC-823: 턴 시작 경계 — reset_turn 직후, 콘텐츠보다 먼저 도착.
             ChatResponse response = new ChatResponse(ChatResponse.Type.TURN_START, "");
