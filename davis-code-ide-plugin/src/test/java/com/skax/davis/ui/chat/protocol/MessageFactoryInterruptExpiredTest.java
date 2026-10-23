@@ -30,7 +30,8 @@ class MessageFactoryInterruptExpiredTest {
 	void authRequest_declaresInterruptExpired() {
 		java.util.Map<String, Object> data = MessageFactory.authRequestData("key");
 
-		assertEquals(Collections.singletonList("interrupt_expired"), data.get("client_capabilities"));
+		// text_retract — 선언해야 런타임이 철회 뒤 합친 답(검증 촉구 응답 병합)을 보낸다
+		assertEquals(java.util.List.of("interrupt_expired", "text_retract"), data.get("client_capabilities"));
 		assertEquals("eclipse", data.get("ide_type"));
 		assertEquals("license_key", data.get("type"));
 	}

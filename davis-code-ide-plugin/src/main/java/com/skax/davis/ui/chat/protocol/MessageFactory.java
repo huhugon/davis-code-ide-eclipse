@@ -1,6 +1,5 @@
 package com.skax.davis.ui.chat.protocol;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -964,8 +963,10 @@ public class MessageFactory {
      * 연결 시 Runtime 에 선언하는 선택 기능. Runtime 은 선언한 세션에만 해당 메시지를 보낸다 —
      * interrupt_expired: 응답 없이 끝난 확인 요청 id 알림(chat/interrupt_expired). 이 메시지를 모르는
      * 배포본은 오류 카드로 바꿔 보여 주므로, 처리할 수 있는 클라이언트만 선언한다.
+     * text_retract: 철회된 텍스트 segment 를 지운다(ChatContentView.retractCurrentSegment). 선언해야 런타임이
+     * 철회 뒤 합친 답을 다시 보낸다(검증 촉구 응답 병합) — 모르는 클라이언트는 답이 두 번 보인다.
      */
-    static final List<String> CLIENT_CAPABILITIES = Collections.singletonList("interrupt_expired");
+    static final List<String> CLIENT_CAPABILITIES = List.of("interrupt_expired", "text_retract");
 
     /** auth_request 의 data — reqId 발급(PluginUniqueId)과 분리해 단위 시험할 수 있게 둔다. */
     static Map<String, Object> authRequestData(String licenseKey) {
