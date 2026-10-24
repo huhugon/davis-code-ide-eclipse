@@ -19,6 +19,7 @@ import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 
 import com.skax.davis.ui.DavisCodeUI;
+import com.skax.davis.runtime.RuntimeManager;
 import com.skax.davis.runtime.update.VersionLabels;
 import com.skax.davis.ui.chat.service.ChatWebSocketManager;
 import com.skax.davis.ui.chat.view.ChatView;
@@ -303,6 +304,10 @@ public class DavisPreferencePage extends FieldEditorPreferencePage implements IW
 				originalPortFixed = newPortFixed;
 
 				final boolean external = DavisPreferenceUtil.isRuntimeExternal();
+				// 끌 런타임이 없으면 묻지 않는다 — 런타임은 채팅 창의 "설치" 로 새 설정을 읽어 뜬다 (DC-3089)
+				if (!external && !RuntimeManager.getInstance().isInstalled()) {
+					return ok;
+				}
 				final String dialogTitle = external ? "Runtime 재연결" : "Runtime 재시작";
 				String message = external
 					? "설정이 변경되었습니다. 외부 Runtime에 새 설정으로 다시 연결하시겠습니까?"
