@@ -701,6 +701,17 @@ public class RuntimeManager {
             }
             // 운영체제 보안 검사는 해제하지 않는다 — 산출물은 서명된 채 나오고, ArchiveExtractor 는 격리 속성을 옮기지 않는다
 
+            // 설치 잠금(commit) 전에 예열한다 — 새 버전 첫 실행의 운영체제 보안 검사를 기동이 아니라 설치 단계에서 치르고,
+            // 오래 걸려도 다른 클라이언트의 설치를 막지 않는다. 판정이 아니라서 실패해도 설치를 이어 간다. 검사 결과는
+            // 파일 단위라 같은 볼륨 안의 이동 뒤에도 남는다.
+            monitor.subTask("런타임 준비 중... 첫 실행 보안 검사로 1분가량 걸릴 수 있습니다.");
+            RuntimeWarmUp.Result warmUp = RuntimeWarmUp.warmUp(executable, RuntimeWarmUp.TIMEOUT);
+            if (warmUp.isOk()) {
+                logger.info("Runtime warm-up finished (" + warmUp.getDetail() + ")");
+            } else {
+                logger.warn("Runtime warm-up did not finish; keeping the install: " + warmUp.getDetail());
+            }
+
             monitor.subTask("설치 중...");
             RuntimeVersionInstall.Outcome outcome = RuntimeVersionInstall.commit(
                     layout, version, unpacked, monitor::isCanceled, this::pruneOldRuntimeVersions);
