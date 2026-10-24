@@ -8029,7 +8029,7 @@ public class ChatContentView implements
 			// 유예를 다시 받게 한다.
 			if (AdoptedRuntimeDownSyncPolicy.shouldProbeForDownSync(authFailed,
 					healthErrorCount > HEALTH_ERROR_GRACE_COUNT, newStatus, manager.getStatus(),
-					manager.isInternalMode(), DavisPreferenceUtil.isRuntimeExternal())
+					DavisPreferenceUtil.isRuntimeExternal())
 					&& confirmRuntimeDeadByHealth(manager)
 					&& manager.maybeMarkStoppedWhenRunningButHealthDown()) {
 				healthErrorCount = 0;
