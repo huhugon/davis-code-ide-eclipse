@@ -8027,9 +8027,9 @@ public class ChatContentView implements
 			// 죽은 채택 런타임이 'Error'+'설정' 으로 남고 '시작' 이 나오지 않는다. 유예 중에는 하지 않는다: 유예는
 			// 재시작·키 변경으로 잠시 응답이 없는 런타임을 위한 것이다. 내렸으면 유예 카운터를 되돌려 다음 기동이
 			// 유예를 다시 받게 한다.
-			if ((authFailed || healthErrorCount > HEALTH_ERROR_GRACE_COUNT) && newStatus == RuntimeStatus.ERROR
-					&& manager.isInternalMode()
-					&& manager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING
+			if (AdoptedRuntimeDownSyncPolicy.shouldProbeForDownSync(authFailed,
+					healthErrorCount > HEALTH_ERROR_GRACE_COUNT, newStatus, manager.getStatus(),
+					manager.isInternalMode(), DavisPreferenceUtil.isRuntimeExternal())
 					&& confirmRuntimeDeadByHealth(manager)
 					&& manager.maybeMarkStoppedWhenRunningButHealthDown()) {
 				healthErrorCount = 0;

@@ -34,8 +34,11 @@ class AdoptedRuntimeDeathAfterGraceTest {
         String source = read(VIEW);
         int start = source.indexOf("private void updateStatus()");
         assertTrue(start >= 0, "updateStatus 를 찾지 못함");
+        // 판정 자체는 AdoptedRuntimeDownSyncPolicyTest 가 상태 조합으로 확인한다. 여기서는 폴러가 그 판정에
+        // 유예 소진 여부를 넘기는지만 본다.
         int guard = source.indexOf(
-                "if ((authFailed || healthErrorCount > HEALTH_ERROR_GRACE_COUNT) && newStatus == RuntimeStatus.ERROR",
+                "AdoptedRuntimeDownSyncPolicy.shouldProbeForDownSync(authFailed,\n"
+                        + "\t\t\t\t\thealthErrorCount > HEALTH_ERROR_GRACE_COUNT",
                 start);
         int downSync = source.indexOf("manager.maybeMarkStoppedWhenRunningButHealthDown()", start);
         int reset = source.indexOf("healthErrorCount = 0;", downSync);
