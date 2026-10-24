@@ -24,6 +24,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 
 import com.skax.davis.runtime.status.AdoptedRuntimeDownSyncPolicy;
+import com.skax.davis.runtime.status.HealthSyncHandlePolicy;
 import com.skax.davis.runtime.update.VersionLabels;
 import com.skax.davis.ui.logger.Logger;
 import com.skax.davis.ui.logger.LoggerFactory;
@@ -2728,8 +2729,11 @@ public class RuntimeManager {
             logger.debug("Detected running Runtime via health check (was {}), syncing to RUNNING on port {}", status, runtimePort);
             status = RuntimeStatus.RUNNING;
             isRunning = true;
-            runtimeProcess = null;
-            runtimePid = null;
+            // 막 띄운 프로세스의 핸들을 지우면 Eclipse 종료 때 채택 런타임으로 보고 끄지 않는다 (DC-3090)
+            runtimeProcess = HealthSyncHandlePolicy.handleAfterHealthSync(runtimeProcess);
+            if (runtimeProcess == null) {
+                runtimePid = null;
+            }
         }
     }
 
