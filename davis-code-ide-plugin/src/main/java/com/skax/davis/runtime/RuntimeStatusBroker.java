@@ -209,6 +209,11 @@ public class RuntimeStatusBroker {
             return RuntimeStatus.STOPPED;
         }
 
+        // 설치본이 없으면 "Stopped" 가 아니라 "Not Installed" — 채팅 창(RuntimeStatusEvaluator)과 같은 판정 (DC-3088)
+        if (!manager.isInstalled()) {
+            return RuntimeStatus.NOT_INSTALLED;
+        }
+
         RuntimeManager.RuntimeStatus internalStatus = manager.getStatus();
 
         switch (internalStatus) {
