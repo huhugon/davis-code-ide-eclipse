@@ -110,4 +110,58 @@ class AdoptedRuntimeDownSyncPolicyTest {
 		assertTrue(AdoptedRuntimeDownSyncPolicy.CONFIRM_PROBE_COUNT >= 1);
 		assertTrue(AdoptedRuntimeDownSyncPolicy.CONFIRM_PROBE_INTERVAL_MS > 0);
 	}
+
+	// ---- shouldProbeForDownSync ----
+	// 채택 런타임은 프로세스 핸들이 없다(isInternalMode()==false). 죽으면 내부 RUNNING 그대로 평가가 ERROR 가 된다.
+	// 판정은 핸들 유무를 입력으로 받지 않는다 — 받으면 채택 런타임에서 늘 거짓이 된다(재현 시험이 그 경우다).
+
+	private static boolean probe(boolean authFailed, boolean graceExhausted, RuntimeStatus evaluated,
+			RuntimeManager.RuntimeStatus internal, boolean external) {
+		return AdoptedRuntimeDownSyncPolicy.shouldProbeForDownSync(authFailed, graceExhausted, evaluated, internal,
+			external);
+	}
+
+	@Test
+	@DisplayName("채택 런타임 사망 — 유예를 다 쓴 ERROR 면 확인한다")
+	void adoptedDead_afterGrace_probes() {
+		assertTrue(probe(false, true, RuntimeStatus.ERROR, RuntimeManager.RuntimeStatus.RUNNING, false));
+	}
+
+	@Test
+	@DisplayName("채택 런타임 사망 — 인증 실패 핀 상태의 ERROR 면 유예 중이어도 확인한다")
+	void adoptedDead_authFailed_probes() {
+		assertTrue(probe(true, false, RuntimeStatus.ERROR, RuntimeManager.RuntimeStatus.RUNNING, false));
+	}
+
+	@Test
+	@DisplayName("유예 중(인증 실패 아님)에는 확인하지 않는다 — 재시작·키 변경 중일 수 있다")
+	void withinGrace_doesNotProbe() {
+		assertFalse(probe(false, false, RuntimeStatus.ERROR, RuntimeManager.RuntimeStatus.RUNNING, false));
+	}
+
+	@Test
+	@DisplayName("평가가 ERROR 가 아니면 확인하지 않는다")
+	void notError_doesNotProbe() {
+		for (RuntimeStatus evaluated : new RuntimeStatus[] {RuntimeStatus.RUNNING, RuntimeStatus.CONFIGURING,
+				RuntimeStatus.STOPPED, RuntimeStatus.STARTING}) {
+			assertFalse(probe(true, true, evaluated, RuntimeManager.RuntimeStatus.RUNNING, false),
+				evaluated.name());
+		}
+	}
+
+	@Test
+	@DisplayName("내부 status 가 RUNNING 이 아니면 확인하지 않는다")
+	void internalNotRunning_doesNotProbe() {
+		for (RuntimeManager.RuntimeStatus internal : new RuntimeManager.RuntimeStatus[] {
+				RuntimeManager.RuntimeStatus.STOPPED, RuntimeManager.RuntimeStatus.STARTING,
+				RuntimeManager.RuntimeStatus.RESTARTING, RuntimeManager.RuntimeStatus.STOPPING}) {
+			assertFalse(probe(true, true, RuntimeStatus.ERROR, internal, false), internal.name());
+		}
+	}
+
+	@Test
+	@DisplayName("외부 런타임 모드에서는 확인하지 않는다 — 내부 상태를 쓰지 않는다")
+	void externalRuntimeMode_doesNotProbe() {
+		assertFalse(probe(true, true, RuntimeStatus.ERROR, RuntimeManager.RuntimeStatus.RUNNING, true));
+	}
 }

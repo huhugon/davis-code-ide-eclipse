@@ -70,4 +70,33 @@ public final class AdoptedRuntimeDownSyncPolicy {
 				return true;
 		}
 	}
+
+	/**
+	 * 폴러가 채택 런타임 사망을 health 로 이중 확인할지(그 뒤 down-sync 할지) 판정.
+	 *
+	 * <p>평가 결과가 ERROR 이고 내부 status 가 RUNNING 일 때, 인증 실패 핀이 걸려 있거나 health 오류 유예
+	 * ("설정 중")를 다 썼으면 확인한다. 유예 중에는 하지 않는다 — 유예는 재시작·키 변경으로 잠시 응답이 없는
+	 * 런타임을 위한 것이다. 관리 핸들의 생존은 여기서 보지 않는다: down-sync 쪽
+	 * ({@link #isDownSyncCandidate})이 다시 확인한다.</p>
+	 *
+	 * <p>{@code RuntimeManager.isInternalMode()}(관리 프로세스 핸들이 있는지)를 조건에 두지 않는다. 채택 런타임은
+	 * 핸들이 없어 그 값이 늘 거짓이고, 핸들이 있는 런타임은 죽으면 {@code getStatus()} 가 먼저 STOPPED 로 내린다 —
+	 * 그 조건을 두면 이 판정은 어떤 상태에서도 참이 되지 않는다. 외부 런타임 모드만 뺀다: 그 모드의 평가는 내부
+	 * 상태를 쓰지 않고, 죽으면 ERROR 가 아니라 STOPPED 를 낸다.</p>
+	 *
+	 * @param authFailed 폴러의 인증 실패 핀
+	 * @param healthGraceExhausted health 오류 유예를 다 썼는지
+	 * @param evaluatedStatus 이번 폴링의 평가 결과
+	 * @param internalStatus RuntimeManager 내부 상태
+	 * @param externalRuntimeMode 외부 런타임 모드 설정
+	 * @return health 이중 확인을 시도해야 하면 true
+	 */
+	public static boolean shouldProbeForDownSync(boolean authFailed, boolean healthGraceExhausted,
+			RuntimeStatus evaluatedStatus, RuntimeManager.RuntimeStatus internalStatus,
+			boolean externalRuntimeMode) {
+		return (authFailed || healthGraceExhausted)
+			&& evaluatedStatus == RuntimeStatus.ERROR
+			&& !externalRuntimeMode
+			&& internalStatus == RuntimeManager.RuntimeStatus.RUNNING;
+	}
 }
