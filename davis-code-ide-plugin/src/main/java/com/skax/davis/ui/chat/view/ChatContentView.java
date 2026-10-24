@@ -8023,11 +8023,16 @@ public class ChatContentView implements
 			// AdoptedRuntimeDownSyncPolicy로 재검증된다. 핸들이 죽은 경우는 위
 			// determineStatus 안의 getStatus() 자체 복구가 이미 STOPPED로 내렸으므로,
 			// 여기 도달한 ERROR+RUNNING은 채택 런타임 케이스다.)
-			if (authFailed && newStatus == RuntimeStatus.ERROR
+			// 인증 실패가 아니어도 health 오류 유예(아래 "설정 중")를 다 쓴 ERROR 면 같은 판정을 한다 — 그러지 않으면
+			// 죽은 채택 런타임이 'Error'+'설정' 으로 남고 '시작' 이 나오지 않는다. 유예 중에는 하지 않는다: 유예는
+			// 재시작·키 변경으로 잠시 응답이 없는 런타임을 위한 것이다. 내렸으면 유예 카운터를 되돌려 다음 기동이
+			// 유예를 다시 받게 한다.
+			if ((authFailed || healthErrorCount > HEALTH_ERROR_GRACE_COUNT) && newStatus == RuntimeStatus.ERROR
 					&& manager.isInternalMode()
 					&& manager.getStatus() == RuntimeManager.RuntimeStatus.RUNNING
 					&& confirmRuntimeDeadByHealth(manager)
 					&& manager.maybeMarkStoppedWhenRunningButHealthDown()) {
+				healthErrorCount = 0;
 				snapshot = runtimeStatusEvaluator.determineStatus(manager);
 				newStatus = snapshot.getStatus();
 			}
