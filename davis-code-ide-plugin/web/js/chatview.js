@@ -3707,8 +3707,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (isCompositionEscEvent(e)) {
                     return;
                 }
-                if (typeof davisCancelStream === 'function') {
-                    davisCancelStream();
+                // 끝난 턴(idle, HIL 카드 대기 없음)은 스트림을 취소하지 않는다.
+                if (shouldEscCancelStream(__davisStreamingMode, window.__davisHilActive)) {
+                    if (typeof davisCancelStream === 'function') {
+                        davisCancelStream();
+                    }
                 }
             }
 
@@ -4670,6 +4673,16 @@ var __chatInputComposing = false;
 var __chatInputCompositionEndedAt = 0;
 /** 조합 종료 직후 도착하는 ESC keydown 을 조합 취소로 간주하는 유예창(ms) */
 var COMPOSITION_END_GRACE_MS = 100;
+
+/**
+ * 입력창 ESC: davisCancelStream 을 부를 것인지.
+ * 끝난 턴(mode 'idle' 이고 HIL 카드 대기 없음)은 취소하지 않는다 — 그러면 이미 끝난
+ * 마지막 답에 중단 표시가 그려진다. HIL 카드(승인·질문) 대기 중이거나 상태를 모르는
+ * 경우(mode undefined/null)에는 지금처럼 취소한다.
+ */
+function shouldEscCancelStream(mode, hilActive) {
+    return !(mode === 'idle' && !hilActive);
+}
 
 /**
  * ESC keydown 이 IME 조합(취소) 관련 이벤트인지 판정 — 4중 방어.
