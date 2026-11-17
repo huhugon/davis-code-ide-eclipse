@@ -3287,10 +3287,26 @@ function updateChatInputHighlight() {
             mirror.textContent = text;
         }
     }
+    // DC-3306: textarea 는 값이 줄바꿈으로 끝나면 빈 줄을 하나 더 그리지만 div(pre-wrap)는 그리지 않는다.
+    // 공백 한 칸으로 마지막 빈 줄 높이를 만들어 두 요소의 스크롤 높이를 맞춘다.
+    if (text.charAt(text.length - 1) === '\n') {
+        mirror.appendChild(document.createTextNode(' '));
+    }
+    syncChatInputMirrorGutter(input, mirror);
     // DC-1193: #chat-input은 텍스트가 transparent이고 실제 렌더링은 이 미러 div가 담당한다.
     // 긴 텍스트 붙여넣기 등으로 input이 내부 스크롤되면 미러도 같이 스크롤해야
     // 화면에 보이는 영역이 실제 커서/스크롤 위치와 일치한다 — 안 하면 위쪽 내용만 고정 표시된다.
     mirror.scrollTop = input.scrollTop;
+}
+
+// DC-3306: 스크롤이 생기면 textarea 에만 세로 스크롤바가 생겨 글 폭이 그만큼 좁아진다.
+// 미러(overflow:hidden)는 폭이 그대로라 줄바꿈 위치와 전체 높이가 달라지고, scrollTop 을 맞춰도
+// 미러가 끝까지 내려가지 못해 보이는 글자가 커서보다 아래로 밀린다.
+// 미러의 오른쪽 여백에 스크롤바 폭을 더해 두 요소의 글 폭을 같게 한다.
+function syncChatInputMirrorGutter(input, mirror) {
+    var gutter = input.offsetWidth - input.clientWidth;
+    var basePadding = parseFloat(window.getComputedStyle(input).paddingRight) || 0;
+    mirror.style.paddingRight = (basePadding + Math.max(gutter, 0)) + 'px';
 }
 
 // DC-952: 입력창(chat-input) 비우기 표준 패턴 3단계를 한 번에 수행.
@@ -3550,6 +3566,11 @@ document.addEventListener('DOMContentLoaded', function() {
         chatInput.addEventListener('scroll', function() {
             var mirror = document.getElementById('chat-input-highlight');
             if (mirror) mirror.scrollTop = this.scrollTop;
+        });
+
+        // DC-3306: 뷰 폭이 바뀌면 줄바꿈과 스크롤바 유무가 달라지므로 미러 폭·스크롤을 다시 맞춘다.
+        window.addEventListener('resize', function() {
+            updateChatInputHighlight();
         });
 
         // DC-947: 클립보드 이미지 붙여넣기 (Ctrl/Cmd+V) → base64|mimeType 를 Java(davisClipboardPaste)로 전달.
