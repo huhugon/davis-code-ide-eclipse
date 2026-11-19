@@ -6,7 +6,7 @@
 
     <groupId>com.skax.davis</groupId>
     <artifactId>davis-code-ide-eclipse-parent</artifactId>
-    <version>3.6.3-SNAPSHOT</version>
+    <version>3.6.4-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>DAVIS Code Eclipse IDE Parent</name>
