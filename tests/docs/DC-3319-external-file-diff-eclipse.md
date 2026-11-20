@@ -4,7 +4,7 @@
 |---|---|
 | Jira | [DC-3319](https://sk-ai-act.atlassian.net/browse/DC-3319) |
 | 작성자 | skaxp-20073961 |
-| 관련 PR | (생성 후 갱신) |
+| 관련 PR | [#732](https://github.com/skccmygit/davis-code-ide-eclipse/pull/732) |
 | 대상 컴포넌트 | eclipse |
 
 ## 1. 개요
@@ -58,7 +58,7 @@
 | TC-03 (실기) | ✅ Pass | `sandbox-project/sample.md`·`revert-ws.md` — `openTurnReviewFile resolved … workspacePath=/sandbox-project/…` + `refresh ok` + inline diff 부착. `external` 미출력 |
 | TC-04 (실기) | ✅ Pass | `turn/reject ok … turnFinalized=true` 후 원복·행 제거 정상. 워크스페이스 파일에 `external editor closed` 미출력 |
 | TC-05 (실기) | ⬜ 미검증 | dirty 분기는 방어 코드로만 두었다. 되돌리기 직전 편집기를 손으로 고치는 상황이 드물어 실기 확인을 생략했다 |
-| 전체 회귀(자동) | ⬜ 미실행 | 개발 PC 에 Maven 이 설치돼 있지 않아 `mvn -pl davis-code-ide-plugin test` 를 로컬에서 돌리지 못했다. CI 의 **Build Eclipse Plugin** 게이트(Tycho + JUnit 5)로 확인한다 |
+| 전체 회귀(자동) | ✅ Pass | 개발 PC 에 Maven 이 없어 로컬에서는 돌리지 못했고, CI 의 **Build Eclipse Plugin**(Tycho + JUnit 5) 2m41s 통과로 확인했다. **Turn lifecycle (Windows)** 도 통과 |
 
 ### 화면 캡처
 
