@@ -453,6 +453,9 @@ public class DiffController implements DiffEngineListener {
                                         .getRoot().getContainerForLocation(p);
                                 if (parent != null) {
                                     parent.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ONE, null);
+                                } else {
+                                    // 부모까지 워크스페이스 밖이면 리소스 갱신이 닿지 않는다.
+                                    closeExternalEditorIfFileGone(abs);
                                 }
                             }
                         } catch (Exception e) {
@@ -1051,6 +1054,51 @@ public class DiffController implements DiffEngineListener {
      * 열려 있는 텍스트 에디터 중 해당 파일의 편집 위젯을 찾는다. 없으면 null.
      * UI 스레드에서 호출한다.
      */
+    /**
+     * 되돌리기로 사라진 워크스페이스 밖 파일의 편집기를 닫는다. UI 스레드에서 호출한다.
+     *
+     * <p>워크스페이스 리소스가 아니면 {@code refreshLocal} 이 닿지 않아, 지워진 파일의
+     * 편집기가 옛 내용을 그대로 띄운 채 남는다. 그 상태로 두면 Eclipse 가 "저장할지
+     * 닫을지" 를 묻고, 사용자가 저장을 고르면 **되돌린 파일이 되살아난다.** 워크스페이스
+     * 파일은 리소스 삭제를 받아 편집기가 알아서 닫히므로, 같은 결과를 만들어 준다.</p>
+     *
+     * <p>사용자가 손으로 고친 내용이 있으면(dirty) 건드리지 않는다. 그 경우는 잃을 것이
+     * 있으므로 Eclipse 의 물음을 그대로 두는 편이 안전하다.</p>
+     */
+    private void closeExternalEditorIfFileGone(String absPath) {
+        try {
+            java.io.File disk = new java.io.File(absPath);
+            if (disk.exists()) return;
+            IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
+            if (page == null) return;
+            java.io.File target = disk.getAbsoluteFile();
+            for (org.eclipse.ui.IEditorReference ref : page.getEditorReferences()) {
+                IEditorPart part = ref.getEditor(false);  // 안 열린 에디터를 깨우지 않는다
+                if (part == null) continue;
+                org.eclipse.ui.IEditorInput input = part.getEditorInput();
+                if (!(input instanceof org.eclipse.ui.IURIEditorInput)) continue;
+                java.net.URI uri = ((org.eclipse.ui.IURIEditorInput) input).getURI();
+                if (uri == null || !"file".equalsIgnoreCase(uri.getScheme())) continue;
+                java.io.File open;
+                try {
+                    open = new java.io.File(uri).getAbsoluteFile();
+                } catch (Exception ignored) {
+                    continue;
+                }
+                if (!target.equals(open)) continue;
+                if (part.isDirty()) {
+                    logger.info("[DiffCtrl] external editor kept (dirty): path={}", absPath);
+                    return;
+                }
+                logger.info("[DiffCtrl] external editor closed: path={}", absPath);
+                page.closeEditor(part, false);
+                return;
+            }
+        } catch (Exception e) {
+            logger.warn("[DiffCtrl] external editor close failed: {}: {}", absPath, e.getMessage());
+        }
+    }
+
     private org.eclipse.swt.custom.StyledText findEditorWidget(org.eclipse.core.resources.IFile file) {
         try {
             IWorkbenchPage page = PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage();
@@ -1115,6 +1163,9 @@ public class DiffController implements DiffEngineListener {
                                 .getRoot().getContainerForLocation(p);
                         if (parent != null) {
                             parent.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ONE, null);
+                        } else {
+                            // 부모까지 워크스페이스 밖이면 리소스 갱신이 닿지 않는다.
+                            closeExternalEditorIfFileGone(path);
                         }
                     }
                 } catch (Exception e) {
@@ -1152,47 +1203,70 @@ public class DiffController implements DiffEngineListener {
             @Override
             public void run() {
                 try {
-                    org.eclipse.core.resources.IFile file = resolveWorkspaceFile(absolutePath);
-                    if (file == null || !file.exists()) {
-                        logger.warn("[DC-603-IDE] openTurnReviewFile unresolved: turn={} path={} file={} exists={}",
-                            turnId, absolutePath, file, file != null && file.exists());
-                        return;
-                    }
-                    logger.info("[DC-603-IDE] openTurnReviewFile resolved: turn={} path={} workspacePath={} location={}",
-                        turnId, absolutePath, file.getFullPath(), file.getLocation());
-                    // 디스크 내용을 workspace 인덱스로 동기화 (Runtime이 외부에서 쓴 파일).
-                    try {
-                        file.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ZERO, null);
-                        logger.info("[DC-603-IDE] openTurnReviewFile refresh ok: turn={} path={}", turnId, absolutePath);
-                    } catch (Exception e) {
-                        logger.warn("[DC-603-IDE] openTurnReviewFile refresh failed: turn={} path={} err={}",
-                            turnId, absolutePath, e.getMessage());
-                    }
                     IWorkbenchPage page = PlatformUI.getWorkbench()
                         .getActiveWorkbenchWindow().getActivePage();
-                    if (page != null) {
-                        org.eclipse.ui.IEditorPart part = IDE.openEditor(page, file);
-                        // 요청한 turnId 의 review 를 캐시에서 조회(활성/과거/확정 무관) → 첫 변경
-                        // 위치로 이동 후 inline diff 부착. 파일클릭 경로는 확정된 턴도 표시(read-only 시각화).
-                        TurnReview reviewForTurn = resolveReviewForTurn(turnId);
-                        // DC-2861 — 과거 턴이면 이후 턴들의 변경만큼 줄 번호를 현재 문서 위치로 옮긴다.
-                        com.skax.davis.ui.chat.editor.v2.TurnLineShift.LaterTurns later = collectLaterTurns(reviewForTurn, absolutePath);
-                        if (later.replaced) {
-                            logger.info("[DC-2861] openTurnReviewFile: later turn replaced file — no inline diff turn={} path={}",
-                                turnId, absolutePath);
-                            return;
-                        }
-                        revealFirstChange(part, reviewForTurn, absolutePath, later.blocks);
-                        // 구조화 페이로드의 대용량 ref(baseline)가 필요하면 해석 후 부착.
-                        // 부착은 activeTurnInlineDiff 를 만지므로 UI 스레드로 되돌린다.
-                        resolveStructuredRefsThen(reviewForTurn, () -> display.asyncExec(() ->
-                            attachInlineDiffForOpenedFile(part, absolutePath, reviewForTurn, later.blocks)));
+                    if (page == null) return;
+                    org.eclipse.ui.IEditorPart part = openTurnReviewEditor(page, turnId, absolutePath);
+                    if (part == null) return;
+                    // 요청한 turnId 의 review 를 캐시에서 조회(활성/과거/확정 무관) → 첫 변경
+                    // 위치로 이동 후 inline diff 부착. 파일클릭 경로는 확정된 턴도 표시(read-only 시각화).
+                    TurnReview reviewForTurn = resolveReviewForTurn(turnId);
+                    // 과거 턴이면 이후 턴들의 변경만큼 줄 번호를 현재 문서 위치로 옮긴다.
+                    com.skax.davis.ui.chat.editor.v2.TurnLineShift.LaterTurns later = collectLaterTurns(reviewForTurn, absolutePath);
+                    if (later.replaced) {
+                        logger.info("[DiffCtrl] openTurnReviewFile: later turn replaced file — no inline diff turn={} path={}",
+                            turnId, absolutePath);
+                        return;
                     }
+                    revealFirstChange(part, reviewForTurn, absolutePath, later.blocks);
+                    // 구조화 페이로드의 대용량 ref(baseline)가 필요하면 해석 후 부착.
+                    // 부착은 activeTurnInlineDiff 를 만지므로 UI 스레드로 되돌린다.
+                    resolveStructuredRefsThen(reviewForTurn, () -> display.asyncExec(() ->
+                        attachInlineDiffForOpenedFile(part, absolutePath, reviewForTurn, later.blocks)));
                 } catch (Exception e) {
                     logger.error("[DiffCtrl] openTurnReviewFile failed for {}: {}", absolutePath, e.getMessage());
                 }
             }
         });
+    }
+
+    /**
+     * 변경 검토 대상 파일을 편집기로 연다. UI 스레드에서 호출한다.
+     *
+     * <p>워크스페이스 리소스면 디스크 내용을 인덱스에 동기화한 뒤 연다 — Runtime 이
+     * Eclipse 밖에서 디스크를 직접 썼기 때문이다.</p>
+     *
+     * <p>워크스페이스 밖 파일은 {@code IFile} 로 성립하지 않는다. 이때는 로컬 파일
+     * 시스템 저장소로 열어 편집기만 띄운다. 리소스가 아니므로 refresh 대상도 아니다.</p>
+     *
+     * @return 열린 편집기, 열 수 없으면 null
+     */
+    private org.eclipse.ui.IEditorPart openTurnReviewEditor(IWorkbenchPage page, String turnId, String absolutePath)
+            throws org.eclipse.ui.PartInitException {
+        org.eclipse.core.resources.IFile file = resolveWorkspaceFile(absolutePath);
+        if (file != null && file.exists()) {
+            logger.info("[DC-603-IDE] openTurnReviewFile resolved: turn={} path={} workspacePath={} location={}",
+                turnId, absolutePath, file.getFullPath(), file.getLocation());
+            // 디스크 내용을 workspace 인덱스로 동기화 (Runtime이 외부에서 쓴 파일).
+            try {
+                file.refreshLocal(org.eclipse.core.resources.IResource.DEPTH_ZERO, null);
+                logger.info("[DC-603-IDE] openTurnReviewFile refresh ok: turn={} path={}", turnId, absolutePath);
+            } catch (Exception e) {
+                logger.warn("[DC-603-IDE] openTurnReviewFile refresh failed: turn={} path={} err={}",
+                    turnId, absolutePath, e.getMessage());
+            }
+            return IDE.openEditor(page, file);
+        }
+        java.io.File diskFile = new java.io.File(absolutePath);
+        if (!diskFile.isFile()) {
+            logger.warn("[DiffCtrl] openTurnReviewFile unresolved: turn={} path={} — 워크스페이스 밖이고 디스크에도 없다",
+                turnId, absolutePath);
+            return null;
+        }
+        logger.info("[DiffCtrl] openTurnReviewFile external: turn={} path={}", turnId, absolutePath);
+        org.eclipse.core.filesystem.IFileStore store =
+            org.eclipse.core.filesystem.EFS.getLocalFileSystem().getStore(diskFile.toURI());
+        return IDE.openEditorOnFileStore(page, store);
     }
 
     private org.eclipse.core.resources.IFile resolveWorkspaceFile(String path) {
@@ -1208,8 +1282,12 @@ public class DiffController implements DiffEngineListener {
                 if (matches != null && matches.length > 0) return matches[0];
             }
             try {
+                // root.getFile 은 워크스페이스 상대 경로를 전제로 하지만, 파일 시스템
+                // 절대 경로를 넘겨도 예외 없이 존재하지 않는 핸들을 만들어 돌려준다.
+                // 그 핸들을 그대로 반환하면 호출부가 null 검사를 통과한 뒤 exists()
+                // 에서 걸려 조용히 아무 일도 하지 않는다. 실재하는 리소스일 때만 쓴다.
                 org.eclipse.core.resources.IFile file = root.getFile(ipath);
-                if (file != null) return file;
+                if (file != null && file.exists()) return file;
             } catch (Exception ignored) {
                 // absolute filesystem paths are not valid workspace-relative paths.
             }
