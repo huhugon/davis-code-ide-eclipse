@@ -8619,9 +8619,13 @@ public class ChatContentView implements
 	}
 
 	/**
-	 * DC-1206: Display.timerExec()로 5초 타이머 등록.
+	 * Display.timerExec()로 5초 타이머 등록.
 	 * 응답 유실 시 타임아웃 콜백이 재요청(최대 {@link #MAX_CHAT_SESSION_RETRIES}회)하거나 플래그를 해제한다.
 	 * 상태 필드(pending·callback·retryCount·display)는 모두 synchronized(this) 아래에서 조작한다.
+	 *
+	 * <p>timerExec 은 UI 스레드에서만 부를 수 있는데 이 메서드는 WebSocket 수신 스레드에서도 들어온다
+	 * (workspace ready 처리). 그래서 상태 필드는 이 잠금 안에서 세우고 timerExec 호출만 UI 스레드로 넘긴다.
+	 * syncExec 을 쓰면 UI 스레드가 같은 잠금을 기다리는 사이 서로 물리므로 async 여야 한다.</p>
 	 */
 	private synchronized void registerChatSessionRequestTimeout() {
 		if (this.chatSessionRequestTimeoutCallback != null) {
@@ -8629,80 +8633,108 @@ public class ChatContentView implements
 			logger.debug("⚠️ DC-1206: Chat session request timeout already registered, skipping");
 			return;
 		}
-		this.chatSessionRequestTimeoutCallback = this::onChatSessionRequestTimeout;
+		final Runnable callback = this::onChatSessionRequestTimeout;
+		this.chatSessionRequestTimeoutCallback = callback;
+		this.chatSessionRequestTimeoutTimerActive = true;
+		SwtUtils.invokeOnDisplayThreadAsync(() -> armChatSessionRequestTimeout(callback), this.browser);
+	}
+
+	/**
+	 * 타이머를 실제로 거는 단계 (UI 스레드).
+	 *
+	 * <p>넘어오는 사이에 취소되었거나 다른 등록으로 교체되었으면 걸지 않는다 — 그 판정을 콜백 동일성으로 한다.
+	 * 걸지 않은 경우 상태를 건드리지 않는다. 이미 교체한 쪽의 상태이기 때문이다.</p>
+	 */
+	private synchronized void armChatSessionRequestTimeout(Runnable callback) {
+		if (this.chatSessionRequestTimeoutCallback != callback) {
+			logger.debug("🔍 DC-1206: Chat session request timeout superseded before arming, skipping");
+			return;
+		}
 		try {
 			Display display = this.browser != null && !this.browser.isDisposed()
 				? this.browser.getDisplay()
 				: Display.getDefault();
 			this.chatSessionRequestTimeoutDisplay = display;
-			this.chatSessionRequestTimeoutTimerActive = true;
-			display.timerExec((int) CHAT_SESSION_REQUEST_TIMEOUT_MS, this.chatSessionRequestTimeoutCallback);
+			display.timerExec((int) CHAT_SESSION_REQUEST_TIMEOUT_MS, callback);
 			logger.debug("🔍 DC-1206: Chat session request timeout timer registered ({}ms)", CHAT_SESSION_REQUEST_TIMEOUT_MS);
 		} catch (Exception e) {
-			logger.warn("⚠️ DC-1206: Failed to register timeout timer", e);
+			// 타이머를 걸지 못하면 응답 유실에서 회복할 장치가 없다. pending 을 세워 두면
+			// 다음 ready 통지도 재요청 조건(!pending)에 걸려 영영 막히므로, 여기서 풀어 그 경로라도 남긴다.
+			logger.error("⚠️ DC-1206: Failed to register timeout timer — releasing pending flag", e);
 			this.chatSessionRequestTimeoutCallback = null;
 			this.chatSessionRequestTimeoutTimerActive = false;
 			this.chatSessionRequestTimeoutDisplay = null;
+			this.isChatSessionRequestPending = false;
+			this.chatSessionRequestStartTimeMs = 0L;
 		}
 	}
 
 	/**
-	 * DC-1206: 타임아웃 콜백 본체 (Display UI 스레드에서 실행).
-	 * 응답이 아직 없으면 재시도 한도 내에서만 재요청하고, 한도를 넘으면 중단한다.
+	 * 타임아웃 콜백 본체 (Display UI 스레드에서 실행).
+	 * 무엇을 할지는 {@link ChatSessionTimeoutLogic#decide} 가 고르고, 여기서는 그대로 상태를 바꾸기만 한다.
 	 */
 	private synchronized void onChatSessionRequestTimeout() {
 		this.chatSessionRequestTimeoutCallback = null;
 		this.chatSessionRequestTimeoutTimerActive = false;
 		this.chatSessionRequestTimeoutDisplay = null;
-		if (!this.isChatSessionRequestPending) {
-			// 이미 응답 수신·회수됨
-			return;
-		}
-		if (this.chatSessionRetryCount >= MAX_CHAT_SESSION_RETRIES) {
+		boolean connected = this.websocketManager != null && this.websocketManager.isConnected();
+		switch (ChatSessionTimeoutLogic.decide(this.isChatSessionRequestPending, this.chatSessionRetryCount,
+				MAX_CHAT_SESSION_RETRIES, connected)) {
+		case GIVE_UP:
 			logger.warn("⚠️ DC-1206: Chat session request retry limit ({}) reached, giving up until next trigger",
 				MAX_CHAT_SESSION_RETRIES);
 			this.isChatSessionRequestPending = false;
 			this.chatSessionRequestStartTimeMs = 0L;
 			this.chatSessionRetryCount = 0;  // 다음 트리거를 위해 카운터 초기화
-			return;
-		}
-		if (this.websocketManager != null && this.websocketManager.isConnected()) {
+			break;
+		case RETRY:
 			this.chatSessionRetryCount++;
 			this.chatSessionRequestStartTimeMs = System.currentTimeMillis();
 			logger.warn("⚠️ DC-1206: Chat session request timeout, retry {}/{}",
 				this.chatSessionRetryCount, MAX_CHAT_SESSION_RETRIES);
 			sendChatHistoryAdd();
 			registerChatSessionRequestTimeout();
-		} else {
+			break;
+		case RELEASE:
 			// 연결이 끊겼으면 재요청하지 않고 플래그만 해제
 			this.isChatSessionRequestPending = false;
 			this.chatSessionRequestStartTimeMs = 0L;
+			break;
+		case NONE:
+		default:
+			// 이미 응답 수신·회수됨
+			break;
 		}
 	}
 
 	/**
-	 * DC-1206: 타이머 취소. 응답 수신·회수·disconnect 시 호출.
+	 * 타이머 취소. 응답 수신·회수·disconnect 시 호출.
 	 * 등록에 사용한 Display로 timerExec(-1) 해야 취소가 유효하다.
+	 *
+	 * <p>등록과 같은 이유로 timerExec 호출만 UI 스레드로 넘긴다. 다만 상태 필드는 넘기기 전에 여기서 비운다 —
+	 * UI 스레드에서 비우면 그 사이에 들어온 새 세션 요청이 "이미 등록됨"으로 판단해 타이머 없이 진행한다.</p>
 	 */
 	private synchronized void cancelChatSessionRequestTimeout() {
-		if (this.chatSessionRequestTimeoutCallback == null) {
+		final Runnable callback = this.chatSessionRequestTimeoutCallback;
+		if (callback == null) {
 			return;
 		}
-		try {
-			Display display = this.chatSessionRequestTimeoutDisplay != null
-					&& !this.chatSessionRequestTimeoutDisplay.isDisposed()
-				? this.chatSessionRequestTimeoutDisplay
-				: Display.getDefault();
-			// timerExec에 음수를 전달하면 등록된 runnable을 취소
-			display.timerExec(-1, this.chatSessionRequestTimeoutCallback);
-			logger.debug("🔍 DC-1206: Chat session request timeout timer cancelled");
-		} catch (Exception e) {
-			logger.debug("⚠️ DC-1206: Failed to cancel timeout timer (likely already fired)", e);
-		} finally {
-			this.chatSessionRequestTimeoutCallback = null;
-			this.chatSessionRequestTimeoutTimerActive = false;
-			this.chatSessionRequestTimeoutDisplay = null;
-		}
+		final Display display = this.chatSessionRequestTimeoutDisplay != null
+				&& !this.chatSessionRequestTimeoutDisplay.isDisposed()
+			? this.chatSessionRequestTimeoutDisplay
+			: Display.getDefault();
+		this.chatSessionRequestTimeoutCallback = null;
+		this.chatSessionRequestTimeoutTimerActive = false;
+		this.chatSessionRequestTimeoutDisplay = null;
+		SwtUtils.invokeOnDisplayThreadAsync(() -> {
+			try {
+				// timerExec에 음수를 전달하면 등록된 runnable을 취소
+				display.timerExec(-1, callback);
+				logger.debug("🔍 DC-1206: Chat session request timeout timer cancelled");
+			} catch (Exception e) {
+				logger.debug("⚠️ DC-1206: Failed to cancel timeout timer (likely already fired)", e);
+			}
+		}, this.browser);
 	}
 
 	/**
