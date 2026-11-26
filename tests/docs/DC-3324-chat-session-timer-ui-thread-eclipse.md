@@ -4,7 +4,7 @@
 |---|---|
 | Jira | [DC-3324](https://sk-ai-act.atlassian.net/browse/DC-3324) |
 | 작성자 | skaxp-20073961 |
-| 관련 PR | (PR 생성 후 기입) |
+| 관련 PR | [#999](https://github.com/skccmygit/davis-code-ide-eclipse/pull/999) |
 | 대상 컴포넌트 | eclipse |
 
 ## 1. 개요
