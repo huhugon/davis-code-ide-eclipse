@@ -31,7 +31,8 @@
     "reason": null,
     "reasoningEffort": null,
     "requestId": null,
-    "writeAccessVersion": null
+    "writeAccessVersion": null,
+    "writeScope": null
   },
   "kind": "chat",
   "reqId": "fixture-req-midturn-0001",

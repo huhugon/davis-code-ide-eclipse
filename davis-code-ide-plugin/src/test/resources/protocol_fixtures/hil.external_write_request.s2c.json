@@ -16,7 +16,9 @@
     "taskId": null,
     "toolName": "create_file",
     "writeAccess": {
+      "allowFolder": false,
       "expiresAt": 1780000600.0,
+      "folder": null,
       "operation": "create",
       "path": "/reports/report.txt",
       "preview": "approved report\n",

@@ -1,5 +1,5 @@
 {
-  "count": 153,
+  "count": 156,
   "fixtures": [
     "auth.auth_request.c2s.json",
     "auth.auth_state.s2c.json",
@@ -28,6 +28,7 @@
     "chat.stream_end.s2c.json",
     "chat.stream_end.unlimited.s2c.json",
     "chat.stream_start.s2c.json",
+    "chat.text_retract.s2c.json",
     "chat.thinking_chunk.s2c.json",
     "chat.tool_call_chunk.s2c.json",
     "chat.tool_call_progress.s2c.json",
@@ -91,8 +92,10 @@
     "error.error.s2c.json",
     "error.interrupt_not_pending.s2c.json",
     "error.turn_in_progress.s2c.json",
+    "hil.external_write_request.folder.s2c.json",
     "hil.external_write_request.s2c.json",
     "hil.external_write_response.c2s.json",
+    "hil.external_write_response.folder.c2s.json",
     "hil.interrupt_expired.s2c.json",
     "hil.plan_approval.s2c.json",
     "hil.plan_approval_response.c2s.json",
