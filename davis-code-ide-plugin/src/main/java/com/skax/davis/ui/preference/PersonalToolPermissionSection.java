@@ -49,7 +49,9 @@ public class PersonalToolPermissionSection {
    */
   public Control create(Composite parent) {
     Group group = new Group(parent, SWT.NONE);
-    group.setText("이 PC에서 항상 허용한 도구");
+    // 목록에는 PC 범위만이 아니라 세션·대화 범위 허용도 함께 온다. 제목이 "이 PC에서 항상" 이면
+    // 연결이 끊기면 사라지는 허용까지 영구인 것처럼 읽힌다 — 범위는 행마다 적는다.
+    group.setText("허용한 도구·경로");
     group.setLayout(new GridLayout(1, false));
     sectionRoot = group;
 
@@ -164,11 +166,12 @@ public class PersonalToolPermissionSection {
     row.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
 
     boolean write = "external_file_write".equals(rule.toolName);
-    StringBuilder text = new StringBuilder(write ? "외부 파일 변경 · 승인 대기" : rule.toolName != null ? rule.toolName : "");
+    boolean folder = "external_write_access".equals(rule.toolName);
+    StringBuilder text = new StringBuilder(ruleLabelFor(rule, write, folder));
     if (rule.argsPattern != null && !rule.argsPattern.isEmpty()) {
       text.append(" · ").append(rule.argsPattern);
     }
-    text.append(" · ").append(write ? "실행 전 철회 가능" : rule.isLocal() ? "이 PC" : "이 세션");
+    text.append(" · ").append(scopeTextFor(rule, write, folder));
 
     Label ruleLabel = new Label(row, SWT.NONE);
     ruleLabel.setText(text.toString());
@@ -184,13 +187,46 @@ public class PersonalToolPermissionSection {
     });
   }
 
+  /**
+   * 행의 이름. 도구 이름을 날것으로 보이지 않는다 — 사용자는 Runtime 내부 식별자를 모른다.
+   */
+  private static String ruleLabelFor(ToolPermissionRuleInfo rule, boolean write, boolean folder) {
+    if (write) {
+      return "외부 파일 변경 · 승인 대기";
+    }
+    if (folder) {
+      return "외부 폴더 쓰기 허용";
+    }
+    if ("external_read_access".equals(rule.toolName)) {
+      return "외부 경로 읽기 허용";
+    }
+    return rule.toolName != null ? rule.toolName : "";
+  }
+
+  /**
+   * 허용이 사는 범위. 문구가 실제 수명보다 길게 읽히면 안 된다 — 폴더 쓰기 허용은 대화 하나에
+   * 묶여 있고 연결이 끊기거나 대화를 지우면 사라진다. Runtime 은 그 행의 source 를 "session"
+   * 으로 보내지만(프로토콜에 대화 범위 값이 없다) 실제 소유 키는 대화까지 포함한다.
+   */
+  private static String scopeTextFor(ToolPermissionRuleInfo rule, boolean write, boolean folder) {
+    if (write) {
+      return "실행 전 철회 가능";
+    }
+    if (folder) {
+      return "이 대화";
+    }
+    return rule.isLocal() ? "이 PC" : "이 세션";
+  }
+
   private void handleRevoke(ToolPermissionRuleInfo rule) {
     ChatWebSocketManager manager = connectedManager();
     if (manager == null) {
       logger.debug("[handleRevoke] Runtime 미연결");
       return;
     }
-    // 이 섹션은 local_allow만 조회·표시하므로 rule.source는 항상 "local", chatId 불필요.
+    // 목록에는 PC 범위 외에 외부 읽기·쓰기 허용도 온다. Runtime 은 rule_id 접두사로 저장소를
+    // 가르므로(read-·wfolder- 등) source 를 그대로 넘기면 된다. chatId 는 대화 한정 도구 룰에만
+    // 쓰이고, 이 섹션이 보여 주는 행들은 그 경로를 타지 않는다.
     manager.sendToolPermissionRevoke(rule.ruleId, rule.source, null);
   }
 
