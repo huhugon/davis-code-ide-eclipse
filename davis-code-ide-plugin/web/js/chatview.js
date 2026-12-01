@@ -9428,6 +9428,14 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         preview.textContent = writeAccess.preview;
         widget.appendChild(preview);
         widget.appendChild(_makeApprovalRow('만료', new Date(writeAccess.expiresAt * 1000).toLocaleString(), false));
+        // 폴더 허용을 고른 동안만 보이는 줄 — 무엇이 열리는지 누르기 전에 보여 준다.
+        // 표시용이고 실제 허용 대상은 Runtime 이 보관한 요청에서 꺼낸다.
+        if (writeAccess.allowFolder && writeAccess.folder) {
+            var folderRow = _makeApprovalRow('허용할 폴더', writeAccess.folder + ' (하위 폴더는 포함하지 않습니다)', false);
+            folderRow.style.display = 'none';
+            folderRow.setAttribute('data-folder-scope-row', '1');
+            widget.appendChild(folderRow);
+        }
         widget.appendChild(_makeApprovalRow('승인 범위', '표시된 변경만 한 번 허용합니다. 위치를 바꾸려면 거부 후 새 경로를 요청하세요.', false));
     }
     // 사유
@@ -9514,7 +9522,14 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         followUpOptions = [['none', '이번 작업만 허용', true]];
         if (persistRead === true) followUpOptions.push(['local', '이 프로젝트에서 계속 허용', false]);
     }
-    if (writeAccess) followUpOptions = [['none', '이번 변경만 승인', true]];
+    // 폴더 허용은 Runtime 이 선택지를 낸 요청에만 그린다 — 범위를 넓히는 값은 사용자가 고른
+    // 것이 아니라 Runtime 이 먼저 허락한 것이어야 한다.
+    if (writeAccess) {
+        followUpOptions = [['none', '이번 변경만 승인', true]];
+        if (writeAccess.allowFolder && writeAccess.folder) {
+            followUpOptions.push(['folder', '이 폴더를 이 대화 동안 허용', false]);
+        }
+    }
     var allCommandsNotice = document.createElement('div');
     allCommandsNotice.className = 'tool-approval-followup-notice';
     allCommandsNotice.textContent = '이 대화에서 실행하는 명령을 종류와 관계없이 묻지 않고 실행합니다. 강제 push 같은 위험 명령은 계속 확인합니다.';
@@ -9522,6 +9537,8 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     var onFollowUpChange = function() {
         var checked = followUpGroup.querySelector('input[name="tool-approval-followup"]:checked');
         allCommandsNotice.style.display = (checked && checked.value === 'allCommands') ? '' : 'none';
+        var folderRow = widget.querySelector('[data-folder-scope-row]');
+        if (folderRow) folderRow.style.display = (checked && checked.value === 'folder') ? '' : 'none';
     };
     for (var fi = 0; fi < followUpOptions.length; fi++) {
         var optValue = followUpOptions[fi][0];
@@ -9598,12 +9615,16 @@ function submitToolApproval(requestId, approved) {
     var writeAccess = widget && widget.__writeAccess;
     if (writeAccess && (writeAccess.version !== 1 || !(writeAccess.expiresAt > Date.now() / 1000))) approved = false;
     var followUp = (!writeAccess && approved && checkedRadio) ? checkedRadio.value : 'none';
+    // 쓰기 승인의 범위는 followUp 과 다른 축이다 — followUp 은 도구 허용이고 이쪽은 쓰기 범위다.
+    // Runtime 이 선택지를 낸 요청에서 고른 때만 싣는다.
+    var writeScope = (writeAccess && writeAccess.allowFolder && approved && checkedRadio && checkedRadio.value === 'folder')
+        ? 'folder' : '';
     if (followUp === 'session') {
         _drainQueuedSessionAutoApprovals(toolName);
     }
     if (widget) widget.parentNode.removeChild(widget);
     if (typeof davisToolApprovalResponse === 'function') {
-        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '', writeAccess ? '1' : '');
+        davisToolApprovalResponse(requestId, String(approved), chatId || '', toolName || '', followUp, turnReqId || '', writeAccess ? '1' : '', writeScope);
     }
     _drainAnyHilQueue();
 }
