@@ -207,6 +207,12 @@ public class PersonalToolPermissionSection {
    * 허용이 사는 범위. 문구가 실제 수명보다 길게 읽히면 안 된다 — 폴더 쓰기 허용은 대화 하나에
    * 묶여 있고 연결이 끊기거나 대화를 지우면 사라진다. Runtime 은 그 행의 source 를 "session"
    * 으로 보내지만(프로토콜에 대화 범위 값이 없다) 실제 소유 키는 대화까지 포함한다.
+   *
+   * <p>영구 허용도 같은 이유로 "이 PC" 라 적지 않는다. 도구 허용은
+   * {@code projects/{project_id}/tool_permissions.local.json} 에, 읽기 허용은 project_id 와
+   * 워크스페이스 경로까지 넣은 scope 키에 — 둘 다 프로젝트마다 따로 저장되어 같은 PC 라도 다른
+   * 프로젝트를 열면 통하지 않는다. 읽기 승인창이 약속한 "이 프로젝트에서 계속 허용"과도 어긋난다.
+   * 읽기의 임시 허용만 수명이 달라(24시간) 따로 적는다.
    */
   private static String scopeTextFor(ToolPermissionRuleInfo rule, boolean write, boolean folder) {
     if (write) {
@@ -215,7 +221,13 @@ public class PersonalToolPermissionSection {
     if (folder) {
       return "이 대화";
     }
-    return rule.isLocal() ? "이 PC" : "이 세션";
+    if (rule.isLocal()) {
+      return "이 프로젝트";
+    }
+    if ("external_read_access".equals(rule.toolName)) {
+      return "이번 작업만";
+    }
+    return "이 세션";
   }
 
   private void handleRevoke(ToolPermissionRuleInfo rule) {
