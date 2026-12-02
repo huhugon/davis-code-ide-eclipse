@@ -31,7 +31,8 @@
     "reason": null,
     "reasoningEffort": null,
     "requestId": "req-external-write-fixture",
-    "writeAccessVersion": 1
+    "writeAccessVersion": 1,
+    "writeScope": null
   },
   "kind": "chat",
   "reqId": "req-fixture-0001",

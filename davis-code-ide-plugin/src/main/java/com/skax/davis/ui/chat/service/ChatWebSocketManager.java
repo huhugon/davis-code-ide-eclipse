@@ -1719,6 +1719,16 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
     }
 
     public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, String followUp, Integer writeAccessVersion) {
+        sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, followUp, writeAccessVersion, null);
+    }
+
+    /**
+     * 외부 쓰기 승인의 범위를 함께 싣는 형태. {@code writeScope} 가 "folder" 면 그 요청이 들고
+     * 있던 폴더를 이 대화 동안 허용한다. 없거나 "once" 면 이번 변경만이다 — 구 Runtime 은 이
+     * 필드를 모르고 무시하므로 일회성으로 동작한다. 허용할 폴더는 Runtime 이 보관한 요청에서만
+     * 꺼내므로 이 값은 "골랐다" 는 표시일 뿐이다.
+     */
+    public void sendToolApprovalResponse(String requestId, boolean approved, String comment, String chatId, String turnReqId, String followUp, Integer writeAccessVersion, String writeScope) {
         WebSocketMessage.Builder builder = WebSocketMessage.builder()
                 .kind(com.skax.davis.ui.chat.protocol.MessageKind.CHAT)
                 .action(com.skax.davis.ui.chat.protocol.ChatAction.TOOL_APPROVAL_RESPONSE)
@@ -1729,11 +1739,14 @@ public class ChatWebSocketManager implements IPropertyChangeListener, AutoClosea
                 .addData("comment", comment != null ? comment : "");
         if (Integer.valueOf(1).equals(writeAccessVersion)) {
             builder.addData("writeAccessVersion", 1);
+            if ("folder".equals(writeScope)) {
+                builder.addData("writeScope", "folder");
+            }
         } else if (followUp != null && !followUp.isEmpty()) {
             builder.addData("followUp", followUp);
         }
         sendMessageDirect(MessageFactory.serialize(builder.build()));
-        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} followUp={} chatId={} reqId(turn)={}", requestId, approved, followUp, chatId, turnReqId);
+        logger.debug("DC-631 tool_approval_response sent — requestId={} approved={} followUp={} writeScope={} chatId={} reqId(turn)={}", requestId, approved, followUp, writeScope, chatId, turnReqId);
     }
 
     /**

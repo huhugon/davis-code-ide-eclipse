@@ -31,7 +31,8 @@
     "reason": null,
     "reasoningEffort": null,
     "requestId": "req-tool-approval-fixture",
-    "writeAccessVersion": null
+    "writeAccessVersion": null,
+    "writeScope": null
   },
   "kind": "chat",
   "reqId": "req-fixture-0001",

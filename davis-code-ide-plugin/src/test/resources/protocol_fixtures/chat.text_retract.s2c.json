@@ -1,0 +1,15 @@
+{
+  "action": "stream_chunk",
+  "chatId": "chat-fixture-0001",
+  "data": {
+    "message": "",
+    "messageType": "text_retract",
+    "segmentId": 1,
+    "streamRole": null,
+    "taskId": null
+  },
+  "kind": "chat",
+  "replyTo": "req-fixture-0001",
+  "streamId": "stream-fixture-0001",
+  "timestamp": "2026-01-01T00:00:00Z"
+}

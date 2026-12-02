@@ -41,7 +41,8 @@
     "reason": null,
     "reasoningEffort": null,
     "requestId": null,
-    "writeAccessVersion": null
+    "writeAccessVersion": null,
+    "writeScope": null
   },
   "kind": "chat",
   "reqId": "req-fixture-0001",

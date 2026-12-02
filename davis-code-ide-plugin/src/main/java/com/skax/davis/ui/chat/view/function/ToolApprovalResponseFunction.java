@@ -62,9 +62,13 @@ public class ToolApprovalResponseFunction extends BrowserFunction {
 
         boolean externalWrite = arguments.length > 6 && "1".equals(String.valueOf(arguments[6]));
         if (externalWrite) runtimeFollowUp = null;
+        // 쓰기 승인 범위는 followUp 과 다른 축이다 — 'folder' 면 그 요청이 들고 있던 폴더를 이 대화
+        // 동안 허용한다. 웹뷰는 Runtime 이 선택지를 낸 요청에서 고른 때만 값을 싣는다.
+        String writeScope = arguments.length > 7 && arguments[7] != null ? arguments[7].toString() : "";
+        String runtimeWriteScope = (externalWrite && "folder".equals(writeScope)) ? "folder" : null;
         String comment = approved ? "사용자 승인" : "사용자 거부";
         String turnReqId = !jsTurnReqId.isEmpty() ? jsTurnReqId : null;
-        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, runtimeFollowUp, externalWrite ? 1 : null);
+        chatView.getWebSocketManager().sendToolApprovalResponse(requestId, approved, comment, chatId, turnReqId, runtimeFollowUp, externalWrite ? 1 : null, runtimeWriteScope);
         return null;
     }
 }
