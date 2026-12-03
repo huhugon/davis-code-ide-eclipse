@@ -9436,7 +9436,11 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
             folderRow.setAttribute('data-folder-scope-row', '1');
             widget.appendChild(folderRow);
         }
-        widget.appendChild(_makeApprovalRow('승인 범위', '표시된 변경만 한 번 허용합니다. 위치를 바꾸려면 거부 후 새 경로를 요청하세요.', false));
+        // 안내는 고른 범위를 따라간다 — 폴더를 고른 뒤에도 "한 번" 이라고 적으면 바로 위의
+        // 허용 폴더 줄과 모순된다. 문구 교체는 선택 처리기(onFollowUpChange)가 한다.
+        var scopeRow = _makeApprovalRow('승인 범위', SCOPE_NOTICE_ONCE, false);
+        scopeRow.setAttribute('data-scope-notice', '1');
+        widget.appendChild(scopeRow);
     }
     // 사유
     if (reason) widget.appendChild(_makeApprovalRow('사유', reason, false));
@@ -9541,7 +9545,10 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
         var checked = followUpGroup.querySelector('input[name="tool-approval-followup"]:checked');
         allCommandsNotice.style.display = (checked && checked.value === 'allCommands') ? '' : 'none';
         var folderRow = widget.querySelector('[data-folder-scope-row]');
-        if (folderRow) folderRow.style.display = (checked && checked.value === 'folder') ? '' : 'none';
+        var isFolder = !!(checked && checked.value === 'folder');
+        if (folderRow) folderRow.style.display = isFolder ? '' : 'none';
+        var scopeRow = widget.querySelector('[data-scope-notice] .tool-approval-value');
+        if (scopeRow) scopeRow.textContent = isFolder ? SCOPE_NOTICE_FOLDER : SCOPE_NOTICE_ONCE;
     };
     for (var fi = 0; fi < followUpOptions.length; fi++) {
         var optValue = followUpOptions[fi][0];
@@ -9588,6 +9595,10 @@ function _renderToolApproval(requestId, toolName, args, reason, chatId, turnReqI
     }
     // 비차단 카드 — 입력창 포커스를 훔치지 않는다(대기 중 타이핑·큐잉이 정상 동작).
 }
+
+// 승인 범위 안내 — 고른 선택지에 따라 바뀐다. 폴더 허용은 그 파일들의 읽기까지 열므로 그것도 적는다.
+var SCOPE_NOTICE_ONCE = '표시된 변경만 한 번 허용합니다. 위치를 바꾸려면 거부 후 새 경로를 요청하세요.';
+var SCOPE_NOTICE_FOLDER = '허용한 폴더의 파일 생성·편집과 기존 파일 읽기를 승인 없이 진행합니다. 삭제·셸 명령은 제외되며 연결이 끊기면 사라집니다.';
 
 function _makeApprovalRow(labelText, valueText, bold) {
     var row = document.createElement('div');
